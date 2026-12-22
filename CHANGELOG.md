@@ -58,6 +58,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Links: `detente://pr/OWNER/NAME/N` and `detente://open?repo=OWNER/NAME&path=PATH&line=N`, and
   GitHub's to pull requests, files, and repositories. Open Link... (`secondary-k secondary-l`),
   the command palette, `detente LINK`, and on macOS the system open them.
+- `detente install-desktop` lists detente among a Linux desktop's applications, with its icon, and
+  opens `detente://` links with it.
 - Clone, for a pull request in For You whose repository is not on disk, and `detente clone
   OWNER/NAME`: a blobless clone in `~/src/OWNER/NAME` (`[clone] dir`).
 - An activity indicator: a spinner with what is being waited for ("Reading o/r#7 from

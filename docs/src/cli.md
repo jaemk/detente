@@ -22,6 +22,10 @@ Opens a pull request in the running app, starting it when none runs. `PR` is `N`
 
 Clones a GitHub repository (`OWNER/NAME` or a URL) to `~/src/OWNER/NAME` and prints the folder, or finds the clone already there. `[clone] dir` in the [settings](settings.md) changes `~/src`. The clone has every commit, and gets a file's contents when they are first read (a blobless partial clone). `--open` then opens it. `git`'s own credentials apply: https is tried, then ssh.
 
+## `detente install-desktop [--remove]`
+
+Linux: writes the desktop entry and icon that list detente among the applications and open `detente://` links with it, and prints their paths. `--remove` deletes them.
+
 ## `detente issues [--closed | --all] [QUERY...]`
 
 Lists the current repository's open issues (closed ones with `--closed`, both with `--all`), most recently updated first, e.g. `detente issues label:bug crash`. QUERY is GitHub's search syntax. Needs a [GitHub token](github-token.md).

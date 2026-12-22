@@ -142,3 +142,45 @@ fn clone_prints_the_folder_and_finds_it_again() {
         .code(2)
         .stderr(predicate::str::contains("not a repository"));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn install_desktop_writes_an_entry_that_runs_this_binary() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let mut command = detente();
+        command
+            .arg("install-desktop")
+            .args(args)
+            .env("HOME", dir.path())
+            // No desktop's tools are run.
+            .env("PATH", dir.path().join("bin"))
+            .env_remove("XDG_DATA_HOME");
+        command.assert().success()
+    };
+    let share = dir.path().join(".local/share");
+    let (entry, icon) = (
+        share.join("applications/detente.desktop"),
+        share.join("icons/hicolor/scalable/apps/detente.svg"),
+    );
+    let both = format!("{}\n{}\n", entry.display(), icon.display());
+    let exe = assert_cmd::cargo::cargo_bin("detente");
+    let exec = |program: &std::path::Path| format!("Exec=\"{}\" %u\n", program.display());
+    run(&[]).stdout(both.clone());
+    let text = std::fs::read_to_string(&entry).unwrap();
+    assert!(text.contains(&exec(&exe)), "{text}");
+    assert!(text.contains("MimeType=x-scheme-handler/detente;\n"));
+    assert!(std::fs::read_to_string(&icon).unwrap().contains("<svg"));
+
+    // A link to it on the PATH is what the entry runs.
+    std::fs::create_dir(dir.path().join("bin")).unwrap();
+    let link = dir.path().join("bin/detente");
+    std::os::unix::fs::symlink(&exe, &link).unwrap();
+    run(&[]).stdout(both.clone());
+    let text = std::fs::read_to_string(&entry).unwrap();
+    assert!(text.contains(&exec(&link)), "{text}");
+
+    run(&["--remove"]).stdout(both);
+    assert!(!entry.exists() && !icon.exists());
+    run(&["--remove"]).stdout("");
+}

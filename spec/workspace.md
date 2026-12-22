@@ -872,6 +872,6 @@ the work tree's file and says so.
 repository: the one shown, those opened lately, then the clone (REVIEW-11). With none the notice
 bar offers to clone it or to open its page; nothing is cloned without that click. OpenLink
 (secondary-k secondary-l) and the command palette list a typed link as `Open o/n#12`. The macOS
-bundle registers the scheme (`CFBundleURLTypes`), and `detente LINK` hands one to the running
+bundle registers the scheme (`CFBundleURLTypes`), `detente install-desktop` does on Linux (CLI-15), and `detente LINK` hands one to the running
 app; both use the window in front (`crates/detente-gui/src/links.rs`,
 `crates/detente-gui/tests/links.rs`).

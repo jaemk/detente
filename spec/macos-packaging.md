@@ -31,7 +31,7 @@ workspace version without a pre-release suffix (`0.1.2-dev` -> `0.1.2`),
 
 ## MACOSP-3 Icon
 
-`assets/icon.svg` is the app icon: two lines joining into one on a rounded square. `cargo xtask
+`crates/detente/assets/icon.svg` is the app icon: two lines joining into one on a rounded square. `cargo xtask
 icon [--out DIR]` renders it to `DIR/detente.icns` (default `target/bundle`), with PNG images in
 the ten iconset slots (16, 32, 128, 256 and 512 points at 1x and 2x), and to a 1024 pixel
 `DIR/detente.png`. The bundle (MACOSP-1) renders the `.icns` the same way.
