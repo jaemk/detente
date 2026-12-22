@@ -12,7 +12,8 @@ Built (`detente_core::staging`, `crates/detente-gui/src/diff/staging.rs`): a dif
 tree from `HEAD` (WORKSP-8) is where changes are staged. It keeps one list of changed files,
 from `HEAD` to the work tree, and says of each what is staged, in place of a staged list and an
 unstaged one: a box per file, and one over the list for all, is empty, dashed when some of the
-file is staged, or ticked, and clicking it stages the file or takes it out of the index. In the
+file is staged, or ticked, and clicking it stages the file or takes it out of the index. It shows so
+at once, and one clicked while the index is being changed is done after that. In the
 shown file, a staged line has a tick beside its number. ToggleStaged stages the selected changed
 lines, or the change the cursor is in, and unstages them when all are staged; ToggleFileStaged
 does the shown file. Lines are staged by writing the index's text of the file with those lines

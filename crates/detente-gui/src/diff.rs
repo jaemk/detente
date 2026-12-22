@@ -1425,7 +1425,7 @@ impl DiffView {
         let others = self.other_stamps();
         let staging = self.staging_wanted();
         let read = cx.background_spawn(async move {
-            let staged = staging.map(|(shown, known)| staging::read(&repo, &shown, known));
+            let staged = staging.map(|wanted| staging::read(&repo, &wanted));
             let files = changed(&repo, &base, None, scope.as_deref());
             let found = local_viewed::compare(repo.root(), marked);
             let edited: Vec<PathBuf> = (others.into_iter())

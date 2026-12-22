@@ -38,6 +38,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A diff says when a file became executable or a symbolic link, or stopped being one, shows the
   commits a submodule was and is at, and says that an empty file is empty.
 - A file in a directory that took the place of a file can be staged.
+- Boxes clicked one right after the other to stage files all count, and show it at once.
 
 ## [0.13.0] - 2026-12-22
 
