@@ -72,7 +72,8 @@ the box for a login, Label lists the repository's labels, each adding or taking 
 the whole filter. Once the lists are
 read, the first 10 pull requests that ask for the viewer's review are read ahead, one after the
 other off the UI thread: each is read, its commits fetched (leaving `FETCH_HEAD`), and its copy
-kept, so it opens as one read before does. Those open in a tab or whose copy is as new as the
+kept, so it opens as one read before does. The viewer's own among the first 10 listed that they
+opened before, so have a copy, follow when they changed. Those open in a tab or whose copy is as new as the
 list are passed over, one is tried once until it changes, a failure ends it and is only logged,
 and closing the list stops it. `[github] read_ahead = false` (WORKSP-12) turns it off
 (`Workspace::read_ahead`, `detente_core::saved::read_ahead`). Others can be chosen meanwhile, each read in its own tab, and a tab that finishes

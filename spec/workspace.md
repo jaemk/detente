@@ -479,6 +479,10 @@ in place of rows, images too, and find searches all the files. The ruler is not 
 is the view's, and not kept (`crates/detente-gui/tests/diff.rs`,
 `crates/detente-gui/tests/pulls.rs`).
 
+With one file shown, the diff of the listed file after it is computed off the UI thread, so that
+going on to it waits for nothing (`crates/detente-gui/src/diff/ahead.rs`). It is dropped when the
+files are listed again, or the work tree's file changed since.
+
 ## WORKSP-9 Review snapshots
 
 Marking the work tree reviewed records a snapshot: a commit of the work tree, built in a copy of
