@@ -557,9 +557,13 @@ scenario_session() {
   r=$(gui send "$(jq -nc --arg repo "$repo" '{command:"open", repo:$repo, path:"src/lib.rs"}')" \
     --session acceptance-repo)
   check "the session's open opens a view" "$r" '.outcome == "opened"'
-  sleep 0.5
-  check "the window is titled with the session" \
-    "\"$(xdotool search --classname detente getwindowname | tail -1)\"" \
+  local title
+  for _ in $(seq 50); do
+    title=$(xdotool search --classname detente getwindowname | tail -1)
+    [[ $title == *"(disconnected)"* ]] && break
+    sleep 0.2
+  done
+  check "the window is titled with the session" "\"$title\"" \
     '. == "acceptance-repo (disconnected) - detente: src/lib.rs @ work tree"'
   shot disconnected "a bar above the panes: 'Agent session \"acceptance-repo\" disconnected; its next command reconnects this window.'"
   key ctrl+alt+m
