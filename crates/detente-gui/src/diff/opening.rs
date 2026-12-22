@@ -310,6 +310,7 @@ impl DiffView {
         self.read_left(cx);
         self.go_to_left(window, cx);
         self.count_since_left(cx);
+        self.read_stack(cx);
         self.take_unsent(window, cx);
     }
 

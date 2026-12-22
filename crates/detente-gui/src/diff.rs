@@ -55,6 +55,7 @@ mod people;
 mod pull;
 mod range;
 mod review;
+mod stack;
 mod staging;
 mod tree;
 mod unsent;
@@ -71,6 +72,7 @@ pub use opening::{Opening, PullCopies, SinceLeft};
 pub use people::PeopleChange;
 pub use pull::PullViewState;
 pub use review::new_thread;
+pub use stack::{ListStack, OpenStacked, ShowStacked};
 pub use staging::{Discard, StagingState};
 pub use tree::ListRow;
 
@@ -4283,6 +4285,15 @@ impl Render for DiffView {
                     let result = this.suggest(window, cx);
                     this.report(result, cx);
                 }))
+            })
+            .when(!self.pr.stack.is_empty(), |d| {
+                d.on_action(cx.listener(|this, _: &crate::PullAbove, _, cx| this.step_stack(1, cx)))
+                    .on_action(
+                        cx.listener(|this, _: &crate::PullBelow, _, cx| this.step_stack(-1, cx)),
+                    )
+                    .on_action(cx.listener(|this, show: &ShowStacked, _, cx| {
+                        this.show_stacked(show.number, cx)
+                    }))
             })
             .on_action(
                 cx.listener(|this, _: &crate::ChangedDeclarations, window, cx| {

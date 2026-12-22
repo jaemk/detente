@@ -459,6 +459,10 @@ actions!(
         ListPulls,
         /// Open the next pull request that asks for your review (REVIEW-1).
         NextReview,
+        /// Open the pull request opened into this one's branch (REVIEW-1).
+        PullAbove,
+        /// Open the pull request whose branch this one is opened into (REVIEW-1).
+        PullBelow,
         /// List the shown repository's issues, or close the list (REVIEW-1).
         ListIssues,
         /// Open a pull request from the branch checked out in the repository the side panel
@@ -1275,6 +1279,8 @@ pub fn menus(cx: &App) -> Vec<Menu> {
             vec![
                 MenuItem::action("Pull Requests", ListPulls),
                 MenuItem::action("Next Review", NextReview),
+                MenuItem::action("Next in the Stack", PullAbove),
+                MenuItem::action("Previous in the Stack", PullBelow),
                 MenuItem::action("Issues", ListIssues),
                 MenuItem::action("New Pull Request...", NewPull),
                 MenuItem::action("New Issue...", NewIssue),

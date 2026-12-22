@@ -46,6 +46,14 @@ fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
     result
 }
 
+/// Keeps `body`, sent to GitHub, unless it reads the stack a pull request shown is in.
+fn keep(sent: &Mutex<Vec<Value>>, body: &Value) {
+    let query = body["query"].as_str().unwrap_or_default();
+    if !query.contains("defaultBranchRef") {
+        sent.lock().unwrap().push(body.clone());
+    }
+}
+
 fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
     let file = |path: &str, viewed| PullFile {
         path: path.into(),
@@ -561,7 +569,7 @@ fn files_are_marked_viewed_here_and_on_github(cx: &mut TestAppContext) {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 let refused = body["variables"]["path"] == "b.rs";
-                record.lock().unwrap().push(body);
+                keep(&record, &body);
                 Ok(if refused {
                     json!({"errors": [{"message": "no"}]})
                 } else {
@@ -725,7 +733,7 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
         cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
-                record.lock().unwrap().push(body.clone());
+                keep(&record, &body);
                 let vars = &body["variables"];
                 Ok(if vars["thread"] == "T_bad" {
                     json!({"errors": [{"message": "no"}]})
@@ -891,7 +899,7 @@ fn comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
         cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
-                record.lock().unwrap().push(body.clone());
+                keep(&record, &body);
                 let vars = &body["variables"];
                 Ok(if vars["id"] == "C_bad" || vars["subject"] == "C_bad" {
                     json!({"errors": [{"message": "no"}]})
@@ -2007,7 +2015,7 @@ fn agents_read_reply_to_and_resolve_threads(cx: &mut TestAppContext) {
         cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
-                record.lock().unwrap().push(body.clone());
+                keep(&record, &body);
                 let (query, vars) = (body["query"].as_str().unwrap(), &body["variables"]);
                 Ok(if vars["thread"] == "T_bad" {
                     json!({"errors": [{"message": "no"}]})
@@ -3315,7 +3323,7 @@ fn a_review_github_would_refuse_is_not_sent_and_secondary_enter_comments(cx: &mu
         cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
-                record.lock().unwrap().push(body.clone());
+                keep(&record, &body);
                 Ok(match body["query"].as_str().unwrap() {
                     q if q.contains("addPullRequestReview(") => json!({"data":
                         {"addPullRequestReview": {"pullRequestReview": {"id": "PRR_1"}}}}),
@@ -3394,7 +3402,7 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
         cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
-                record.lock().unwrap().push(body.clone());
+                keep(&record, &body);
                 let (query, vars) = (body["query"].as_str().unwrap(), &body["variables"]);
                 let comment = json!({"id": "C_p", "author": {"login": "me"}, "body": vars["body"],
                     "createdAt": "2026-12-06T00:00:00Z", "url": "u", "state": "PENDING"});
@@ -3693,7 +3701,7 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
         cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
-                record.lock().unwrap().push(body.clone());
+                keep(&record, &body);
                 let (query, vars) = (body["query"].as_str().unwrap(), &body["variables"]);
                 Ok(if query.contains("addPullRequestReviewThread") && vars["line"] == 9 {
                     json!({"errors": [{"message": "no"}]})
@@ -3907,7 +3915,7 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
         cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
-                record.lock().unwrap().push(body.clone());
+                keep(&record, &body);
                 let vars = &body["variables"];
                 Ok(if vars["body"] == "refuse" {
                     json!({"errors": [{"message": "no"}]})
@@ -4073,7 +4081,7 @@ fn comment_boxes_complete_names_and_numbers(cx: &mut TestAppContext) {
         cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
-                record.lock().unwrap().push(body.clone());
+                keep(&record, &body);
                 Ok(
                     json!({"data": {"repository": {"assignableUsers": {"nodes": [
                     {"id": "U_1", "login": "anders"},
@@ -4427,7 +4435,7 @@ fn comment_on_whole_files(all: bool, cx: &mut TestAppContext) {
         cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
-                record.lock().unwrap().push(body.clone());
+                keep(&record, &body);
                 let (query, vars) = (body["query"].as_str().unwrap(), &body["variables"]);
                 Ok(if query.contains("addPullRequestReviewThread") {
                     json!({"data": {"addPullRequestReviewThread": {"thread": {
@@ -4549,7 +4557,7 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
         cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
-                record.lock().unwrap().push(body.clone());
+                keep(&record, &body);
                 let (query, vars) = (body["query"].as_str().unwrap(), &body["variables"]);
                 Ok(if query.contains("addPullRequestReviewThread") {
                     json!({"data": {"addPullRequestReviewThread": {"thread": {

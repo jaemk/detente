@@ -44,6 +44,8 @@ pub struct PullViewState {
     pub(super) left_head: Option<String>,
     /// What changed since, when something did.
     pub since_left: Option<SinceLeft>,
+    /// The open pull requests it is stacked with, once read.
+    pub stack: detente_core::github::Stack,
     /// The pull request to review next, once the review of this one is sent.
     pub next_review: Option<crate::pulls::NextUp>,
     /// Whether what is said on the pull request (its threads and timeline) and what is past the
@@ -194,6 +196,7 @@ impl PullViewState {
             left: None,
             left_head: None,
             since_left: None,
+            stack: Default::default(),
             next_review: None,
             partial: false,
             refreshing: false,
@@ -760,6 +763,7 @@ impl DiffView {
             keep_copy(pull, &self.base, cx);
         }
         self.count_since_left(cx);
+        self.read_stack(cx);
         match self.pr.opening.take() {
             Some(_) => self.show_read(read, window, cx),
             None => self.reload_with(read.files, window, cx),
@@ -1540,6 +1544,7 @@ impl DiffView {
         let reviews = self.review_chips(pull, cx);
         let merge = self.merge_chip(pull, cx);
         let auto_merge = self.auto_merge_chip(pull, cx);
+        let stack = self.stack_button(cx);
         let (threads_button, arrows) =
             (self.threads_button(pull, cx), self.comment_arrows(pull, cx));
         let theme = cx.theme();
@@ -1570,6 +1575,7 @@ impl DiffView {
                 )
                 .child(Icon::from(IconName::ArrowRight).xsmall().text_color(muted))
                 .child(crate::chrome::chip(pull.base_ref.clone(), muted))
+                .children(stack)
                 .child(
                     div()
                         .flex_none()

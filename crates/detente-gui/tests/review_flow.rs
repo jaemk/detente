@@ -608,3 +608,73 @@ fn a_pull_request_opens_where_it_was_left(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(place(vcx, &diff).0, "Cargo.lock");
 }
+
+#[gpui::test]
+fn a_stack_is_named_listed_and_stepped_through(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let stacked = |number: u64, head: &str, base: &str| {
+        json!({ "number": number, "title": format!("Part {number}"), "author": { "login": "ann" },
+            "isDraft": false, "isCrossRepository": false, "baseRefName": base,
+            "headRefName": head })
+    };
+    // main <- one (11) <- fix (12) <- three (13)
+    github(cx, move |query, variables| {
+        query.contains("defaultBranchRef").then(|| {
+            let mut read = json!({ "defaultBranchRef": { "name": "main" } });
+            if variables["down"] == "one" {
+                read["down"] = json!({ "nodes": [stacked(11, "one", "main")] });
+            }
+            if variables["up0"] == "fix" {
+                read["up0"] = json!({ "nodes": [stacked(13, "three", "fix")] });
+            }
+            json!({ "data": { "repository": read } })
+        })
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let (mut pull, base) = repository(dir.path());
+    pull.base_ref = "one".into();
+    pull.head_repository = Some("o/n".into());
+    let (diff, vcx) = open(cx, dir.path(), pull, base);
+    let ws = vcx.update(|_, cx| cx.global::<Instance>().windows[0].workspace.clone());
+
+    let bounds = vcx
+        .debug_bounds("stack")
+        .expect("the header names the stack");
+    vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    let listed = vcx.update(|_, cx| {
+        let palette = ws.read(cx).palette.as_ref().expect("a list");
+        let entries = palette.entries.iter();
+        let listed = entries.map(|e| (e.title.clone(), e.doc.clone().unwrap()));
+        (listed.collect::<Vec<_>>(), palette.chosen)
+    });
+    let entry = |title: &str, doc: &str| (title.to_owned(), doc.to_owned());
+    let all = vec![
+        entry("#13 Part 13", "into fix"),
+        entry("#12 Fix", "into one"),
+        entry("#11 Part 11", "into main"),
+    ];
+    assert_eq!(listed, (all, 1), "the highest first, at the one shown");
+
+    // The tabs' pull requests, and the number of the one in front.
+    let tabs = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            let pulls = ws.tabs().filter_map(|t| t.view.diff());
+            pulls
+                .filter_map(|d| d.read(cx).pull.as_ref())
+                .map(|p| (p.number, p.title.clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    press(vcx, "down enter");
+    let both = [(12, "Fix".to_owned()), (11, "Part 11".to_owned())];
+    assert_eq!(tabs(vcx), both);
+
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.step_stack(1, cx)));
+    vcx.run_until_parked();
+    assert_eq!(tabs(vcx).last().unwrap().0, 13);
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.step_stack(-1, cx)));
+    vcx.run_until_parked();
+    assert_eq!(tabs(vcx).len(), 3, "one shown already is gone to");
+}
