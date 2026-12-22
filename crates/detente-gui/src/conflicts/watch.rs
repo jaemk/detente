@@ -8,7 +8,7 @@ use detente_core::operation::Operation;
 use detente_core::resolution::{Cursor, Session};
 use gpui::{AppContext, Context, Task};
 
-use super::ConflictView;
+use super::{ConflictView, Undo};
 
 /// How often the index is checked for a change.
 const INDEX_POLL: Duration = Duration::from_secs(1);
@@ -170,10 +170,13 @@ impl ConflictView {
 
     /// Drops what could be undone in the files `gone` names.
     fn forget_undo(&mut self, gone: impl Fn(usize) -> bool) {
-        for step in &mut self.undo {
-            step.retain(|(c, _)| !gone(c.file));
-        }
-        self.undo.retain(|step| !step.is_empty());
+        self.undo.retain_mut(|step| match step {
+            Undo::States(states) => {
+                states.retain(|(c, _)| !gone(c.file));
+                !states.is_empty()
+            }
+            Undo::Regions(file, _) => !gone(*file),
+        });
     }
 
     /// Drops file `i` from the list, and moves what is kept for the files after it down one.
@@ -182,8 +185,15 @@ impl ConflictView {
         self.session.files.remove(i);
         self.changes.clear();
         self.forget_undo(|file| file == i);
-        for (c, _) in self.undo.iter_mut().flatten() {
-            c.file = shift(c.file);
+        for step in &mut self.undo {
+            match step {
+                Undo::States(states) => {
+                    for (c, _) in states {
+                        c.file = shift(c.file);
+                    }
+                }
+                Undo::Regions(file, _) => *file = shift(*file),
+            }
         }
         self.staged = (self.staged.iter())
             .filter(|&&j| j != i)

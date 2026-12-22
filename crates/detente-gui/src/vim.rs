@@ -522,6 +522,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("c a", crate::AcceptBase, Some(CONFLICTS_CONTEXT)),
         KeyBinding::new("u", crate::Reopen, Some(CONFLICTS_CONTEXT)),
         KeyBinding::new("i", crate::EditResult, Some(CONFLICTS_CONTEXT)),
+        KeyBinding::new("shift-i", crate::EditWholeResult, Some(CONFLICTS_CONTEXT)),
         KeyBinding::new("ctrl-i", crate::GoForward, Some(CONFLICTS_CONTEXT)),
         // Diff views move by rows.
         KeyBinding::new("j", crate::LineDown, Some(DIFF_CONTEXT)),

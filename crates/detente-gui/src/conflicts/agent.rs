@@ -11,7 +11,7 @@ use detente_core::git::Keep;
 use detente_core::resolution::{Choice, Cursor, Region, State};
 use gpui::{App, Context, Entity, Global, WeakEntity};
 
-use super::{ConflictView, Step};
+use super::{ConflictView, ResultEdit, Step};
 
 /// The conflict views made, to find a repository's.
 #[derive(Default)]
@@ -148,7 +148,8 @@ impl ConflictView {
             ));
         };
         let at = Cursor { file, region };
-        if self.editing.as_ref().is_some_and(|edit| edit.at == at) {
+        let edits = |edit: &ResultEdit| edit.at == at || edit.whole && edit.at.file == file;
+        if self.editing.as_ref().is_some_and(edits) {
             return Err(format!(
                 "the user is editing the result of conflict {number} of {shown}"
             ));

@@ -617,23 +617,61 @@ impl CodeView {
     }
 
     /// A view editing `text`, highlighted as the file at `path` is, its first line numbered as
-    /// line `first_line` (from 0) of the file: see [`CodeView::scratch`].
+    /// line `first_line` (from 0) of the file and its cursor on line `line` of the text: see
+    /// [`CodeView::scratch`].
     pub fn scratch(
         repo: Repo,
         path: PathBuf,
         text: String,
-        first_line: usize,
+        (first_line, line): (usize, usize),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let location = Location {
             path,
-            line: 0,
+            line,
             column: 0,
         };
         let mut code = Self::build(repo, None, location, Some(text), None, window, cx);
         code.first_line = first_line;
+        if line > 0 {
+            code.go_to_text_line(line, window, cx);
+        }
         code
+    }
+
+    /// Moves the cursor to the start of line `line` (from 0) of the text and scrolls to it.
+    pub fn go_to_text_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.place(Position::new(line as u32, 0), window, cx);
+        cx.notify();
+    }
+
+    /// Moves the cursor to `at` and scrolls to it, with lines after it in view.
+    fn place(&mut self, at: Position, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.update(cx, |state, cx| {
+            state.unfold_at(at, cx);
+            state.set_cursor_position(at, window, cx);
+        });
+        // The editor scrolls only as far as the cursor, so the target would sit on the bottom
+        // edge: passing through a line below it over the next two frames keeps the lines after
+        // it in view (the editor's scroll uses the last frame's layout).
+        let last = self
+            .editor
+            .read(cx)
+            .value()
+            .lines()
+            .count()
+            .saturating_sub(1);
+        let below = Position::new((at.line as usize + CONTEXT_BELOW).min(last) as u32, 0);
+        let placed = self.editor.read(cx).cursor_position();
+        self.settling = Some((placed, vec![below, at]));
+        let view = cx.entity().downgrade();
+        window.on_next_frame(move |window, cx| {
+            let _ = view.update(cx, |view, cx| view.settle_cursor(cx));
+            window.on_next_frame(move |_, cx| {
+                let _ = view.update(cx, |view, cx| view.settle_cursor(cx));
+            });
+        });
     }
 
     /// The line of the text that line `line` of the file (from 0) is, as shown in the gutter.
@@ -3077,31 +3115,7 @@ impl CodeView {
             }
         }
         self.preview_goes_to(&to, !same_file, cx);
-        let at = Position::new(to.line as u32, to.column as u32);
-        self.editor.update(cx, |state, cx| {
-            state.unfold_at(at, cx);
-            state.set_cursor_position(at, window, cx);
-        });
-        // The editor scrolls only as far as the cursor, so the target would sit on the bottom
-        // edge: passing through a line below it over the next two frames keeps the lines after
-        // it in view (the editor's scroll uses the last frame's layout).
-        let last = self
-            .editor
-            .read(cx)
-            .value()
-            .lines()
-            .count()
-            .saturating_sub(1);
-        let below = Position::new((to.line + CONTEXT_BELOW).min(last) as u32, 0);
-        let placed = self.editor.read(cx).cursor_position();
-        self.settling = Some((placed, vec![below, at]));
-        let view = cx.entity().downgrade();
-        window.on_next_frame(move |window, cx| {
-            let _ = view.update(cx, |view, cx| view.settle_cursor(cx));
-            window.on_next_frame(move |_, cx| {
-                let _ = view.update(cx, |view, cx| view.settle_cursor(cx));
-            });
-        });
+        self.place(Position::new(to.line as u32, to.column as u32), window, cx);
         self.location = to;
         // The status line shows where the cursor is.
         self.status.clear();

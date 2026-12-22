@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use detente_core::diff::Diff;
 use detente_core::git::{self, Keep, Repo};
 use detente_core::operation::Operation;
-use detente_core::resolution::{Choice, Cursor, Region, Session, State};
+use detente_core::resolution::{Choice, Cursor, FileResolution, Region, Session, State};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::highlighter::{HighlightTheme, SyntaxHighlighter};
@@ -30,8 +30,8 @@ pub use agent::view_of;
 use crate::{
     AbortOperation, AcceptBase, AcceptOurs, AcceptOursThenTheirs, AcceptTheirs,
     AcceptTheirsThenOurs, ApplyEdit, CancelEdit, ContinueOperation, DiscardEdit, EditResult,
-    GoBack, GoForward, MagicWand, MarkResolved, NextAnyConflict, NextConflict, PreviousAnyConflict,
-    PreviousConflict, Reopen, SkipOperation, ToggleBase, UndoChoice,
+    EditWholeResult, GoBack, GoForward, MagicWand, MarkResolved, NextAnyConflict, NextConflict,
+    PreviousAnyConflict, PreviousConflict, Reopen, SkipOperation, ToggleBase, UndoChoice,
 };
 
 /// A way to end the step an operation stopped on (GITOPS-6).
@@ -206,6 +206,7 @@ pub fn settled_by(region: &Region) -> Option<&'static str> {
             State::Chosen(Choice::Base) => "took the base",
             State::Chosen(Choice::Custom(_)) => "edited",
         },
+        Region::Edited { .. } => "edited",
     })
 }
 
@@ -341,8 +342,8 @@ pub struct ConflictView {
     pub rows_built: usize,
     /// The open result editor.
     pub editing: Option<ResultEdit>,
-    /// The states conflicts had before each choice made, the latest last.
-    undo: Vec<Vec<(Cursor, State)>>,
+    /// What each choice made changed, the latest last.
+    undo: Vec<Undo>,
     /// The operation in progress in `repo`.
     pub operation: Option<Operation>,
     /// What ours and theirs are: a branch, or a commit's short id and subject.
@@ -372,16 +373,26 @@ pub struct ConflictView {
     index_stamp: watch::Stamp,
 }
 
-/// The result editor open on a conflict.
+/// What a choice taken back gives back.
+enum Undo {
+    /// The states conflicts had.
+    States(Vec<(Cursor, State)>),
+    /// The regions a file had before its whole result was edited.
+    Regions(usize, Vec<Region>),
+}
+
+/// The result editor open on a conflict, or on a whole file.
 pub struct ResultEdit {
-    /// The conflict being edited.
+    /// The conflict being edited; with `whole`, the one current when the editor opened.
     pub at: Cursor,
+    /// Whether the whole result of the file is edited.
+    pub whole: bool,
     pub editor: Entity<crate::code::CodeView>,
-    /// The conflict's text when the editor opened, and the editor's text then: the same without
+    /// The text edited when the editor opened, and the editor's text then: the same without
     /// its final newline.
     original: String,
     shown: String,
-    /// Whether the conflict's text ended in a newline, which the editor does not show.
+    /// Whether the text ended in a newline, which the editor does not show.
     newline: bool,
 }
 
@@ -493,9 +504,11 @@ impl ConflictView {
         self.editing.is_some()
             || self.session.files.iter().enumerate().any(|(i, f)| {
                 !self.staged.contains(&i)
-                    && f.regions.iter().any(
-                        |r| matches!(r, Region::Conflict { state, .. } if *state != State::Open),
-                    )
+                    && f.regions.iter().any(|r| match r {
+                        Region::Conflict { state, .. } => *state != State::Open,
+                        Region::Edited { .. } => true,
+                        Region::Unchanged(_) | Region::Merged { .. } => false,
+                    })
             })
     }
 
@@ -589,23 +602,65 @@ impl ConflictView {
     /// Gives the conflicts of the last choice, or of the magic wand's run, the states they had
     /// before it.
     pub fn undo(&mut self) {
+        if self.editing_whole(None) {
+            return;
+        }
         let Some(step) = self.undo.pop() else {
             self.confirming = None;
             self.status = "nothing to undo".into();
             return;
         };
-        for (c, state) in &step {
-            self.session.files[c.file].set(c.region, state.clone());
-            self.staged.remove(&c.file);
-        }
         self.overwrite = None;
         self.markers = None;
-        self.rows.remeasure();
-        self.go(step.first().map(|(c, _)| *c));
+        match step {
+            Undo::States(states) => {
+                for (c, state) in &states {
+                    self.session.files[c.file].set(c.region, state.clone());
+                    self.staged.remove(&c.file);
+                }
+                self.rows.remeasure();
+                self.go(states.first().map(|(c, _)| *c));
+            }
+            Undo::Regions(file, regions) => {
+                self.set_regions(file, regions);
+                self.show(file);
+                let first = self.session.files[file].open().next();
+                self.go(first.map(|region| Cursor { file, region }));
+            }
+        }
         self.status = self.summary();
     }
 
+    /// Whether the whole result of file `file`, or of any, is being edited: its conflicts are
+    /// not settled apart from that, and the status says so.
+    fn editing_whole(&mut self, file: Option<usize>) -> bool {
+        let editing = (self.editing.as_ref())
+            .is_some_and(|open| open.whole && file.is_none_or(|file| file == open.at.file));
+        if editing {
+            self.confirming = None;
+            self.status = "finish editing the whole result first".into();
+        }
+        editing
+    }
+
+    /// Gives file `file` other regions, which no choice made before knows the places of.
+    fn set_regions(&mut self, file: usize, regions: Vec<Region>) {
+        self.session.files[file].regions = regions;
+        self.changes.retain(|(f, _), _| *f != file);
+        self.staged.remove(&file);
+        self.cursor = None;
+        if self.file == file {
+            let count = self.session.files[file].regions.len();
+            let top = self.rows.logical_scroll_top();
+            self.rows.reset(count);
+            self.rows.scroll_to(top);
+        }
+    }
+
     pub fn magic_wand(&mut self) {
+        if self.editing_whole(None) {
+            return;
+        }
         self.confirming = None;
         let open: Vec<Cursor> = (self.session.files.iter().enumerate())
             .flat_map(|(file, f)| f.open().map(move |region| Cursor { file, region }))
@@ -616,7 +671,7 @@ impl ConflictView {
             .map(|c| (c, State::Open))
             .collect();
         if !step.is_empty() {
-            self.undo.push(step);
+            self.undo.push(Undo::States(step));
         }
         self.rows.remeasure();
         self.status = format!("magic wand settled {settled}; {}", self.summary());
@@ -641,6 +696,9 @@ impl ConflictView {
     /// Sets the current conflict's state; settling one moves to the next open conflict.
     pub fn set(&mut self, state: State) {
         let Some(c) = self.cursor else { return };
+        if self.editing_whole(Some(c.file)) {
+            return;
+        }
         let settles = state != State::Open;
         let Some(Region::Conflict { state: was, .. }) =
             self.session.files[c.file].regions.get(c.region)
@@ -653,7 +711,7 @@ impl ConflictView {
             return;
         }
         if changes {
-            self.undo.push(vec![(c, was)]);
+            self.undo.push(Undo::States(vec![(c, was)]));
         }
         self.confirming = None;
         self.overwrite = None;
@@ -728,6 +786,10 @@ impl ConflictView {
             let focus = open.editor.read(cx).editor.focus_handle(cx);
             window.focus(&focus, cx);
             self.status = format!("finish editing the result first: {}", self.edit_keys(cx));
+            // A whole result's editor is drawn in its own file's place.
+            if open.whole {
+                self.show(open.at.file);
+            }
             return;
         }
         if self.busy {
@@ -749,18 +811,53 @@ impl ConflictView {
                 .iter()
                 .all(|side| side.is_empty() || side.ends_with('\n')),
         };
+        let first_line = self.result_line(c);
+        self.open_editor(c, false, (original, newline), (first_line, 0), window, cx);
+    }
+
+    /// Opens the editor on the shown file's whole result, at the current conflict: open
+    /// conflicts are in it with their markers. An open editor gets the focus back instead.
+    pub fn edit_whole(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirming = None;
+        if self.editing.is_some() {
+            return self.edit(window, cx);
+        }
+        let Some(file) = self.session.files.get(self.file).filter(|_| !self.busy) else {
+            return;
+        };
+        let current = self.cursor.filter(|c| c.file == self.file);
+        let line = current.map_or(0, |c| file.editable_line(c.region));
+        let at = current.unwrap_or(Cursor {
+            file: self.file,
+            region: 0,
+        });
+        let original = file.editable();
+        let newline = original.is_empty() || original.ends_with('\n');
+        self.open_editor(at, true, (original, newline), (0, line), window, cx);
+    }
+
+    /// Opens the editor on `original`, a result that ends in a line break if `newline`, its
+    /// first line numbered from `lines`' first and its cursor on `lines`' second.
+    fn open_editor(
+        &mut self,
+        at: Cursor,
+        whole: bool,
+        (original, newline): (String, bool),
+        lines: (usize, usize),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let shown = original.strip_suffix('\n').unwrap_or(&original).to_owned();
         let repo = self.repo.clone().unwrap_or_else(|| Repo::at("."));
-        let path = file.path.clone();
-        let first_line = self.result_line(c);
-        let editor = cx.new(|cx| {
-            crate::code::CodeView::scratch(repo, path, shown.clone(), first_line, window, cx)
-        });
+        let path = self.session.files[at.file].path.clone();
+        let editor = cx
+            .new(|cx| crate::code::CodeView::scratch(repo, path, shown.clone(), lines, window, cx));
         let focus = editor.read(cx).editor.focus_handle(cx);
         window.focus(&focus, cx);
         self.confirm_cancel = false;
         self.editing = Some(ResultEdit {
-            at: c,
+            at,
+            whole,
             editor,
             original,
             shown,
@@ -791,14 +888,52 @@ impl ConflictView {
         };
         let mut text = open.editor.read(cx).editor.read(cx).value().to_string();
         if text == open.shown {
-            text = open.original;
+            text.clone_from(&open.original);
         } else if !text.is_empty() && open.newline {
             text.push('\n');
         }
-        self.cursor = Some(open.at);
         self.show(open.at.file);
-        self.set(State::Chosen(Choice::Custom(text)));
+        if open.whole {
+            match self.session.files[open.at.file].edited(&text) {
+                Ok(file) => self.take_whole(open.at.file, file),
+                // The editor stays, at the line that stands in the way.
+                Err((line, why)) => {
+                    self.status = format!("line {}: {why}", line + 1);
+                    open.editor
+                        .update(cx, |code, cx| code.go_to_text_line(line, window, cx));
+                    self.editing = Some(open);
+                    return;
+                }
+            }
+        } else {
+            self.cursor = Some(open.at);
+            self.set(State::Chosen(Choice::Custom(text)));
+        }
         window.focus(&self.focus, cx);
+    }
+
+    /// Takes `edited`, what editing the whole result of file `file` made of it, and goes to its
+    /// first open conflict, or the next one there is.
+    fn take_whole(&mut self, file: usize, edited: FileResolution) {
+        self.confirming = None;
+        if edited != self.session.files[file] {
+            self.overwrite = None;
+            self.markers = None;
+            let was = self.session.files[file].regions.clone();
+            self.undo.push(Undo::Regions(file, was));
+            self.set_regions(file, edited.regions);
+            let last = Cursor {
+                file,
+                region: usize::MAX,
+            };
+            let first = self.session.files[file].open().next();
+            let to = (first.map(|region| Cursor { file, region }))
+                .or_else(|| self.session.next_open(Some(last)));
+            if to.is_some() {
+                self.go(to);
+            }
+        }
+        self.status = self.summary();
     }
 
     /// Closes the editor without changing the conflict. With `force` unset, an editor whose
@@ -832,8 +967,11 @@ impl ConflictView {
         }
     }
 
-    fn editor_panel(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let editor = &self.editing.as_ref()?.editor;
+    /// The open editor when it is on the `whole` result of the shown file, or on a conflict's.
+    fn editor_panel(&self, whole: bool, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let open = (self.editing.as_ref())
+            .filter(|open| open.whole == whole && (!whole || open.at.file == self.file))?;
+        let editor = &open.editor;
         let keys = self.edit_keys(cx);
         let theme = cx.theme();
         let (border, muted) = (theme.border, theme.muted_foreground);
@@ -858,15 +996,24 @@ impl ConflictView {
                 // The editor has no other places to go to.
                 .on_action(|_: &GoBack, _, _| {})
                 .on_action(|_: &GoForward, _, _| {})
-                .border_t_1()
                 .border_color(border)
+                .map(|d| match whole {
+                    true => d.flex_1().min_w_0().h_full(),
+                    false => d.border_t_1(),
+                })
+                .child(div().px_2().text_color(muted).child(match whole {
+                    true => format!("Whole result ({keys})"),
+                    false => format!("Result ({keys})"),
+                }))
                 .child(
                     div()
-                        .px_2()
-                        .text_color(muted)
-                        .child(format!("Result ({keys})")),
+                        .map(|d| match whole {
+                            true => d.flex_1().min_h_0(),
+                            false => d.h(px(280.0)),
+                        })
+                        .child(editor.clone()),
                 )
-                .child(div().h(px(280.0)).child(editor.clone())),
+                .into_any_element(),
         )
     }
 
@@ -989,6 +1136,9 @@ impl ConflictView {
     /// unmerged is written only with `overwrite`, and a result with a conflict marker left in
     /// it only with `markers` (CONFLI-8); each refusal records the file for the next mark.
     fn stage(&mut self, i: usize, overwrite: bool, markers: bool) -> Result<bool, String> {
+        if self.editing_whole(Some(i)) {
+            return Err(self.status.clone());
+        }
         let Some(f) = self.session.files.get(i) else {
             return Ok(true);
         };
@@ -1341,6 +1491,7 @@ impl ConflictView {
         });
         // Marking is the next step once the shown file has nothing open.
         let open = self.session.left();
+        let whole = self.editing.as_ref().is_some_and(|open| open.whole);
         let ready = !self.staged.contains(&self.file)
             && self
                 .session
@@ -1399,8 +1550,10 @@ impl ConflictView {
                         .selected(chosen.as_ref() == Some(&choice))
                 }),
             );
+        // A narrow tab wraps it, so that no button is out of reach.
         h_flex()
-            .h(px(36.))
+            .min_h(px(36.))
+            .flex_wrap()
             .gap_1()
             .px_2()
             .child(
@@ -1437,6 +1590,16 @@ impl ConflictView {
             )
             .child(separator())
             .child(button("edit", "Edit the result", Box::new(EditResult)).icon(IconName::Pencil))
+            .child(
+                button(
+                    "edit-whole",
+                    "Edit the file's whole result",
+                    Box::new(EditWholeResult),
+                )
+                .icon(IconName::FileCode)
+                .selected(whole)
+                .debug_selector(|| "edit-whole".into()),
+            )
             .child({
                 let overwrite = self.overwrite == Some(self.file);
                 let what = match overwrite {
@@ -1570,6 +1733,7 @@ impl ConflictView {
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
             row(("file", i).into(), &f.path, crate::tree::file_icon(&name))
+                .debug_selector(move || format!("conflict-file-{i}"))
                 .cursor_pointer()
                 .hover(|d| d.bg(hover))
                 .when(i == self.file, |d| d.bg(active))
@@ -1794,6 +1958,11 @@ impl ConflictView {
                     .result()
                     .unwrap_or_else(|| "(unresolved)\n".to_owned());
                 (Some(open_bg), Some(bg), result)
+            }
+            // Its sides stay as they were: only the result was edited.
+            Region::Edited { was, text } => {
+                let side = matches!(**was, Region::Merged { .. }).then_some(merged_bg);
+                (side, Some(chosen_bg), text.clone())
             }
         };
         let collapse = matches!(region, Region::Unchanged(_));
@@ -2056,7 +2225,10 @@ impl Render for ConflictView {
         }
         // The result editor's lines follow conflicts above it settled while it is open.
         if let Some(open) = &self.editing {
-            let line = self.result_line(open.at);
+            let line = match open.whole {
+                true => 0,
+                false => self.result_line(open.at),
+            };
             if open.editor.read(cx).first_line != line {
                 open.editor.update(cx, |editor, cx| {
                     editor.first_line = line;
@@ -2073,6 +2245,10 @@ impl Render for ConflictView {
             .text_color(fg)
             .on_action(cx.listener(|this, _: &EditResult, window, cx| {
                 this.edit(window, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &EditWholeResult, window, cx| {
+                this.edit_whole(window, cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ApplyEdit, window, cx| {
@@ -2170,10 +2346,13 @@ impl Render for ConflictView {
                             .flex_1()
                             .min_h_0()
                             .child(self.file_list(cx))
-                            .child(self.regions(cx)),
+                            .map(|d| match self.editor_panel(true, cx) {
+                                Some(editor) => d.child(editor),
+                                None => d.child(self.regions(cx)),
+                            }),
                     ),
             )
-            .children(self.editor_panel(cx))
+            .children(self.editor_panel(false, cx))
             .child(
                 div()
                     .px_2()

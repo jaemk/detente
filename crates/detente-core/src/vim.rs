@@ -1165,8 +1165,11 @@ pub fn motion_range(
         return (at..at, false);
     }
     let next_char = |i: usize| text[i..].chars().next();
-    // A line's end: its line break, `\r\n` as one.
-    let line_end = |i: usize| before_cr(text, text[i..].find('\n').map_or(text.len(), |n| i + n));
+    // A line's end: its line break, `\r\n` as one, or `i` within one.
+    let line_end = |i: usize| {
+        let end = text[i..].find('\n').map_or(text.len(), |n| i + n);
+        before_cr(text, end).max(i)
+    };
     match motion {
         Motion::Up | Motion::Down | Motion::FileStart | Motion::FileEnd => {
             let to = apply(text, at, motion, count);
@@ -2055,6 +2058,11 @@ mod tests {
             cut("a\r\n\r\nb", 3, Motion::NextWord, None).0,
             "a\r\nb",
             "an empty line"
+        );
+        assert_eq!(
+            cut("\r\n\r\n", 1, Motion::NextWord, None).0,
+            "\r\n\r\n",
+            "between a break's two characters"
         );
 
         // `}`, `{`, and `w` stop at an empty line.

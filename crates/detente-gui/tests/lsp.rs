@@ -728,7 +728,7 @@ fn a_result_editor_closing_leaves_the_file_open_for_its_view(cx: &mut TestAppCon
                 repo,
                 "main.rs".into(),
                 "fn main() {}\n".into(),
-                0,
+                (0, 0),
                 window,
                 cx,
             )

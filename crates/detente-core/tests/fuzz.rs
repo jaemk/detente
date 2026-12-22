@@ -67,6 +67,14 @@ impl Random {
     }
 }
 
+/// `text` without the numbers its conflicts' markers have.
+fn unnumbered(text: &str) -> String {
+    text.lines()
+        .map(|line| line.split(", conflict ").next().unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn merge(random: &mut Random) {
     let (base, ours, theirs) = (random.lines(), random.lines(), random.lines());
     let case = format!("base {base:?} ours {ours:?} theirs {theirs:?}");
@@ -93,6 +101,17 @@ fn merge(random: &mut Random) {
     let hunks =
         conflict::parse(&written).unwrap_or_else(|e| panic!("markers do not parse: {e}: {case}"));
     assert_eq!(hunks.len(), file.open().count(), "{case}");
+
+    // Edited as a whole, the result is what was typed, or the edit is refused.
+    let mut typed = file.editable();
+    let changed = random.lines();
+    if let Some(line) = typed.lines().nth(random.below(6)).map(str::to_owned) {
+        typed = typed.replacen(&line, &changed, 1);
+    }
+    if let Ok(edited) = file.edited(&typed) {
+        assert_eq!(unnumbered(&edited.editable()), unnumbered(&typed), "{case}");
+        assert!(edited.same_versions(&file), "{case}");
+    }
 
     file.magic_wand();
     let conflicts: Vec<usize> = file.conflicts().collect();
