@@ -204,6 +204,29 @@ fn a_run_is_stopped_and_one_without_a_command_asks_for_it(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn quitting_stops_what_runs(cx: &mut TestAppContext) {
+    let mut s = setup(
+        "trap 'echo done > stopped; exit' TERM; echo started; read _ < fifo",
+        cx,
+    );
+    let made = std::process::Command::new("mkfifo")
+        .arg(s.dir.path().join("fifo"))
+        .status();
+    assert!(made.unwrap().success());
+    s.vcx.dispatch_action(RunTests);
+    let run = s.shown();
+    s.wait(&run, |run| run.lines.iter().any(|line| line == "started"));
+    // Not `quit` of the test's context, which frees that.
+    s.vcx.cx.update(|cx| cx.shutdown());
+    let stopped = s.dir.path().join("stopped");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !stopped.exists() {
+        assert!(Instant::now() < deadline, "still running");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[gpui::test]
 fn a_pull_requests_tests_run_in_its_code_once_allowed(cx: &mut TestAppContext) {
     let mut s = setup("pwd; echo a.rs:1; grep . a.rs", cx);
     let d = s.dir.path().to_owned();
