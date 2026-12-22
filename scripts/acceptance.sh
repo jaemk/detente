@@ -21,9 +21,11 @@ mkdir -p "$out"
 export GUI_STATE="$out/state" GUI_DISPLAY=${ACCEPTANCE_DISPLAY:-:98} GUI_OFFLINE=1
 export DISPLAY=$GUI_DISPLAY
 # The suite's own settings file, so the user's does not change what it shows, pinned to the
-# light theme so shots do not follow the display's appearance.
+# light theme so shots do not follow the display's appearance. No language servers: the
+# fixture is inside detente's own workspace, which rust-analyzer would index for each scenario.
 export DETENTE_CONFIG="$out/config.toml"
-settings_light() { printf 'theme = "light"\n' >"$DETENTE_CONFIG"; }
+settings() { printf "$1"'\n[lsp]\nenabled = false\n' >"$DETENTE_CONFIG"; }
+settings_light() { settings 'theme = "light"\n'; }
 settings_light
 gui() { bash "$root/scripts/gui.sh" "$@"; }
 
@@ -40,6 +42,17 @@ check() { # check DESCRIPTION JSON JQ_FILTER
     echo "    got: $2"
     failed=1
   fi
+}
+
+# Waits up to 10s for the layout to be as said, then checks that it is.
+reaches() { # reaches DESCRIPTION JQ_FILTER
+  local r=null
+  for _ in $(seq 50); do
+    r=$(gui send '{"command":"get_layout"}')
+    jq -e "$2" >/dev/null <<<"$r" && break
+    sleep 0.2
+  done
+  check "$1" "$r" "$2"
 }
 
 shot() { # shot NAME WHAT_IT_SHOULD_SHOW
@@ -135,6 +148,7 @@ scenario_open() {
   sleep 0.3
   shot file-tree-collapsed "the file tree is only a narrow strip with a '>' button on the left; the code view is wider"
   key ctrl+b
+  reaches "the side panel starts hidden, with only the activity" '.side == {section: "activity", hidden: true}'
   # Search everywhere: lines holding what is typed, and files whose path does, in the picker.
   focus
   key ctrl+shift+F
@@ -144,10 +158,10 @@ scenario_open() {
   key Escape
   # The side panel holds only the activity, so it starts hidden: its '<' at the strip's top.
   gui click 1486 112
-  sleep 0.3
+  reaches "its button shows the side panel" '.side == {section: "activity"}'
   shot side-shown "the side panel is shown: a '>' at the top of a strip down its left edge, level with 'Activity 3', the panel's lines to its right; no tabs over them (the activity is its only section)"
   gui click 1151 112
-  sleep 0.3
+  reaches "its button hides the side panel" '.side.hidden'
   shot side-hidden "the side panel is only a narrow strip on the right with a '<' button at its top, level with where '>' was; the code view is wider"
 }
 
@@ -222,6 +236,7 @@ scenario_pull() {
   r=$(gui send '{"command":"get_layout"}')
   check "the pull request diffs from the merge base" "$r" \
     ".views[0].base == \"$fork\" and .views[0].rev == \"$head\""
+  reaches "the conversation is beside it" '.side.section == "conversation" and (.side.hidden | not)'
   shot overview "header: 'open #7 Fix f3 and f20, add new', with an 'open' chip, a green chip with a check, an avatar, and 'ann', and a red one with a cross, an avatar, and 'reviewer', then a red 'conflicts' chip with a warning sign before the number, then under it 'someone', chips 'fix' -> 'main', '2 files +5 -2', and on the right icon buttons (threads '2/3' with up and down arrows, conversation '5' shown as selected, refresh, GitHub) and a filled Review; the diff starts right under the header; the side panel on the right has tabs Conversation (selected) and Activity, and the conversation leads with a Description card (bold and a list) above Checks; NOTES.md not listed; over the file list '1 / 2 viewed' and a bar a bit over half filled; lib.rs (src) with a yellow comment icon and 2, +2 -2, and a green check, new.rs (src) +3 with a dot for changed since viewed; Viewed with a green check at the right of the diff's heading; on the ruler right of the rows a yellow dot by the first change and a grey one by the second; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
   gui click 775 440
   sleep 0.5
@@ -275,7 +290,7 @@ scenario_pull() {
   shot commit "clicking the timeline's commit limited the diff to it: the header shows 'showing <oid>^..<oid>' in amber with All changes, the commit is marked in the timeline, and no review threads show under the lines"
   # The header's Threads button, left of Conversation (which is open and takes its place).
   gui click 865 168
-  sleep 0.5
+  reaches "the header's button shows the threads" '.side.section == "threads"'
   shot threads "the header's threads button (now selected) replaced the conversation in the side panel (its tabs now Threads, selected, and Activity) with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Show all (the filter is still on), then under a 'src/lib.rs 2' heading src/lib.rs:12 (open) and src/lib.rs:5 (outdated, so last); no checks, reviewers, or timeline"
   gui click 1045 168
   sleep 0.5
@@ -293,10 +308,12 @@ scenario_list() {
   check "open shows the file" "$r" '.outcome == "opened"'
   focus
   key ctrl+alt+p
-  sleep 1
+  reaches "the list is in front" '.side.section == "pull_requests" and (.side.hidden | not)'
   key Down Down
+  reaches "the keys are at the second row" '.side.row == "#2 Change 2"'
   shot list-keys "the side panel lists pull requests: 'no GitHub token' in red, Review requested and Mine with 'none', then Recently viewed 30 with #1 Change 1 to the bottom of the panel; the second row (#2 Change 2) has a ring around it"
   for _ in $(seq 24); do key Down; done
+  reaches "the keys are at the row 24 below" '.side.row == "#26 Change 26"'
   shot list-scrolled "the list scrolled so the ringed row #26 Change 26 is whole above the panel's bottom edge, with a small gap under it, the heading out of view above"
   git_ remote remove origin
 }
@@ -313,6 +330,7 @@ scenario_question() {
   q=$(jq -r .question <<<"$r")
   r=$(gui send "{\"command\":\"get_answer\",\"question\":$q}")
   check "the question is pending" "$r" '.status == "pending"'
+  reaches "the question is in front" '.side.section == "question"'
   shot asked "side panel: 'Which function should change?' (function bold), options f3 and f20 each after an empty round radio, a text box, Answer and Dismiss"
   # An await is held until the question settles; other requests are answered meanwhile.
   gui send "{\"command\":\"await\",\"check\":{\"command\":\"get_answer\",\"question\":$q},\"timeout_ms\":20000}" \
@@ -325,6 +343,7 @@ scenario_question() {
   check "cancelling it answers cancelled" "$r" '.status == "cancelled"'
   wait "$waiting"
   check "the await answers once the question is cancelled" "$(<"$out/await.json")" '.status == "cancelled"'
+  reaches "the question is gone" '.side.section != "question"'
   shot cancelled "the question panel is gone"
 }
 
@@ -337,11 +356,13 @@ scenario_tour() {
   ]}')")
   check "tour answers with a tour id" "$r" '.outcome == "tour_started"'
   t=$(jq -r .tour <<<"$r")
+  reaches "the first step's lines are shown" '.side.section == "tour" and .views[0].path == "src/lib.rs"'
   shot step1 "tour panel 'Step 1 of 2' with the note (code and bold), Agree/Dismiss, comment box, Back/Next; the diff of src/lib.rs at f3, the added line 12 'x * 3' filled teal (blue over its green) with a '1' badge by its number, and a note 'Was +.' under it; the panel lists 'line 12: Was +.'"
   focus
   key F9
   r=$(gui send "{\"command\":\"get_tour\",\"tour\":$t}")
   check "F9 moves to the second step" "$r" '.step == 1 and .status == "pending"'
+  reaches "the second step's file is shown" '[.views[].path] | index("src/new.rs") != null'
   shot step2 "tour panel 'Step 2 of 2', Done instead of Next; the diff of src/new.rs"
 }
 
@@ -354,6 +375,7 @@ scenario_findings() {
   check "add_findings answers with both" "$r" '.outcome == "findings" and (.findings | length) == 2'
   r=$(gui send '{"command":"list_findings"}')
   check "both are open" "$r" '[.findings[].status] == ["open", "open"]'
+  reaches "the findings are in front" '.side.section == "findings"'
   shot list "findings panel: '0 chosen of 2' with All and None, then 'Overflow' (high) above 'Name is vague' (low), each with an unticked checkbox at its left"
   # Window coordinates of Overflow's checkbox, then of its title.
   local id
@@ -376,6 +398,7 @@ scenario_patch() {
     '{command:"propose_patch", repo:$repo, patch:$patch, title:"Saturate f3"}')")
   check "propose_patch answers with a proposal" "$r" '.outcome == "proposed"'
   p=$(jq -r .proposal <<<"$r")
+  reaches "the patch is in front" '.side.section == "patch"'
   shot proposed "side panel 'Proposed patch' with 'Saturate f3', '1 file', Accept, Reject, Show; the diff of src/lib.rs replaces 'x * 3' with 'x.saturating_mul(3)'"
   r=$(gui send "{\"command\":\"cancel_proposal\",\"proposal\":$p}")
   check "cancelling it answers cancelled" "$r" '.status == "cancelled"'
@@ -389,12 +412,12 @@ scenario_settings() {
   check "open_diff opens a view" "$r" '.outcome == "opened"'
   r=$(gui send '{"command":"raise"}')
   check "raise raises by default" "$r" '.outcome == "raised" and .raised == true'
-  printf 'theme = "dark"\nraise = false\n' >"$DETENTE_CONFIG"
+  settings 'theme = "dark"\nraise = false\n'
   sleep 1.5
   r=$(gui send '{"command":"raise"}')
   check "with raise = false, raise asks for attention" "$r" '.raised == false'
   shot dark "the src/lib.rs diff in the dark theme: dark background, light text, readable red and green rows"
-  printf 'theme = "light"\n' >"$DETENTE_CONFIG"
+  settings_light
   sleep 1.5
   r=$(gui send '{"command":"raise"}')
   check "raise is back on" "$r" '.raised == true'
@@ -416,6 +439,7 @@ scenario_session() {
   key ctrl+alt+m
   gui type "Why is this public?"
   sleep 0.5
+  reaches "the message box is in front" '.side.section == "messages"'
   shot message "the side panel's 'Message the agent' shows 'src/lib.rs:1', the note box with 'Why is this public?', and Send and Cancel"
   key ctrl+Return
   sleep 0.3
@@ -474,7 +498,7 @@ scenario_docs() {
   sleep 0.5
   shot findings "the diff with the findings panel beside it: Overflow (high) above Name is vague (low), and 'Tour the open findings'"
   # Vim mode: a visual line selection in a code view.
-  printf 'theme = "light"\nvim = true\n' >"$DETENTE_CONFIG"
+  settings 'theme = "light"\nvim = true\n'
   sleep 1.5
   r=$(gui send "$(jq -nc --arg repo "$repo" '{command:"open", repo:$repo, path:"src/lib.rs", lines:{start:9, end:12}}')")
   check "open shows the file" "$r" '.outcome == "opened"'
@@ -567,6 +591,8 @@ for scenario in "${wanted[@]}"; do
   "scenario_$scenario" || { echo "  FAILED: $scenario stopped early"; failed=1; }
   cp "$GUI_STATE/app.log" "$out/$scenario.log"
   gui stop >/dev/null
+  # What one scenario hides or resizes is not the next one's.
+  rm -f "$GUI_STATE/layout.json"
 done
 
 echo

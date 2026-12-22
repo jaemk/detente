@@ -26,6 +26,8 @@
 #   GUI_SCREEN   screen of an Xvfb this starts (default 1600x1000x24; windows are 1400x860)
 #   GUI_OFFLINE  when 1, the app gets no GitHub token, so nothing reaches GitHub
 #   GUI_PROFILE  the cargo profile to build and run: debug (default) or release, for timing
+#   DETENTE_CONFIG  settings file (default config.toml in the state directory, which starts
+#                with language servers off), not the user's own
 #   GUI_CWD      the directory `cli` runs in (default the repository root): a pull request is
 #                fetched into the work tree `review` runs in, so name that repository's clone
 #
@@ -41,6 +43,11 @@ export DISPLAY=${GUI_DISPLAY:-:99}
 export DETENTE_SOCKET="$state/detente.sock"
 # Pull requests and folders opened here are kept here, not in the user's own state.
 export DETENTE_RECENT="$state/recent.json"
+# Its own settings too, kept between runs, with no language servers unless turned on there.
+if [ -z "${DETENTE_CONFIG:-}" ]; then
+  export DETENTE_CONFIG="$state/config.toml"
+  [ -f "$DETENTE_CONFIG" ] || printf '[lsp]\nenabled = false\n' >"$DETENTE_CONFIG"
+fi
 # No GPU under Xvfb: gpui draws with Mesa's software Vulkan driver (lavapipe).
 lvp=/usr/share/vulkan/icd.d/lvp_icd.json
 export VK_ICD_FILENAMES=$lvp VK_DRIVER_FILES=$lvp

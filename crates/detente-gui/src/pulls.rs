@@ -263,6 +263,28 @@ impl PullList {
         }
     }
 
+    /// The number and title of the row the keys are at, as the row says them.
+    pub fn row_at_keys(&self) -> Option<String> {
+        let lists = &self.lists;
+        let found = || self.search.iter().flat_map(|s| &s.items);
+        let said = |number: u64, title: &str| format!("#{number} {title}");
+        match *self.rows().get(self.cursor?)? {
+            Listed::Pull(number) if self.tab == ListTab::Yours => {
+                let all = [&lists.review_requested, &lists.mine, &lists.recent];
+                let pull = all.into_iter().flatten().find(|p| p.number == number)?;
+                Some(said(number, &pull.title))
+            }
+            Listed::Pull(number) | Listed::Issue(number) => {
+                let item = found().find(|i| i.number == number)?;
+                Some(said(number, &item.title))
+            }
+            Listed::Request(at) => {
+                let (_, item) = self.for_you.requests.get(at)?;
+                Some(said(item.number, &item.title))
+            }
+        }
+    }
+
     /// Takes the lists just read, the keys staying at the row they were at.
     fn take(&mut self, lists: PullLists) {
         let at = self.cursor.and_then(|at| Some((at, *self.rows().get(at)?)));

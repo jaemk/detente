@@ -8,6 +8,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `get_layout` says what the side panel shows (`side`: the section in front, whether it is
+  hidden, and the pull request list's row at the keys).
 - An activity indicator: a spinner with what is being waited for ("Reading o/r#7 from
   GitHub...", "Fetching the commits of #7...", "Posting comment...") at the foot of the
   window while a call to GitHub or a fetch lasts over 150 ms, so a wait does not look like
@@ -32,6 +34,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- With the side panel hidden, listing pull requests or issues, or starting a new one, opened
+  it inside the hidden panel, where it was neither seen nor took keys. It shows the panel.
 - `detente auth login` ended when GitHub could not be reached while it waited. It keeps
   waiting until the code expires.
 - GitHub's "Resource not accessible by integration" is reported as the GitHub App not being

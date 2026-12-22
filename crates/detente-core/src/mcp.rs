@@ -1822,7 +1822,7 @@ pub fn tools() -> Value {
         {
             "name": "get_layout",
             "title": "Read the layout",
-            "description": "Read this session's window: its split tree of panes (each with its tabs as view ids and the shown view), what each view shows (repo, path, rev), and the focused pane.",
+            "description": "Read this session's window: its split tree of panes (each with its tabs as view ids and the shown view), what each view shows (repo, path, rev), the focused pane, and the side panel (the section in front, hidden when it is folded away).",
             "inputSchema": { "type": "object", "properties": {} },
         },
         {
@@ -2629,6 +2629,7 @@ mod tests {
                     layout,
                     views: Vec::new(),
                     focused: 1,
+                    side: None,
                     held: false,
                 }),
                 (Target::Window(window), Command::GetLayout) => Ok(Outcome::Layout {
@@ -2640,6 +2641,7 @@ mod tests {
                     }),
                     views: Vec::new(),
                     focused: 1,
+                    side: None,
                     held: false,
                 }),
                 (Target::Window(window), Command::Raise) => Ok(Outcome::Raised {
@@ -2655,6 +2657,7 @@ mod tests {
                     }),
                     views: Vec::new(),
                     focused: 1,
+                    side: None,
                     held: false,
                 }),
                 (
@@ -2672,6 +2675,7 @@ mod tests {
                     }),
                     views: Vec::new(),
                     focused: 1,
+                    side: None,
                     held: false,
                 }),
                 (Target::Window(window), Command::GetVisible) => Ok(Outcome::Visible {
