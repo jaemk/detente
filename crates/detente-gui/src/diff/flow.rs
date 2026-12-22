@@ -1,0 +1,365 @@
+//! What gets through a review in fewer steps: approving with a key and merging what was approved
+//! (REVIEW-6), marking many files viewed at once (REVIEW-3), and resolving the threads the
+//! changes since have left behind (REVIEW-5).
+
+use std::time::Duration;
+
+use detente_core::github::{MergeMethod, MergeState};
+
+use super::actions::{PullAction, can_merge_when_ready, merge_note};
+use super::*;
+use crate::activity::counted;
+
+/// How often GitHub is asked whether a pull request just approved can be merged, while it is
+/// working that out, and how many times.
+const MERGE_WAIT: Duration = Duration::from_secs(2);
+const MERGE_TRIES: usize = 6;
+
+/// What the box submitting a review does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Finish {
+    Comment,
+    Approve,
+    RequestChanges,
+    /// Approves, then merges the pull request, or has GitHub merge it once it is ready.
+    Merge(MergeMethod),
+}
+
+impl Finish {
+    /// What the review is submitted as.
+    pub fn event(self) -> ReviewEvent {
+        match self {
+            Finish::Comment => ReviewEvent::Comment,
+            Finish::Approve | Finish::Merge(_) => ReviewEvent::Approve,
+            Finish::RequestChanges => ReviewEvent::RequestChanges,
+        }
+    }
+}
+
+/// Runs `send` on each of `items` until one fails: those sent, and the error.
+fn send_each(
+    connect: Writer,
+    items: Vec<String>,
+    mut send: impl FnMut(&mut Client, &str) -> Result<(), String>,
+) -> (Vec<String>, Option<String>) {
+    let mut client = match connect.client() {
+        Ok(client) => client,
+        Err(error) => return (Vec::new(), Some(error)),
+    };
+    let mut sent = Vec::new();
+    for item in items {
+        if let Err(error) = send(&mut client, &item) {
+            return (sent, Some(error));
+        }
+        sent.push(item);
+    }
+    (sent, None)
+}
+
+impl DiffView {
+    /// Opens the box submitting the review with `finish` leading, which `secondary-enter` in it
+    /// then submits.
+    pub fn open_finish_as(
+        &mut self,
+        finish: Finish,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let summary = self.summary_text(cx);
+        if let Some(why) = self.refused(finish.event(), summary.trim()) {
+            return Err(why.into());
+        }
+        self.open_finish(true, window, cx);
+        self.pr.finish = finish;
+        Ok(())
+    }
+
+    /// The way approving and merging would merge the pull request, or why it cannot be done.
+    pub(super) fn can_approve_and_merge(&self) -> Result<MergeMethod, String> {
+        let pull = self.pull.as_ref().ok_or("not a pull request")?;
+        if let Some(why) = self.refused(ReviewEvent::Approve, "") {
+            return Err(why.into());
+        }
+        if pull.state != PullState::Open {
+            return Err("the pull request is not open".into());
+        }
+        if pull.draft {
+            return Err("the pull request is a draft".into());
+        }
+        if pull.merge_state == Some(MergeState::Conflicts) {
+            return Err(format!("it conflicts with {}", pull.base_ref));
+        }
+        // As the actions panel leads with.
+        Ok((pull.merge_methods.first().copied()).unwrap_or(MergeMethod::Squash))
+    }
+
+    /// Opens the box submitting the review asking to confirm approving the pull request and
+    /// merging it.
+    pub fn ask_approve_and_merge(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let method = self.can_approve_and_merge()?;
+        self.open_finish_as(Finish::Merge(method), window, cx)
+    }
+
+    /// Merges the pull request, just approved at `head`, by `method`: now when GitHub says it can
+    /// be, or by auto-merge when it waits for something. Anything else in the way is said, and
+    /// it is left approved.
+    pub(super) fn merge_approved(
+        &mut self,
+        head: String,
+        method: MergeMethod,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.pull.as_ref().map(|pull| pull.id.clone()) else {
+            return;
+        };
+        self.pr.acting = true;
+        cx.notify();
+        let github = cx.default_global::<GitHub>().clone();
+        let host = self.host();
+        cx.spawn_in(window, async move |this, cx| {
+            for tried in 1..=MERGE_TRIES {
+                let writer = Writer {
+                    github: github.clone(),
+                    host: host.clone(),
+                };
+                let id = id.clone();
+                let Ok(asked) = this.update(cx, |_, cx| {
+                    crate::busy::spawn("Merging...", cx, async move {
+                        writer.client()?.pull_status(&id)
+                    })
+                }) else {
+                    return;
+                };
+                let status = asked.await;
+                let last = tried == MERGE_TRIES;
+                let decided = this.update_in(cx, |this, window, cx| {
+                    this.merge_when(status, &head, method, last, window, cx)
+                });
+                // Decided, or the view is gone.
+                if decided.unwrap_or(true) {
+                    return;
+                }
+                cx.background_executor().timer(MERGE_WAIT).await;
+            }
+        })
+        .detach();
+    }
+
+    /// Merges the approved pull request by what GitHub says of it, `status`. Returns whether that
+    /// is settled: not while GitHub is still taking the approval in, unless this was the `last`
+    /// time to ask.
+    fn merge_when(
+        &mut self,
+        status: Result<github::PullStatus, String>,
+        head: &str,
+        method: MergeMethod,
+        last: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let state = match status {
+            Ok(status) => status.merge_state,
+            Err(error) => {
+                return self.left_approved(&error, cx);
+            }
+        };
+        let Some(pull) = self.pull.as_mut() else {
+            return true;
+        };
+        // What was approved is what is merged: not commits pushed since.
+        if pull.head_oid != head {
+            return self.left_approved("commits were pushed since", cx);
+        }
+        pull.merge_state = state;
+        let action = match state {
+            None => return self.left_approved("it is no longer open", cx),
+            Some(MergeState::Clean) => PullAction::Merge(method),
+            Some(_) if can_merge_when_ready(pull) => PullAction::AutoMerge(method),
+            // The review may not be counted yet.
+            Some(MergeState::Unknown | MergeState::Blocked) if !last => return false,
+            Some(_) => {
+                let why = merge_note(pull).map_or_else(String::new, |(_, why)| why);
+                return self.left_approved(&why, cx);
+            }
+        };
+        self.pr.acting = false;
+        // GitHub words the commit: boxes left filled in the actions panel are not this merge's.
+        self.pr.merge_filled = None;
+        self.pr.delete_branch = false;
+        let result = self.pull_action(action, window, cx);
+        self.report(result, cx);
+        true
+    }
+
+    /// Says `why` the pull request was approved and not merged.
+    fn left_approved(&mut self, why: &str, cx: &mut Context<Self>) -> bool {
+        self.pr.acting = false;
+        self.pr.sync_error = Some(format!("approved, but not merged: {why}"));
+        cx.notify();
+        true
+    }
+
+    /// Marks each generated, vendored, and lock file not viewed yet as viewed.
+    pub fn view_generated(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let generated = (self.files.iter())
+            .filter(|f| f.generated)
+            .map(|f| f.path.clone());
+        self.view_files(generated.collect(), "generated file", cx)
+    }
+
+    /// Marks each file the file list shows and not viewed yet as viewed.
+    pub fn view_listed(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let listed = self.listed(cx);
+        let listed = (listed.into_iter()).map(|i| self.files[i].path.clone());
+        self.view_files(listed.collect(), "listed file", cx)
+    }
+
+    /// Marks those of `paths` not viewed yet as viewed, here and then on GitHub one after another.
+    /// The ones GitHub does not take go back to how they were, and the error is shown. `what`
+    /// names them, for when there is none.
+    fn view_files(
+        &mut self,
+        paths: Vec<PathBuf>,
+        what: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let left = paths.into_iter().filter(|path| {
+            let viewed = self.viewed(path);
+            !matches!(viewed, None | Some(Viewed::Viewed))
+        });
+        let left: Vec<PathBuf> = left.collect();
+        if left.is_empty() {
+            return Err(format!("no {what} is left to view"));
+        }
+        let done = format!("marked {} viewed", counted(left.len(), what));
+        if self.local() {
+            for path in &left {
+                self.set_viewed(path, true, cx)?;
+            }
+            self.say_done(done, cx);
+            return Ok(());
+        }
+        let pull = self.pull.as_mut().ok_or("not a pull request")?;
+        let mut was = HashMap::new();
+        for file in &mut pull.files {
+            if left.iter().any(|path| *path == Path::new(&file.path)) {
+                was.insert(file.path.clone(), file.viewed);
+                file.viewed = Viewed::Viewed;
+            }
+        }
+        // In the order of the files.
+        let paths: Vec<String> = left.iter().map(|p| p.display().to_string()).collect();
+        let (id, number) = (pull.id.clone(), pull.number);
+        self.pr.sync_error = None;
+        cx.notify();
+        let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
+        let sent = crate::busy::spawn("Saving the viewed marks...", cx, async move {
+            send_each(connect, paths, |client, path| {
+                client.set_viewed(&id, path, true)
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let (sent, error) = sent.await;
+            // The writes are done: a refresh held for them can run (see `DiffView::writes`).
+            drop(writing);
+            let _ = this.update(cx, |this, cx| {
+                for path in &sent {
+                    was.remove(path);
+                }
+                let files = this.pull.iter_mut().flat_map(|pull| &mut pull.files);
+                for file in files.filter(|f| f.viewed == Viewed::Viewed) {
+                    if let Some(was) = was.get(&file.path) {
+                        file.viewed = *was;
+                    }
+                }
+                if !sent.is_empty() {
+                    let count = sent.len();
+                    let did = Did::ViewedFiles { number, count };
+                    cx.emit(UserDid { path: None, did });
+                }
+                match error {
+                    Some(error) => {
+                        let left = counted(was.len(), "file");
+                        this.pr.sync_error = Some(format!("could not mark {left} viewed: {error}"));
+                    }
+                    None => this.say_done(done, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// The unresolved threads on lines the pull request has changed since, by index.
+    pub(super) fn outdated_open(&self) -> Vec<usize> {
+        let threads = self.pull.iter().flat_map(|pull| &pull.threads);
+        (threads.enumerate())
+            .filter(|(_, thread)| thread.outdated && !thread.resolved)
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Resolves the unresolved outdated threads, here and then on GitHub one after another. The
+    /// ones GitHub does not take are unresolved again, and the error is shown.
+    pub fn resolve_outdated(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let outdated = self.outdated_open();
+        let pull = self.pull.as_mut().ok_or("not a pull request")?;
+        if outdated.is_empty() {
+            return Err("no outdated thread is unresolved".into());
+        }
+        let mut ids = Vec::new();
+        for i in outdated {
+            pull.threads[i].resolved = true;
+            ids.push(pull.threads[i].id.clone());
+        }
+        let number = pull.number;
+        for id in &ids {
+            self.pr.expanded.remove(id);
+        }
+        self.lay_out();
+        self.pr.sync_error = None;
+        cx.notify();
+        let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
+        let threads = ids.clone();
+        let sent = crate::busy::spawn("Saving the threads...", cx, async move {
+            send_each(connect, threads, |client, id| client.set_resolved(id, true))
+        });
+        cx.spawn(async move |this, cx| {
+            let (sent, error) = sent.await;
+            // The writes are done: a refresh held for them can run (see `DiffView::writes`).
+            drop(writing);
+            let _ = this.update(cx, |this, cx| {
+                ids.retain(|id| !sent.contains(id));
+                let threads = this.pull.iter_mut().flat_map(|pull| &mut pull.threads);
+                for thread in threads.filter(|t| ids.contains(&t.id)) {
+                    thread.resolved = false;
+                }
+                this.lay_out();
+                let count = sent.len();
+                if count > 0 {
+                    let did = Did::ResolvedOutdated { number, count };
+                    cx.emit(UserDid { path: None, did });
+                }
+                match error {
+                    Some(error) => {
+                        let left = counted(ids.len(), "thread");
+                        this.pr.sync_error = Some(format!("could not resolve {left}: {error}"));
+                    }
+                    None => {
+                        let threads = counted(count, "outdated thread");
+                        this.say_done(format!("resolved {threads}"), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+}

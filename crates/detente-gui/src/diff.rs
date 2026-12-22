@@ -45,6 +45,7 @@ mod comments;
 mod conversation;
 mod edit;
 mod find;
+mod flow;
 mod images;
 mod local_viewed;
 mod opening;
@@ -59,6 +60,7 @@ pub use crate::picker::Pick;
 pub use actions::{PullAction, checkout_branch};
 pub use edit::SetPullBase;
 pub use find::{FIND_CONTEXT, FindState, find_in};
+pub use flow::Finish;
 pub use images::{ImageSide, Images};
 pub(crate) use opening::keep_copy;
 pub use opening::{Opening, PullCopies};
@@ -921,7 +923,7 @@ impl DiffView {
             window,
             move |this, _, event, window, cx| {
                 if sent(event) {
-                    this.submit_from_box(ReviewEvent::Comment, window, cx);
+                    this.submit_from_box(this.pr.finish, window, cx);
                 }
             },
         )
@@ -4199,6 +4201,20 @@ impl Render for DiffView {
                 .on_action(cx.listener(|this, _: &crate::FinishReview, window, cx| {
                     this.open_finish(true, window, cx)
                 }))
+                .on_action(cx.listener(|this, _: &crate::ApprovePull, window, cx| {
+                    let result = this.open_finish_as(Finish::Approve, window, cx);
+                    this.report(result, cx);
+                }))
+                .on_action(cx.listener(|this, _: &crate::ApproveAndMerge, window, cx| {
+                    let result = this.ask_approve_and_merge(window, cx);
+                    this.report(result, cx);
+                }))
+                .on_action(
+                    cx.listener(|this, _: &crate::ResolveOutdatedThreads, _, cx| {
+                        let result = this.resolve_outdated(cx);
+                        this.report(result, cx);
+                    }),
+                )
                 .on_action(cx.listener(|this, _: &crate::ReplyToThread, window, cx| {
                     let result = this.reply_at_cursor(window, cx);
                     this.report(result, cx);
@@ -4237,6 +4253,18 @@ impl Render for DiffView {
             .on_action(cx.listener(|this, _: &MarkViewedAndNext, window, cx| {
                 this.mark_viewed_and_next(window, cx)
             }))
+            .when(self.pull.is_some() || self.local(), |d| {
+                d.on_action(cx.listener(|this, _: &crate::MarkGeneratedViewed, _, cx| {
+                    let result = this.view_generated(cx);
+                    this.report(result, cx);
+                }))
+                .on_action(cx.listener(
+                    |this, _: &crate::MarkListedViewed, _, cx| {
+                        let result = this.view_listed(cx);
+                        this.report(result, cx);
+                    },
+                ))
+            })
             .when(self.stages(), |d| {
                 d.on_action(cx.listener(|this, _: &crate::ToggleStaged, window, cx| {
                     let result = this.toggle_staged_lines(window, cx);

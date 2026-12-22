@@ -730,6 +730,22 @@ impl DiffView {
             .xsmall()
             .label(if only { "Show all" } else { "Unresolved only" })
             .on_click(cx.listener(move |this, _, _, cx| this.set_unresolved_only(!only, cx)));
+        let outdated = self.outdated_open().len();
+        let resolve = (outdated > 0).then(|| {
+            Button::new("resolve-outdated")
+                .debug_selector(|| "resolve-outdated".into())
+                .ghost()
+                .xsmall()
+                .label("Resolve outdated")
+                .tooltip(format!(
+                    "Resolve the {} on lines changed since",
+                    crate::activity::counted(outdated, "open thread")
+                ))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let result = this.resolve_outdated(cx);
+                    this.report(result, cx);
+                }))
+        });
         Some(
             side_section(v_flex().id("threads"))
                 .debug_selector(|| "threads".into())
@@ -755,6 +771,7 @@ impl DiffView {
                                 .text_color(muted)
                                 .child(format!("{open} open of {count}")),
                         )
+                        .children(resolve)
                         .child(filter),
                 )
                 .child(

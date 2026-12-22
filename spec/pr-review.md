@@ -248,7 +248,14 @@ unviewed) at once and then on GitHub in the background; when GitHub refuses, the
 and the header shows why (`crates/detente-gui/tests/pulls.rs`). Viewed in the diff's heading, or
 alt-shift-v (MarkViewedAndNext), marks the shown file and goes to the next listed one not viewed,
 around the list's end; on a viewed file the button takes the mark back
-(`DiffView::mark_viewed_and_next`). Files marked `linguist-generated`
+(`DiffView::mark_viewed_and_next`). MarkGeneratedViewed marks each generated file, and
+MarkListedViewed each the list shows, that is not viewed yet: here at once, then on GitHub one
+after another in one task, listed as one entry of the activity. The first GitHub refuses ends
+it: that one and those after it go back (`diff/flow.rs`). While no box in the diff has the focus
+(`DIFF_ROWS_CONTEXT`), a review takes one key a step: space and shift-space (NextChange,
+PreviousChange), `v` (MarkViewedAndNext), `c` (NewComment), `r` (ReplyToThread), `e`
+(ResolveThread), `a` (ApprovePull, REVIEW-6), and `?` (the command palette, which lists what
+applies with its keys). Tests: `crates/detente-gui/tests/review_flow.rs`. Files marked `linguist-generated`
 or `linguist-vendored` in the work tree's attributes, else lock files, `.min.js`/`.min.css`, and
 files under `vendor`, `node_modules`, `third_party`, or `dist`, are tagged `gen` and show a
 placeholder until Show diff; F7 passes over their changes. So do large files: over 5,000 changed
@@ -354,7 +361,9 @@ files and around its ends, from the one last gone to or from the cursor once it 
 (`DiffView::step_comment`). The timeline is REVIEW-2's. ReplyToThread (`r`) and ResolveThread
 (`shift-r`, which unresolves a resolved one) act on the thread at the cursor: the first of those
 on its line, else the one last gone to while the cursor is where that left it. Their keys apply in
-the diff only while no box in it has the focus (`DIFF_ROWS_CONTEXT`). ShowConversation and
+the diff only while no box in it has the focus (`DIFF_ROWS_CONTEXT`). ResolveOutdatedThreads, or
+Resolve outdated over the panel's list, resolves every unresolved outdated thread as REVIEW-3's
+marks are made (`DiffView::resolve_outdated`). ShowConversation and
 ShowThreads open the two panels, and CheckOutPull and MergePull do what Actions offers; MergePull
 only opens it (`threads_are_replied_to_and_resolved_by_key`).
 
@@ -379,7 +388,15 @@ Comment, Approve, Request changes, and Discard (with a review pending): submitti
 review when there is none, then clears the pending marks; discarding deletes the review and
 drops its comments, and threads left empty. `secondary-shift-enter` (FinishReview) opens the box,
 and SuggestChange adds a suggestion to the open new comment box. `secondary-enter` in the summary
-submits it as Comment. What GitHub refuses is not offered, and is refused without being sent, to
+submits it as the button that leads: Comment, or Approve when ApprovePull (`a`) opened the box
+(`PullViewState::finish`). Approve and merge (ApproveAndMerge; for an open pull request that is
+no draft, the viewer's own, or in conflict) turns the box's buttons into one that confirms it,
+naming the way to merge: the first the repository allows. It submits the approval, then asks
+GitHub how the pull request stands (`Client::pull_status`), every 2 s and up to 6 times while
+the approval is not counted. A clean one is merged at the head that was approved; one that waits
+for a requirement gets auto-merge, where the viewer can turn it on; anything else, or commits
+pushed since, leaves it approved and says why (`DiffView::merge_approved`,
+`crates/detente-gui/tests/review_flow.rs`). What GitHub refuses is not offered, and is refused without being sent, to
 `submit_review` too: Comment with no summary and no pending comments, and Approve or Request
 changes on the viewer's own pull request (`PullRequest::viewer_is_author`; test:
 `a_review_github_would_refuse_is_not_sent_and_secondary_enter_comments` in

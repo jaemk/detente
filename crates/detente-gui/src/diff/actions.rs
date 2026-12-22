@@ -77,7 +77,7 @@ impl PullAction {
 }
 
 /// The label of a merge by `method`.
-fn merge_label(method: MergeMethod) -> &'static str {
+pub(super) fn merge_label(method: MergeMethod) -> &'static str {
     match method {
         MergeMethod::Merge => "Merge commit",
         MergeMethod::Squash => "Squash and merge",
@@ -88,7 +88,7 @@ fn merge_label(method: MergeMethod) -> &'static str {
 /// What GitHub says of merging `pull` when something stands in the way: a word for the header
 /// (`None` when it can be merged anyway) and why. A draft is blocked by being one, which its state
 /// says.
-fn merge_note(pull: &PullRequest) -> Option<(Option<&'static str>, String)> {
+pub(super) fn merge_note(pull: &PullRequest) -> Option<(Option<&'static str>, String)> {
     let base = &pull.base_ref;
     Some(match pull.merge_state? {
         MergeState::Conflicts => (
@@ -139,7 +139,7 @@ fn can_update_branch(pull: &PullRequest) -> bool {
 }
 
 /// Whether merging `pull` waits on something that auto-merge can wait for.
-fn can_merge_when_ready(pull: &PullRequest) -> bool {
+pub(super) fn can_merge_when_ready(pull: &PullRequest) -> bool {
     pull.state == PullState::Open
         && !pull.draft
         && pull.can_enable_auto_merge

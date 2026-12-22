@@ -73,6 +73,10 @@ pub enum Did {
     },
     /// Marked a file of pull request `number` viewed, or unviewed.
     Viewed { number: u64, viewed: bool },
+    /// Marked `count` files of pull request `number` viewed at once.
+    ViewedFiles { number: u64, count: usize },
+    /// Resolved `count` outdated threads of pull request `number` at once.
+    ResolvedOutdated { number: u64, count: usize },
     /// Discarded the pending review of pull request `number`.
     Discarded { number: u64 },
 }
@@ -224,9 +228,21 @@ impl Activity {
                 if *viewed { "viewed" } else { "unviewed" },
                 path.unwrap_or_default()
             ),
+            Did::ViewedFiles { number, count } => {
+                format!("viewed #{number} {}", counted(*count, "file"))
+            }
+            Did::ResolvedOutdated { number, count } => {
+                format!("resolve #{number} {}", counted(*count, "outdated thread"))
+            }
             Did::Discarded { number } => format!("discard review #{number}"),
         }
     }
+}
+
+/// `count` of `noun`: `1 file`, `3 files`.
+pub(crate) fn counted(count: usize, noun: &str) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {noun}{plural}")
 }
 
 /// `elapsed` in its largest unit: `now`, `12s`, `3m`, `2h`, `1d`, `5mo`, `2y`.
@@ -783,6 +799,26 @@ mod tests {
                     },
                 ),
                 "viewed #12 a.rs",
+            ),
+            (
+                entry(
+                    None,
+                    Did::ViewedFiles {
+                        number: 12,
+                        count: 3,
+                    },
+                ),
+                "viewed #12 3 files",
+            ),
+            (
+                entry(
+                    None,
+                    Did::ResolvedOutdated {
+                        number: 12,
+                        count: 1,
+                    },
+                ),
+                "resolve #12 1 outdated thread",
             ),
             (
                 entry(None, Did::Discarded { number: 12 }),

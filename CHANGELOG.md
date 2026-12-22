@@ -23,6 +23,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Interactive rebase: Git > Interactive Rebase..., or a commit's menu in the graph, lists the
   commits to reorder, reword, squash, fixup, or drop.
 - Git > Merge Branch... and Git > Rebase onto Branch....
+- One key per step of a review, while no box has the focus: `space` and `shift-space` (next and
+  previous change), `v` (viewed, and the next file), `c` (comment), `e` (resolve), `a`
+  (approve, sent by `secondary-enter`), and `?` (what can be done, with its keys), beside `r`.
+- Approve and merge, in the box submitting a review: approves the pull request, then merges it, or
+  turns on auto-merge while it waits for its checks.
+- Review > Mark Generated Files Viewed, Mark Listed Files Viewed, and Resolve Outdated Threads.
 - The agent tools `get_status`, `stage` (files, or the changes at given lines), and `commit`. A
   commit, the agent's or yours, is listed in the activity, where a click shows what it changed.
 - `get_layout` says what the side panel shows (`side`: the section in front, whether it is
