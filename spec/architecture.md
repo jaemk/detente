@@ -187,7 +187,8 @@ after a crash, a kill, or a power cut. Each text is then put back when the place
 in is opened, which a pull request says; those for the agent are put back in the first window on
 their repository (`detente_core::unsent`, `crates/detente-gui/src/unsent.rs`; tests:
 `crates/detente-gui/tests/unsent.rs`). Edits of files, of comments already on GitHub, and of a
-merge's message are not kept.
+merge's message are not kept. What was sent but did not reach GitHub is kept apart, in
+`outbox.json` (REVIEW-13).
 
 A panic is added to `crash.log` there, with the version, the thread, and a backtrace; the log
 starts again past 1 MiB. One on the thread that draws ends the app, and the next one's first

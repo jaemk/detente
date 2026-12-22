@@ -323,6 +323,7 @@ pub(crate) fn footer<V: Comments>(
                 .on_click(react(&r.content))
         })
         .collect();
+    let sent = detente_core::outbox::waiting_id(id).is_none();
     let more = Button::new(name("react"))
         .ghost()
         .xsmall()
@@ -380,7 +381,7 @@ pub(crate) fn footer<V: Comments>(
                 .gap_1()
                 .items_center()
                 .children(chips)
-                .child(more)
+                .children(sent.then_some(more))
                 .children(edit)
                 .children(delete)
                 .children(keep)

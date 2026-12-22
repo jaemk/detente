@@ -81,6 +81,10 @@ The Review menu and the [command palette](views.md#command-palette) also have th
 
 When the pull request conflicts with its base, Actions has Resolve conflicts: it checks the branch out, merges the base's latest commits into it, and opens the [conflict view](conflicts.md#the-conflict-view). Settle the conflicts and Continue, then go back to the pull request and choose Push in Actions. Commit or stash your own changes first. Nothing is pushed until you choose Push, which shows whenever the branch here has commits the pull request lacks.
 
+### Without a connection
+
+Comments, replies, and viewed marks made while GitHub cannot be reached are kept and marked `not sent yet`. They are sent once it is reached again, also after a restart. Send now, in the header, tries at once. Until then a comment can be edited or deleted as usual. When GitHub refuses one, it is marked `refused`: point at the mark to see why, then edit it, delete it, or send it again. Submitting a review and resolving threads need a connection.
+
 ## Opening a pull request
 
 The plus over the pull request list, or Review > New Pull Request..., opens one from the branch checked out. Choose the branch to open it into, and write a title and description: they start from the branch's commits, or the repository's pull request template. Add reviewers, assignees, and labels with the button beside each; they are set once it is opened. Push and open (Open when GitHub has the branch already) pushes the branch, opens the pull request, as a draft if you check Draft, and shows it. Changes you have not committed are left out.

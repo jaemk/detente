@@ -103,6 +103,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   GitHub App's, when the app's is next renewed, and whether the app is installed anywhere.
 - `detente auth login` copies the code to the clipboard (`pbcopy`, `wl-copy`, `xclip`, or
   `xsel`), and says when it replaces a stored personal access token.
+- Comments, replies, and viewed marks made without a connection are kept, marked `not sent yet`, and
+  sent once GitHub is reached, also after a restart.
 - Code a diff moves, between files or within one, says where it came from or went to, in a line that
   goes there (as `m` does). Its lines are gray, and only its edits red and green.
 - `x` in a diff marks the change at the cursor read and goes to the file's next unread one; after

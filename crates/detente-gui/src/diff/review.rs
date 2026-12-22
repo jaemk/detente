@@ -8,6 +8,7 @@ use detente_core::diff::Row;
 use detente_core::github::{
     self, BodyPart, Client, NewThread, PullState, ReviewEvent, ReviewThread, Side,
 };
+use detente_core::outbox::Write;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex, v_flex};
@@ -417,7 +418,7 @@ impl DiffView {
             return Ok(());
         }
         let (pull, review) = self.review_target()?;
-        if !in_review && review.is_some() {
+        if !in_review && (review.is_some() || self.review_pending()) {
             return Err("a review is pending: add the comment to it, or submit it first".into());
         }
         let path = self.path().to_string_lossy().into_owned();
@@ -432,6 +433,10 @@ impl DiffView {
             false => new_thread(&path, &self.diff.rows[rows.clone()], &body)?,
         };
         let sent_body = body;
+        let write = Write::Thread {
+            new: new.clone(),
+            in_review,
+        };
         self.sending = true;
         self.pr.sync_error = None;
         self.notice = None;
@@ -456,8 +461,22 @@ impl DiffView {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.sending = false;
                 this.set_pending_review(review);
-                match result {
-                    Ok(thread) => {
+                let taken = match result {
+                    Ok(thread) => Ok((thread, true)),
+                    // Shown already.
+                    Err(error) => match this.wait(&error, write, cx) {
+                        Some(id) => {
+                            let id = detente_core::outbox::node_id(id);
+                            let mut threads = this.pull.iter().flat_map(|pull| &pull.threads);
+                            (threads.find(|t| t.id == id).cloned())
+                                .map(|thread| (thread, false))
+                                .ok_or(error)
+                        }
+                        None => Err(error),
+                    },
+                };
+                match taken {
+                    Ok((thread, new)) => {
                         if let Some(pull) = this.pull.as_mut() {
                             cx.emit(UserDid {
                                 path: Some(PathBuf::from(&thread.path)),
@@ -467,7 +486,7 @@ impl DiffView {
                                     pending: in_review,
                                 },
                             });
-                            pull.threads.push(thread);
+                            pull.threads.extend(new.then_some(thread));
                         }
                         // Closed only while it holds what was posted: text typed while it
                         // was sent stays, in the box still open. Kept when another file
@@ -686,6 +705,9 @@ impl DiffView {
         if let Some(why) = self.refused(event, &body) {
             return Err(why.into());
         }
+        if self.waiting_in_review().next().is_some() {
+            return Err("comments of the review are not sent yet: send them first".into());
+        }
         let sent_body = body.clone();
         self.sending = true;
         self.pr.sync_error = None;
@@ -872,10 +894,7 @@ impl DiffView {
         };
         // GitHub keeps one pending review: with one, comments go into it; without, posting at
         // once leads and adding starts one.
-        let pending = self
-            .pull
-            .as_ref()
-            .is_some_and(|p| p.pending_review.is_some());
+        let pending = self.review_pending();
         let buttons = if local {
             h_flex().gap_2().child(
                 Button::new("send-to-agent")

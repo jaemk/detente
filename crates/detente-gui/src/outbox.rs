@@ -1,0 +1,392 @@
+//! What was written on pull requests without a connection, sent once GitHub is reached again
+//! (REVIEW-13): one list for the app, kept on disk, which each view shows its own part of.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use detente_core::github::{self, PullRequest, Repository};
+use detente_core::outbox::{self, Waiting, Write, Written};
+use gpui::component::ActiveTheme;
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, EntityId, EventEmitter, Global,
+    InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
+    Styled, Task, div,
+};
+
+use crate::diff::GitHub;
+use crate::workspace::Workspace;
+
+/// How long after GitHub was not reached it is tried again.
+const TRY_AGAIN: Duration = Duration::from_secs(15);
+
+/// How long after a change the list is written.
+const WRITE_AFTER: Duration = Duration::from_millis(200);
+
+/// The app's outbox. Without it (in tests), nothing waits: a write that fails is reported.
+struct Shared(Entity<Outbox>);
+
+impl Global for Shared {}
+
+pub struct Outbox {
+    path: PathBuf,
+    /// In the order they were written.
+    waiting: Vec<Waiting>,
+    /// The one being sent.
+    going: Option<u64>,
+    /// Those being edited, by the view they are in: they are not sent meanwhile.
+    held: HashMap<EntityId, u64>,
+    /// Why the last one could not be sent, when that was not for want of a connection.
+    stuck: Option<String>,
+    sending: Option<Task<()>>,
+    /// Whether a write of the file is waiting or under way.
+    saving: bool,
+}
+
+/// What became of a write that waited.
+pub enum Sent {
+    /// GitHub has it.
+    Taken(Waiting, Written),
+    /// GitHub refused it, and why. A comment is kept, a viewed mark is not.
+    Refused(Waiting, String),
+}
+
+impl EventEmitter<Sent> for Outbox {}
+
+/// Keeps what waits in the user's directory, and sends what the last run left.
+pub fn init(cx: &mut App) {
+    if let Some(path) = outbox::path() {
+        init_at(path, cx);
+    }
+}
+
+/// Keeps what waits in the file at `path`, and sends what is in it.
+pub fn init_at(path: PathBuf, cx: &mut App) {
+    let outbox = cx.new(|cx| {
+        let mut outbox = Outbox {
+            waiting: outbox::load(&path),
+            path,
+            going: None,
+            held: HashMap::new(),
+            stuck: None,
+            sending: None,
+            saving: false,
+        };
+        outbox.send_after(Duration::ZERO, cx);
+        outbox
+    });
+    cx.set_global(Shared(outbox));
+    cx.on_app_quit(|cx| {
+        if let Some(outbox) = shared(cx) {
+            let outbox = outbox.read(cx);
+            save(&outbox.path, &outbox.waiting);
+        }
+        async {}
+    })
+    .detach();
+}
+
+/// The app's outbox, when it has one.
+pub(crate) fn shared(cx: &App) -> Option<Entity<Outbox>> {
+    cx.try_global::<Shared>().map(|shared| shared.0.clone())
+}
+
+fn save(path: &std::path::Path, waiting: &[Waiting]) {
+    if let Err(error) = outbox::save(path, waiting) {
+        log::warn!("could not keep what is not sent: {error}");
+    }
+}
+
+/// The waiting write whose comment has node id `node`.
+fn waiting<'a>(node: &str, cx: &'a App) -> Option<&'a Waiting> {
+    let id = outbox::waiting_id(node)?;
+    let outbox = cx.try_global::<Shared>()?.0.read(cx);
+    outbox.waiting.iter().find(|w| w.id == id)
+}
+
+/// Says beside a comment that GitHub does not have it yet, or refused it.
+pub(crate) fn chip(node: &str, cx: &App) -> Option<AnyElement> {
+    outbox::waiting_id(node)?;
+    let theme = cx.theme();
+    let refused = waiting(node, cx).and_then(|w| w.refused.clone());
+    let chip = match &refused {
+        Some(_) => crate::chrome::chip("refused", theme.red),
+        None => crate::chrome::chip("not sent yet", theme.warning),
+    };
+    let why: SharedString = match refused {
+        Some(why) => format!("GitHub refused it: {why}").into(),
+        None => "It is sent once GitHub is reached".into(),
+    };
+    Some(
+        div()
+            .id(SharedString::from(format!("unsent-{node}")))
+            .flex_none()
+            .child(chip)
+            .tooltip(move |window, cx| {
+                gpui::component::tooltip::Tooltip::new(why.clone()).build(window, cx)
+            })
+            .into_any_element(),
+    )
+}
+
+impl Outbox {
+    /// Has `write` on `pull` sent once GitHub is reached, and tells its number. A viewed mark
+    /// takes the place of the one waiting for its file.
+    pub fn add(&mut self, pull: &PullRequest, write: Write, cx: &mut Context<Self>) -> u64 {
+        if let Write::Viewed { path, .. } = &write {
+            self.forget_viewed(&pull.repository, pull.number, path, cx);
+        }
+        let id = self.waiting.iter().map(|w| w.id).max().unwrap_or(0) + 1;
+        self.waiting.push(Waiting {
+            id,
+            repository: pull.repository.clone(),
+            number: pull.number,
+            pull: pull.id.clone(),
+            at: jiff::Timestamp::now().to_string(),
+            write,
+            refused: None,
+        });
+        self.changed(cx);
+        if self.sending.is_none() {
+            self.send_after(TRY_AGAIN, cx);
+        }
+        id
+    }
+
+    /// Those for pull request `number` of `repository`.
+    pub fn of<'a>(
+        &'a self,
+        repository: &'a Repository,
+        number: u64,
+    ) -> impl Iterator<Item = &'a Waiting> + Clone {
+        (self.waiting.iter()).filter(move |w| w.number == number && w.repository.same(repository))
+    }
+
+    pub fn waiting(&self) -> &[Waiting] {
+        &self.waiting
+    }
+
+    /// Why those not refused are not sent, when that is not for want of a connection.
+    pub fn stuck(&self) -> Option<&str> {
+        self.stuck.as_deref()
+    }
+
+    /// The one with number `id`, unless it is being sent.
+    fn at_rest(&mut self, id: u64) -> Result<usize, String> {
+        if self.going == Some(id) {
+            return Err("the comment is being sent".into());
+        }
+        let at = self.waiting.iter().position(|w| w.id == id);
+        at.ok_or_else(|| "the comment was sent meanwhile".into())
+    }
+
+    /// Replaces the text of the comment with number `id`; one GitHub refused is sent again.
+    pub fn edit(&mut self, id: u64, text: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let at = self.at_rest(id)?;
+        let waiting = &mut self.waiting[at];
+        *waiting.write.body_mut().ok_or("not a comment")? = text.to_owned();
+        waiting.refused = None;
+        self.changed(cx);
+        if self.sending.is_none() {
+            self.send_after(Duration::ZERO, cx);
+        }
+        Ok(())
+    }
+
+    /// Drops the comment with number `id`, which is then never sent.
+    pub fn remove(&mut self, id: u64, cx: &mut Context<Self>) -> Result<(), String> {
+        let at = self.at_rest(id)?;
+        self.waiting.remove(at);
+        self.changed(cx);
+        Ok(())
+    }
+
+    /// Drops the viewed mark waiting for the file at `path` of a pull request.
+    pub fn forget_viewed(
+        &mut self,
+        repository: &Repository,
+        number: u64,
+        path: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let (going, before) = (self.going, self.waiting.len());
+        self.waiting.retain(|w| {
+            let same = w.number == number
+                && w.repository.same(repository)
+                && matches!(&w.write, Write::Viewed { path: p, .. } if p == path);
+            !same || going == Some(w.id)
+        });
+        if self.waiting.len() != before {
+            self.changed(cx);
+        }
+    }
+
+    /// Keeps the comment with number `id`, which `view` edits, from being sent until it calls
+    /// this with another or `None`.
+    pub(crate) fn hold(&mut self, view: EntityId, id: Option<u64>) {
+        match id {
+            Some(id) => self.held.insert(view, id),
+            None => self.held.remove(&view),
+        };
+    }
+
+    /// Sends what waits now, those GitHub refused too.
+    pub fn send_now(&mut self, cx: &mut Context<Self>) {
+        for waiting in &mut self.waiting {
+            waiting.refused = None;
+        }
+        self.changed(cx);
+        // One under way goes on to the rest by itself, and is not to be cut off.
+        if self.going.is_none() {
+            self.send_after(Duration::ZERO, cx);
+        }
+    }
+
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        if std::mem::replace(&mut self.saving, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(WRITE_AFTER).await;
+                let read = this.read_with(cx, |this, _| (this.path.clone(), this.waiting.clone()));
+                let Ok((path, waiting)) = read else {
+                    break;
+                };
+                let written = waiting.clone();
+                cx.background_spawn(async move { save(&path, &written) })
+                    .await;
+                let done = this.update(cx, |this, _| {
+                    this.saving = this.waiting != waiting;
+                    !this.saving
+                });
+                if done.unwrap_or(true) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Sends what waits after `delay`, and again each [`TRY_AGAIN`] until all is sent or
+    /// refused.
+    fn send_after(&mut self, mut delay: Duration, cx: &mut Context<Self>) {
+        self.sending = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(delay).await;
+                delay = TRY_AGAIN;
+                // The hosts not reached this time round.
+                let mut lost = HashSet::new();
+                while let Ok(Some(next)) = this.update(cx, |this, _| this.next(&lost)) {
+                    let github = cx.update(|cx| cx.default_global::<GitHub>().clone());
+                    let (host, sent) = (next.repository.host.clone(), next.clone());
+                    let answer = cx
+                        .background_spawn(async move {
+                            let mut client =
+                                (github.0)(&sent.repository.host).map_err(|e| (e, false))?;
+                            (sent.write.send(&mut client, &sent.pull)).map_err(|e| (e, true))
+                        })
+                        .await;
+                    let stays = this.update(cx, |this, cx| this.answered(next, answer, cx));
+                    if stays.unwrap_or(true) {
+                        lost.insert(host);
+                    }
+                }
+                let done = this.update(cx, |this, _| {
+                    let done = this.waiting.iter().all(|w| w.refused.is_some());
+                    if done {
+                        this.sending = None;
+                    }
+                    done
+                });
+                if done.unwrap_or(true) {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// The next to send, to a host not in `lost`.
+    fn next(&mut self, lost: &HashSet<String>) -> Option<Waiting> {
+        let next = self.waiting.iter().find(|w| {
+            w.refused.is_none()
+                && !lost.contains(&w.repository.host)
+                && !self.held.values().any(|held| *held == w.id)
+        });
+        let next = next.cloned();
+        self.going = next.as_ref().map(|w| w.id);
+        next
+    }
+
+    /// Takes the answer to `sent`: what GitHub made of it, or the error and whether GitHub was
+    /// asked. Whether it still waits, with the others for its host.
+    fn answered(
+        &mut self,
+        mut sent: Waiting,
+        answer: Result<Written, (String, bool)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.going = None;
+        let at = self.waiting.iter().position(|w| w.id == sent.id);
+        match answer {
+            Ok(written) => {
+                self.stuck = None;
+                at.map(|at| self.waiting.remove(at));
+                cx.emit(Sent::Taken(sent, written));
+            }
+            Err((error, asked))
+                if !asked || github::unreached(&error) || github::rate_limited(&error) =>
+            {
+                let stuck = (!github::unreached(&error)).then_some(error);
+                if self.stuck != stuck {
+                    self.stuck = stuck;
+                    cx.notify();
+                }
+                return true;
+            }
+            Err((error, _)) => {
+                self.stuck = None;
+                if let Some(at) = at {
+                    match sent.write {
+                        Write::Viewed { .. } => drop(self.waiting.remove(at)),
+                        _ => self.waiting[at].refused = Some(error.clone()),
+                    }
+                }
+                sent.refused = Some(error.clone());
+                cx.emit(Sent::Refused(sent, error));
+            }
+        }
+        self.changed(cx);
+        false
+    }
+}
+
+impl Workspace {
+    /// Says in this window when GitHub refuses what was written on a pull request it does not
+    /// show: one it shows says so itself.
+    pub(crate) fn watch_outbox(cx: &mut Context<Self>) {
+        let Some(outbox) = shared(cx) else {
+            return;
+        };
+        cx.subscribe(&outbox, |this, _, sent, cx| {
+            let Sent::Refused(waiting, why) = sent else {
+                return;
+            };
+            let (repository, number) = (&waiting.repository, waiting.number);
+            let shown = this.tabs().any(|tab| {
+                let diff = tab.view.diff().map(|diff| diff.read(cx));
+                (diff.and_then(|diff| diff.pull.as_ref()))
+                    .is_some_and(|p| p.number == number && p.repository.same(repository))
+            });
+            if !shown {
+                let what = outbox::said([waiting]);
+                this.tell(
+                    format!("could not send {what} on {repository}#{number}: {why}"),
+                    cx,
+                );
+            }
+        })
+        .detach();
+    }
+}

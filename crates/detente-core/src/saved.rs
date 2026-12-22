@@ -190,6 +190,30 @@ pub(crate) fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     written
 }
 
+/// The list in the JSON file at `path`; empty when it is missing or not what [`write_list`]
+/// writes.
+pub(crate) fn read_list<T: serde::de::DeserializeOwned>(path: &Path) -> Vec<T> {
+    (std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Writes `list` to the JSON file at `path`, for the user alone, or removes it when there is
+/// nothing in it.
+pub(crate) fn write_list<T: Serialize>(path: &Path, list: &[T]) -> Result<(), String> {
+    let written = match list {
+        [] => match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        },
+        _ => {
+            let text = serde_json::to_vec(list).map_err(|e| e.to_string())?;
+            write(path, &text)
+        }
+    };
+    written.map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Whether `dir` has a copy of pull request `number` of `repository`.
 pub fn kept(dir: &Path, repository: &Repository, number: u64) -> bool {
     file(dir, repository, number).is_some_and(|path| path.is_file())

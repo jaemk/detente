@@ -1,0 +1,422 @@
+//! Comments, replies, and viewed marks made on a pull request without a connection, kept in
+//! `outbox.json` beside `recent.json` until GitHub has them (REVIEW-13).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::github::{
+    Client, Event, NewThread, PullRequest, Repository, ReviewComment, ReviewThread, TimelineItem,
+    Viewed,
+};
+
+/// One write not sent yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waiting {
+    /// Its number, which no other in the file has.
+    pub id: u64,
+    pub repository: Repository,
+    pub number: u64,
+    /// The pull request's node id.
+    pub pull: String,
+    /// When it was written (RFC 3339).
+    pub at: String,
+    pub write: Write,
+    /// Why GitHub refused it, once it did: it is not sent again until asked for.
+    #[serde(default)]
+    pub refused: Option<String>,
+}
+
+/// What is to be written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Write {
+    /// A comment that starts a thread: in the pending review, or posted at once.
+    Thread { new: NewThread, in_review: bool },
+    /// A reply to the thread with node id `thread`.
+    Reply {
+        thread: String,
+        body: String,
+        in_review: bool,
+    },
+    /// A comment on the whole pull request.
+    Comment { body: String },
+    /// Whether the file at `path` is viewed.
+    Viewed { path: String, viewed: bool },
+}
+
+/// What GitHub answered a write with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Written {
+    Thread(ReviewThread),
+    Reply {
+        thread: String,
+        comment: ReviewComment,
+    },
+    Comment(TimelineItem),
+    Viewed,
+}
+
+impl Write {
+    /// The comment's text; `None` for a viewed mark.
+    pub fn body_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Write::Thread { new, .. } => Some(&mut new.body),
+            Write::Reply { body, .. } | Write::Comment { body } => Some(body),
+            Write::Viewed { .. } => None,
+        }
+    }
+
+    /// Whether it is a comment for the pending review.
+    pub fn in_review(&self) -> bool {
+        matches!(
+            self,
+            Write::Thread {
+                in_review: true,
+                ..
+            } | Write::Reply {
+                in_review: true,
+                ..
+            }
+        )
+    }
+
+    /// Sends it, to the pull request with node id `pull`. A comment for the pending review
+    /// starts one when there is none.
+    pub fn send(&self, client: &mut Client, pull: &str) -> Result<Written, String> {
+        let review = |client: &mut Client, wanted: bool| {
+            if !wanted {
+                return Ok(None);
+            }
+            match client.pending_review(pull)? {
+                Some(review) => Ok(Some(review)),
+                None => client.start_review(pull).map(Some),
+            }
+        };
+        match self {
+            Write::Thread { new, in_review } => match review(client, *in_review)? {
+                Some(review) => client.add_thread(&review, new),
+                None => client.comment(pull, new),
+            }
+            .map(Written::Thread),
+            Write::Reply {
+                thread,
+                body,
+                in_review,
+            } => {
+                let review = review(client, *in_review)?;
+                let comment = client.reply(thread, body, review.as_deref())?;
+                Ok(Written::Reply {
+                    thread: thread.clone(),
+                    comment,
+                })
+            }
+            Write::Comment { body } => client.add_comment(pull, body).map(Written::Comment),
+            Write::Viewed { path, viewed } => client
+                .set_viewed(pull, path, *viewed)
+                .map(|()| Written::Viewed),
+        }
+    }
+}
+
+/// How the node ids of comments and threads not sent yet start; GitHub's never do.
+const NOT_SENT: &str = "not-sent-";
+
+/// The node id the comment of the waiting write `id` has until GitHub gives it one.
+pub fn node_id(id: u64) -> String {
+    format!("{NOT_SENT}{id}")
+}
+
+/// The waiting write whose comment or thread has node id `node`.
+pub fn waiting_id(node: &str) -> Option<u64> {
+    node.strip_prefix(NOT_SENT)?.parse().ok()
+}
+
+/// Takes the comments that are not sent yet out of `pull`.
+pub fn strip(pull: &mut PullRequest) {
+    for thread in &mut pull.threads {
+        thread.comments.retain(|c| waiting_id(&c.id).is_none());
+    }
+    pull.threads.retain(|t| waiting_id(&t.id).is_none());
+    pull.timeline.retain(
+        |item| !matches!(&item.event, Event::Comment { id, .. } if waiting_id(id).is_some()),
+    );
+}
+
+/// Shows those of `waiting` that are for `pull` in it, in place of those it showed: comments
+/// by `author`, with the ids of [`node_id`], and viewed marks. A reply whose thread is gone is
+/// left out.
+pub fn show(pull: &mut PullRequest, waiting: &[Waiting], author: Option<&str>) {
+    strip(pull);
+    let ours = (waiting.iter())
+        .filter(|w| w.number == pull.number && w.repository.same(&pull.repository))
+        .cloned()
+        .collect::<Vec<_>>();
+    for waiting in ours {
+        let id = node_id(waiting.id);
+        let comment = |body: String, pending: bool| ReviewComment {
+            id: id.clone(),
+            author: author.map(str::to_owned),
+            body,
+            created_at: waiting.at.clone(),
+            url: String::new(),
+            pending,
+            can_edit: true,
+            can_delete: true,
+            reactions: Vec::new(),
+        };
+        match waiting.write {
+            Write::Thread { new, in_review } => pull.threads.push(ReviewThread {
+                id: id.clone(),
+                path: new.path,
+                side: new.side,
+                line: new.line,
+                start_line: new.start_line,
+                start_side: None,
+                original_line: new.line,
+                resolved: false,
+                outdated: false,
+                file: new.line.is_none(),
+                comments: vec![comment(new.body, in_review)],
+            }),
+            Write::Reply {
+                thread,
+                body,
+                in_review,
+            } => {
+                if let Some(thread) = pull.threads.iter_mut().find(|t| t.id == thread) {
+                    thread.comments.push(comment(body, in_review));
+                }
+            }
+            Write::Comment { body } => pull.timeline.push(TimelineItem {
+                at: waiting.at.clone(),
+                actor: author.map(str::to_owned),
+                event: Event::Comment {
+                    id: id.clone(),
+                    body,
+                    url: String::new(),
+                    can_edit: true,
+                    can_delete: true,
+                    reactions: Vec::new(),
+                },
+            }),
+            Write::Viewed { path, viewed } => {
+                if let Some(file) = pull.files.iter_mut().find(|f| f.path == path) {
+                    file.viewed = match viewed {
+                        true => Viewed::Viewed,
+                        false => Viewed::Unviewed,
+                    };
+                }
+            }
+        }
+    }
+}
+
+/// What `waiting` is, in words: "2 comments and a viewed mark".
+pub fn said<'a>(waiting: impl IntoIterator<Item = &'a Waiting>) -> String {
+    let (mut comments, mut marks) = (0, 0);
+    for one in waiting {
+        match one.write {
+            Write::Viewed { .. } => marks += 1,
+            _ => comments += 1,
+        }
+    }
+    let counted = |n: usize, what: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {what}")),
+        n => Some(format!("{n} {what}s")),
+    };
+    let parts = [counted(comments, "comment"), counted(marks, "viewed mark")];
+    parts
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" and ")
+}
+
+/// The file.
+pub fn path() -> Option<PathBuf> {
+    crate::recent::path().map(|p| p.with_file_name("outbox.json"))
+}
+
+/// What is in the file at `path`; nothing when it is missing or not what [`save`] writes.
+pub fn load(path: &Path) -> Vec<Waiting> {
+    crate::saved::read_list(path)
+}
+
+/// Writes `waiting` to the file at `path`, for the user alone, or removes it when there is none.
+pub fn save(path: &Path, waiting: &[Waiting]) -> Result<(), String> {
+    crate::saved::write_list(path, waiting)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::github::Side;
+
+    fn repository() -> Repository {
+        Repository::new("o", "n")
+    }
+
+    fn waiting(id: u64, write: Write) -> Waiting {
+        Waiting {
+            id,
+            repository: repository(),
+            number: 5,
+            pull: "PR_5".into(),
+            at: "2026-12-22T00:00:00Z".into(),
+            write,
+            refused: None,
+        }
+    }
+
+    fn on_line(line: Option<u64>, in_review: bool) -> Write {
+        Write::Thread {
+            new: NewThread {
+                path: "a.rs".into(),
+                side: Side::Right,
+                line,
+                start_line: None,
+                body: "why".into(),
+            },
+            in_review,
+        }
+    }
+
+    fn reply(thread: &str) -> Write {
+        Write::Reply {
+            thread: thread.into(),
+            body: "done".into(),
+            in_review: false,
+        }
+    }
+
+    fn viewed(path: &str) -> Write {
+        Write::Viewed {
+            path: path.into(),
+            viewed: true,
+        }
+    }
+
+    #[test]
+    fn what_waits_is_kept_in_a_file_until_nothing_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state").join("outbox.json");
+        let mut refused = waiting(2, viewed("a.rs"));
+        refused.refused = Some("no".into());
+        let all = [
+            waiting(1, on_line(Some(3), true)),
+            refused,
+            waiting(3, reply("T_1")),
+            waiting(4, Write::Comment { body: "ok".into() }),
+        ];
+        save(&path, &all).unwrap();
+        assert_eq!(load(&path), all);
+        save(&path, &[]).unwrap();
+        assert!(!path.exists());
+        assert_eq!(load(&path), []);
+    }
+
+    #[test]
+    fn what_waits_shows_in_its_pull_request_once_however_often_it_is_shown() {
+        let mut pull = PullRequest::unread(Repository::new("O", "n"), 5);
+        pull.threads = vec![ReviewThread {
+            id: "T_1".into(),
+            path: "a.rs".into(),
+            side: Side::Right,
+            line: Some(1),
+            start_line: None,
+            start_side: None,
+            original_line: Some(1),
+            resolved: false,
+            outdated: false,
+            file: false,
+            comments: Vec::new(),
+        }];
+        let read = pull.clone();
+        let mut elsewhere = waiting(9, Write::Comment { body: "x".into() });
+        elsewhere.number = 6;
+        let all = [
+            waiting(1, on_line(Some(3), true)),
+            waiting(2, on_line(None, false)),
+            waiting(3, reply("T_1")),
+            waiting(4, reply("T_gone")),
+            waiting(5, Write::Comment { body: "ok".into() }),
+            elsewhere,
+        ];
+        show(&mut pull, &all, Some("me"));
+        let once = pull.clone();
+        show(&mut pull, &all, Some("me"));
+        assert_eq!(pull, once);
+
+        let ids: Vec<_> = pull.threads.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["T_1", "not-sent-1", "not-sent-2"]);
+        assert_eq!(pull.threads[0].comments[0].id, "not-sent-3");
+        assert!(pull.threads[1].comments[0].pending);
+        assert!(!pull.threads[1].file && pull.threads[2].file);
+        assert_eq!(pull.timeline.len(), 1);
+        assert_eq!(pull.timeline[0].actor.as_deref(), Some("me"));
+
+        strip(&mut pull);
+        assert_eq!(pull, read);
+    }
+
+    #[test]
+    fn a_comment_for_the_review_joins_the_pending_one_or_starts_one() {
+        for (pending, queries) in [
+            (
+                json!([{"id": "R_1"}]),
+                ["reviews(", "addPullRequestReviewThread("].to_vec(),
+            ),
+            (
+                json!([]),
+                [
+                    "reviews(",
+                    "addPullRequestReview(",
+                    "addPullRequestReviewThread(",
+                ]
+                .to_vec(),
+            ),
+        ] {
+            let sent = Arc::new(Mutex::new(Vec::new()));
+            let record = sent.clone();
+            let mut client = Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap().to_owned();
+                record.lock().unwrap().push(body);
+                Ok(if query.contains("reviews(") {
+                    json!({"data": {"node": {"reviews": {"nodes": pending}}}})
+                } else if query.contains("addPullRequestReview(") {
+                    json!({"data": {"addPullRequestReview": {"pullRequestReview": {"id": "R_1"}}}})
+                } else {
+                    return Err("could not reach GitHub: no route".into());
+                })
+            }));
+            let error = on_line(Some(3), true)
+                .send(&mut client, "PR_5")
+                .unwrap_err();
+            assert!(crate::github::unreached(&error), "{error}");
+            let sent = sent.lock().unwrap();
+            assert_eq!(sent.len(), queries.len());
+            for (body, query) in sent.iter().zip(queries) {
+                assert!(body["query"].as_str().unwrap().contains(query), "{query}");
+            }
+            assert_eq!(sent.last().unwrap()["variables"]["review"], "R_1");
+        }
+    }
+
+    #[test]
+    fn what_waits_is_said_in_words() {
+        let comment = waiting(1, reply("T"));
+        let mark = waiting(2, viewed("a.rs"));
+        assert_eq!(said([&comment]), "1 comment");
+        assert_eq!(said([&mark, &mark]), "2 viewed marks");
+        assert_eq!(
+            said([&comment, &comment, &mark]),
+            "2 comments and 1 viewed mark"
+        );
+    }
+}

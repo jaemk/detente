@@ -1,12 +1,18 @@
-//! Text written and not sent, kept while it is typed and given back after a crash (ARCH-5).
+//! Text written and not sent, kept while it is typed and given back after a crash (ARCH-5), and
+//! what was written without a connection, sent once there is one (REVIEW-13).
 
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use detente_core::command::{Command, Request, Target};
-use detente_core::github::{Client, PullRequest, Repository, ReviewComment, ReviewThread, Side};
+use detente_core::github::{
+    Client, Event, PullFile, PullRequest, Repository, ReviewComment, ReviewEvent, ReviewThread,
+    Side, Viewed,
+};
+use detente_core::outbox::{self, Waiting};
 use detente_core::unsent::{self, Unsent};
 use detente_gui::diff::{DiffView, GitHub, Read};
 use detente_gui::instance::{self, Instance};
@@ -76,22 +82,35 @@ fn start<'a>(
     file: &Path,
     log: &Path,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let github = GitHub(Arc::new(|_: &str| {
+        Ok(Client::new(Box::new(|body: Value| {
+            let query = body["query"].as_str().unwrap_or_default();
+            match query.contains("issue(number: $number)") {
+                true => Ok(json!({"data": {"repository": {"issue": {
+                    "id": "I_7", "number": 7, "title": "t", "body": "b", "url": "u",
+                    "state": "OPEN", "createdAt": "2026-12-20T00:00:00Z",
+                    "comments": {"nodes": []}}}}})),
+                false => Err("not faked".into()),
+            }
+        })))
+    }));
+    start_with(cx, d, file, log, github)
+}
+
+/// [`start`], with `github` as GitHub, and what waits to be sent in `outbox.json` beside `file`.
+fn start_with<'a>(
+    cx: &'a mut TestAppContext,
+    d: &Path,
+    file: &Path,
+    log: &Path,
+    github: GitHub,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     cx.update(detente_gui::init);
     cx.update(|cx| {
         detente_gui::unsent::init_at(file.to_path_buf(), Some(log.to_path_buf()), cx);
         cx.set_global(Recent(None));
-        cx.set_global(GitHub(Arc::new(|_: &str| {
-            Ok(Client::new(Box::new(|body: Value| {
-                let query = body["query"].as_str().unwrap_or_default();
-                match query.contains("issue(number: $number)") {
-                    true => Ok(json!({"data": {"repository": {"issue": {
-                        "id": "I_7", "number": 7, "title": "t", "body": "b", "url": "u",
-                        "state": "OPEN", "createdAt": "2026-12-20T00:00:00Z",
-                        "comments": {"nodes": []}}}}})),
-                    false => Err("not faked".into()),
-                }
-            })))
-        })));
+        cx.set_global(github);
+        detente_gui::outbox::init_at(file.with_file_name("outbox.json"), cx);
     });
     let request = Request {
         id: 1,
@@ -340,4 +359,303 @@ fn a_new_pull_request_is_back_after_a_crash(cx: &mut TestAppContext) {
     // What the form suggests does not replace it.
     assert_eq!(texts, ("Fix".into(), "It was broken.".into()));
     assert_eq!(kept(vcx, &file), [left]);
+}
+
+/// GitHub, with a connection to it that can be cut.
+#[derive(Default)]
+struct Remote {
+    connected: AtomicBool,
+    /// Whether it refuses what it is sent.
+    refuses: AtomicBool,
+    /// Each write it took: the mutation's name and its variables.
+    took: Mutex<Vec<(String, Value)>>,
+}
+
+impl Remote {
+    fn client(self: &Arc<Self>) -> GitHub {
+        let remote = self.clone();
+        GitHub(Arc::new(move |_: &str| {
+            let remote = remote.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                if !remote.connected.load(Ordering::Relaxed) {
+                    return Err("could not reach GitHub: no route to host".into());
+                }
+                let (query, vars) = (body["query"].as_str().unwrap(), &body["variables"]);
+                if !query.contains("mutation") {
+                    return Ok(
+                        match query.contains("reviews(states: [PENDING], first: 1)") {
+                            true => json!({"data": {"node": {"reviews": {"nodes": []}}}}),
+                            false => json!({"errors": [{"message": "not faked"}]}),
+                        },
+                    );
+                }
+                if remote.refuses.load(Ordering::Relaxed) {
+                    return Ok(json!({"errors": [{"message": "it is locked"}]}));
+                }
+                let name = (query.split("(input").next().unwrap())
+                    .rsplit([' ', '{'])
+                    .next()
+                    .unwrap();
+                remote
+                    .took
+                    .lock()
+                    .unwrap()
+                    .push((name.to_owned(), vars.clone()));
+                let comment = json!({"__typename": "IssueComment", "id": "C_2",
+                    "author": {"login": "me"}, "body": vars["body"],
+                    "createdAt": "2026-12-22T00:00:00Z", "url": "u", "state": "PENDING",
+                    "viewerCanUpdate": true, "viewerCanDelete": true, "reactionGroups": []});
+                Ok(json!({"data": {
+                    "addPullRequestReview": {"pullRequestReview": {"id": "R_1"}},
+                    "addPullRequestReviewThread": {"thread": {"id": "T_2", "path": "a.rs",
+                        "diffSide": "RIGHT", "line": 2, "startLine": null, "originalLine": 2,
+                        "isResolved": false, "isOutdated": false,
+                        "comments": {"nodes": [comment]}}},
+                    "addPullRequestReviewThreadReply": {"comment": comment},
+                    "addComment": {"commentEdge": {"node": comment}},
+                }}))
+            })))
+        }))
+    }
+
+    fn set(&self, connected: bool, refuses: bool) {
+        self.connected.store(connected, Ordering::Relaxed);
+        self.refuses.store(refuses, Ordering::Relaxed);
+    }
+
+    /// The names of the writes it took.
+    fn names(&self) -> Vec<String> {
+        let took = self.took.lock().unwrap();
+        took.iter().map(|(name, _)| name.clone()).collect()
+    }
+}
+
+/// [`repository`], with its file listed in the pull request.
+fn listed(d: &Path) -> (PullRequest, String) {
+    let (mut pull, base) = repository(d);
+    pull.files = vec![PullFile {
+        path: "a.rs".into(),
+        additions: 1,
+        deletions: 1,
+        viewed: Viewed::Unviewed,
+    }];
+    (pull, base)
+}
+
+fn wait(vcx: &mut VisualTestContext, seconds: u64) {
+    vcx.run_until_parked();
+    vcx.executor().advance_clock(Duration::from_secs(seconds));
+    vcx.run_until_parked();
+}
+
+fn comment_on_line(vcx: &mut VisualTestContext, diff: &Entity<DiffView>, text: &str, review: bool) {
+    vcx.update(|window, cx| {
+        diff.update(cx, |diff, cx| {
+            diff.show_file(Path::new("a.rs"), Some(2), window, cx)
+                .unwrap();
+            diff.open_draft(window, cx).unwrap();
+            diff.set_draft_text(text, window, cx);
+            diff.post_draft(review, window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+}
+
+/// The bodies of the comments the pull request shows, with their ids.
+fn comments(vcx: &mut VisualTestContext, diff: &Entity<DiffView>) -> Vec<(String, String)> {
+    vcx.update(|_, cx| {
+        let pull = diff.read(cx).pull.as_ref().unwrap();
+        let threads = pull.threads.iter().flat_map(|t| &t.comments);
+        (threads.map(|c| (c.id.clone(), c.body.clone())))
+            .chain(pull.timeline.iter().filter_map(|item| match &item.event {
+                Event::Comment { id, body, .. } => Some((id.clone(), body.clone())),
+                _ => None,
+            }))
+            .collect()
+    })
+}
+
+fn pairs(all: &[(&str, &str)]) -> Vec<(String, String)> {
+    let owned = |(a, b): &(&str, &str)| ((*a).to_owned(), (*b).to_owned());
+    all.iter().map(owned).collect()
+}
+
+#[gpui::test]
+fn what_is_written_without_a_connection_is_sent_once_there_is_one(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    let (_state, file, log) = state();
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let pull = listed(d);
+    let remote = Arc::new(Remote::default());
+    let (ws, vcx) = start_with(first, d, &file, &log, remote.client());
+    let diff = open_pull(&ws, vcx, d, pull.clone());
+
+    comment_on_line(vcx, &diff, "why 2?", true);
+    vcx.update(|window, cx| {
+        diff.update(cx, |diff, cx| {
+            assert_eq!(diff.draft_text(cx), "", "the box is done with");
+            diff.open_reply(Some(0), window, cx).unwrap();
+            diff.set_reply_text("becuase", window, cx);
+            diff.send_reply(true, window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        diff.update(cx, |diff, cx| {
+            assert_eq!(diff.pr.replying, None);
+            diff.set_comment_text("hm", window, cx);
+            diff.post_comment(window, cx).unwrap();
+            diff.set_viewed(Path::new("a.rs"), true, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    let written = pairs(&[
+        ("C_1", "why"),
+        ("not-sent-2", "becuase"),
+        ("not-sent-1", "why 2?"),
+        ("not-sent-3", "hm"),
+    ]);
+    assert_eq!(comments(vcx, &diff), written);
+    vcx.update(|window, cx| {
+        diff.update(cx, |diff, cx| {
+            assert_eq!(diff.pr.sync_error, None);
+            assert!(!diff.has_unsent(cx), "closing it loses nothing");
+            assert_eq!(diff.viewed(Path::new("a.rs")), Some(Viewed::Viewed));
+            let unsent = "GitHub does not have that comment yet";
+            assert_eq!(diff.open_reply(Some(1), window, cx), Err(unsent.into()));
+            assert_eq!(diff.set_resolved(1, true, cx), Err(unsent.into()));
+            let react = diff.toggle_reaction("not-sent-1", "heart", cx);
+            assert_eq!(react, Err(unsent.into()));
+            let submit = diff.submit_review(ReviewEvent::Comment, window, cx);
+            assert_eq!(
+                submit.err().as_deref(),
+                Some("comments of the review are not sent yet: send them first")
+            );
+
+            // Edited and deleted here, as one GitHub has.
+            diff.edit_comment(Some("not-sent-2"), false, window, cx)
+                .unwrap();
+            diff.set_edit_text("because", window, cx);
+            diff.save_edit(window, cx).unwrap();
+            diff.delete_comment("not-sent-3", cx).unwrap();
+        })
+    });
+    wait(vcx, 60);
+    assert!(vcx.debug_bounds("waiting").is_some(), "the header says so");
+    let written = pairs(&[
+        ("C_1", "why"),
+        ("not-sent-2", "because"),
+        ("not-sent-1", "why 2?"),
+    ]);
+    assert_eq!(comments(vcx, &diff), written);
+    assert_eq!(remote.names(), [""; 0]);
+
+    // The next run shows and sends it, in the order it was written.
+    let left = file.with_file_name("outbox.json");
+    assert_eq!(
+        outbox::said(&outbox::load(&left)),
+        "2 comments and 1 viewed mark"
+    );
+    let (_next, next, next_log) = state();
+    std::fs::copy(&left, next.with_file_name("outbox.json")).unwrap();
+    let remote = Arc::new(Remote::default());
+    let (ws, vcx) = start_with(second, d, &next, &next_log, remote.client());
+    let diff = open_pull(&ws, vcx, d, pull);
+    assert_eq!(comments(vcx, &diff), written);
+    let viewed = vcx.update(|_, cx| diff.read(cx).viewed(Path::new("a.rs")));
+    assert_eq!(viewed, Some(Viewed::Viewed));
+    remote.set(true, false);
+    wait(vcx, 15);
+    assert_eq!(
+        remote.names(),
+        [
+            "addPullRequestReview",
+            "addPullRequestReviewThread",
+            "addPullRequestReview",
+            "addPullRequestReviewThreadReply",
+            "markFileAsViewed",
+        ],
+        "the fake never has a review pending"
+    );
+    let sent = pairs(&[("C_1", "why"), ("C_2", "because"), ("C_2", "why 2?")]);
+    assert_eq!(comments(vcx, &diff), sent);
+    assert!(vcx.debug_bounds("waiting").is_none());
+    wait(vcx, 60);
+    assert_eq!(remote.names().len(), 5, "sent once");
+    assert!(!next.with_file_name("outbox.json").exists());
+}
+
+#[gpui::test]
+fn what_github_refuses_later_is_said_and_kept(cx: &mut TestAppContext) {
+    let (_state, file, log) = state();
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let pull = listed(d);
+    let remote = Arc::new(Remote::default());
+    let (ws, vcx) = start_with(cx, d, &file, &log, remote.client());
+    let diff = open_pull(&ws, vcx, d, pull.clone());
+    comment_on_line(vcx, &diff, "why 2?", false);
+    vcx.update(|_, cx| {
+        diff.update(cx, |diff, cx| {
+            diff.set_viewed(Path::new("a.rs"), true, cx).unwrap()
+        })
+    });
+    vcx.run_until_parked();
+    remote.set(true, true);
+    wait(vcx, 15);
+    // The mark goes back, the comment stays until it is sent again or deleted.
+    let (viewed, error) = vcx.update(|_, cx| {
+        let diff = diff.read(cx);
+        (diff.viewed(Path::new("a.rs")), diff.pr.sync_error.clone())
+    });
+    assert_eq!(viewed, Some(Viewed::Unviewed));
+    assert_eq!(
+        error.as_deref(),
+        Some("could not mark a.rs viewed: it is locked")
+    );
+    let refused = |vcx: &mut VisualTestContext| {
+        wait(vcx, 1);
+        let left: Vec<Waiting> = outbox::load(&file.with_file_name("outbox.json"));
+        left.into_iter().map(|w| w.refused).collect::<Vec<_>>()
+    };
+    assert_eq!(refused(vcx), [Some("it is locked".to_owned())]);
+    let tried = remote.names().len();
+    remote.set(true, false);
+    wait(vcx, 60);
+    assert_eq!(remote.names().len(), tried, "not by itself");
+
+    let button = vcx.debug_bounds("send-waiting").unwrap();
+    vcx.simulate_click(button.center(), gpui::Modifiers::none());
+    wait(vcx, 1);
+    assert_eq!(refused(vcx), []);
+    assert_eq!(
+        remote.names(),
+        [
+            "addPullRequestReview",
+            "addPullRequestReviewThread",
+            "submitPullRequestReview"
+        ]
+    );
+    let sent = pairs(&[("C_1", "why"), ("C_2", "why 2?")]);
+    assert_eq!(comments(vcx, &diff), sent);
+
+    // With the pull request closed, the window says it.
+    remote.set(false, true);
+    comment_on_line(vcx, &diff, "and?", false);
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            let tab = ws.tabs().find(|t| t.view.diff() == Some(&diff)).unwrap().id;
+            ws.close(tab, window, cx).unwrap();
+        })
+    });
+    drop(diff);
+    remote.set(true, true);
+    wait(vcx, 15);
+    assert_eq!(
+        notice(vcx, &ws).as_deref(),
+        Some("could not send 1 comment on o/n#12: it is locked")
+    );
 }

@@ -52,6 +52,7 @@ mod images;
 mod local_viewed;
 mod moved;
 mod opening;
+mod outbox;
 mod people;
 mod pull;
 mod pull_server;
@@ -969,6 +970,7 @@ impl DiffView {
         })
         .detach();
         view.watch_unsent(cx);
+        view.watch_outbox(cx);
         // secondary-enter in a box sends it as its leading button does: into the pending
         // review when there is one, else at once.
         let sent = |event: &InputEvent| {
@@ -2312,6 +2314,7 @@ impl DiffView {
     /// Whether the pull request shown has a review pending, which new comments go into.
     fn review_pending(&self) -> bool {
         (self.pull.as_ref()).is_some_and(|p| p.pending_review.is_some())
+            || self.waiting_in_review().next().is_some()
     }
 
     /// Whether closing would lose text written for GitHub and not sent: in a reply, review
