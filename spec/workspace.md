@@ -790,6 +790,13 @@ fetch, earlier commits, comments, replies, reviews, suggestions, viewed marks, t
 resolution, actions, and pushes go through it, as do issue reads and changes, searches, the
 lists when asked for, and a check's log.
 
-Planned: stages and progress of a fetch, the pressed button showing the wait, placeholders
-where content will be, cancelling a slow call, and an assertion that no network call runs on
-the UI thread.
+The button pressed to send something shows a spinner until it is done, and those beside it
+take no clicks (`DiffView::pressed` and `pending`); a command from an agent shows on none.
+
+None of these may run on the thread that draws: a request to GitHub, `gh auth token`, a
+keychain read, or a git command to a remote panics there in a debug build
+(`detente_core::ui_thread`), which the acceptance suite runs. `ssh -G`, which reads ssh's
+configuration here and is asked once for each host alias, may.
+
+Planned: stages and progress of a fetch, placeholders where content will be, and cancelling
+a slow call.

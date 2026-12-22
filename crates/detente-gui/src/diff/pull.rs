@@ -116,6 +116,8 @@ pub struct PullViewState {
     pub closing: bool,
     /// Whether a merge, close, reopen, or ready for review is being sent.
     pub acting: bool,
+    /// The button that began what is being sent, which shows so ([`DiffView::pending`]).
+    pub(super) pressed: Option<gpui::ElementId>,
     /// How many commits the pull request's branch here has that GitHub's lacks, as read when
     /// the actions panel opened.
     pub unpushed: Option<usize>,
@@ -222,6 +224,7 @@ impl PullViewState {
             picking: None,
             closing: false,
             acting: false,
+            pressed: None,
             unpushed: None,
         }
     }
@@ -1841,6 +1844,7 @@ impl DiffView {
                     .ghost()
                     .small()
                     .label(label)
+                    .loading(matches!(self.pr.committed.get(id), Some(None)))
                     .disabled(done)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let result = this.commit_suggestion(i, j, window, cx);
@@ -1907,11 +1911,12 @@ impl DiffView {
             |id: &'static str, label: &'static str, in_review: bool, cx: &mut Context<Self>| {
                 Button::new((id, i))
                     .small()
-                    .label(if sending { "Sending..." } else { label })
+                    .label(label)
+                    .loading(self.pending((id, i)))
                     .disabled(sending)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let result = this.send_reply(in_review, window, cx);
-                        this.report(result, cx);
+                        this.pressed((id, i), result, cx);
                     }))
             };
         // With a review pending, adding to it leads.

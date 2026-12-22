@@ -28,6 +28,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The button that sends something to GitHub (a comment, a reply, a review, a merge) shows a
+  spinner until it is done, where every button beside it said "Sending...".
 - A check's state is said in the words the lists use (passed, failed, running), where the
   conversation said `success` and `failure`.
 - A pull request's diff no longer waits for the commits its branch was at before (the one

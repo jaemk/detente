@@ -847,6 +847,7 @@ impl Workspace {
                             .primary()
                             .small()
                             .label(label)
+                            .loading(form.sending)
                             .disabled(!ready)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.create_pull(window, cx)),

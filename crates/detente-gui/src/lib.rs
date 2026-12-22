@@ -1438,6 +1438,7 @@ pub fn serve() -> anyhow::Result<()> {
     let failed = std::rc::Rc::new(std::cell::RefCell::new(None));
     let report = failed.clone();
     application().run(move |cx| {
+        detente_core::ui_thread::claim();
         init(cx);
         watch_settings(cx);
         lsp::init(cx);
@@ -1538,6 +1539,7 @@ impl Start {
 pub fn run(path: Option<&Path>) {
     let start = Start::new(path);
     application().run(move |cx| {
+        detente_core::ui_thread::claim();
         init(cx);
         watch_settings(cx);
         lsp::init(cx);

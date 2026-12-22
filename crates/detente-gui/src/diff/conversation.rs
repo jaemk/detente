@@ -858,11 +858,12 @@ impl DiffView {
                     .ghost()
                     .xsmall()
                     .label("Re-run failed")
+                    .loading(self.pending("rerun-failed"))
                     .disabled(self.pr.acting)
                     .debug_selector(|| "rerun-failed".into())
                     .on_click(cx.listener(|this, _, window, cx| {
                         let result = this.pull_action(super::PullAction::RerunFailed, window, cx);
-                        this.report(result, cx);
+                        this.pressed("rerun-failed", result, cx);
                     }))
             });
             card(v_flex())
@@ -1171,11 +1172,12 @@ impl DiffView {
         let post = Button::new("post-comment")
             .primary()
             .small()
-            .label(if sending { "Sending..." } else { "Comment" })
+            .label("Comment")
+            .loading(self.pending("post-comment"))
             .disabled(sending)
             .on_click(cx.listener(|this, _, window, cx| {
                 let result = this.post_comment(window, cx);
-                this.report(result, cx);
+                this.pressed("post-comment", result, cx);
             }));
         Some(
             side_section(v_flex().id("conversation"))

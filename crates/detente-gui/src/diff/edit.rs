@@ -2,7 +2,7 @@
 
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::{Disableable, Sizable};
-use gpui::{App, AppContext, Context, InteractiveElement, Window};
+use gpui::{App, AppContext, Context, InteractiveElement, SharedString, Window};
 
 use super::{ChooseBase, DiffView};
 
@@ -125,7 +125,8 @@ impl DiffView {
     /// The boxes' Save and Cancel buttons, told apart by `place`.
     pub(super) fn pull_edit_buttons(&self, place: &str, cx: &mut Context<Self>) -> [Button; 2] {
         let acting = self.pr.acting;
-        let save = Button::new(format!("save-pull-{place}"))
+        let id = SharedString::from(format!("save-pull-{place}"));
+        let save = Button::new(id.clone())
             .debug_selector({
                 let name = format!("save-pull-{place}");
                 move || name
@@ -133,10 +134,11 @@ impl DiffView {
             .primary()
             .small()
             .label("Save")
+            .loading(self.pending(id.clone()))
             .disabled(acting)
-            .on_click(cx.listener(|this, _, window, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 let result = this.save_pull_edit(window, cx);
-                this.report(result, cx);
+                this.pressed(id.clone(), result, cx);
             }));
         let cancel = Button::new(format!("cancel-pull-{place}"))
             .ghost()

@@ -15,7 +15,7 @@ use detente_core::resolution::{Choice, State};
 use detente_core::settings::Settings;
 use detente_gui::diff::{GitHub, Item, PeopleChange, PullAction, new_thread};
 use detente_gui::instance::Instance;
-use gpui::{Focusable, SystemNotificationResponse, TestAppContext, VisualTestContext};
+use gpui::{App, Focusable, SystemNotificationResponse, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -3833,14 +3833,30 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
 
     // Text typed while a comment is sent stays in the box.
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text("First.", window, cx)));
-    vcx.update(|window, cx| diff.update(cx, |d, cx| d.post_comment(window, cx)))
-        .unwrap();
+    let pending = |vcx: &mut VisualTestContext| {
+        let of = |id: &'static str, cx: &App| diff.read(cx).pending(id);
+        vcx.update(|_, cx| (of("post-comment", cx), of("submit-approve", cx)))
+    };
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            let result = d.post_comment(window, cx);
+            d.pressed("post-comment", result, cx);
+        })
+    });
+    assert_eq!(pending(vcx), (true, false), "the button pressed says so");
     let typed = "First.\n\nSecond.";
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text(typed, window, cx)));
     vcx.run_until_parked();
+    assert_eq!(pending(vcx), (false, false));
+    // One sent by an agent is not of the button pressed last.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.post_comment(window, cx)))
+        .unwrap();
+    assert_eq!(pending(vcx), (false, false));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text(typed, window, cx)));
+    vcx.run_until_parked();
     let (summaries, text, _) = state(vcx);
-    assert_eq!(summaries.len(), 4, "posted");
-    assert_eq!(text, typed);
+    assert_eq!(summaries.len(), 5, "posted");
+    assert_eq!(text, "");
 }
 
 #[gpui::test]

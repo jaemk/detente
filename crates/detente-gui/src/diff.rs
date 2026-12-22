@@ -3678,6 +3678,9 @@ impl Focusable for DiffView {
 
 impl Render for DiffView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.sending && !self.pr.acting {
+            self.pr.pressed = None;
+        }
         self.follow_top(window, cx);
         self.sync_all(cx);
         let theme = cx.theme();

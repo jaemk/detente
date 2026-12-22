@@ -1341,6 +1341,7 @@ impl Workspace {
                     .primary()
                     .small()
                     .label(if shown.changing { "Saving..." } else { "Save" })
+                    .loading(shown.changing)
                     .disabled(shown.changing)
                     .on_click(cx.listener(|this, _, _, cx| this.save_issue_texts(cx)));
                 let cancel = Button::new("issue-cancel")
@@ -1512,7 +1513,8 @@ impl Workspace {
         let comment = Button::new("issue-comment")
             .small()
             .primary()
-            .label(if shown.posting { "Posting" } else { "Comment" })
+            .label("Comment")
+            .loading(shown.posting)
             .disabled(blank || shown.posting)
             .on_click(cx.listener(|this, _, window, cx| this.post_issue_comment(window, cx)));
         row.child(state)

@@ -635,10 +635,11 @@ impl DiffView {
             Button::new(id)
                 .small()
                 .label(label)
+                .loading(self.pending(id))
                 .disabled(acting)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let result = this.pull_action(action, window, cx);
-                    this.report(result, cx);
+                    this.pressed(id, result, cx);
                 }))
         };
         // GitHub refuses a merge with conflicts from anyone; what else blocks one can be passed
@@ -815,10 +816,11 @@ impl DiffView {
                             .small()
                             .danger()
                             .label(format!("Confirm: change the base to {base}"))
+                            .loading(self.pending("confirm-base"))
                             .disabled(acting)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let result = this.change_base(window, cx);
-                                this.report(result, cx);
+                                this.pressed("confirm-base", result, cx);
                             })),
                     )
                     .child(
@@ -848,10 +850,11 @@ impl DiffView {
                 .primary()
                 .label(format!("Push {count} {commits}"))
                 .tooltip(format!("Push {branch} here to the pull request's branch"))
+                .loading(self.pending("push-pull"))
                 .disabled(acting)
                 .on_click(cx.listener(|this, _, window, cx| {
                     let result = this.push_pull(window, cx);
-                    this.report(result, cx);
+                    this.pressed("push-pull", result, cx);
                 }))
         });
         let resolve = (open && conflicts).then(|| {
@@ -863,11 +866,11 @@ impl DiffView {
                     "Check out {branch}, merge {} into it, and show the conflicts",
                     pull.base_ref
                 ))
-                .loading(acting)
+                .loading(self.pending("resolve-conflicts"))
                 .disabled(acting)
                 .on_click(cx.listener(|this, _, _, cx| {
                     let result = this.resolve_conflicts(cx);
-                    this.report(result, cx);
+                    this.pressed("resolve-conflicts", result, cx);
                 }));
             if unpushed.is_none() {
                 button.primary()
