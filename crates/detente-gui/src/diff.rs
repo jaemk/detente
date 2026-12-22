@@ -69,6 +69,7 @@ pub use actions::{PullAction, checkout_branch};
 pub use declarations::{GoToChanged, ListChanged};
 pub use edit::SetPullBase;
 pub use find::{FIND_CONTEXT, FindState, find_in};
+pub(crate) use find::{find_bar, found_fill};
 pub use flow::Finish;
 pub use images::{ImageCompare, ImageMode, ImageSide, Images};
 pub(crate) use opening::keep_copy;
@@ -3562,45 +3563,13 @@ impl DiffView {
         let caret = caret.filter(|_| !found.iter().any(|(_, current)| *current));
         let found: Vec<_> = (found.into_iter())
             .filter(|(range, _)| range.end <= text.len())
-            .map(|(range, current)| {
-                let color = match current {
-                    true => theme.selection,
-                    false => gpui::Hsla {
-                        s: 0.1,
-                        ..theme.selection
-                    },
-                };
-                let fill = gpui::HighlightStyle {
-                    background_color: Some(color),
-                    ..Default::default()
-                };
-                (range, fill)
-            })
+            .map(|(range, current)| (range, find::found_fill(current, theme)))
             .collect();
-        let styles: Vec<_> = match found.is_empty() {
-            true => styles,
-            false => gpui::combine_highlights(styles, found).collect(),
-        };
-        let styles: Vec<_> = match caret {
-            Some(caret) => {
-                let under = gpui::HighlightStyle {
-                    background_color: Some(theme.info.opacity(0.5)),
-                    ..Default::default()
-                };
-                gpui::combine_highlights(styles, [(caret, under)]).collect()
-            }
-            None => styles,
-        };
-        let styles: Vec<_> = match chosen.filter(|chosen| !chosen.is_empty()) {
-            Some(chosen) => {
-                let fill = gpui::HighlightStyle {
-                    background_color: Some(theme.selection),
-                    ..Default::default()
-                };
-                gpui::combine_highlights(styles, [(chosen, fill)]).collect()
-            }
-            None => styles,
-        };
+        let styles = crate::chrome::fill_over(styles, found);
+        let caret = caret.map(|caret| (caret, theme.info.opacity(0.5)));
+        let styles = crate::chrome::fill_over(styles, caret.into_iter().collect());
+        let chosen = (chosen.filter(|chosen| !chosen.is_empty())).map(|c| (c, theme.selection));
+        let styles = crate::chrome::fill_over(styles, chosen.into_iter().collect());
         let ranges = crate::conflicts::identifiers(&text);
         // Where each starts in the line itself: the shown text has tabs as spaces.
         let starts: Vec<usize> = (ranges.iter())

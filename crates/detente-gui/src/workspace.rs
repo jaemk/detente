@@ -2934,11 +2934,17 @@ impl Workspace {
         );
         match shown {
             Ok(view) => {
-                if event.found.len() > 1
+                if (event.found.len() > 1 || event.listed.is_some())
                     && let Some(code) = self.view(view).cloned()
                 {
                     let found = event.found.clone();
-                    code.update(cx, |code, cx| code.choose(found, window, cx));
+                    code.update(cx, |code, cx| {
+                        code.choose(found, window, cx);
+                        if let Some(title) = event.listed.clone() {
+                            code.status = title.clone();
+                            code.choices_title = title;
+                        }
+                    });
                 }
             }
             Err(error) => conflicts.update(cx, |conflicts, cx| {

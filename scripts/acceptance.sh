@@ -675,6 +675,11 @@ scenario_docs() {
   sleep 0.5
   shot base "the toolbar's Base is selected and a Base column is left of Ours: the base's lines (hello {name}, u32 -> u32, a + b) numbered 1 to 11, its conflict rows a lighter red than the sides'"
   key alt+shift+b
+  key ctrl+f
+  gui type "add"
+  sleep 1
+  shot conflict-find "a find bar under the toolbar holding 'add', '1 of N' and arrows beside it, and each 'add' in the columns filled, over the green and blue of what a side changed too, the match gone to stronger than the others"
+  key Escape
   key Return
   sleep 1
   shot result-editor "the result editor below the regions, on the greet conflict's ours (hi {name}), numbered 2 as the file's line is, a status line with the cursor position, and no file header"

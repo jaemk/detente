@@ -8,7 +8,9 @@ use detente_core::command::Take;
 use detente_core::git::{Keep, Repo};
 use detente_core::operation::Operation;
 use detente_core::resolution::{Choice, Cursor, FileResolution, Region, Session, State};
-use detente_gui::conflicts::{self, ConflictView, Side, display, display_numbers, display_styles};
+use detente_gui::conflicts::{
+    self, ConflictView, Show, Side, display, display_numbers, display_styles,
+};
 use detente_gui::instance::Instance;
 use detente_gui::workspace::{View, Workspace};
 use detente_gui::{
@@ -75,7 +77,7 @@ fn cells_are_highlighted_by_the_file_s_language(cx: &mut TestAppContext) {
     };
     let (view, cx) = open(cx, session, None);
     let styled = |v: &ConflictView, side: Side, text: &str| -> Vec<String> {
-        v.cell_styles(0, 0, side, text, false)
+        v.cell_styles(0, 0, side, text, Show::All)
             .into_iter()
             .map(|(r, _)| text[r].to_owned())
             .collect()
@@ -154,12 +156,52 @@ fn settled_regions_are_labelled_with_what_settled_them() {
 #[test]
 fn collapsed_text_numbers_the_lines_it_shows() {
     let text: String = (0..10).map(|i| format!("{i}\n")).collect();
-    assert_eq!(display_numbers("a\nb\n", false, 4), [Some(5), Some(6)]);
+    assert_eq!(display_numbers("a\nb\n", Show::All, 4), [Some(5), Some(6)]);
     assert_eq!(
-        display_numbers(&text, true, 0),
+        display_numbers(&text, Show::Ends, 0),
         [Some(1), Some(2), Some(3), None, Some(8), Some(9), Some(10)]
     );
-    assert_eq!(display(&text, true).lines().count(), 7);
+    assert_eq!(display(&text, Show::Ends).lines().count(), 7);
+}
+
+#[test]
+fn collapsed_text_shows_the_lines_around_one() {
+    let text: String = (0..40).map(|i| format!("{i}\n")).collect();
+    let shown = |line: usize| {
+        let show = Show::Around(line);
+        let (text, numbers) = (display(&text, show), display_numbers(&text, show, 0));
+        // Each line is beside its own number.
+        for (line, number) in text.split('\n').zip(&numbers) {
+            match number {
+                Some(n) => assert_eq!(line, (n - 1).to_string()),
+                None => assert!(line.ends_with(" unchanged lines ..."), "{line}"),
+            }
+        }
+        assert_eq!(text.split('\n').count(), numbers.len());
+        let hidden: Vec<String> = (text.lines())
+            .filter(|l| l.starts_with("..."))
+            .map(|l| l.split(' ').nth(1).unwrap().to_owned())
+            .collect();
+        (numbers.iter().flatten().count(), hidden.join(" "))
+    };
+    assert_eq!(shown(20), (13, "14 13".into()));
+    assert_eq!(shown(0), (7, "33".into()), "with the first lines");
+    assert_eq!(shown(6), (13, "27".into()), "nothing is hidden before it");
+    assert_eq!(shown(7), (14, "26".into()), "nor one line alone");
+    assert_eq!(shown(8), (13, "2 25".into()));
+    assert_eq!(shown(39), (7, "33".into()));
+    assert_eq!(shown(99), (6, "34".into()), "no such line");
+
+    // Styles go with their lines.
+    let styles: Vec<_> = (text.match_indices("20").chain(text.match_indices("38")))
+        .map(|(at, m)| (at..at + m.len(), gpui::HighlightStyle::default()))
+        .collect();
+    let show = Show::Around(20);
+    let display = display(&text, show);
+    let styled: Vec<&str> = (display_styles(&text, show, 0, &styles).into_iter())
+        .map(|(r, _)| &display[r])
+        .collect();
+    assert_eq!(styled, ["20", "38"]);
 }
 
 #[gpui::test]
@@ -174,7 +216,7 @@ fn cells_are_numbered_by_their_side_s_lines(cx: &mut TestAppContext) {
                 Side::Ours => regions[i].ours(),
                 _ => regions[i].theirs(),
             };
-            v.cell_numbers(0, i, side, text, false).map(|(n, _)| n)
+            v.cell_numbers(0, i, side, text, Show::All).map(|(n, _)| n)
         };
         // a b c / keep / x = 1: a conflict, the unchanged line, a conflict.
         assert_eq!(numbers(v, Side::Ours, 0), Some(vec![Some(1)]));
@@ -206,11 +248,13 @@ fn the_base_shows_as_a_column_on_request(cx: &mut TestAppContext) {
     assert!(shown(cx));
     view.update(cx, |v, _| {
         let text = v.session.files[0].regions[2].base().to_owned();
-        let styled: Vec<String> = (v.cell_styles(0, 2, Side::Base, &text, false).into_iter())
-            .map(|(r, _)| text[r].to_owned())
-            .collect();
+        let styled: Vec<String> = (v
+            .cell_styles(0, 2, Side::Base, &text, Show::All)
+            .into_iter())
+        .map(|(r, _)| text[r].to_owned())
+        .collect();
         assert!(styled.contains(&"let".to_owned()), "{styled:?}");
-        let numbers = v.cell_numbers(0, 2, Side::Base, &text, false);
+        let numbers = v.cell_numbers(0, 2, Side::Base, &text, Show::All);
         assert_eq!(numbers.map(|(n, _)| n), Some(vec![Some(3)]));
     });
     cx.dispatch_action(detente_gui::ToggleBase);
@@ -224,8 +268,8 @@ fn collapsed_text_keeps_the_styles_of_the_lines_it_shows() {
     let styles: Vec<_> = (0..10)
         .map(|i| (5 + 11 * i..5 + 11 * i + 3, gpui::HighlightStyle::default()))
         .collect();
-    let shown = display(&text, true);
-    let styled: Vec<_> = display_styles(&text, true, 5, &styles)
+    let shown = display(&text, Show::Ends);
+    let styled: Vec<_> = display_styles(&text, Show::Ends, 5, &styles)
         .into_iter()
         .map(|(r, _)| r)
         .collect();
@@ -944,6 +988,237 @@ fn definitions_open_in_each_side_revision(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| {
         assert_eq!(v.status, "no definition of theirs_fn in HEAD")
     });
+}
+
+/// A merge stopped on a call: ours calls `ours_fn`, which our side defines twice and uses in a
+/// second file, theirs `theirs_fn`.
+fn side_calls() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let commit = |main: &str, other: Option<(&str, &str)>, message: &str| {
+        std::fs::write(d.join("main.rs"), main).unwrap();
+        if let Some((path, text)) = other {
+            std::fs::write(d.join(path), text).unwrap();
+        }
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", message]);
+    };
+    git(d, &["init", "-q"]);
+    commit("helper();\n", None, "base");
+    git(d, &["checkout", "-qb", "topic"]);
+    commit(
+        "theirs_fn();\n",
+        Some(("theirs.rs", "fn theirs_fn() {}\n")),
+        "theirs",
+    );
+    git(d, &["checkout", "-q", "main"]);
+    let ours = "// a\n// b\n// c\nfn ours_fn() {}\n\nmod b {\n    fn ours_fn() {}\n}\n";
+    commit("ours_fn();\n", Some(("ours.rs", ours)), "ours");
+    git(d, &["merge", "-q", "topic"]);
+    dir
+}
+
+/// Clicks the start of a line of a cell, by its selector.
+fn click_line(line: &'static str, button: gpui::MouseButton, cx: &mut VisualTestContext) {
+    let bounds = cx.debug_bounds(line).expect(line);
+    let at = bounds.origin + gpui::point(gpui::px(3.), bounds.size.height / 2.);
+    cx.simulate_mouse_down(at, button, gpui::Modifiers::none());
+    cx.simulate_mouse_up(at, button, gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_identifier_clicked_is_navigated_from(cx: &mut TestAppContext) {
+    let dir = side_calls();
+    let (session, repo) = detente_gui::load(dir.path()).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.simulate_keystrokes("shift-f12");
+    assert_eq!(status(&view, cx), "click an identifier first");
+
+    click_line("Theirs-0-0", gpui::MouseButton::Left, cx);
+    let word = view
+        .read_with(cx, |v, _| v.word().cloned())
+        .expect("a word");
+    assert_eq!((word.name.as_str(), word.side), ("theirs_fn", Side::Theirs));
+    cx.simulate_keystrokes("f12");
+    cx.run_until_parked();
+    let code = shown_code(cx).expect("the definition");
+    code.read_with(cx, |code, _| {
+        assert_eq!(code.location.path, Path::new("theirs.rs"));
+        assert_eq!(code.rev.as_deref(), Some("MERGE_HEAD"));
+    });
+    assert_eq!(status(&view, cx), "theirs_fn: theirs.rs:1 in MERGE_HEAD");
+}
+
+#[gpui::test]
+fn references_are_listed_from_a_side(cx: &mut TestAppContext) {
+    let dir = side_calls();
+    let (session, repo) = detente_gui::load(dir.path()).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    click_line("Ours-0-0", gpui::MouseButton::Left, cx);
+    cx.simulate_keystrokes("shift-f12");
+    cx.run_until_parked();
+    let listed = "3 references to ours_fn in HEAD";
+    assert_eq!(status(&view, cx), listed);
+    let code = shown_code(cx).expect("the references");
+    code.read_with(cx, |code, _| {
+        assert_eq!(code.choices.len(), 3);
+        assert_eq!(code.choices[0].path, Path::new("main.rs"), "the file first");
+        assert_eq!(code.choices_title, listed);
+        assert_eq!(code.rev.as_deref(), Some("HEAD"));
+    });
+}
+
+#[gpui::test]
+fn a_right_click_offers_what_is_there(cx: &mut TestAppContext) {
+    let dir = side_calls();
+    let (session, repo) = detente_gui::load(dir.path()).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    let labels = |v: &ConflictView| -> Vec<&'static str> {
+        (v.menu_items(0).into_iter().flatten())
+            .map(|(label, _)| label)
+            .collect()
+    };
+    let conflict = ["Take Ours", "Take Theirs", "Edit Result"];
+    view.read_with(cx, |v, _| assert_eq!(labels(v)[..3], conflict));
+    click_line("Ours-0-0", gpui::MouseButton::Right, cx);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.word().map(|w| w.name.as_str()), Some("ours_fn"));
+        let named = ["Go to Definition", "Peek Definition", "Find References"];
+        assert_eq!(labels(v)[..3], named);
+        assert_eq!(labels(v)[3..6], conflict);
+    });
+}
+
+#[gpui::test]
+fn a_definition_is_peeked_at_over_the_conflict(cx: &mut TestAppContext) {
+    let dir = side_calls();
+    let (session, repo) = detente_gui::load(dir.path()).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    let peeked = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            let peek = v.peek()?;
+            let to = peek.shown()?;
+            Some((to.line, peek.lines.first().cloned()?))
+        })
+    };
+    click_line("Ours-0-0", gpui::MouseButton::Left, cx);
+    cx.simulate_keystrokes("alt-f12");
+    assert_eq!(peeked(cx), Some((3, (2, "// b".into()))));
+    assert!(cx.debug_bounds("conflict-peek").is_some());
+    assert!(shown_code(cx).is_none(), "the conflicts stay in front");
+    // Keys go to the peek: `down` is its next definition.
+    cx.simulate_keystrokes("down");
+    assert_eq!(peeked(cx), Some((6, (5, String::new()))));
+    cx.simulate_keystrokes("down");
+    assert_eq!(peeked(cx).map(|(line, _)| line), Some(3), "around");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(peeked(cx), None);
+    // The view has the keys again.
+    cx.simulate_keystrokes("alt-f12 down");
+    assert_eq!(peeked(cx).map(|(line, _)| line), Some(3));
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    let code = shown_code(cx).expect("the definition gone to");
+    code.read_with(cx, |code, _| {
+        assert_eq!(code.location.path, Path::new("ours.rs"));
+        assert_eq!(code.location.line, 6);
+        assert!(code.choices.is_empty(), "no picker");
+    });
+    view.read_with(cx, |v, _| {
+        assert!(v.peek().is_none());
+        assert_eq!(state(v, 0, 0), State::Open);
+    });
+}
+
+/// A file with a conflict, 60 unchanged lines, and another conflict.
+fn long_file() -> Session {
+    let middle: String = (0..60).map(|i| format!("line {i}\n")).collect();
+    let text = |a: &str, b: &str| format!("{a}\n{middle}{b}\n");
+    Session {
+        files: vec![FileResolution::new(
+            "long".into(),
+            &text("first", "last"),
+            &text("first Ours needle", "last ours"),
+            &text("first theirs needle", "last needle theirs"),
+        )],
+        other: Vec::new(),
+    }
+}
+
+#[gpui::test]
+fn text_is_found_across_the_columns(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, long_file(), None);
+    cx.simulate_keystrokes("secondary-f");
+    cx.simulate_input("needle");
+    cx.run_until_parked();
+    let place = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let at = v
+                .find
+                .at
+                .map(|i| (v.find.found[i].region, v.find.found[i].side));
+            (v.find_place(cx), at)
+        })
+    };
+    assert_eq!(place(cx), ("1 of 3".into(), Some((0, Side::Ours))));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(place(cx), ("2 of 3".into(), Some((0, Side::Theirs))));
+    cx.simulate_keystrokes("f3");
+    assert_eq!(place(cx), ("3 of 3".into(), Some((2, Side::Theirs))));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.cursor, at(0, 2), "its conflict is current")
+    });
+    cx.simulate_keystrokes("enter");
+    assert_eq!(place(cx).0, "1 of 3", "around");
+    cx.simulate_keystrokes("shift-enter");
+    assert_eq!(place(cx).0, "3 of 3");
+
+    // Taking a side changes what the result has, and so what is found.
+    view.update(cx, |v, _| v.set(State::Chosen(Choice::Theirs)));
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert_eq!(place(cx).0, "4 of 4", "the result's is before theirs");
+
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |v, _| assert!(!v.find.open));
+    // The view has the keys again, and f3 goes on.
+    cx.simulate_keystrokes("f3");
+    assert_eq!(place(cx).0, "1 of 4");
+    cx.simulate_keystrokes("alt-left");
+    view.read_with(cx, |v, _| {
+        assert_eq!(state(v, 0, 0), State::Chosen(Choice::Ours));
+    });
+}
+
+#[gpui::test]
+fn a_match_in_collapsed_text_is_shown(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, long_file(), None);
+    // The match, after the first lines, the count of those hidden, and the lines before it.
+    assert!(cx.debug_bounds("Ours-1-7").is_none());
+    cx.simulate_keystrokes("secondary-f");
+    cx.simulate_input("line 30");
+    cx.run_until_parked();
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.find_place(cx), "1 of 1", "unchanged text counts once");
+        assert_eq!(v.find.found[0].line, 30);
+    });
+    for line in ["Ours-1-7", "Result-1-7", "Theirs-1-7"] {
+        assert!(cx.debug_bounds(line).is_some(), "{line}");
+    }
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.update(cx, |v, _| v.select_file(0));
+        window.refresh();
+    });
+    let text = "nowhere";
+    cx.simulate_keystrokes("secondary-a");
+    cx.simulate_input(text);
+    cx.run_until_parked();
+    assert_eq!(status(&view, cx), "\"nowhere\" is not in this file");
 }
 
 #[gpui::test]

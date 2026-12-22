@@ -1,6 +1,7 @@
 //! Small pieces drawn the same way across views: a path as a breadcrumb, the status bar, a
 //! chip, and an avatar.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use detente_core::github::Reviews;
@@ -10,8 +11,8 @@ use gpui::component::native_menu::NativeMenu;
 use gpui::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, ClickEvent, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    App, ClickEvent, HighlightStyle, Hsla, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 /// `path` (from the repository at `root`) as its directories, muted, each followed by a
@@ -403,6 +404,42 @@ pub(crate) fn pager(
         .child(button("next", "Next", IconName::ChevronRight).on_click(next))
 }
 
+/// `styles` with `fills` over them, both in order and apart. Where they overlap the fill's color
+/// is the background: `gpui::combine_highlights` alone takes either's.
+pub(crate) fn fill_over(
+    styles: Vec<(Range<usize>, HighlightStyle)>,
+    fills: Vec<(Range<usize>, Hsla)>,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    if fills.is_empty() {
+        return styles;
+    }
+    let mut under = Vec::with_capacity(styles.len());
+    for (range, style) in styles {
+        let mut start = range.start;
+        for (fill, _) in &fills {
+            let (from, to) = (fill.start.max(start), fill.end.min(range.end));
+            if from < to {
+                under.push((start..from, style));
+                let plain = HighlightStyle {
+                    background_color: None,
+                    ..style
+                };
+                under.push((from..to, plain));
+                start = to;
+            }
+        }
+        under.push((start..range.end, style));
+    }
+    let fills = fills.into_iter().map(|(range, color)| {
+        let fill = HighlightStyle {
+            background_color: Some(color),
+            ..Default::default()
+        };
+        (range, fill)
+    });
+    gpui::combine_highlights(under, fills).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -437,5 +474,33 @@ mod tests {
             Some("https://example.com/a")
         );
         assert_eq!(link_target("docs/x.md", None), None, "relative to no page");
+    }
+
+    #[test]
+    fn a_fill_is_over_the_background_under_it() {
+        let (word, found) = (gpui::red(), gpui::blue());
+        let style = |background| HighlightStyle {
+            background_color: background,
+            color: Some(gpui::green()),
+            ..Default::default()
+        };
+        let styles = vec![(0..6, style(Some(word))), (8..10, style(None))];
+        let over = fill_over(styles.clone(), vec![(2..4, found), (5..9, found)]);
+        let shown: Vec<_> = (over.into_iter())
+            .map(|(r, s)| (r, s.background_color, s.color.is_some()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (0..2, Some(word), true),
+                (2..4, Some(found), true),
+                (4..5, Some(word), true),
+                (5..6, Some(found), true),
+                (6..8, Some(found), false),
+                (8..9, Some(found), true),
+                (9..10, None, true),
+            ]
+        );
+        assert_eq!(fill_over(styles.clone(), Vec::new()), styles);
     }
 }
