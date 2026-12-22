@@ -38,6 +38,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A diff says when a file became executable or a symbolic link, or stopped being one, shows the
   commits a submodule was and is at, and says that an empty file is empty.
 - A file in a directory that took the place of a file can be staged.
+- Discarding a deleted file whose name is a directory now, or whose directory is a file now, is
+  refused while that has files not discarded with it. It deleted them, and Put Back did not have
+  them.
+- A file moved into a directory of its own old name can be staged and discarded.
 - Boxes clicked one right after the other to stage files all count, and show it at once.
 
 ## [0.13.0] - 2026-12-22

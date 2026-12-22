@@ -21,7 +21,9 @@ changed, so nothing depends on a patch applying.
 
 DiscardLines and DiscardFile put lines or a file back as `HEAD` has them, in the index too, once
 confirmed over the diff (escape is no). An untracked file is deleted. What was discarded is first written as a
-patch under `.git/detente/discarded/`, kept 30 days, and Put Back applies it.
+patch under `.git/detente/discarded/`, kept 30 days, and Put Back applies it. A file is not put
+back over another that is not discarded too: one in a directory that took its place, or one that
+took the place of its directory. A submodule is discarded in its own repository.
 
 Files with something staged that the list does not have (outside the part of the repository the
 diff is of, or as `HEAD` has them again) are named over Commit, and counted by it, as a commit
