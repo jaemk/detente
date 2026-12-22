@@ -585,10 +585,11 @@ impl DiffView {
         Ok(())
     }
 
-    /// Reads the pull request again, after a sign in, when it failed for want of a token.
+    /// Reads the pull request again, now that another token is used, when it failed for want of
+    /// one or for what the one before may do.
     pub(crate) fn signed_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wanted = self.pr.sync_error.as_deref();
-        if wanted.is_some_and(crate::sign_in::offers) && !self.holds_refresh() {
+        if wanted.is_some_and(crate::sign_in::of_token) && !self.holds_refresh() {
             let _ = self.refresh_pull(window, cx);
         }
     }
@@ -1469,7 +1470,7 @@ impl DiffView {
                 )
         };
         let error = self.pr.sync_error.clone().map(|error| {
-            let (text, button) = crate::sign_in::said("pull-sign-in", &error);
+            let (text, button) = crate::sign_in::said("pull-sign-in", &error, cx);
             message("dismiss-pull-error", text, button, red, |this| {
                 this.pr.sync_error = None;
             })

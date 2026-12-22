@@ -150,6 +150,7 @@ impl DiffView {
         };
         opening.fetching = true;
         record_viewed(pull, cx);
+        crate::account::ensure(cx);
         // A comment sent on the copy shown is not in what was read.
         if self.pr.writes.get() == writes {
             let mut pull = pull.clone();
@@ -220,17 +221,25 @@ impl DiffView {
             .gap_2()
             .text_color(muted);
         if !self.pr.refreshing {
+            let page = self.pull.as_ref().map(|pull| {
+                let url = pull.url.clone();
+                Button::new("open-page")
+                    .debug_selector(|| "open-page".into())
+                    .small()
+                    .ghost()
+                    .label("Open on GitHub")
+                    .on_click(move |_, _, cx| cx.open_url(&url))
+            });
+            let again = Button::new("open-again")
+                .small()
+                .label("Try Again")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let result = this.refresh_pull(window, cx);
+                    this.report(result, cx);
+                }));
             return Some(
                 body.child("The pull request did not open.")
-                    .child(
-                        Button::new("open-again")
-                            .small()
-                            .label("Try again")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let result = this.refresh_pull(window, cx);
-                                this.report(result, cx);
-                            })),
-                    )
+                    .child(h_flex().gap_2().child(again).children(page))
                     .into_any_element(),
             );
         }

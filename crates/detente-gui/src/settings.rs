@@ -75,7 +75,12 @@ pub fn set(settings: Settings, cx: &mut App) {
     if let Some(servers) = crate::lsp::servers(cx) {
         servers.set_settings(settings.lsp.clone());
     }
-    cx.default_global::<AppSettings>().settings = settings;
+    let state = cx.default_global::<AppSettings>();
+    let another_token = state.settings.github != settings.github;
+    state.settings = settings;
+    if another_token {
+        crate::account::changed(cx);
+    }
     apply_theme(None, cx);
     apply_keys(cx);
     cx.refresh_windows();

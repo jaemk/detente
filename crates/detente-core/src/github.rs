@@ -1516,6 +1516,33 @@ struct Refused {
     refused: bool,
 }
 
+/// Whose token a host is asked with, and where it comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Account {
+    pub login: String,
+    pub source: TokenSource,
+    /// Whether it is of the GitHub App, which reads and writes only where that is installed.
+    pub app: bool,
+    /// Whether `gh` has a token too, which could be used in place of the keychain's.
+    pub gh: bool,
+}
+
+/// Whose the token for `host` is that the settings `github` choose.
+pub fn account(github: &crate::settings::GitHub, host: &str) -> Result<Account, String> {
+    let (token, source) = find_token(github, host, from_gh, env, keychain_token)?;
+    let login = viewer_login(host, &token).map_err(|why| match why {
+        Unconfirmed::Refused(said) => format!("GitHub refuses the token: {said}"),
+        Unconfirmed::Unasked(said) => said,
+    })?;
+    let kept = source == TokenSource::Keychain;
+    Ok(Account {
+        login,
+        source,
+        app: kept && matches!(kept_token(host), Ok(Some(Kept::App { .. }))),
+        gh: kept && from_gh(host).is_some_and(|token| !token.trim().is_empty()),
+    })
+}
+
 /// Why [`viewer_login`] has no login.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Unconfirmed {
@@ -1727,16 +1754,26 @@ fn minutes(seconds: u64) -> String {
 /// What GitHub says when a GitHub App's token asks for what the app may not do there.
 const NOT_INSTALLED: &str = "Resource not accessible by integration";
 
+/// How GitHub starts saying that a repository does not exist or the token may not read it.
+const UNSEEN: &str = "Could not resolve to a Repository with the name '";
+
 /// `error` as GitHub gave it, with what it means when it is the refusal of a GitHub App's
-/// token: the app is not installed on the repository, and where it is installed.
+/// token: the app is not installed on the repository, and where it is installed. A private
+/// repository without the app is answered as one that does not exist.
 fn explained(error: &str, host: &str) -> String {
-    if !error.contains(NOT_INSTALLED) {
+    let why = if error.contains(NOT_INSTALLED) {
+        "the GitHub App is not installed on this repository, or may not do this there".to_owned()
+    } else if let Some((name, _)) =
+        (error.split_once(UNSEEN)).and_then(|(_, rest)| rest.split_once('\''))
+    {
+        format!("there is no repository {name}, or it is private and the token may not read it")
+    } else {
         return error.to_owned();
-    }
+    };
     let install = crate::github_app::install_url(host, crate::github_app::SLUG);
     format!(
-        "the GitHub App is not installed on this repository, or may not do this there: install \
-         it at {install}, or use another token (see `detente auth status`)"
+        "{why}: install the GitHub App at {install}, or use another token (see `detente auth \
+         status`)"
     )
 }
 
@@ -5697,15 +5734,21 @@ mod tests {
         assert_eq!(
             refused,
             "the GitHub App is not installed on this repository, or may not do this there: \
-             install it at https://github.com/apps/detente-app/installations/new, or use another \
-             token (see `detente auth status`)"
+             install the GitHub App at https://github.com/apps/detente-app/installations/new, or \
+             use another token (see `detente auth status`)"
+        );
+        let unseen = "Could not resolve to a Repository with the name 'o/secret'.";
+        assert_eq!(
+            explained(unseen, GITHUB),
+            "there is no repository o/secret, or it is private and the token may not read it: \
+             install the GitHub App at https://github.com/apps/detente-app/installations/new, or \
+             use another token (see `detente auth status`)"
         );
         assert_eq!(explained("Bad credentials", GITHUB), "Bad credentials");
         let rest = "GitHub answered 403 Forbidden: Resource not accessible by integration";
         assert!(
-            explained(rest, "ghe.example.com").contains(
-                "install it at https://ghe.example.com/apps/detente-app/installations/new"
-            )
+            explained(rest, "ghe.example.com")
+                .contains("install the GitHub App at https://ghe.example.com/apps/detente-app/")
         );
         assert_eq!(kind_of("ghp_abc"), Kept::Personal);
         let app = crate::github_app::AppToken {

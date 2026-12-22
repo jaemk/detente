@@ -17,6 +17,7 @@ pub struct SettingsView {
 
 impl SettingsView {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+        crate::account::ensure(cx);
         SettingsView {
             focus: cx.focus_handle(),
         }
@@ -228,7 +229,8 @@ impl Render for SettingsView {
                 });
             div().debug_selector(|| id.to_owned()).child(button)
         });
-        let github = vec![
+        let mut github: Vec<AnyElement> = crate::account::row(cx).into_iter().collect();
+        github.extend([
             flag(
                 &settings,
                 Flag::ReadAhead,
@@ -240,7 +242,7 @@ impl Render for SettingsView {
                 .child(div().w(px(140.)).child("Token from"))
                 .children(sources)
                 .into_any_element(),
-        ];
+        ]);
         let servers = vec![
             flag(
                 &settings,
