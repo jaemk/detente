@@ -14,6 +14,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   GitHub...", "Fetching the commits of #7...", "Posting comment...") at the foot of the
   window while a call to GitHub or a fetch lasts over 150 ms, so a wait does not look like
   a freeze.
+- Review > "Sign In to GitHub..." signs in through the GitHub App from the window: the code
+  with a button to copy it and open GitHub, then the page to install the app. An error for
+  want of a token has a button that opens it, and what failed is read again once signed in.
 - "Copy Phone Link" in a pull request's tab menu: its page on the site for phones
   (`[web] url` in the settings, `https://detente.kominick.com` by default, `""` for none).
 - `detente auth logout`, another name for `detente auth clear-token`. Removing a GitHub App's
@@ -36,6 +39,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - With the side panel hidden, listing pull requests or issues, or starting a new one, opened
   it inside the hidden panel, where it was neither seen nor took keys. It shows the panel.
+- A sign in to a GitHub Enterprise host that expired named the command to sign in to
+  github.com again.
 - `detente auth login` ended when GitHub could not be reached while it waited. It keeps
   waiting until the code expires.
 - GitHub's "Resource not accessible by integration" is reported as the GitHub App not being

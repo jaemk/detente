@@ -45,6 +45,7 @@ pub mod reopen;
 pub mod restore;
 pub mod settings;
 pub mod settings_view;
+pub mod sign_in;
 pub mod start;
 pub mod tours;
 pub mod tree;
@@ -343,6 +344,8 @@ actions!(
         NewPull,
         /// Open an issue of the repository the side panel lists, with a form there (REVIEW-1).
         NewIssue,
+        /// Sign in to GitHub with a code typed on its site, and install the GitHub App (ARCH-3).
+        SignIn,
         /// Record the shown repository's work tree as reviewed (WORKSP-9).
         MarkReviewed,
         /// Show what changed in the shown repository's work tree since `HEAD` (WORKSP-8).
@@ -1131,6 +1134,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Issues", ListIssues),
                 MenuItem::action("New Pull Request...", NewPull),
                 MenuItem::action("New Issue...", NewIssue),
+                MenuItem::action("Sign In to GitHub...", SignIn),
                 MenuItem::separator(),
                 MenuItem::action("Refresh Pull Request", RefreshPull),
                 MenuItem::action("Mark File Viewed", ToggleViewed),
