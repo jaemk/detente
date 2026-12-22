@@ -25,6 +25,7 @@ pub mod git;
 pub mod github;
 pub mod github_app;
 pub mod graph;
+pub mod hidden_trees;
 pub mod history;
 #[cfg(unix)]
 pub mod ipc;

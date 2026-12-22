@@ -34,7 +34,7 @@ mod notes;
 mod preview;
 pub mod refactor;
 pub mod replace;
-mod server;
+pub(crate) mod server;
 mod symbols;
 
 use crate::lsp::Ask;
@@ -113,11 +113,9 @@ impl DefinitionProvider for Definitions {
             self.rev.clone(),
             self.path.borrow().clone(),
         );
-        // The work tree's language server answers first (NAVIGA-8).
-        let client = rev
-            .is_none()
-            .then(|| crate::lsp::running(repo.root(), &here, cx))
-            .flatten();
+        // The language server that reads the revision answers first (NAVIGA-8).
+        let client = crate::hidden::root(&repo, rev.as_deref(), cx)
+            .and_then(|root| crate::lsp::running(&root, &here, cx));
         let file = here.clone();
         let query = name.clone();
         // An empty answer from the server: defined outside the work tree only.
@@ -669,12 +667,11 @@ impl CodeView {
                 return state.folding(false);
             }
             state.lsp_mut().definition_provider = Some(provider);
-            if rev.is_none() {
-                state.lsp_mut().hover_provider = Some(Rc::new(crate::lsp::Hovers {
-                    root: repo.root().to_owned(),
-                    path: shown.clone(),
-                }));
-            }
+            state.lsp_mut().hover_provider = Some(Rc::new(crate::lsp::Hovers {
+                repo: repo.clone(),
+                rev: rev.clone(),
+                path: shown.clone(),
+            }));
             state.lsp_mut().show_document = Some(Rc::new(
                 move |params: &ShowDocumentParams, window: &mut Window, cx: &mut App| {
                     follow(view.clone(), &found.borrow(), params, window, cx)
@@ -687,8 +684,11 @@ impl CodeView {
         // view never gave the server its file.
         cx.on_release(|this: &mut Self, cx| {
             this.release_pictures(cx);
-            if this.rev.is_none() && !this.scratch && this.unreadable.is_none() {
-                crate::lsp::close(this.repo.root(), &this.shown.borrow(), cx);
+            if !this.scratch
+                && this.unreadable.is_none()
+                && let Some(root) = this.server_root(cx)
+            {
+                crate::lsp::close(&root, &this.shown.borrow(), cx);
             }
         })
         .detach();
@@ -864,25 +864,25 @@ impl CodeView {
                 }
             })
             .detach();
-            cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor().timer(LSP_POLL).await;
-                    let alive = this.update(cx, |this, cx| {
-                        if this.in_front.get() {
-                            this.check_diagnostics(cx);
-                        }
-                    });
-                    if alive.is_err() {
-                        break;
-                    }
-                }
-            })
-            .detach();
         }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(LSP_POLL).await;
+                let alive = this.update(cx, |this, cx| {
+                    if this.in_front.get() {
+                        this.check_diagnostics(cx);
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         code
     }
 
-    /// Gives the work tree's language server the shown text when it changed, and shows the
+    /// Gives the file's language server the shown text when it changed, and shows the
     /// diagnostics it last published for the file when they are new (NAVIGA-10).
     pub fn check_diagnostics(&mut self, cx: &mut Context<Self>) {
         self.read_server_state(cx);
@@ -892,12 +892,20 @@ impl CodeView {
             return;
         }
         let path = self.shown.borrow().clone();
-        let Some(client) = crate::lsp::running(self.repo.root(), &path, cx) else {
+        let Some(root) = self.server_root(cx) else {
+            // The server on the pull request was stopped, or reads a newer head.
+            if self.diagnostics_shown.take().is_some() {
+                self.lsp_synced = false;
+                self.show_diagnostics(Vec::new(), cx);
+            }
+            return;
+        };
+        let Some(client) = crate::lsp::running(&root, &path, cx) else {
             // A server that ran for the file stopped: it starts again, and is given the text
             // once it runs. One that stops before it publishes is not started again.
-            if self.rev.is_none() && self.diagnostics_shown.take().is_some() {
+            if self.diagnostics_shown.take().is_some() {
                 self.lsp_synced = false;
-                crate::lsp::start(self.repo.root(), &path, cx);
+                crate::lsp::start(&root, &path, cx);
             }
             return;
         };
@@ -927,6 +935,10 @@ impl CodeView {
         self.diagnostics_shown = shown;
         self.diagnostics_stale = false;
         let found = client.diagnostics(&path, &text);
+        self.show_diagnostics(found, cx);
+    }
+
+    fn show_diagnostics(&mut self, found: Vec<lsp_types::Diagnostic>, cx: &mut Context<Self>) {
         self.editor.update(cx, |state, cx| {
             let text = state.text().clone();
             if let Some(diagnostics) = state.diagnostics_mut() {
@@ -1033,15 +1045,15 @@ impl CodeView {
         self.load_choices(choices, cx);
     }
 
-    /// Lists the diagnostics the work tree's language servers published in the picker, each
+    /// Lists the diagnostics the revision's language servers published in the picker, each
     /// with its severity and message (NAVIGA-10).
     pub fn show_problems(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.rev.is_some() {
-            self.status = "problems are listed for the work tree".into();
+        let Some(root) = self.server_root(cx) else {
+            self.status = "no language server reads this revision".into();
             cx.notify();
             return;
-        }
-        let Some(problems) = crate::lsp::problems(self.repo.root(), cx) else {
+        };
+        let Some(problems) = crate::lsp::problems(&root, cx) else {
             self.status = "no language server is running".into();
             cx.notify();
             return;
@@ -1095,9 +1107,9 @@ impl CodeView {
         (!selected.is_empty() && !selected.contains('\n')).then(|| selected.to_owned())
     }
 
-    /// What a language server is asked about the cursor's symbol: the work tree's server for
-    /// the shown file, if it runs and this is the work tree, the file, its text, and the
-    /// cursor's byte offset.
+    /// What a language server is asked about the cursor's symbol: the server for the shown
+    /// file, if one runs that reads this revision, the file, its text, and the cursor's byte
+    /// offset.
     fn at_cursor(
         &self,
         cx: &App,
@@ -1108,11 +1120,7 @@ impl CodeView {
         usize,
     ) {
         let path = self.shown.borrow().clone();
-        let client = self
-            .rev
-            .is_none()
-            .then(|| crate::lsp::running(self.repo.root(), &path, cx))
-            .flatten();
+        let client = (self.server_root(cx)).and_then(|root| crate::lsp::running(&root, &path, cx));
         let editor = self.editor.read(cx);
         (client, path, editor.text().to_string(), editor.cursor())
     }
@@ -1534,12 +1542,9 @@ impl CodeView {
     /// [`Repo::symbols`] finds. A search another one replaced is dropped when it finishes.
     fn symbols_run(&mut self, query: String, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let (repo, rev) = (self.repo.clone(), self.rev.clone());
-        let clients = match rev {
-            None => (crate::lsp::servers(cx))
-                .map(|s| s.clients(repo.root()))
-                .unwrap_or_default(),
-            Some(_) => Vec::new(),
-        };
+        let clients = (self.server_root(cx).zip(crate::lsp::servers(cx)))
+            .map(|(root, servers)| servers.clients(&root))
+            .unwrap_or_default();
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(FIND_DELAY).await;
             if this
@@ -3037,11 +3042,12 @@ impl CodeView {
                     let unread = self.unreadable.take().is_some();
                     let was = self.shown.replace(to.path.clone());
                     // The server reads the file left from disk again: its unsaved edits are gone.
-                    if self.rev.is_none() && (was != to.path || unread) {
-                        crate::lsp::showing(self.repo.root(), &to.path, cx);
+                    let root = self.server_root(cx);
+                    if let Some(root) = root.as_ref().filter(|_| was != to.path || unread) {
+                        crate::lsp::showing(root, &to.path, cx);
                         // A file not shown was never given to the server.
                         if !unread {
-                            crate::lsp::close(self.repo.root(), &was, cx);
+                            crate::lsp::close(root, &was, cx);
                         }
                     }
                     self.vim_text_replaced();
@@ -3049,8 +3055,8 @@ impl CodeView {
                     self.diagnostics_shown = None;
                     self.bookmarks.replaced();
                     self.decorate(cx);
-                    if self.rev.is_none() && to.path.is_relative() {
-                        crate::lsp::start(self.repo.root(), &to.path, cx);
+                    if let Some(root) = root.filter(|_| to.path.is_relative()) {
+                        crate::lsp::start(&root, &to.path, cx);
                     }
                     self.refresh_blame(cx);
                     self.read_head(cx);

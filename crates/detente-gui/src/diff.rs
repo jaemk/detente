@@ -54,6 +54,7 @@ mod moved;
 mod opening;
 mod people;
 mod pull;
+mod pull_server;
 mod range;
 mod read_hunks;
 mod review;
@@ -331,9 +332,20 @@ pub struct OpenDefinition {
     pub rev: Option<String>,
     pub name: String,
     pub ask: Ask,
-    /// Where the identifier is in the work tree's file, for its language server: the path, the
-    /// 0-based line, and the byte in the line; `None` in other revisions.
-    pub at: Option<(PathBuf, usize, usize)>,
+    /// Where the identifier is for a language server; `None` in revisions none reads.
+    pub at: Option<ServerPlace>,
+}
+
+/// A place in a file a language server reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerPlace {
+    /// The work tree the server is on: the repository's, or a hidden one (NAVIGA-8).
+    pub root: PathBuf,
+    pub path: PathBuf,
+    /// 0-based.
+    pub line: usize,
+    /// The byte in the line.
+    pub byte: usize,
 }
 
 impl gpui::EventEmitter<OpenDefinition> for DiffView {}
@@ -415,7 +427,9 @@ pub struct DiffView {
     problems_from: Option<(PathBuf, u64)>,
     /// The file this view opened in its language server, which it closes there when it shows
     /// another or is gone.
-    lsp_opened: Option<PathBuf>,
+    lsp_opened: Option<(PathBuf, PathBuf)>,
+    /// Whether [`DiffView::poll_server`] runs.
+    polls_server: bool,
     /// The images read.
     pictures: images::Pictures,
     /// The files changed, by path.
@@ -913,6 +927,7 @@ impl DiffView {
             problems: Vec::new(),
             problems_from: None,
             lsp_opened: None,
+            polls_server: false,
             pictures: Default::default(),
             viewed_marks,
             read_marks,
@@ -934,9 +949,7 @@ impl DiffView {
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
         cx.on_release(|this: &mut Self, cx| {
             this.release_images(|_| false, cx);
-            if let Some(path) = &this.lsp_opened {
-                crate::lsp::close(this.repo.root(), path, cx);
-            }
+            this.stop_pull_server(cx);
             // One closed before its diff showed is not complete.
             if let Some(pull) = this
                 .pull
@@ -1034,20 +1047,8 @@ impl DiffView {
         )
         .detach();
         if view.rev.is_none() {
-            cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor().timer(LSP_POLL).await;
-                    let alive = this.update(cx, |this, cx| {
-                        if this.in_front.get() {
-                            this.check_diagnostics(cx);
-                        }
-                    });
-                    if alive.is_err() {
-                        break;
-                    }
-                }
-            })
-            .detach();
+            view.polls_server = true;
+            view.poll_server(cx);
             cx.spawn_in(window, async move |this, cx| {
                 loop {
                     cx.background_executor().timer(WORK_TREE_POLL).await;
@@ -1671,13 +1672,11 @@ impl DiffView {
         self.problems.clear();
         self.problems_from = None;
         let path = &self.files[index].path;
-        if let Some(opened) = self.lsp_opened.take_if(|p| p != path) {
-            crate::lsp::close(self.repo.root(), &opened, cx);
+        if self.lsp_opened.as_ref().is_some_and(|(_, p)| p != path) {
+            self.close_in_server(cx);
         }
-        // A work tree file's language server answers its definitions and references (NAVIGA-8).
-        if self.rev.is_none() {
-            crate::lsp::start(self.repo.root(), path, cx);
-        }
+        // The file's language server answers its definitions and references (NAVIGA-8).
+        self.start_server(cx);
     }
 
     /// Takes a file's computed diff, or why there is none, as the shown file's.
@@ -2425,36 +2424,40 @@ impl DiffView {
             Some(Row::Removed { .. }) => Some(self.base.clone()),
             _ => self.rev.clone(),
         };
-        let at = at.and_then(|at| self.work_tree_place(row, at));
+        let at = at.and_then(|at| self.server_place(row, at, cx));
         cx.emit(OpenDefinition { rev, name, ask, at });
     }
 
-    /// Gives the work tree's language server the shown file when no view opened it there, and
+    /// Gives the file's language server the shown file when no view opened it there, and
     /// places what it last published for the file on the rows of its lines when that is new
     /// (NAVIGA-10).
     pub fn check_diagnostics(&mut self, cx: &mut Context<Self>) {
-        if self.rev.is_some() {
+        let Some(root) = self.server_root(cx) else {
             return;
-        }
+        };
         let Some(path) = self.files.get(self.selected).map(|f| f.path.clone()) else {
             return;
         };
-        let Some(client) = crate::lsp::running(self.repo.root(), &path, cx) else {
+        let Some(client) = crate::lsp::running(&root, &path, cx) else {
             // A server that ran for the file stopped: it starts again. One that stops before
             // it publishes is not started again.
             if self.problems_from.take().is_some() {
-                crate::lsp::start(self.repo.root(), &path, cx);
+                crate::lsp::start(&root, &path, cx);
             }
             return;
         };
-        let file = self.repo.root().join(&path);
+        let file = root.join(&path);
         if !client.is_open(&path)
             && let Ok(text) = std::fs::read_to_string(&file)
         {
-            if self.lsp_opened.as_ref() != Some(&path) {
-                crate::lsp::showing(self.repo.root(), &path, cx);
+            let opened = Some((root, path.clone()));
+            if self.lsp_opened != opened {
+                self.close_in_server(cx);
+                if let Some((root, path)) = &opened {
+                    crate::lsp::showing(root, path, cx);
+                }
+                self.lsp_opened = opened;
             }
-            self.lsp_opened = Some(path.clone());
             self.problems_from = None;
             let (client, path) = (client.clone(), path.clone());
             cx.background_spawn(async move {
@@ -2525,18 +2528,21 @@ impl DiffView {
             .or_else(|| on_row().min_by_key(|p| crate::lsp::severity_rank(p.severity)))
     }
 
-    /// Where byte `at` of row `row`'s line is in the work tree's file, when the row is the
-    /// work tree's: its path, 0-based line, and the byte.
-    fn work_tree_place(&self, row: usize, at: usize) -> Option<(PathBuf, usize, usize)> {
-        if self.rev.is_some() {
-            return None;
-        }
+    /// Where byte `at` of row `row`'s line is for a language server, when one reads the diff's
+    /// new version and the row is in it.
+    fn server_place(&self, row: usize, at: usize, cx: &App) -> Option<ServerPlace> {
+        let root = self.server_root(cx)?;
         let new = match self.diff.rows.get(row)? {
             Row::Same { new, .. } | Row::Added { new } => *new,
             Row::Removed { .. } => return None,
         };
         let file = self.files.get(self.selected)?;
-        Some((file.path.clone(), new.checked_sub(1)?, at))
+        Some(ServerPlace {
+            root,
+            path: file.path.clone(),
+            line: new.checked_sub(1)?,
+            byte: at,
+        })
     }
 
     /// Places the caret at byte `at` of row `row`'s line, moving the cursor there.
@@ -4236,7 +4242,13 @@ impl Render for DiffView {
                             })),
                     )
                     .child(crate::chrome::status_end(
-                        h_flex().gap_3().children(place).children(at),
+                        h_flex()
+                            .gap_3()
+                            .children(self.pr.server.state().and_then(|(program, state)| {
+                                crate::code::server::state_chip(program, state, cx)
+                            }))
+                            .children(place)
+                            .children(at),
                         self.kind,
                         cx,
                     )),
@@ -4334,6 +4346,12 @@ impl Render for DiffView {
                     let result = this.check_out_pull(cx);
                     this.report(result, cx);
                 }))
+                .on_action(
+                    cx.listener(|this, _: &crate::TogglePullServer, window, cx| {
+                        let result = this.toggle_pull_server(window, cx);
+                        this.report(result, cx);
+                    }),
+                )
                 .on_action(
                     cx.listener(|this, _: &crate::MergePull, _, cx| this.show_actions(true, cx)),
                 )

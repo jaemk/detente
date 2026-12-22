@@ -111,6 +111,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Desktop notifications when a pull request asks for your review, when someone replies in a thread
   of yours, and when a pull request of yours is approved or has changes asked for. Clicking one
   opens it, at the thread for a reply. `notify.reviews` turns them off.
+- A language server on a pull request's code: Actions > Start language server checks the head out in
+  a hidden `git worktree`, for definitions, references, hovers, and errors without touching the work
+  tree. It asks first, since a server can run the code it reads.
 
 ### Changed
 

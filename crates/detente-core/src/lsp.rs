@@ -827,6 +827,15 @@ impl Client {
         )
     }
 
+    /// Closes every file open, as [`Client::close`] does one.
+    pub fn close_all(&self) -> Result<(), String> {
+        let open: Vec<PathBuf> = {
+            let documents = self.documents.lock().unwrap_or_else(|e| e.into_inner());
+            documents.keys().cloned().collect()
+        };
+        open.iter().try_for_each(|path| self.close(path))
+    }
+
     /// Whether `path` was opened in the server with [`Client::sync`].
     pub fn is_open(&self, path: &Path) -> bool {
         let documents = self.documents.lock().unwrap_or_else(|e| e.into_inner());
@@ -1674,6 +1683,15 @@ impl Servers {
         let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
         running.get(&key)?.get()?;
         running.remove(&key)?.get()?.clone().ok()
+    }
+
+    /// Forgets the servers of the work tree at `root`, which is going away: one still starting
+    /// ends once it started. Returns the running ones, to be dropped off the UI thread.
+    pub fn remove_root(&self, root: &Path) -> Vec<Arc<Client>> {
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        (running.extract_if(|(r, _), _| r == root))
+            .filter_map(|(_, slot)| slot.get()?.clone().ok())
+            .collect()
     }
 
     /// The work trees with a running server.

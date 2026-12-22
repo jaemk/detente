@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use detente_core::command::{Command, Diagnostic, Outcome, SourcePlace, SymbolAsk};
 use detente_core::git::Repo;
-use detente_core::lsp::{Client, DiskState, Problem, Servers, changes_since, language_of};
+use detente_core::lsp::{Client, DiskState, Problem, Servers, State, changes_since, language_of};
 use detente_core::navigate::Location;
 use gpui::component::input::{HoverProvider, Rope};
 use gpui::{App, AppContext, AsyncApp, Global, Task, Window};
@@ -431,9 +431,38 @@ pub fn close(root: &Path, path: &Path, cx: &mut App) {
     .detach();
 }
 
+/// Forgets which files of the work tree at `root` views give its servers: it holds other files
+/// now, or is going away.
+pub(crate) fn forget_shown(root: &Path, cx: &mut App) {
+    let showing = &mut cx.default_global::<Showing>().0;
+    showing.retain(|(r, _), _| r != root);
+}
+
+/// Ends the servers of the work tree at `root`, which is going away, off the UI thread.
+pub(crate) fn stop_root(root: &Path, cx: &mut App) -> gpui::Task<()> {
+    forget_shown(root, cx);
+    cx.default_global::<Watched>().0.remove(root);
+    let clients = servers(cx).map(|servers| servers.remove_root(root));
+    // Dropping one asks it to shut down and waits.
+    cx.background_spawn(async move { drop(clients) })
+}
+
 /// The running server for `path` in the work tree at `root`.
 pub fn running(root: &Path, path: &Path, cx: &App) -> Option<Arc<Client>> {
     servers(cx)?.running(root, path)
+}
+
+/// The program of the server for `path` in the work tree at `root` and where it is: none for a
+/// file with no server, or one not started.
+pub fn state(root: &Path, path: &Path, cx: &App) -> Option<(String, State)> {
+    let servers = servers(cx)?;
+    let program = servers.command(path)?.into_iter().next()?;
+    let program = (Path::new(&program).file_name())
+        .map_or(program.clone(), |name| name.to_string_lossy().into_owned());
+    match servers.state(root, path) {
+        State::None => None,
+        state => Some((program, state)),
+    }
 }
 
 /// The diagnostics the running servers of the work tree at `root` published, sorted by place;
@@ -814,9 +843,10 @@ fn shown_text(root: &Path, path: &Path, cx: &App) -> Option<String> {
     })
 }
 
-/// Hovers from the work tree's server (NAVIGA-7).
+/// Hovers from the server that reads the shown revision, if one does (NAVIGA-7).
 pub struct Hovers {
-    pub root: PathBuf,
+    pub repo: Repo,
+    pub rev: Option<String>,
     /// The file shown.
     pub path: Rc<RefCell<PathBuf>>,
 }
@@ -830,7 +860,8 @@ impl HoverProvider for Hovers {
         cx: &mut App,
     ) -> Task<anyhow::Result<Option<lsp_types::Hover>>> {
         let path = self.path.borrow().clone();
-        let Some(client) = running(&self.root, &path, cx) else {
+        let root = crate::hidden::root(&self.repo, self.rev.as_deref(), cx);
+        let Some(client) = root.and_then(|root| running(&root, &path, cx)) else {
             return Task::ready(Ok(None));
         };
         let text = text.to_string();

@@ -905,6 +905,22 @@ impl DiffView {
                 let result = this.check_out_pull(cx);
                 this.report(result, cx);
             }));
+        let on = self.pr.server.wanted();
+        let server = Button::new("pull-server")
+            .ghost()
+            .small()
+            .label(match on {
+                true => "Stop language server",
+                false => "Start language server",
+            })
+            .tooltip(
+                "Real definitions, references, hovers, and errors in the pull request's code, \
+                 read in a copy beside your work tree",
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                let result = this.toggle_pull_server(window, cx);
+                this.report(result, cx);
+            }));
         let cancel = Button::new("close-actions")
             .ghost()
             .small()
@@ -942,6 +958,7 @@ impl DiffView {
                         .children(base)
                         .children(close)
                         .child(checkout)
+                        .child(server)
                         .child(div().child(cancel)),
                 )
                 .into_any_element(),

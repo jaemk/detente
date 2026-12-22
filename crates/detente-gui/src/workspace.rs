@@ -1829,19 +1829,27 @@ impl Workspace {
         }
     }
 
-    /// Lists the work tree's problems (NAVIGA-10) in a code view of the focused pane at the
-    /// first, from a diff view; its status bar says when there are none.
+    /// Lists the problems (NAVIGA-10) of a pull request with a language server, else the work
+    /// tree's, in a code view of the focused pane at the first, from a diff view; its status bar
+    /// says when there are none.
     fn show_problems(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(View::Diff(diff)) = self.active_view().cloned() else {
             return;
         };
-        let repo = diff.read(cx).repo().clone();
-        let status = match crate::lsp::problems(repo.root(), cx) {
+        let (repo, rev) = {
+            let diff = diff.read(cx);
+            (diff.repo().clone(), diff.rev.clone())
+        };
+        let (root, rev) = match crate::hidden::root(&repo, rev.as_deref(), cx) {
+            Some(root) => (root, rev),
+            None => (repo.root().to_owned(), None),
+        };
+        let status = match crate::lsp::problems(&root, cx) {
             None => "no language server is running".to_owned(),
             Some(problems) if problems.is_empty() => "no problems".to_owned(),
             Some(problems) => {
                 let first = problems[0].location.clone();
-                match self.show(repo, None, first, None, window, cx) {
+                match self.show(repo, rev, first, None, window, cx) {
                     Ok(view) => {
                         if let Some(code) = self.view(view).cloned() {
                             code.update(cx, |code, cx| code.show_problems(window, cx));
@@ -1873,21 +1881,25 @@ impl Workspace {
             (d.repo().clone(), d.path().to_path_buf())
         };
         let (rev, name, wanted_ask) = (event.rev.clone(), event.name.clone(), event.ask);
-        // What no search finds is asked only where a server answers: the work tree.
+        // What no search finds is asked only where a server answers: the work tree, and a pull
+        // request with one.
         if !wanted_ask.searched() && event.at.is_none() {
             diff.update(cx, |diff, cx| {
                 let what = wanted_ask.of();
-                diff.status = Some(format!("{what} a name are found in the work tree only"));
+                diff.status = Some(match diff.pull.is_some() {
+                    true => format!("{what} a name need its language server (Actions)"),
+                    false => format!("{what} a name are found in the work tree only"),
+                });
                 cx.notify();
             });
             return;
         }
         let (search, wanted, query) = (repo.clone(), rev.clone(), name.clone());
-        // The work tree's language server answers first (NAVIGA-8).
-        let asked = event.at.clone().and_then(|(path, line, byte)| {
-            crate::lsp::start(repo.root(), &path, cx);
-            let client = crate::lsp::running(repo.root(), &path, cx)?;
-            Some((client, repo.root().join(&path), path, line, byte))
+        // The language server of the revision answers first (NAVIGA-8).
+        let asked = event.at.clone().and_then(|at| {
+            crate::lsp::start(&at.root, &at.path, cx);
+            let client = crate::lsp::running(&at.root, &at.path, cx)?;
+            Some((client, at.root.join(&at.path), at.path, at.line, at.byte))
         });
         let found = cx.background_spawn(async move {
             let at = asked.and_then(|(client, file, path, line, byte)| {
