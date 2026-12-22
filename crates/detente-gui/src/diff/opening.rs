@@ -48,6 +48,7 @@ impl DiffView {
             record_viewed(&pull, cx);
         }
         view.set_pull(pull, window, cx);
+        view.read_left(cx);
         match base {
             Some(base) => view.show_copy(base, window, cx),
             None => view.find_copy(window, cx),
@@ -112,15 +113,20 @@ impl DiffView {
                     this.pr.opening = None;
                     this.base = base;
                     this.show_read(read, window, cx);
+                    this.count_since_left(cx);
                 }
             });
         })
         .detach();
     }
 
-    /// Shows the files of `read` and the diff of the first.
+    /// Shows the files of `read` and the diff of the first, or of the one the user was at when
+    /// they left the pull request, at the line they were on.
     pub(super) fn show_read(&mut self, read: Read, window: &mut Window, cx: &mut Context<Self>) {
         self.files = read.files;
+        if self.go_to_left(window, cx) {
+            return;
+        }
         match read.first {
             Some(first) => self.show(0, first, window, cx),
             None => self.select_later(0, false, window, cx),
@@ -245,6 +251,96 @@ impl DiffView {
                 .children(crate::busy::cancel_button("opening-cancel", cx))
                 .into_any_element(),
         )
+    }
+}
+
+/// The changes of a pull request since the user had it open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SinceLeft {
+    /// The head it was shown at then.
+    pub from: String,
+    /// How many files changed since.
+    pub files: usize,
+}
+
+impl DiffView {
+    /// Keeps where the user is in the pull request, for when it is opened again.
+    pub(crate) fn note_left(&self, cx: &App) {
+        let dir = cx.try_global::<PullCopies>().and_then(|dir| dir.0.as_ref());
+        let shown = self.files.get(self.selected);
+        // One still opening has not come to where they were.
+        let (Some(dir), Some(pull), Some(file), None) = (dir, &self.pull, shown, self.pr.opening)
+        else {
+            return;
+        };
+        let (old, new) = self.cursor_lines();
+        let left = detente_core::saved::Left {
+            head: pull.head_oid.clone(),
+            path: file.path.clone(),
+            old,
+            new,
+        };
+        // Best effort: without it the pull request opens at its first file.
+        if let Err(error) = detente_core::saved::leave(dir, &pull.repository, pull.number, &left) {
+            log::info!("{error}");
+        }
+    }
+
+    /// Reads where the user was in the pull request when they left it.
+    fn read_left(&mut self, cx: &App) {
+        let dir = cx.try_global::<PullCopies>().and_then(|dir| dir.0.as_ref());
+        if let (Some(dir), Some(pull)) = (dir, &self.pull) {
+            self.pr.left = detente_core::saved::left(dir, &pull.repository, pull.number);
+            self.pr.left_head = self.pr.left.as_ref().map(|left| left.head.clone());
+        }
+    }
+
+    /// Goes to where the user was in the pull request, which this new view shows already.
+    pub(crate) fn recall(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.read_left(cx);
+        self.go_to_left(window, cx);
+        self.count_since_left(cx);
+    }
+
+    /// Shows the file the user was at when they left, at their line: whether it is still changed.
+    fn go_to_left(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(left) = self.pr.left.take() else {
+            return false;
+        };
+        let Some(index) = self.files.iter().position(|f| f.path == left.path) else {
+            return false;
+        };
+        self.reloading = Some((left.path, left.old, left.new));
+        self.select_later(index, false, window, cx);
+        true
+    }
+
+    /// Counts, off the UI thread, the files changed between the head the user last had open and
+    /// the one shown, when they are two.
+    pub(super) fn count_since_left(&mut self, cx: &mut Context<Self>) {
+        self.pr.since_left = None;
+        let (Some(from), Some(pull)) = (self.pr.left_head.clone(), &self.pull) else {
+            return;
+        };
+        let (repo, head) = (self.repo.clone(), pull.head_oid.clone());
+        if from == head {
+            return;
+        }
+        let (since, to) = (from.clone(), head.clone());
+        // None when the commit is no longer here, as after its branch was pushed over.
+        let counted = cx.background_spawn(async move {
+            changed(&repo, &since, Some(&to), None).map_or(0, |files| files.len())
+        });
+        cx.spawn(async move |this, cx| {
+            let files = counted.await;
+            let _ = this.update(cx, |this, cx| {
+                if files > 0 && this.pull.as_ref().is_some_and(|p| p.head_oid == head) {
+                    this.pr.since_left = Some(SinceLeft { from, files });
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 }
 

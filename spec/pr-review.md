@@ -69,7 +69,13 @@ pull request that changed since it was viewed has a dot: the recently viewed are
 and one never viewed has no dot. Above a search's results, Author puts `author:` at the end of
 the box for a login, Label lists the repository's labels, each adding or taking out its
 `label:"NAME"`, and Draft (pull requests) does the same with `draft:true`: what the box says is
-the whole filter. Once the lists are
+the whole filter. NextReview
+(`secondary-alt-n`) opens the pull request after the shown one, around the list's end, of those
+that ask for the viewer's review: For You's while that tab shows, else the listed repository's,
+which are listed first when they are not (`crates/detente-gui/src/pulls/queue.rs`). A review
+submitted here, the user's or an agent's (`ReviewSent`), takes its pull request out of both, and
+its header then names the next with how many are left (`PullViewState::next_review`,
+`crates/detente-gui/tests/review_flow.rs`). Once the lists are
 read, the first 10 pull requests that ask for the viewer's review are read ahead, one after the
 other off the UI thread: each is read, its commits fetched (leaving `FETCH_HEAD`), and its copy
 kept, so it opens as one read before does. The viewer's own among the first 10 listed that they
@@ -417,7 +423,13 @@ Built: the commit the viewer's latest submitted review was on is read with the p
 (`PullRequest::reviewed_oid`). Clicking a commit in the conversation's timeline limits the
 diff to it, and shift-clicking another extends that to the commits between; the header's
 Since my review (when the reviewed commit is not the head) limits it to the reviewed commit
-through the head. While limited, the header shows the range with All changes, the commits
+through the head. Where the user was, the file, the cursor's line, and the head, is kept as a
+pull request's tab closes or the app quits (`detente_core::saved::Left`, `pulls/OWNER/NAME/N.at`
+beside its copy): opened again, also by a command, it shows that file at that line, or its first
+file when that one is no longer changed (`DiffView::note_left`). When its head is another by
+then, "N files changed since you were here" limits the diff to the changes between the two
+heads; when the one left was the reviewed one, Since my review gives the count instead
+(`PullViewState::since_left`). While limited, the header shows the range with All changes, the commits
 shown are marked in the timeline, review threads are hidden, and new comments are refused;
 going to a thread shows all the changes again (`crates/detente-gui/tests/pulls.rs`). The
 reviewed commit and the commits before and after each force-push are fetched when missing,

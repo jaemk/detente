@@ -2544,6 +2544,7 @@ impl Workspace {
             .detach();
         cx.subscribe_in(view, window, Self::show_pull_conflicts)
             .detach();
+        cx.subscribe_in(view, window, Self::review_sent).detach();
         cx.subscribe_in(view, window, Self::choose_pull_base)
             .detach();
     }
@@ -2657,6 +2658,7 @@ impl Workspace {
                     let mut view = DiffView::with_read(repo, None, base, rev, read, window, cx);
                     view.set_pull(pull, window, cx);
                     view.pr.conversation = described;
+                    view.recall(window, cx);
                     view
                 });
                 self.follow_diff(&view, window, cx);
@@ -4812,6 +4814,9 @@ impl Render for Workspace {
                 cx.listener(|this, _: &MessageAgent, window, cx| this.compose_message(window, cx)),
             )
             .on_action(cx.listener(|this, _: &crate::SignIn, window, cx| this.sign_in(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &crate::NextReview, window, cx| this.next_review(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &crate::ListPulls, window, cx| {
                 if this.pull_list.is_some() {
                     this.close_pull_list(window, cx);

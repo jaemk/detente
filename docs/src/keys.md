@@ -215,6 +215,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-[` | `PreviousActivity` | Go to the previous entry of the activity list. |
 | `alt-cmd-m / ctrl-alt-m` | `MessageAgent` | Write a message to the agent with the selection (AGENT-9). |
 | `alt-cmd-p / ctrl-alt-p` | `ListPulls` | List the shown repository's pull requests, or close the list (REVIEW-1). |
+| `alt-cmd-n / ctrl-alt-n` | `NextReview` | Open the next pull request that asks for your review (REVIEW-1). |
 | `alt-cmd-o / ctrl-alt-o` | `ListIssues` | List the shown repository's issues, or close the list (REVIEW-1). |
 | `alt-cmd-r / ctrl-alt-r` | `MarkReviewed` | Record the shown repository's work tree as reviewed (WORKSP-9). |
 | `alt-cmd-s / ctrl-alt-s` | `SwitchBranch` | List the shown repository's branches to switch to one, or make one of the name typed (GITOPS-4). |

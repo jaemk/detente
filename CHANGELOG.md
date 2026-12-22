@@ -28,6 +28,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (approve, sent by `secondary-enter`), and `?` (what can be done, with its keys), beside `r`.
 - Approve and merge, in the box submitting a review: approves the pull request, then merges it, or
   turns on auto-merge while it waits for its checks.
+- `secondary-alt-n` (Review > Next Review) opens the next pull request that asks for your review.
+  Once a review is submitted, the header offers it and says how many are left.
+- A pull request opens at the file and line you left it at, also after a restart, and says how
+  many files changed since, with the diff of only those changes.
 - Review > Mark Generated Files Viewed, Mark Listed Files Viewed, and Resolve Outdated Threads.
 - The agent tools `get_status`, `stage` (files, or the changes at given lines), and `commit`. A
   commit, the agent's or yours, is listed in the activity, where a click shows what it changed.

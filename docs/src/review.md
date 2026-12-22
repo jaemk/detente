@@ -17,6 +17,10 @@ A dot marks a pull request that changed since you last viewed it. Above a search
 
 For You lists the pull requests of every repository that ask for your review, leaving out archived repositories. One opens from the listed repository or a folder you opened lately whose remote is its repository. With neither, open that repository first, or use Open in Browser; detente does not clone.
 
+`secondary-alt-n`, or Review > Next Review, opens the next pull request that asks for your review, of those For You lists while it shows, else of the listed repository. Once you submit a review, the header offers the next one and says how many are left.
+
+A pull request opened again shows the file and line you left it at. When commits were pushed since, the header has "3 files changed since you were here", which limits the diff to them.
+
 `detente PATH` opens a repository on its uncommitted changes (or its README) and lists its pull requests when it has a GitHub remote.
 
 ![A pull request's description, files with viewed state, and a review thread under its line](images/pull.png)

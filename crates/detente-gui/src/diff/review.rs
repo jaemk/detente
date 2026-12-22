@@ -705,6 +705,7 @@ impl DiffView {
                         }
                         this.pr.finishing = false;
                         this.say_done(format!("submitted the {}", event_name(event)), cx);
+                        cx.emit(super::ReviewSent);
                     }
                     Err(error) => {
                         this.pr.sync_error = Some(format!("could not submit the review: {error}"))

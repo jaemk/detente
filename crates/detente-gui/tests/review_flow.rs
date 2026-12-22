@@ -6,6 +6,7 @@ use std::process::Command as Process;
 use std::sync::{Arc, Mutex};
 
 use detente_core::command::{Command, Request, Target};
+use detente_core::diff::Row;
 use detente_core::github::{
     Client, MergeMethod, MergeState, PullFile, PullRequest, Repository, ReviewComment,
     ReviewThread, Side, Viewed,
@@ -127,6 +128,19 @@ fn thread(id: &str, outdated: bool) -> ReviewThread {
     }
 }
 
+fn run(cx: &mut TestAppContext, command: Command) {
+    let request = Request {
+        id: 1,
+        target: Target::Focused,
+        session: None,
+        named: false,
+        command,
+    };
+    let running = cx.update(|cx| cx.spawn(async move |cx| instance::run(None, request, cx).await));
+    cx.foreground_executor().block_test(running).unwrap();
+    cx.run_until_parked();
+}
+
 /// Opens `pull`, whose commits are in `d`, diffed from `base`, in a window.
 fn open<'a>(
     cx: &'a mut TestAppContext,
@@ -140,16 +154,7 @@ fn open<'a>(
         base,
         pane: None,
     };
-    let request = Request {
-        id: 1,
-        target: Target::Focused,
-        session: None,
-        named: false,
-        command: opens,
-    };
-    let running = cx.update(|cx| cx.spawn(async move |cx| instance::run(None, request, cx).await));
-    cx.foreground_executor().block_test(running).unwrap();
-    cx.run_until_parked();
+    run(cx, opens);
     let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
     vcx.run_until_parked();
@@ -414,4 +419,183 @@ fn many_files_are_marked_viewed_and_threads_resolved_at_once(cx: &mut TestAppCon
         refused.starts_with("could not resolve 1 thread"),
         "{refused}"
     );
+}
+
+#[gpui::test]
+fn the_next_pull_request_asking_for_review_opens_until_none_does(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    cx.update(|cx| cx.set_global(detente_gui::pulls::Recent(None)));
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (pull, base) = repository(d);
+    let origin = "https://github.com/o/n.git";
+    git(d, &["remote", "add", "origin", origin]);
+    let head = pull.head_oid.clone();
+    github(cx, move |query, vars| {
+        let listed = |n: u64| {
+            json!({"number": n, "title": format!("T{n}"), "url": "u", "isDraft": false,
+                   "updatedAt": "t", "author": {"login": "them"}})
+        };
+        if query.contains("mutation") {
+            return None;
+        }
+        let Some(number) = vars["number"].as_u64() else {
+            let requested = [1, 2, 3].map(listed);
+            return Some(json!({"data": {
+                "requested": {"nodes": requested}, "mine": {"nodes": []},
+            }}));
+        };
+        Some(json!({"data": {"repository": {"pullRequest": {
+            "id": format!("PR_{number}"), "number": number, "title": format!("T{number}"),
+            "body": "", "url": "u", "state": "OPEN", "isDraft": false,
+            "author": {"login": "them"}, "baseRefName": "main", "headRefName": "fix",
+            "updatedAt": "t", "baseRefOid": base, "headRefOid": head,
+            "additions": 1, "deletions": 1,
+            "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+        }}}}))
+    });
+    run(
+        cx,
+        Command::Open {
+            repo: d.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    );
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.update(|_, cx| ws.update(cx, |ws, _| ws.pull_list = None));
+    let next = |vcx: &mut VisualTestContext| {
+        press(vcx, "secondary-alt-n");
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            let diff = ws.active_view().unwrap().diff().unwrap().read(cx);
+            (
+                diff.pull.as_ref().unwrap().number,
+                ws.notice.clone().unwrap_or_default(),
+            )
+        })
+    };
+    // Approves the one shown, giving the one it offers next, with how many are left.
+    let approve = |vcx: &mut VisualTestContext| {
+        let diff = vcx.update(|_, cx| ws.read(cx).active_view().unwrap().diff().unwrap().clone());
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| d.submit_from_box(Finish::Approve, window, cx))
+        });
+        vcx.run_until_parked();
+        assert_eq!(error(vcx, &diff), None);
+        vcx.update(|_, cx| {
+            let next = diff.read(cx).pr.next_review.clone();
+            next.map(|next| (next.number, next.title, next.left))
+        })
+    };
+
+    // Listed first, when they are not.
+    assert_eq!(next(vcx), (1, String::new()));
+    // One passed over still asks.
+    assert_eq!(next(vcx), (2, String::new()));
+    assert_eq!(approve(vcx), Some((3, "T3".into(), 2)));
+    assert_eq!(next(vcx), (3, String::new()));
+    assert_eq!(approve(vcx), Some((1, "T1".into(), 1)));
+    assert_eq!(next(vcx), (1, String::new()));
+    assert_eq!(approve(vcx), None);
+    let none = "no other pull request asks for your review";
+    assert_eq!(next(vcx), (1, none.into()));
+}
+
+#[gpui::test]
+fn a_pull_request_opens_where_it_was_left(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    github(cx, |_, _| None);
+    let copies = tempfile::tempdir().unwrap();
+    let kept = copies.path().to_path_buf();
+    cx.update(|cx| cx.set_global(detente_gui::diff::PullCopies(Some(kept))));
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (pull, base) = repository(d);
+    let place = |vcx: &mut VisualTestContext, diff: &Entity<DiffView>| {
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            (d.path().display().to_string(), d.cursor_row())
+        })
+    };
+
+    let (diff, vcx) = open(cx, d, pull.clone(), base.clone());
+    assert_eq!(place(vcx, &diff).0, "Cargo.lock", "the first file");
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.show_file(Path::new("a.rs"), Some(38), window, cx)
+        })
+    })
+    .unwrap();
+    let was = place(vcx, &diff);
+    assert_eq!(was, ("a.rs".into(), Some(Row::Added { new: 38 })));
+    drop(diff);
+    let close = |vcx: &mut VisualTestContext| {
+        vcx.dispatch_action(detente_gui::CloseTab);
+        vcx.run_until_parked();
+    };
+    close(vcx);
+
+    // As the command line opens it.
+    let ws = vcx.update(|_, cx| cx.global::<Instance>().windows[0].workspace.clone());
+    let diff = vcx.update(|window, cx| {
+        let repo = detente_core::git::Repo::discover(d).unwrap();
+        let read = detente_gui::diff::Read::new(&repo, &base, Some(&pull.head_oid), None);
+        let (pull, base, read) = (pull.clone(), base.clone(), read.unwrap());
+        ws.update(cx, |ws, cx| {
+            ws.open_pull(repo, pull, base, read, None, window, cx)
+                .unwrap();
+            ws.active_view().unwrap().diff().unwrap().clone()
+        })
+    });
+    vcx.run_until_parked();
+    assert_eq!(place(vcx, &diff), was);
+    let since = vcx.update(|_, cx| diff.read(cx).pr.since_left.clone());
+    assert_eq!(since, None);
+    drop(diff);
+    close(vcx);
+
+    // Commits pushed since are offered.
+    std::fs::write(d.join("b.rs"), "b3\n").unwrap();
+    git(d, &["commit", "-qam", "more"]);
+    let mut pushed = pull.clone();
+    pushed.head_oid = git(d, &["rev-parse", "HEAD"]);
+    let start = |vcx: &mut VisualTestContext, pull: &PullRequest| {
+        let repo = detente_core::git::Repo::discover(d).unwrap();
+        let (pull, base) = (pull.clone(), base.clone());
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.start_pull(repo, pull, Some(base), window, cx).unwrap();
+                ws.active_view().unwrap().diff().unwrap().clone()
+            })
+        })
+    };
+    let diff = start(vcx, &pushed);
+    vcx.run_until_parked();
+    assert_eq!(place(vcx, &diff), was);
+    let since = vcx.update(|_, cx| diff.read(cx).pr.since_left.clone());
+    let since = since.expect("something changed since");
+    assert_eq!((since.from, since.files), (pull.head_oid.clone(), 1));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.since_left(window, cx)))
+        .unwrap();
+    assert_eq!(place(vcx, &diff).0, "b.rs");
+    drop(diff);
+    close(vcx);
+
+    // A file no longer changed is not gone to.
+    let mut undone = pull.clone();
+    git(d, &["checkout", "-q", "HEAD~1"]);
+    git(d, &["checkout", "-q", &base, "--", "b.rs"]);
+    git(d, &["commit", "-qam", "undo"]);
+    undone.head_oid = git(d, &["rev-parse", "HEAD"]);
+    let diff = start(vcx, &undone);
+    vcx.run_until_parked();
+    assert_eq!(place(vcx, &diff).0, "Cargo.lock");
 }

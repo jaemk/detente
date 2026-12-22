@@ -127,4 +127,16 @@ impl DiffView {
         let head = pull.head_oid.clone();
         self.limit(Some((reviewed, head)), window, cx)
     }
+
+    /// Limits the diff to the changes since the user last had the pull request open.
+    pub fn since_left(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let since = (self.pr.since_left.clone()).ok_or("nothing changed since you were here")?;
+        let pull = self.pull.as_ref().ok_or("not a pull request")?;
+        let head = pull.head_oid.clone();
+        self.limit(Some((since.from, head)), window, cx)
+    }
 }
