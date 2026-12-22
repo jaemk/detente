@@ -1,6 +1,7 @@
 //! Desktop notifications (WORKSP-7): sent about a window that is not active, for a question,
 //! tour, or patch from the agent, and when the checks of its pull request finish. Clicking one
-//! activates the window and shows what it is about.
+//! activates the window and shows what it is about. What others did on GitHub is in
+//! [`crate::news`].
 
 use gpui::{App, Global, SystemNotification};
 
@@ -81,7 +82,7 @@ struct Listening;
 impl Global for Listening {}
 
 /// Takes clicks on notifications, from the first one sent.
-fn listen(cx: &mut App) {
+pub(crate) fn listen(cx: &mut App) {
     if cx.has_global::<Listening>() {
         return;
     }
@@ -92,6 +93,9 @@ fn listen(cx: &mut App) {
 /// Activates the window the tag names, and shows what it is about. Nothing happens when the
 /// window was closed.
 fn clicked(tag: &str, cx: &mut App) {
+    if let Some(about) = crate::news::About::read(tag) {
+        return crate::news::clicked(about, cx);
+    }
     let Some((id, subject)) = parse(tag) else {
         return;
     };

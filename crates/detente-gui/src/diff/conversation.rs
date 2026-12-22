@@ -246,6 +246,33 @@ impl DiffView {
         Ok(())
     }
 
+    /// Goes to the thread with node id `thread`, once the pull request read has it and its diff
+    /// shows (WORKSP-7).
+    pub(crate) fn go_to_thread_once_read(
+        &mut self,
+        thread: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pr.go_thread = Some(thread);
+        if self.pr.opening.is_none() {
+            self.go_to_wanted_thread(window, cx);
+        }
+    }
+
+    pub(super) fn go_to_wanted_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let threads = self.pull.as_ref().map_or(&[][..], |p| &p.threads[..]);
+        let wanted = self.pr.go_thread.as_ref();
+        let Some(index) = threads.iter().position(|t| Some(&t.id) == wanted) else {
+            return;
+        };
+        self.pr.go_thread = None;
+        if let Err(error) = self.go_to_thread(index, window, cx) {
+            self.notice = Some(format!("could not show the thread: {error}"));
+            cx.notify();
+        }
+    }
+
     /// Goes to the unresolved thread `by` after the one last gone to, or after the cursor once
     /// it moved, in [`Self::threads_order`] across files and around its ends (REVIEW-5).
     pub fn step_comment(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {

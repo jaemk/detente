@@ -1471,6 +1471,22 @@ pub(crate) fn front(cx: &mut App) -> Option<WorkspaceWindow> {
     window(Target::Focused, false, cx).ok()
 }
 
+/// Whether pull request `number` of `repository` is in front in the window the user is in.
+pub(crate) fn looks_at(
+    repository: &detente_core::github::Repository,
+    number: u64,
+    cx: &mut App,
+) -> bool {
+    let active = cx.active_window();
+    let front = front(cx).filter(|front| active == Some(front.handle));
+    front.is_some_and(|front| {
+        let workspace = front.workspace.read(cx);
+        let diff = workspace.active_view().and_then(|view| view.diff());
+        let pull = diff.and_then(|diff| diff.read(cx).pull.as_ref());
+        pull.is_some_and(|p| p.number == number && p.repository == *repository)
+    })
+}
+
 /// The open windows' workspaces.
 pub(crate) fn workspaces(cx: &App) -> Vec<Entity<Workspace>> {
     let windows = cx.try_global::<Instance>().map(|i| i.windows.iter());

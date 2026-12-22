@@ -12,6 +12,7 @@ use crate::git::Repo;
 use crate::settings::TokenSource;
 
 mod new_pull;
+mod news;
 mod references;
 mod resolve;
 mod rules;
@@ -19,6 +20,7 @@ mod stack;
 mod timeline;
 
 pub use new_pull::{HeadBranch, PullTarget, suggest};
+pub use news::{News, Told, What};
 pub use references::link_references;
 pub use rules::Rules;
 pub use stack::{Stack, Stacked};

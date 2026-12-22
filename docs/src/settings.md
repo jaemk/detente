@@ -23,9 +23,11 @@ size = 13
 code_family = ""     # the code's font; "": the system's monospace font
 code_size = 13
 
-[notify]             # desktop notifications about a window that is not active
+[notify]             # desktop notifications
 agent = true         # a question, tour, or patch from the agent
 checks = true        # the checks of the pull request in front finished
+reviews = true       # your review is asked for, a reply in a thread of yours, or a review of
+                     # your pull request
 
 [diff]
 side_by_side = false # true: diffs open with the old and new versions side by side
@@ -150,7 +152,11 @@ Showing a work tree file starts its language's server (see [Code and diff views]
 
 ## Notifications
 
-A window that is not active sends a desktop notification when the agent asks a question, starts a tour, or proposes a patch in it, and when the checks of the pull request in front pass or fail. Clicking one activates the window and shows what it is about. `[notify]` turns either kind off.
+A window that is not active sends a desktop notification when the agent asks a question, starts a tour, or proposes a patch in it, and when the checks of the pull request in front pass or fail. Clicking one activates the window and shows what it is about.
+
+While the app runs it also asks GitHub every 3 minutes what others did, and sends a notification when a pull request asks for your review, when someone replies in a thread you wrote in, and when a pull request of yours is approved or has changes asked for. Clicking one opens the pull request, at the thread for a reply. Nothing is sent for the pull request you are looking at, nor for what happened before the app started. GitHub is the host of the repository in front, else github.com.
+
+`[notify]` turns each kind off.
 
 While checks run, a window in the background asks GitHub about them every 5 minutes, and reads the pull request again once it is active. On Linux notifications go through the desktop's notification service. On macOS they need the app to run from an app bundle.
 

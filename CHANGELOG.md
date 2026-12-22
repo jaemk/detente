@@ -103,6 +103,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   GitHub App's, when the app's is next renewed, and whether the app is installed anywhere.
 - `detente auth login` copies the code to the clipboard (`pbcopy`, `wl-copy`, `xclip`, or
   `xsel`), and says when it replaces a stored personal access token.
+- Desktop notifications when a pull request asks for your review, when someone replies in a thread
+  of yours, and when a pull request of yours is approved or has changes asked for. Clicking one
+  opens it, at the thread for a reply. `notify.reviews` turns them off.
 
 ### Changed
 

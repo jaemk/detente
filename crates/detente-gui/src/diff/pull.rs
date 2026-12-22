@@ -38,6 +38,8 @@ pub struct PullViewState {
     pub(super) thread_rows: Vec<(usize, usize)>,
     /// What the view waits for while its pull request opens, until its diff shows.
     pub opening: Option<Opening>,
+    /// The thread to go to once it is read.
+    pub(super) go_thread: Option<String>,
     /// Where the user was when they left it, until its diff shows there.
     pub(super) left: Option<detente_core::saved::Left>,
     /// The head it was shown at then.
@@ -193,6 +195,7 @@ impl PullViewState {
             at_thread: None,
             thread_rows: Vec::new(),
             opening: None,
+            go_thread: None,
             left: None,
             left_head: None,
             since_left: None,
@@ -768,6 +771,7 @@ impl DiffView {
             Some(_) => self.show_read(read, window, cx),
             None => self.reload_with(read.files, window, cx),
         }
+        self.go_to_wanted_thread(window, cx);
     }
 
     /// The pull request's review threads on the shown file (REVIEW-4), as indexes into its

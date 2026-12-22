@@ -41,6 +41,7 @@ pub mod menu_bar;
 pub mod messages;
 pub mod new_issue;
 pub mod new_pull;
+pub mod news;
 mod notify;
 pub mod palette;
 mod picker;
@@ -1658,6 +1659,7 @@ pub fn serve() -> anyhow::Result<()> {
         }
         account::init(cx);
         update::watch(cx);
+        news::watch(cx);
         match serve_socket(cx) {
             Ok(true) => unsent::init(cx),
             Ok(false) => cx.quit(),
@@ -1778,6 +1780,7 @@ pub fn run(path: Option<&Path>) {
         }
         account::init(cx);
         update::watch(cx);
+        news::watch(cx);
         match serve_socket(cx) {
             Ok(true) => unsent::init(cx),
             // Another app keeps what is written in its windows there.

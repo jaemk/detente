@@ -203,6 +203,12 @@ impl Render for SettingsView {
                 "settings-notify-checks",
                 "Notify when a pull request's checks finish",
             ),
+            flag(
+                &settings,
+                Flag::NotifyReviews,
+                "settings-notify-reviews",
+                "Notify when your review is asked for, and of replies and reviews",
+            ),
         ];
         let diffs = vec![flag(
             &settings,
