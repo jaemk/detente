@@ -38,6 +38,7 @@ pub mod patch;
 pub mod rebase;
 pub mod recent;
 pub mod remotes;
+pub mod replace;
 pub mod resolution;
 pub mod saved;
 pub mod settings;

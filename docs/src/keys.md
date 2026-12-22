@@ -208,6 +208,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-shift-p` | `CommandPalette` | List the actions the focused view can take, with their keys, to run one by typing its name (WORKSP-12). |
 | `secondary-shift-f` | `FindEverywhere` | Search the files and lines of the repository as one types, listing the results in a picker. |
 | `secondary-p` | `FindEverywhere` | Search the files and lines of the repository as one types, listing the results in a picker. |
+| `secondary-shift-h` | `ReplaceEverywhere` | Replace text in the tracked files of the work tree: type both, then choose the files in a diff of the changes (NAVIGA-13). |
 | `secondary-t` | `GoToSymbol` | List the repository's declarations whose name holds what is typed, in a picker: the language servers' workspace symbols, else those found by name. |
 | `secondary-o` | `OpenFile` | Choose a file in the system's dialog and show it, in this window (WORKSP-14). |
 | `secondary-k secondary-o` | `OpenFolder` | Choose a folder in the system's dialog and open its repository as `detente PATH` does, in this window. |

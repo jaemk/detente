@@ -276,3 +276,22 @@ subject with its date and author. With more than 200, a last entry, "More...", l
 200 (`MoreHistory`). Choosing a commit shows a diff tab of everything it changed
 (`ShowCommitDiff`): from its first parent, so a merge shows what it brought in, or from the empty
 tree for a first commit. A repository without commits says "no commits yet".
+
+## NAVIGA-13 Replace everywhere
+
+Built: secondary-shift-h (`ReplaceEverywhere`, Edit > Replace Everywhere...) opens the picker of
+NAVIGA-5 with a second box, "Replace with", from the same places. It lists the lines of the work
+tree's tracked files holding the text, 100 at most, with Match case (on at first) and Whole word.
+Tab goes between the boxes; with text selected the keys start in the second. Other revisions say
+that replacing is for the work tree.
+
+Enter in the second box, or Preview, reads the change to every occurrence off the UI thread as a
+patch (`Repo::replacement`, `crates/detente-core/src/replace.rs`) and shows it as AGENT-7 shows a
+proposed one: a diff, and in the side panel how many places in how many files, a checkbox per
+file, Replace, and Cancel, which asks for no reason. Nothing is written before Replace. Undo in
+the panel takes all of it back, or one file's changes; no agent is told.
+
+A file with unsaved edits is not replaced in: the preview, and Replace, say which to save. A file
+that is not UTF-8, or that git stores converted (`eol=crlf`, Git LFS), is left out, and the
+window says so. More than 1000 files are refused. The text is taken as it is, and is part of one
+line (`crates/detente-gui/tests/replace.rs`). Not yet: regular expressions.
