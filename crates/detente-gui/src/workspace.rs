@@ -2764,7 +2764,11 @@ impl Workspace {
             .ok_or(format!(
                 "pull request #{number} is not shown in the window; open it with open_pr"
             ))?;
-        if (tab.3.diff()).is_some_and(|v| v.read(cx).pr.opening.is_some()) {
+        let pr = |v: &gpui::Entity<crate::diff::DiffView>| {
+            let pr = &v.read(cx).pr;
+            pr.opening.is_some() || (pr.partial && pr.refreshing)
+        };
+        if tab.3.diff().is_some_and(pr) {
             return Err(format!("pull request #{number} is still being opened"));
         }
         let changes = tab.3.diff().is_some_and(|v| {

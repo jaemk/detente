@@ -49,10 +49,14 @@ focused pane is filled, and a row's icon is a spinner while a tab reads it. Choo
 at once in the focused pane, with the number, title, author, and state the list has, records it
 as viewed, and brings its conversation forward in the side panel (its threads, when its tab has
 those open). It is read in its tab (`DiffView::for_pull`, `crates/detente-gui/src/diff/opening.rs`):
-the header and the conversation show when GitHub answers (`detente_core::github::read_pull`),
-then the files and the diff when its commits are fetched (`Unfetched::fetch`), the diff's place
-saying what it waits for and for how long. A failure shows in the header, with Try again in the
-diff's place. One read before, also before the app last quit, shows from its copy (ARCH-5)
+it is asked for in two requests at once (`detente_core::github::read_pull_in_stages`), its
+overview with the first of its files and checks, and its threads and timeline, which GitHub takes
+longer over. The header and the description show when the overview is read, then the files and the
+diff when its commits are fetched (`Unfetched::fetch`), the diff's place saying what it waits for
+and for how long, then the threads and timeline, whose place says they are being read
+(`PullViewState::partial`). Until then a diff from an earlier commit, `get_threads`, and a tour's
+places say it is still being read, and no copy is kept. A failure shows in the header, with Try
+again in the diff's place; one of the threads and timeline leaves the diff. One read before, also before the app last quit, shows from its copy (ARCH-5)
 until it is read, its diff too when its commits are still in the repository. A For You tab lists
 the open pull requests of every repository that ask for the viewer's review, without those of
 archived repositories (`Client::review_requests`, the 50 updated last, with how many there are),

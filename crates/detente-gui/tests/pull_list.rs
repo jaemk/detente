@@ -712,6 +712,139 @@ fn a_copy_kept_on_disk_shows_until_the_pull_request_is_read(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn the_diff_shows_before_what_is_said_on_the_pull_request(cx: &mut TestAppContext) {
+    use detente_core::github::Repository;
+    use detente_core::saved;
+
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    let base = git(d, &["rev-parse", "HEAD"]);
+    git(d, &["checkout", "-q", "-b", "fix"]);
+    std::fs::write(d.join("a.rs"), "two\n").unwrap();
+    git(d, &["commit", "-qam", "fix"]);
+    let head = git(d, &["rev-parse", "HEAD"]);
+    git(
+        d,
+        &["remote", "add", "origin", "https://github.com/o/n.git"],
+    );
+    let copies = tempfile::tempdir().unwrap();
+    let kept = copies.path().to_path_buf();
+    // What GitHub says of the timeline: nothing, until it answers.
+    let said = Arc::new(Mutex::new(None::<&str>));
+    let says = said.clone();
+    cx.update(|cx| {
+        cx.set_global(Recent(None));
+        cx.set_global(detente_gui::diff::PullCopies(Some(kept)));
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let (base, head) = (base.clone(), head.clone());
+            let talk = (says.clone(), head.clone());
+            let more = move || {
+                let (says, head) = talk.clone();
+                Ok(Client::new(Box::new(move |_: Value| {
+                    let said = says.lock().unwrap().ok_or("no answer")?;
+                    let comment = json!({"__typename": "IssueComment", "id": "IC_1",
+                        "body": said, "createdAt": "t", "url": "c", "author": {"login": "them"}});
+                    let end = json!({"hasNextPage": false});
+                    Ok(json!({"data": {"repository": {"pullRequest": {
+                        "headRefOid": head,
+                        "reviewThreads": {"pageInfo": end, "nodes": []},
+                        "timelineItems": {"pageInfo": end, "nodes": [comment]},
+                    }}}}))
+                })))
+            };
+            let client = Client::new(Box::new(move |body: Value| {
+                let number = body["variables"]["number"].clone();
+                Ok(json!({"data": {"repository": {"pullRequest": {
+                    "id": "PR", "number": number, "title": "Read", "body": "Why", "url": "u",
+                    "state": "OPEN", "isDraft": false, "author": {"login": "them"},
+                    "baseRefName": "main", "headRefName": "fix",
+                    "baseRefOid": base, "headRefOid": head, "additions": 1, "deletions": 1,
+                    "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+                }}}}))
+            }));
+            Ok(client.with_more(Box::new(more)))
+        })));
+    });
+    run(
+        cx,
+        Command::Open {
+            repo: d.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let open = |vcx: &mut VisualTestContext, number: u64| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(number, window, cx)))
+            .unwrap();
+        vcx.update(|_, cx| ws.read(cx).active_view().unwrap().diff().unwrap().clone())
+    };
+    let copied = |number| saved::load(copies.path(), &Repository::new("o", "n"), number).is_some();
+
+    // The timeline is not read: the diff shows, and why the rest does not.
+    let diff = open(vcx, 12);
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let view = diff.read(cx);
+        let pull = view.pull.as_ref().unwrap();
+        assert_eq!((pull.title.as_str(), view.files.len()), ("Read", 1));
+        assert!(view.pr.partial && view.pr.opening.is_none());
+        let error = view.pr.sync_error.clone().unwrap();
+        assert!(error.ends_with("no answer"), "{error}");
+    });
+    assert!(vcx.debug_bounds("timeline-unread").is_some());
+    assert!(!copied(12), "only all of it is kept");
+
+    // Read again, it is all there.
+    *said.lock().unwrap() = Some("Nice");
+    vcx.dispatch_action(detente_gui::RefreshPull);
+    vcx.run_until_parked();
+    let whole = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let view = diff.read(cx);
+            let timeline = view.pull.as_ref().unwrap().timeline.len();
+            (timeline, view.pr.partial, view.pr.sync_error.clone())
+        })
+    };
+    assert_eq!(whole(vcx), (1, false, None));
+    assert!(vcx.debug_bounds("timeline-unread").is_none());
+    assert!(copied(12));
+
+    // When GitHub does answer, the diff shows first.
+    let diff = open(vcx, 13);
+    let states = Arc::new(Mutex::new(Vec::new()));
+    let record = states.clone();
+    let _watching = vcx.update(|_, cx| {
+        cx.observe(&diff, move |diff, cx| {
+            let view = diff.read(cx);
+            let timeline = view.pull.as_ref().map_or(0, |p| p.timeline.len());
+            let state = (view.files.len(), view.pr.partial, timeline);
+            let mut states = record.lock().unwrap();
+            if states.last() != Some(&state) {
+                states.push(state);
+            }
+        })
+    });
+    vcx.run_until_parked();
+    let states = states.lock().unwrap().clone();
+    assert_eq!(states.last(), Some(&(1, false, 1)));
+    assert!(states.contains(&(1, true, 0)), "{states:?}");
+}
+
+#[gpui::test]
 fn pull_requests_asking_for_review_are_read_ahead(cx: &mut TestAppContext) {
     use detente_core::github::Repository;
     use detente_core::saved;

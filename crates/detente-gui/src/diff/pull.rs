@@ -38,6 +38,9 @@ pub struct PullViewState {
     pub(super) thread_rows: Vec<(usize, usize)>,
     /// What the view waits for while its pull request opens, until its diff shows.
     pub opening: Option<Opening>,
+    /// Whether what is said on the pull request (its threads and timeline) and what is past the
+    /// first 100 of its files and checks is still to be read, or could not be.
+    pub partial: bool,
     /// Whether the pull request is being read, for the first time or again.
     pub refreshing: bool,
     /// The pull request's earlier heads, fetched after its diff shows.
@@ -165,6 +168,7 @@ impl PullViewState {
             at_thread: None,
             thread_rows: Vec::new(),
             opening: None,
+            partial: false,
             refreshing: false,
             earlier: Earlier::default(),
             writes: Rc::default(),
@@ -228,6 +232,35 @@ impl PullViewState {
             unpushed: None,
         }
     }
+}
+
+/// The commits a pull request goes between: its base's and its head's.
+type Commits = (String, String);
+
+/// What a pull request's diff starts from, and what was read of it.
+type Fetched = Result<(String, Read), String>;
+
+fn commits_of(pull: &PullRequest) -> Commits {
+    (pull.base_oid.clone(), pull.head_oid.clone())
+}
+
+/// Fetches the commits of `unfetched` off the UI thread, then reads its diff: its first file
+/// too when the view is `opening`, else only the list of them.
+fn fetch(unfetched: github::Unfetched, opening: bool, cx: &App) -> Task<Fetched> {
+    let label = format!("Fetching the commits of #{}...", unfetched.pull.number);
+    crate::busy::spawn(label, cx, async move {
+        let started = std::time::Instant::now();
+        let loaded = unfetched.fetch()?;
+        let (repo, base) = (&loaded.repo, &loaded.base);
+        let head = Some(loaded.pull.head_oid.as_str());
+        let read = match opening {
+            true => Read::new(repo, base, head, None)?,
+            false => Read::listed(repo, base, head, None)?,
+        };
+        let number = loaded.pull.number;
+        log::info!("#{number}: fetched in {:?}", started.elapsed());
+        Ok((loaded.base, read))
+    })
 }
 
 impl DiffView {
@@ -437,9 +470,10 @@ impl DiffView {
     }
 
     /// Reads the shown pull request from GitHub, with its commits, off the UI thread, then
-    /// shows it with [`DiffView::update_pull`]. One that is opening shows its conversation once
-    /// that is read, while the commits are fetched. When it cannot be read, the error is shown
-    /// and the view stays as it was.
+    /// shows it with [`DiffView::update_pull`]. The commits are fetched as soon as its overview
+    /// is read, while GitHub answers the rest, and one that is opening shows each as it comes:
+    /// the overview, the diff, then the threads and timeline. When it cannot be read, the error
+    /// is shown and the view stays as it was.
     pub fn refresh_pull(
         &mut self,
         window: &mut Window,
@@ -462,47 +496,66 @@ impl DiffView {
         cx.notify();
         let (connect, host) = (cx.default_global::<GitHub>().clone(), self.host());
         let reading = format!("Reading {named} from GitHub...");
+        let (first, overviews) = async_channel::unbounded();
         let read = crate::busy::spawn(reading, cx, async move {
             let started = std::time::Instant::now();
-            let read = github::read_pull(&root, &named, &mut connect.0(&host)?);
+            let mut client = connect.0(&host)?;
+            let read = github::read_pull_in_stages(&root, &named, &mut client, &mut |overview| {
+                log::info!("{named}: overview in {:?}", started.elapsed());
+                let _ = first.try_send(overview);
+            });
             log::info!("{named}: read in {:?}", started.elapsed());
             read
         });
         self.count_opening(cx);
         cx.spawn_in(window, async move |this, cx| {
+            // Its commits are fetched, and its diff shows, while the rest of it is read.
+            let mut early: Option<(Commits, Task<Fetched>)> = None;
+            while let Ok(overview) = overviews.recv().await {
+                let commits = commits_of(&overview.pull);
+                let fetching = this.update_in(cx, |this, window, cx| {
+                    let opening = this.read_while_opening(&overview.pull, true, writes, window, cx);
+                    let fetching = fetch(overview, opening, cx);
+                    cx.spawn_in(window, async move |this, cx| {
+                        let (base, read) = fetching.await?;
+                        let files = read.files.clone();
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            this.show_overview(&base, read, window, cx)
+                        });
+                        Ok((base, Read { files, first: None }))
+                    })
+                });
+                match fetching {
+                    Ok(fetching) => early = Some((commits, fetching)),
+                    Err(_) => return,
+                }
+            }
             let loaded = match read.await {
                 Ok(unfetched) => {
-                    let opening = this.update_in(cx, |this, window, cx| {
-                        this.read_while_opening(&unfetched.pull, writes, window, cx)
-                    });
-                    let Ok(opening) = opening else {
-                        return;
+                    let pull = unfetched.pull.clone();
+                    let fetched = match early {
+                        Some((commits, early)) if commits == commits_of(&pull) => early.await,
+                        _ => {
+                            let fetching = this.update_in(cx, |this, window, cx| {
+                                let opening =
+                                    this.read_while_opening(&pull, false, writes, window, cx);
+                                fetch(unfetched, opening, cx)
+                            });
+                            let Ok(fetching) = fetching else {
+                                return;
+                            };
+                            fetching.await
+                        }
                     };
-                    let number = unfetched.pull.number;
-                    let waiting = cx.update(|_, cx| {
-                        crate::busy::start(format!("Fetching the commits of #{number}..."), cx)
-                    });
-                    let fetched = cx.background_executor().spawn(async move {
-                        let started = std::time::Instant::now();
-                        let loaded = unfetched.fetch()?;
-                        let (repo, base) = (&loaded.repo, &loaded.base);
-                        let head = Some(loaded.pull.head_oid.as_str());
-                        let read = match opening {
-                            true => Read::new(repo, base, head, None)?,
-                            false => Read::listed(repo, base, head, None)?,
-                        };
-                        log::info!(
-                            "#{}: fetched in {:?}",
-                            loaded.pull.number,
-                            started.elapsed()
-                        );
-                        Ok::<_, String>((loaded.pull, loaded.base, read))
-                    });
-                    let fetched = fetched.await;
-                    drop(waiting);
-                    fetched
+                    fetched.map(|(base, read)| (pull, base, read))
                 }
-                Err(error) => Err(error),
+                Err(error) => {
+                    // The diff of what was read of it still shows.
+                    if let Some((_, early)) = early {
+                        let _ = early.await;
+                    }
+                    Err(error)
+                }
             };
             let _ = this.update_in(cx, |this, window, cx| {
                 this.refreshed(loaded, writes, seen, window, cx)
@@ -517,6 +570,14 @@ impl DiffView {
         let wanted = self.pr.sync_error.as_deref();
         if wanted.is_some_and(crate::sign_in::offers) && !self.holds_refresh() {
             let _ = self.refresh_pull(window, cx);
+        }
+    }
+
+    /// Why the diff from or to the earlier commits `oids` cannot be shown now.
+    pub(super) fn unready(&self, oids: &[&str]) -> Option<&'static str> {
+        match self.pr.partial {
+            true => Some("the pull request is still being read"),
+            false => self.pr.earlier.unready(oids),
         }
     }
 
@@ -571,7 +632,11 @@ impl DiffView {
         let (pull, base, read) = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
-                self.pr.updated_seen = self.pr.updated_seen.take().or(seen);
+                self.pr.updated_seen = match self.pr.partial {
+                    // The next check reads the rest again.
+                    true => Some(seen.unwrap_or_default()),
+                    false => self.pr.updated_seen.take().or(seen),
+                };
                 // Said so that it holds when a copy of it shows next.
                 let what = match self.pr.opening {
                     Some(_) => "read the pull request",
@@ -648,6 +713,7 @@ impl DiffView {
     ) {
         self.base = base;
         self.rev = Some(pull.head_oid.clone());
+        self.pr.partial = false;
         self.set_pull(pull, window, cx);
         let threads = self.pull.as_ref().map_or(&[][..], |p| &p.threads[..]);
         let ids: HashSet<&String> = threads.iter().map(|t| &t.id).collect();
@@ -1435,7 +1501,7 @@ impl DiffView {
                     .as_ref()
                     .filter(|oid| **oid != pull.head_oid)
                     .map(|reviewed| {
-                        let unready = self.pr.earlier.unready(&[reviewed.as_str()]);
+                        let unready = self.unready(&[reviewed.as_str()]);
                         h_flex().child(
                             Button::new("since-review")
                                 .ghost()

@@ -872,7 +872,11 @@ impl DiffView {
                 crate::lsp::close(this.repo.root(), path, cx);
             }
             // One closed before its diff showed is not complete.
-            if let Some(pull) = this.pull.as_ref().filter(|_| this.pr.opening.is_none()) {
+            if let Some(pull) = this
+                .pull
+                .as_ref()
+                .filter(|_| this.pr.opening.is_none() && !this.pr.partial)
+            {
                 // The whole pull request's base, not that of the commits it was limited to.
                 let base = this
                     .pr

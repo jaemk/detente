@@ -28,6 +28,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A pull request opens in stages: its header and description, its diff, then its comments and
+  timeline, each as soon as it is read. The diff no longer waits for GitHub to list what was
+  said on the pull request, and still shows when that cannot be read.
 - The command palette lists the action that is, or acts on, what is typed first: `blame` runs
   Toggle Blame, where it ran Blame Before.
 - A pull request's Actions and its box submitting the review take each other's place, where

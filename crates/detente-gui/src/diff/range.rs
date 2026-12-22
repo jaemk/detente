@@ -121,7 +121,7 @@ impl DiffView {
         if reviewed == pull.head_oid {
             return Err("nothing changed since your review".into());
         }
-        if let Some(why) = self.pr.earlier.unready(&[reviewed.as_str()]) {
+        if let Some(why) = self.unready(&[reviewed.as_str()]) {
             return Err(why.into());
         }
         let head = pull.head_oid.clone();

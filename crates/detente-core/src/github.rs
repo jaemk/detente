@@ -1102,14 +1102,38 @@ pub fn read_pull_among(
     arg: &str,
     client: &mut Client,
 ) -> Result<Unfetched, String> {
-    let named = named_pull(dir, others, arg)?;
-    let pull = client.pull_request(&named.repository, named.number)?;
-    Ok(Unfetched {
-        repo: named.repo,
-        pull,
-        source: named.source,
-        others: named.others,
-    })
+    read_named(named_pull(dir, others, arg)?, client, &mut |_| {})
+}
+
+/// Reads as [`read_pull`] does, giving `first` the pull request as soon as its overview is
+/// known ([`Client::pull_request_in_stages`]), which is enough to fetch it.
+pub fn read_pull_in_stages(
+    dir: &std::path::Path,
+    arg: &str,
+    client: &mut Client,
+    first: &mut dyn FnMut(Unfetched),
+) -> Result<Unfetched, String> {
+    let lately = (crate::recent::folders_path())
+        .map(|path| crate::recent::load_folders(&path))
+        .unwrap_or_default();
+    read_named(named_pull(dir, &lately, arg)?, client, first)
+}
+
+fn read_named(
+    named: Named,
+    client: &mut Client,
+    first: &mut dyn FnMut(Unfetched),
+) -> Result<Unfetched, String> {
+    let unfetched = |pull: &PullRequest| Unfetched {
+        repo: named.repo.clone(),
+        pull: pull.clone(),
+        source: named.source.clone(),
+        others: named.others.clone(),
+    };
+    let pull = client.pull_request_in_stages(&named.repository, named.number, &mut |pull| {
+        first(unfetched(pull))
+    })?;
+    Ok(unfetched(&pull))
 }
 
 /// The host pull request `arg` is on, for the client to read it with: the one `arg` names,
@@ -1849,9 +1873,6 @@ pub struct Client {
 /// Makes a client like the one it is given to.
 pub type MoreClients = dyn Fn() -> Result<Client, String> + Send;
 
-/// How many lists are read at the same time.
-const AT_ONCE: usize = 4;
-
 /// The later pages of a list, after the one ending at `after`.
 struct Later {
     query: String,
@@ -2430,10 +2451,15 @@ fn threads_list() -> String {
     )
 }
 
-/// The overview, the viewer's pending review, and the first page of each list (`$after` null).
-fn pull_query() -> String {
-    let threads = threads_list();
-    let (overview, timeline) = (timeline::OVERVIEW_FIELDS, timeline::TIMELINE_FIELDS);
+/// The fields of what is said on a pull request: the first page of its threads and timeline.
+fn talk_fields() -> String {
+    format!("{} {}", threads_list(), timeline::TIMELINE_FIELDS)
+}
+
+/// The overview, the viewer's pending review, and the first page of each list (`$after` null),
+/// `talk` ([`talk_fields`]) with them unless it is empty.
+fn pull_query(talk: &str) -> String {
+    let overview = timeline::OVERVIEW_FIELDS;
     format!(
         "query($owner: String!, $name: String!, $number: Int!, $after: String) {{
   repository(owner: $owner, name: $name) {{
@@ -2451,10 +2477,9 @@ fn pull_query() -> String {
       squashBody: viewerMergeBodyText(mergeType: SQUASH)
       additions deletions
       {FILES_FIELDS}
-      {threads}
       reviews(states: [PENDING], first: 1) {{ nodes {{ id }} }}
       viewerLatestReview {{ state commit {{ oid }} }}
-      {overview} {timeline}
+      {overview} {talk}
     }}
   }}
 }}"
@@ -2561,9 +2586,22 @@ impl Client {
         repository: &Repository,
         number: u64,
     ) -> Result<PullRequest, String> {
+        self.pull_request_in_stages(repository, number, &mut |_| {})
+    }
+
+    /// Reads as [`Client::pull_request`] does, giving `first` the pull request as soon as its
+    /// overview is known: without its threads and timeline, and with the first 100 of its files
+    /// and of its checks. It is given again when the pull request changed while it was read,
+    /// and not at all by a client that cannot make others, which reads all of it at once.
+    pub fn pull_request_in_stages(
+        &mut self,
+        repository: &Repository,
+        number: u64,
+        first: &mut dyn FnMut(&PullRequest),
+    ) -> Result<PullRequest, String> {
         self.owns(repository)?;
         for _ in 0..2 {
-            match self.read_pull(repository, number) {
+            match self.read_pull(repository, number, first) {
                 Ok(pull) => return Ok(pull),
                 Err(Stopped::Failed(why)) => return Err(why),
                 Err(Stopped::Moved) => {}
@@ -2572,22 +2610,68 @@ impl Client {
         Err("the pull request changed while it was read".into())
     }
 
-    /// [`Client::pull_request`], once: the overview with the first page of each list, then the
-    /// later pages of the lists at the same time.
-    fn read_pull(&mut self, repository: &Repository, number: u64) -> Result<PullRequest, Stopped> {
+    /// [`Client::pull_request_in_stages`], once. What is said on it, slow for GitHub to answer
+    /// when long, is asked for at the same time as the rest when the client can make others.
+    fn read_pull(
+        &mut self,
+        repository: &Repository,
+        number: u64,
+        first: &mut dyn FnMut(&PullRequest),
+    ) -> Result<PullRequest, Stopped> {
         let of_pull = json!({
             "owner": repository.owner,
             "name": repository.name,
             "number": number,
         });
+        let Some(more) = &self.more else {
+            let (mut pull, node) = self.read_overview(repository, &of_pull, &talk_fields())?;
+            self.read_files_and_checks(&mut pull, &of_pull, &node)?;
+            let talk = self.read_talk(&of_pull, &node, &pull.head_oid)?;
+            (pull.threads, pull.timeline) = talk;
+            return Ok(pull);
+        };
+        let mut other = more()?;
+        std::thread::scope(|scope| {
+            let of_talk = of_pull.clone();
+            let talk = scope.spawn(move || {
+                let mut variables = of_talk.clone();
+                variables["after"] = Value::Null;
+                let query = later_query(&talk_fields());
+                let data = other.graphql_skipping(&query, variables, UNREADABLE)?;
+                let node = &data["repository"]["pullRequest"];
+                let head = node["headRefOid"].as_str().unwrap_or_default().to_owned();
+                Ok::<_, Stopped>((other.read_talk(&of_talk, node, &head)?, head))
+            });
+            let (mut pull, node) = self.read_overview(repository, &of_pull, "")?;
+            first(&pull);
+            self.read_files_and_checks(&mut pull, &of_pull, &node)?;
+            let (talk, head) =
+                (talk.join()).map_err(|_| "reading the pull request failed".to_owned())??;
+            if head != pull.head_oid {
+                return Err(Stopped::Moved);
+            }
+            (pull.threads, pull.timeline) = talk;
+            Ok(pull)
+        })
+    }
+
+    /// The pull request `of_pull` names with the first page of its files and checks, and the
+    /// node it was read from, which has the `talk` fields asked for too.
+    fn read_overview(
+        &mut self,
+        repository: &Repository,
+        of_pull: &Value,
+        talk: &str,
+    ) -> Result<(PullRequest, Value), Stopped> {
         let mut variables = of_pull.clone();
         variables["after"] = Value::Null;
-        let data = self.graphql_skipping(&pull_query(), variables, UNREADABLE)?;
-        let node = &data["repository"]["pullRequest"];
+        let mut data = self.graphql_skipping(&pull_query(talk), variables, UNREADABLE)?;
+        let node = data["repository"]["pullRequest"].take();
         if node.is_null() {
+            let number = &of_pull["number"];
             return Err(format!("no pull request {repository}#{number}").into());
         }
-        let mut pull = overview(repository, node)?;
+        let mut pull = overview(repository, &node)?;
         pull.merge_methods = merge_methods(&data["repository"]);
         pull.pending_review = node["reviews"]["nodes"][0]["id"]
             .as_str()
@@ -2597,7 +2681,58 @@ impl Client {
             .as_str()
             .filter(|_| latest["state"] != "PENDING")
             .map(str::to_owned);
+        pull.files = (page_nodes(&node["files"]).iter())
+            .map(pull_file)
+            .collect::<Result<_, _>>()?;
+        let (state, checks) = timeline::checks(&node);
+        pull.checks_state = state;
+        pull.checks = timeline::latest_checks(&checks);
+        Ok((pull, node))
+    }
 
+    /// Reads the later pages of the files and checks `pull`, read from `node`, has the first of.
+    fn read_files_and_checks(
+        &mut self,
+        pull: &mut PullRequest,
+        of_pull: &Value,
+        node: &Value,
+    ) -> Result<(), Stopped> {
+        let files = next_page(&node["files"]).map(|after| Later {
+            query: later_query(FILES_FIELDS),
+            variables: of_pull.clone(),
+            list: "/repository/pullRequest/files",
+            after,
+        });
+        let checks = timeline::more_checks(node).map(|(oid, after)| Later {
+            query: checks_query(),
+            variables: json!({
+                "owner": of_pull["owner"],
+                "name": of_pull["name"],
+                "oid": oid,
+            }),
+            list: "/repository/object/statusCheckRollup/contexts",
+            after: after.clone(),
+        });
+        let [files, more_checks] = self.later_pages([files, checks], &pull.head_oid)?;
+        for file in &files {
+            pull.files.push(pull_file(file)?);
+        }
+        if !more_checks.is_empty() {
+            let (_, mut checks) = timeline::checks(node);
+            checks.extend(more_checks);
+            pull.checks = timeline::latest_checks(&checks);
+        }
+        Ok(())
+    }
+
+    /// The review threads and timeline of the pull request at `head`, whose first pages `node`
+    /// has.
+    fn read_talk(
+        &mut self,
+        of_pull: &Value,
+        node: &Value,
+        head: &str,
+    ) -> Result<(Vec<ReviewThread>, Vec<TimelineItem>), Stopped> {
         let later = |list: &Value, at, fields: &str| {
             next_page(list).map(|after| Later {
                 query: later_query(fields),
@@ -2607,21 +2742,6 @@ impl Client {
             })
         };
         let lists = [
-            later(
-                &node["files"],
-                "/repository/pullRequest/files",
-                FILES_FIELDS,
-            ),
-            timeline::more_checks(node).map(|(oid, after)| Later {
-                query: checks_query(),
-                variables: json!({
-                    "owner": repository.owner,
-                    "name": repository.name,
-                    "oid": oid,
-                }),
-                list: "/repository/object/statusCheckRollup/contexts",
-                after: after.clone(),
-            }),
             later(
                 &node["reviewThreads"],
                 "/repository/pullRequest/reviewThreads",
@@ -2633,24 +2753,15 @@ impl Client {
                 timeline::TIMELINE_FIELDS,
             ),
         ];
-        let [more_files, more_checks, more_threads, more_events] =
-            self.later_pages(lists, &pull.head_oid)?;
-
-        pull.files = (page_nodes(&node["files"]).iter())
-            .chain(&more_files)
-            .map(pull_file)
-            .collect::<Result<_, _>>()?;
-        let (state, mut checks) = timeline::checks(node);
-        pull.checks_state = state;
-        checks.extend(more_checks);
-        pull.checks = timeline::latest_checks(&checks);
+        let [more_threads, more_events] = self.later_pages(lists, head)?;
         let mut events = page_nodes(&node["timelineItems"]);
         events.extend(more_events);
-        pull.timeline = timeline::items(&json!({ "nodes": events }))?;
+        let timeline = timeline::items(&json!({ "nodes": events }))?;
 
-        let mut threads = page_nodes(&node["reviewThreads"]);
-        threads.extend(more_threads);
-        for node in &threads {
+        let mut nodes = page_nodes(&node["reviewThreads"]);
+        nodes.extend(more_threads);
+        let mut threads = Vec::with_capacity(nodes.len());
+        for node in &nodes {
             let mut thread = review_thread(node)?;
             let comments = next_page(&node["comments"]).map(|after| Later {
                 query: thread_comments_query(),
@@ -2659,23 +2770,23 @@ impl Client {
                 after,
             });
             if let Some(comments) = comments {
-                for comment in self.pages(&comments, &pull.head_oid)? {
+                for comment in self.pages(&comments, head)? {
                     thread.comments.push(review_comment(&comment)?);
                 }
             }
-            pull.threads.push(thread);
+            threads.push(thread);
         }
-        Ok(pull)
+        Ok((threads, timeline))
     }
 
     /// The nodes of the later pages of each of `lists` (none for `None`), read at the same time
     /// when the client can make others, else in turn. The first list's error is the one given.
     fn later_pages(
         &mut self,
-        lists: [Option<Later>; AT_ONCE],
+        lists: [Option<Later>; 2],
         head: &str,
-    ) -> Result<[Vec<Value>; AT_ONCE], Stopped> {
-        let mut read: [Vec<Value>; AT_ONCE] = Default::default();
+    ) -> Result<[Vec<Value>; 2], Stopped> {
+        let mut read: [Vec<Value>; 2] = Default::default();
         let mut wanted = (lists.iter().enumerate()).filter_map(|(i, l)| Some((i, l.as_ref()?)));
         let Some((own, first)) = wanted.next() else {
             return Ok(read);
@@ -4463,6 +4574,45 @@ mod tests {
         assert_eq!(files, ["1.rs", "2.rs", "3.rs"]);
         let at: Vec<&str> = pull.timeline.iter().map(|i| &i.at[..10]).collect();
         assert_eq!(at, ["2026-12-01", "2026-12-02", "2026-12-03"]);
+    }
+
+    #[test]
+    fn the_overview_of_a_pull_request_is_given_before_what_is_said_on_it() {
+        // The timeline is answered once the overview was given; at another head, all is read
+        // again.
+        let (given, wait) = std::sync::mpsc::channel();
+        let wait = Arc::new(Mutex::new(wait));
+        let talks = Arc::new(Mutex::new(0));
+        let more = move || {
+            let (wait, talks) = (wait.clone(), talks.clone());
+            Ok(Client::new(Box::new(move |body| {
+                if body["variables"]["after"].is_null() {
+                    let given = wait.lock().unwrap().recv_timeout(Duration::from_secs(10));
+                    given.map_err(|_| "the overview was not given")?;
+                    *talks.lock().unwrap() += 1;
+                }
+                let head = if *talks.lock().unwrap() == 1 {
+                    "h0"
+                } else {
+                    "h1"
+                };
+                Ok(paged(&body, head))
+            })))
+        };
+        let mut client = Client::new(Box::new(move |body| {
+            assert!(!body["query"].as_str().unwrap().contains("timelineItems("));
+            Ok(paged(&body, "h1"))
+        }))
+        .with_more(Box::new(more));
+        let mut firsts = Vec::new();
+        let pull = client.pull_request_in_stages(&repository(), 12, &mut |pull| {
+            firsts.push((pull.title.clone(), pull.files.len(), pull.timeline.len()));
+            given.send(()).unwrap();
+        });
+        let pull = pull.unwrap();
+        assert_eq!((pull.files.len(), pull.timeline.len()), (3, 3));
+        let first = ("Fix".to_owned(), 1, 0);
+        assert_eq!(firsts, [first.clone(), first]);
     }
 
     #[test]
