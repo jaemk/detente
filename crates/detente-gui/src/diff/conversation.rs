@@ -4,6 +4,7 @@
 use detente_core::github::{Check, Event, PullRequest};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::spinner::Spinner;
 use gpui::component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex,
 };
@@ -1108,7 +1109,7 @@ impl DiffView {
                         .hover(|d| d.bg(theme.list_hover))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             let ends = [range.0.as_str(), range.1.as_str()];
-                            let result = match this.pr.earlier.unready(&ends) {
+                            let result = match this.unready(&ends) {
                                 Some(why) => Err(why.into()),
                                 None => this.limit(Some(range.clone()), window, cx),
                             };
@@ -1178,6 +1179,19 @@ impl DiffView {
                 let result = this.post_comment(window, cx);
                 this.pressed("post-comment", result, cx);
             }));
+        let rest = self.pr.partial.then(|| {
+            let line = h_flex()
+                .debug_selector(|| "timeline-unread".into())
+                .gap_2()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground);
+            match self.pr.refreshing {
+                true => line
+                    .child(Spinner::new().small())
+                    .child("Reading the comments and timeline..."),
+                false => line.child("The comments and timeline were not read."),
+            }
+        });
         Some(
             side_section(v_flex().id("conversation"))
                 .debug_selector(|| "conversation".into())
@@ -1200,7 +1214,8 @@ impl DiffView {
                             card(v_flex())
                                 .gap_2()
                                 .child(heading("Timeline"))
-                                .children(items),
+                                .children(items)
+                                .children(rest),
                         ),
                 )
                 .child(

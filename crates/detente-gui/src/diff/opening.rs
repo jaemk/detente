@@ -1,5 +1,6 @@
 //! Opening a pull request from what is known of it (REVIEW-1): its tab shows at once, then its
-//! conversation when GitHub answers, then its files and diff once its commits are fetched.
+//! overview when GitHub answers, its files and diff once its commits are fetched, and its threads
+//! and timeline, which GitHub takes longest over.
 
 use std::time::{Duration, Instant};
 
@@ -127,14 +128,17 @@ impl DiffView {
     }
 
     /// Shows `pull`, read while the view had counted `writes` writes, when the view is opening:
-    /// its commits are fetched next. Returns whether it is.
+    /// its commits are fetched next. When only its overview was read (`partial`), what is said
+    /// on it stays as the copy shown has it. Returns whether the view is opening.
     pub(super) fn read_while_opening(
         &mut self,
         pull: &PullRequest,
+        partial: bool,
         writes: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let unread = self.unread();
         let Some(opening) = self.pr.opening.as_mut() else {
             return false;
         };
@@ -142,10 +146,31 @@ impl DiffView {
         record_viewed(pull, cx);
         // A comment sent on the copy shown is not in what was read.
         if self.pr.writes.get() == writes {
+            let mut pull = pull.clone();
+            if let Some(copy) = self.pull.as_ref().filter(|_| partial && !unread) {
+                pull.threads = copy.threads.clone();
+                pull.timeline = copy.timeline.clone();
+            }
             self.rev = Some(pull.head_oid.clone());
-            self.set_pull(pull.clone(), window, cx);
+            self.pr.partial = partial;
+            self.set_pull(pull, window, cx);
         }
         true
+    }
+
+    /// Shows the diff read from `base` to the head of the overview shown, while the rest of the
+    /// pull request is read.
+    pub(super) fn show_overview(
+        &mut self,
+        base: &str,
+        read: Read,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pr.partial && self.pr.opening.take().is_some() {
+            self.base = base.to_owned();
+            self.show_read(read, window, cx);
+        }
     }
 
     /// Draws the view each second while it opens, for the time it says.

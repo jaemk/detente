@@ -335,6 +335,12 @@ impl Workspace {
         let diff = self.review_view(pull, cx)?;
         let view = diff.read(cx);
         let shown = view.pull.as_ref().ok_or("no pull request is shown")?;
+        if view.pr.partial && view.pr.refreshing {
+            return Err(format!(
+                "the threads of pull request #{} are still being read",
+                shown.number
+            ));
+        }
         Ok(detente_core::command::Outcome::Threads {
             window: self.id,
             pull: shown.number,
