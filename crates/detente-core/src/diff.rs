@@ -560,6 +560,32 @@ impl Diff {
             .collect()
     }
 
+    /// Each hunk's rows, with a number that tells it from the file's others: made from its
+    /// lines, and how many of the same come before it, so a later diff that has the hunk
+    /// elsewhere has the same number for it, also in another run of the app.
+    pub fn numbered_hunks(&self) -> Vec<(Range<usize>, u64)> {
+        let mut before: HashMap<u64, u64> = HashMap::new();
+        let hunks = self.hunks().into_iter().map(|start| {
+            let changed = |row: &Row| !matches!(row, Row::Same { .. });
+            let count = self.rows[start..].iter().take_while(|row| changed(row));
+            let rows = start..start + count.count();
+            // FNV-1a, which stays the same between versions of Rust.
+            let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+            let mut add = |byte: u8| hash = (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
+            for row in rows.clone() {
+                add(matches!(self.rows[row], Row::Added { .. }).into());
+                self.text[self.spans[row].clone()]
+                    .bytes()
+                    .for_each(&mut add);
+                add(b'\n');
+            }
+            let same = before.entry(hash).or_default();
+            *same += 1;
+            (rows, hash.wrapping_add(*same - 1))
+        });
+        hunks.collect()
+    }
+
     /// How many lines were removed and added.
     pub fn counts(&self) -> (usize, usize) {
         self.rows.iter().fold((0, 0), |(r, a), row| match row {
@@ -598,6 +624,23 @@ fn tokens(line: &str) -> Vec<(Range<usize>, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hunk_keeps_its_number_while_its_lines_stay() {
+        let numbers = |old: &str, new: &str| Diff::lines(old, new).numbered_hunks();
+        let first = numbers("a\nb\nc\nd\ne\n", "a\nx\nc\nd\nx\ny\n");
+        assert_eq!((&first[0].0, &first[1].0), (&(1..3), &(5..8)));
+        // Moved down by a line, with another under it.
+        let moved = numbers("a\nb\nc\nd\ne\n", "0\na\nx\nc\nd\nz\n");
+        assert_eq!(moved[1].1, first[0].1);
+        assert_ne!(moved[2].1, first[1].1);
+        // Two with the same lines are told apart, and one added is not one removed.
+        let same = numbers("a\nb\n", "x\na\nx\nb\n");
+        assert_ne!(same[0].1, same[1].1);
+        assert_ne!(numbers("", "x\n")[0].1, numbers("x\n", "")[0].1);
+        // Kept on disk: the same in every version.
+        assert_eq!(numbers("", "x\n")[0].1, 0xd12b_8118_679a_a542);
+    }
 
     #[test]
     fn marks_name_the_new_lines_each_change_is_beside() {

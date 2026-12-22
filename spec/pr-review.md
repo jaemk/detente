@@ -274,12 +274,20 @@ unviewed) at once and then on GitHub in the background; when GitHub refuses, the
 and the header shows why (`crates/detente-gui/tests/pulls.rs`). Viewed in the diff's heading, or
 alt-shift-v (MarkViewedAndNext), marks the shown file and goes to the next listed one not viewed,
 around the list's end; on a viewed file the button takes the mark back
-(`DiffView::mark_viewed_and_next`). MarkGeneratedViewed marks each generated file, and
+(`DiffView::mark_viewed_and_next`). MarkChangeRead (`alt-x`) marks the hunk at the cursor, or
+those the selection touches, read, and goes to the file's next unread one, around its end; after
+the last the file is marked viewed and the next one shows. On hunks that are all read it takes the
+marks off, and the file's viewed mark with them. Read hunks are dimmed, their lines count in the
+progress, and a file's row gives the part of it read. A hunk is known by its lines
+(`Diff::numbered_hunks`), so it stays read wherever they are, and is not once they change. The
+marks are of this machine: a pull request's in `N.read` beside its copy (ARCH-5), a work tree
+diff's for the app's run (`diff/read_hunks.rs`). Not while the diff is limited to some commits.
+MarkGeneratedViewed marks each generated file, and
 MarkListedViewed each the list shows, that is not viewed yet: here at once, then on GitHub one
 after another in one task, listed as one entry of the activity. The first GitHub refuses ends
 it: that one and those after it go back (`diff/flow.rs`). While no box in the diff has the focus
 (`DIFF_ROWS_CONTEXT`), a review takes one key a step: space and shift-space (NextChange,
-PreviousChange), `v` (MarkViewedAndNext), `c` (NewComment), `r` (ReplyToThread), `e`
+PreviousChange), `v` (MarkViewedAndNext), `x` (MarkChangeRead), `c` (NewComment), `r` (ReplyToThread), `e`
 (ResolveThread), `a` (ApprovePull, REVIEW-6), and `?` (the command palette, which lists what
 applies with its keys). Tests: `crates/detente-gui/tests/review_flow.rs`.
 `ChangedDeclarations` lists the declarations (ARCH-4) the listed files' changes are in, by file, in

@@ -336,6 +336,7 @@ impl DiffView {
         self.pr.checks_told = false;
         self.pr.full_range = None;
         self.pr.range_start = None;
+        self.take_read_marks(cx);
         // Read again (Refresh, a change on GitHub), it stays where it was scrolled to.
         self.lay_out();
         window.set_window_title(&self.title());
@@ -848,12 +849,19 @@ impl DiffView {
     }
 
     /// The review progress of a pull request or work tree diff (REVIEW-3): files viewed of
-    /// the files listed, and their changed lines of all changed lines.
+    /// the files listed, and their changed lines, with those of the changes marked read in the
+    /// others, of all changed lines.
     pub fn progress(&self) -> Option<Progress> {
         if self.pull.is_none() && !self.local() {
             return None;
         }
         let mut progress = Progress::default();
+        // Every file on every frame, so not by `lines_read` of each.
+        let marks = self.read_marks.borrow();
+        let mut read: HashMap<&Path, usize> = HashMap::new();
+        for mark in marks.iter() {
+            *read.entry(&mark.path).or_default() += mark.lines;
+        }
         for file in &self.files {
             let lines = file.additions + file.deletions;
             progress.files += 1;
@@ -861,6 +869,8 @@ impl DiffView {
             if self.viewed(&file.path) == Some(Viewed::Viewed) {
                 progress.viewed_files += 1;
                 progress.viewed_lines += lines;
+            } else {
+                progress.viewed_lines += read.get(&*file.path).map_or(0, |read| lines.min(*read));
             }
         }
         Some(progress)
@@ -938,10 +948,8 @@ impl DiffView {
     pub fn toggle_viewed(&mut self, cx: &mut Context<Self>) {
         let path = self.path().to_path_buf();
         let viewed = self.viewed(&path) == Some(Viewed::Viewed);
-        if let Err(error) = self.set_viewed(&path, !viewed, cx) {
-            self.pr.sync_error = Some(error);
-            cx.notify();
-        }
+        let result = self.check_viewed(&path, !viewed, cx);
+        self.report(result, cx);
     }
 
     /// Marks the shown file viewed and shows the next listed one that is not (REVIEW-3), around

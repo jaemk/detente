@@ -144,6 +144,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `shift-f8` | `PreviousFile` | Show the previous file of a diff. |
 | `alt-v` | `ToggleViewed` | Mark the shown file of a pull request or work tree diff viewed, or unviewed when it is (REVIEW-3). |
 | `alt-shift-v` | `MarkViewedAndNext` | Mark the shown file of a pull request or work tree diff viewed and show the next one not viewed (REVIEW-3). |
+| `alt-x` | `MarkChangeRead` | Mark the change at a diff's cursor, or those selected, read, and go to the file's next one that is not; after its last, mark the file viewed and show the next one not viewed. |
 | `alt-i` | `ToggleStaged` | Stage the selected changed lines of a work tree diff, or the change its cursor is in; unstage them when they are (GITOPS-1). |
 | `alt-shift-i` | `ToggleFileStaged` | Stage the shown file of a work tree diff, or unstage it when it is (GITOPS-1). |
 | `alt-backspace` | `DiscardLines` | Ask to put the selected changed lines of a work tree diff, or the change its cursor is in, back as `HEAD` has them (GITOPS-1). |
@@ -175,6 +176,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `space` | `NextChange` | Go to the next change: of a diff, across files (WORKSP-8), or in a work tree file, of its changes from HEAD (WORKSP-3). |
 | `shift-space` | `PreviousChange` | Go to the previous change. |
 | `v` | `MarkViewedAndNext` | Mark the shown file of a pull request or work tree diff viewed and show the next one not viewed (REVIEW-3). |
+| `x` | `MarkChangeRead` | Mark the change at a diff's cursor, or those selected, read, and go to the file's next one that is not; after its last, mark the file viewed and show the next one not viewed. |
 | `c` | `NewComment` | Open the box for a new comment on a pull request's selected lines (REVIEW-6). |
 | `r` | `ReplyToThread` | Reply to the pull request thread at a diff's cursor (REVIEW-5). |
 | `shift-r` | `ResolveThread` | Resolve the pull request thread at a diff's cursor, or unresolve it (REVIEW-5). |

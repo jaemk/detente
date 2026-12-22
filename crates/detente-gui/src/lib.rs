@@ -278,6 +278,10 @@ actions!(
         /// one not viewed
         /// (REVIEW-3).
         MarkViewedAndNext,
+        /// Mark the change at a diff's cursor, or those selected, read, and go to the file's next
+        /// one that is not; after its last, mark the file viewed and show the next one not
+        /// viewed. On a change that is read, take the mark off (REVIEW-3).
+        MarkChangeRead,
         /// Stage the selected changed lines of a work tree diff, or the change its cursor is in;
         /// unstage them when they are (GITOPS-1).
         ToggleStaged,
@@ -882,6 +886,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("shift-f8", PreviousFile, d),
         KeyBinding::new("alt-v", ToggleViewed, d),
         KeyBinding::new("alt-shift-v", MarkViewedAndNext, d),
+        KeyBinding::new("alt-x", MarkChangeRead, d),
         KeyBinding::new("alt-i", ToggleStaged, d),
         KeyBinding::new("alt-shift-i", ToggleFileStaged, d),
         KeyBinding::new("alt-backspace", DiscardLines, d),
@@ -908,6 +913,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("space", NextChange, Some(DIFF_ROWS_CONTEXT)),
         KeyBinding::new("shift-space", PreviousChange, Some(DIFF_ROWS_CONTEXT)),
         KeyBinding::new("v", MarkViewedAndNext, Some(DIFF_ROWS_CONTEXT)),
+        KeyBinding::new("x", MarkChangeRead, Some(DIFF_ROWS_CONTEXT)),
         KeyBinding::new("c", NewComment, Some(DIFF_ROWS_CONTEXT)),
         KeyBinding::new("r", ReplyToThread, Some(DIFF_ROWS_CONTEXT)),
         KeyBinding::new("shift-r", ResolveThread, Some(DIFF_ROWS_CONTEXT)),
@@ -1291,6 +1297,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Refresh Pull Request", RefreshPull),
                 MenuItem::action("Mark File Viewed", ToggleViewed),
                 MenuItem::action("Mark File Viewed and Go to Next", MarkViewedAndNext),
+                MenuItem::action("Mark Change Read or Unread", MarkChangeRead),
                 MenuItem::action("Mark Generated Files Viewed", MarkGeneratedViewed),
                 MenuItem::action("Mark Listed Files Viewed", MarkListedViewed),
                 MenuItem::action("Comment on Lines", NewComment),
