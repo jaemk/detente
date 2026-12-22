@@ -962,6 +962,14 @@ impl DiffView {
                                 .truncate()
                                 .child(check.name.clone()),
                         )
+                        .children(pull.requires_check(&check.name).then(|| {
+                            div()
+                                .debug_selector(move || format!("check-required-{i}"))
+                                .flex_none()
+                                .text_xs()
+                                .text_color(muted)
+                                .child("required")
+                        }))
                         .child(
                             div()
                                 .flex_none()
@@ -1140,6 +1148,23 @@ impl DiffView {
                         this.quote(&body, window, cx);
                     }))
             });
+            let review = match &item.event {
+                Event::Review { id, state, .. } if self.can_dismiss(state) => Some(id.clone()),
+                _ => None,
+            };
+            let asked = review.is_some() && self.pr.dismissing == review;
+            let why = asked.then(|| self.dismiss_box(cx));
+            let dismiss = review.filter(|_| !asked).map(|id| {
+                Button::new(("dismiss", i))
+                    .ghost()
+                    .xsmall()
+                    .label("Dismiss...")
+                    .tooltip("Dismiss the review: it neither approves nor blocks then")
+                    .debug_selector(move || format!("dismiss-{i}"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.ask_dismiss(Some(&id), window, cx);
+                    }))
+            });
             v_flex()
                 .id(("timeline-item", i))
                 .gap_1()
@@ -1214,7 +1239,11 @@ impl DiffView {
                             .comment_footer(&id, can_edit, can_delete, &reactions, true, quote, cx);
                         d.child(div().pl(px(26.)).child(footer))
                     }
-                    None => d.children(quote.map(|q| h_flex().pl(px(20.)).child(q))),
+                    None => {
+                        let any = quote.is_some() || dismiss.is_some();
+                        let buttons = h_flex().pl(px(20.)).children(quote).children(dismiss);
+                        d.children(any.then_some(buttons)).children(why)
+                    }
                 })
         });
         let sending = self.sending;

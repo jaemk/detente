@@ -425,7 +425,9 @@ mod tests {
             repo.apply_stash(&stashes[0].oid, true),
             Ok(Applied::Conflicts)
         );
-        assert_eq!(repo.stashes().unwrap(), stashes, "kept");
+        // Its age may have moved on.
+        let kept = repo.stashes().unwrap();
+        assert_eq!((kept.len(), &kept[0].oid), (1, &stashes[0].oid), "kept");
     }
 
     #[test]

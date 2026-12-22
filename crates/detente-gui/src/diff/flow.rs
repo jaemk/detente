@@ -183,7 +183,10 @@ impl DiffView {
             // The review may not be counted yet.
             Some(MergeState::Unknown | MergeState::Blocked) if !last => return false,
             Some(_) => {
-                let why = merge_note(pull).map_or_else(String::new, |(_, why)| why);
+                // The reviews here were read before the approval, so they are not counted.
+                let mut asked = pull.clone();
+                (asked.rules.approvals, asked.rules.owners) = (0, false);
+                let why = merge_note(&asked).map_or_else(String::new, |(_, why)| why);
                 return self.left_approved(&why, cx);
             }
         };

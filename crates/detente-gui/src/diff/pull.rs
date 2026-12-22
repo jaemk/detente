@@ -104,6 +104,10 @@ pub struct PullViewState {
     pub(super) edit: Entity<TextareaState>,
     /// The comment whose Delete button asks to confirm.
     pub deleting: Option<String>,
+    /// The review (node id) being dismissed, while the box asking why is open.
+    pub dismissing: Option<String>,
+    /// Why it is dismissed.
+    pub dismiss_why: Entity<InputState>,
     /// The comment showing the reactions to choose from.
     pub reacting: Option<String>,
     /// Whether the actions panel (merge, close, check out) shows under the header.
@@ -167,6 +171,15 @@ impl Earlier {
 
 impl PullViewState {
     pub(super) fn new(window: &mut Window, cx: &mut Context<DiffView>) -> Self {
+        let dismiss_why =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Why it is dismissed"));
+        cx.subscribe_in(&dismiss_why, window, |this, _, event, window, cx| {
+            if matches!(event, gpui::component::input::InputEvent::PressEnter { .. }) {
+                let result = this.dismiss_review(window, cx);
+                this.report(result, cx);
+            }
+        })
+        .detach();
         PullViewState {
             pull_files: HashMap::new(),
             sync_error: None,
@@ -221,6 +234,8 @@ impl PullViewState {
             editing: None,
             edit: cx.new(|cx| TextareaState::new(window, cx).rows(4)),
             deleting: None,
+            dismissing: None,
+            dismiss_why,
             reacting: None,
             actions_open: false,
             merging: None,

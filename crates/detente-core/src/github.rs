@@ -14,10 +14,12 @@ use crate::settings::TokenSource;
 mod new_pull;
 mod references;
 mod resolve;
+mod rules;
 mod timeline;
 
 pub use new_pull::{HeadBranch, PullTarget, suggest};
 pub use references::link_references;
+pub use rules::Rules;
 pub use timeline::{Check, Event, Label, Person, Reviewer, TimelineItem};
 
 /// The host of GitHub itself.
@@ -2142,6 +2144,12 @@ pub struct PullRequest {
     pub can_edit: bool,
     #[serde(default)]
     pub assignees: Vec<Person>,
+    /// What its base branch's rules ask of it.
+    #[serde(default)]
+    pub rules: Rules,
+    /// Whether the viewer can write to its repository, which dismissing a review takes.
+    #[serde(default)]
+    pub can_write: bool,
 }
 
 /// A merge GitHub is to make once a pull request's requirements are met.
@@ -2210,6 +2218,8 @@ impl PullRequest {
             can_disable_auto_merge: false,
             can_edit: false,
             assignees: Vec::new(),
+            rules: Rules::default(),
+            can_write: false,
         }
     }
 }
@@ -2450,7 +2460,7 @@ fn side(side: Side) -> &'static str {
 }
 
 /// Fields a pull request is read without when the token may not read them, or a field in them.
-const UNREADABLE: &[&str] = &["requestedReviewer", "checkSuite"];
+const UNREADABLE: &[&str] = &["requestedReviewer", "checkSuite", "baseRef"];
 
 /// Fields pull requests are listed without when the token may not read them.
 const UNLISTED: &[&str] = &["statusCheckRollup"];
@@ -2528,11 +2538,12 @@ fn talk_fields() -> String {
 /// The overview, the viewer's pending review, and the first page of each list (`$after` null),
 /// `talk` ([`talk_fields`]) with them unless it is empty.
 fn pull_query(talk: &str) -> String {
-    let overview = timeline::OVERVIEW_FIELDS;
+    let (overview, rules) = (timeline::OVERVIEW_FIELDS, rules::FIELDS);
     format!(
         "query($owner: String!, $name: String!, $number: Int!, $after: String) {{
   repository(owner: $owner, name: $name) {{
     squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed viewerDefaultMergeMethod
+    viewerPermission
     pullRequest(number: $number) {{
       id number title body url isDraft updatedAt viewerDidAuthor viewerCanUpdateBranch {MERGE_FIELDS}
       autoMergeRequest {{ mergeMethod enabledBy {{ login }} }}
@@ -2548,6 +2559,7 @@ fn pull_query(talk: &str) -> String {
       {FILES_FIELDS}
       reviews(states: [PENDING], first: 1) {{ nodes {{ id }} }}
       viewerLatestReview {{ state commit {{ oid }} }}
+      {rules}
       {overview} {talk}
     }}
   }}
@@ -2742,6 +2754,8 @@ impl Client {
         }
         let mut pull = overview(repository, &node)?;
         pull.merge_methods = merge_methods(&data["repository"]);
+        pull.can_write = (data["repository"]["viewerPermission"].as_str())
+            .is_some_and(|may| matches!(may, "WRITE" | "MAINTAIN" | "ADMIN"));
         pull.pending_review = node["reviews"]["nodes"][0]["id"]
             .as_str()
             .map(str::to_owned);
@@ -3875,6 +3889,8 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         can_disable_auto_merge: node["viewerCanDisableAutoMerge"].as_bool() == Some(true),
         can_edit: node["viewerCanUpdate"].as_bool() == Some(true),
         assignees: timeline::people(&node["assignees"]),
+        rules: rules::rules(node),
+        can_write: false,
     })
 }
 
@@ -6105,6 +6121,8 @@ mod tests {
             can_disable_auto_merge: false,
             can_edit: false,
             assignees: Vec::new(),
+            rules: Rules::default(),
+            can_write: false,
         }
     }
 

@@ -1,10 +1,13 @@
 //! The user's comments on a pull request edited and deleted, and reactions to its comments: those
 //! of its review threads and its top-level ones (REVIEW-5).
 
-use detente_core::github::{CommentKind, Event, REACTIONS, Reaction};
-use gpui::component::Sizable;
+use detente_core::github::{CommentKind, Event, PullState, REACTIONS, Reaction};
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::{AnyElement, App, Context, Window};
+use gpui::component::input::Input;
+use gpui::component::{Disableable, Sizable, h_flex, v_flex};
+use gpui::{
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, px,
+};
 
 use super::DiffView;
 use crate::comments::{self, Act, Comments, Found, Open, flip};
@@ -204,6 +207,103 @@ impl DiffView {
         })
         .detach();
         Ok(())
+    }
+
+    /// Whether the viewer may dismiss a review of `state`: it approves or blocks the shown
+    /// pull request, which is open, and they can write to its repository.
+    pub(super) fn can_dismiss(&self, state: &str) -> bool {
+        matches!(state, "approved" | "changes_requested")
+            && (self.pull.as_ref()).is_some_and(|p| p.can_write && p.state == PullState::Open)
+    }
+
+    /// Opens the box asking why review `id` is dismissed, or closes it with `None`.
+    pub fn ask_dismiss(&mut self, id: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        self.pr.dismissing = id.map(str::to_owned);
+        match id {
+            Some(_) => self.pr.dismiss_why.update(cx, |state, cx| {
+                state.set_value("", window, cx);
+                state.focus(window, cx);
+            }),
+            None => self.refocus(window, cx),
+        }
+        cx.notify();
+    }
+
+    /// Dismisses the review the box is open on, with the reason in it, which GitHub requires.
+    /// The pull request is then read again; when GitHub refuses, the box stays and the error is
+    /// shown.
+    pub fn dismiss_review(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let id = (self.pr.dismissing.clone()).ok_or("no review is being dismissed")?;
+        let why = self.pr.dismiss_why.read(cx).value().trim().to_owned();
+        if why.is_empty() {
+            return Err("say why the review is dismissed".into());
+        }
+        if self.sending {
+            return Err("still sending".into());
+        }
+        self.sending = true;
+        self.pr.sync_error = None;
+        cx.notify();
+        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
+        let review = id.clone();
+        let sent = crate::busy::spawn("Dismissing the review...", cx, async move {
+            connect.client()?.dismiss_review(&review, &why)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = sent.await;
+            // The write is done: a refresh held for it can run (see `DiffView::writes`).
+            drop(writing);
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.sending = false;
+                match result {
+                    Ok(()) => {
+                        if this.pr.dismissing.as_ref() == Some(&id) {
+                            this.ask_dismiss(None, window, cx);
+                        }
+                        let result = this.refresh_pull(window, cx);
+                        this.report(result, cx);
+                    }
+                    Err(error) => {
+                        this.pr.sync_error = Some(format!("could not dismiss the review: {error}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// The box asking why a review is dismissed, with its buttons.
+    pub(super) fn dismiss_box(&self, cx: &Context<Self>) -> AnyElement {
+        let sending = self.sending;
+        let send = Button::new("dismiss-review")
+            .danger()
+            .small()
+            .label("Dismiss review")
+            .loading(self.pending("dismiss-review"))
+            .disabled(sending)
+            .debug_selector(|| "dismiss-review".into())
+            .on_click(cx.listener(|this, _, window, cx| {
+                let result = this.dismiss_review(window, cx);
+                this.pressed("dismiss-review", result, cx);
+            }));
+        let cancel = Button::new("cancel-dismiss")
+            .ghost()
+            .small()
+            .label("Cancel")
+            .debug_selector(|| "cancel-dismiss".into())
+            .on_click(cx.listener(|this, _, window, cx| this.ask_dismiss(None, window, cx)));
+        v_flex()
+            .pl(px(26.))
+            .gap_1()
+            .child(Input::new(&self.pr.dismiss_why).small().disabled(sending))
+            .child(h_flex().gap_1().child(send).child(cancel))
+            .into_any_element()
     }
 
     /// Takes comment `id` out of the pull request, with a thread it leaves empty.

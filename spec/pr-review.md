@@ -162,8 +162,12 @@ repository, not a fork: after the merge it is deleted on GitHub (`Client::delete
 that fails the merge stands and the notice says the branch was not deleted. Local branches are not
 touched. Over it a line says what GitHub says of merging
 (`PullRequest::merge_state`): conflicts with the base, which disable the merge buttons; a branch
-behind the base; a required review or check missing; checks that are not required failing or
-running; or that it is still being worked out. The first three also show as a chip beside the
+behind the base; what its base branch's rules still want (`PullRequest::missing`, from the
+rulesets and branch protection in `PullRequest::rules`: approving reviews needed and given, who
+requested changes, the required checks that failed or have not finished, by name, threads to
+resolve, a code owner's approval), or that a required review or check is missing when they cannot
+be read; checks that are not required failing or running; or that it is still being worked out.
+Agents read the same as `missing` in `get_checks` and `get_pull_request`. The first three also show as a chip beside the
 header's state (conflicts, behind, blocked), which opens the row. The row also has Ready for review for a draft (`Client::ready_for_review`); Close
 for an open one and Reopen for a closed one (`Client::set_open`); Check out (REVIEW-8); and
 Resolve conflicts and Push (REVIEW-10). Update branch shows for an open one behind its base, or
@@ -218,6 +222,7 @@ its first error (`Client::check_log`, `first_log_error`; `ShowCheckLog`); agents
 Re-run failed, over the checks, starts the failed jobs of each Actions run with a failed or
 cancelled check again (`PullAction::RerunFailed`, `Client::rerun_failed_jobs`), once per run, then
 reads the pull request; GitHub's refusal is shown. Agents have no tool for it.
+A check the base branch's rules require says so (`PullRequest::requires_check`).
 A check that a later run of the same workflow has again, for the same event, is left out,
 as on GitHub; with a token that may not read workflow runs, every run's checks are listed. A
 reviewer who reviewed has a button requesting their review again
@@ -229,7 +234,10 @@ Markdown cards, and a box at its foot posts a top-level comment (`addComment`) t
 timeline once GitHub has it. Each comment or review card has Quote (with a comment's other
 buttons), which adds its lines
 after `> ` to the box; clicking a force-push limits the diff to the heads before and after it
-(REVIEW-7). In descriptions, comments, and issue bodies `#N` links to issue or pull request N
+(REVIEW-7). A review that approves or requests changes has Dismiss while the pull request is open
+and the viewer can write to its repository (`PullRequest::can_write`): a box asks why, which
+GitHub requires, enter or Dismiss review sends it (`Client::dismiss_review`), and the pull
+request is read again; agents have no tool for it. In descriptions, comments, and issue bodies `#N` links to issue or pull request N
 of the repository and `@name` to the user, as on GitHub, leaving code, links, URLs, and HTML
 alone (`github::link_references`); these open in the browser, which GitHub redirects to the pull
 request when N is one. A line under the header saying what failed or was done has a button

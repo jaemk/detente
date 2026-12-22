@@ -787,6 +787,7 @@ impl<'a> Server<'a> {
             "state": pull.checks_state,
             "checks": pull.checks,
             "merge_state": pull.merge_state,
+            "missing": pull.missing(),
         }))
     }
 
@@ -856,6 +857,7 @@ impl<'a> Server<'a> {
                 "repository": pull.head_repository,
             },
             "merge_state": pull.merge_state,
+            "missing": pull.missing(),
             "reviewers": reviewers,
             "labels": labels,
             "checks_state": pull.checks_state,
@@ -1745,7 +1747,7 @@ pub fn tools() -> Value {
     let get_checks = json!({
         "name": "get_checks",
         "title": "Read a pull request's checks",
-        "description": "Read the checks and commit statuses of a pull request's head commit: the combined state (success, failure, pending, ...) and each check's name, state, and URL of its details. Also whether an open one can be merged (`merge_state`): clean, unstable (checks that are not required fail or have not finished), behind (it needs the base branch's commits first), blocked (a required review or check is missing), conflicts, or unknown while GitHub works it out; ask again for that. Opens nothing.",
+        "description": "Read the checks and commit statuses of a pull request's head commit: the combined state (success, failure, pending, ...) and each check's name, state, and URL of its details. Also whether an open one can be merged (`merge_state`): clean, unstable (checks that are not required fail or have not finished), behind (it needs the base branch's commits first), blocked (a required review or check is missing: `missing` says which, when known), conflicts, or unknown while GitHub works it out; ask again for that. Opens nothing.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -3303,6 +3305,8 @@ mod tests {
         // Set apart: together they are past `json!`'s recursion limit.
         let node = &mut pull["data"]["repository"]["pullRequest"];
         node["labels"] = json!({"nodes": [{"name": "bug", "color": "f00"}]});
+        node["baseRef"] = json!({"rules": {"nodes": [{"parameters":
+            {"requiredStatusChecks": [{"context": "test"}]}}]}});
         node["reviewThreads"] = json!({"pageInfo": {"hasNextPage": false}, "nodes": [{
             "id": "T1", "path": "a.rs", "diffSide": "RIGHT", "line": 1,
             "comments": {"pageInfo": {"hasNextPage": false}, "nodes": [{"id": "C1",
@@ -3358,6 +3362,7 @@ mod tests {
         assert_eq!(
             checks["structuredContent"],
             json!({"number": 2, "head": "h", "state": "failure", "merge_state": "blocked",
+                   "missing": ["required check test failed"],
                    "checks": [{"name": "test", "state": "failure", "url": "d"}]})
         );
 
