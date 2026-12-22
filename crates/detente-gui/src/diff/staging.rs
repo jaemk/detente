@@ -19,19 +19,18 @@ type LinesOf = (PathBuf, Stamp, Stamp);
 /// Changes to discard, of files or of lines of one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Discard {
-    Files(Vec<ChangedPath>),
+    /// A whole file, and whether `HEAD` does not have it: it is deleted.
+    File(ChangedPath, bool),
     /// With the file's stamp when they were chosen: they are not those lines once it changes.
     Lines(ChangedPath, ChangedLines, Stamp),
 }
 
 impl Discard {
-    /// `the changes of a.rs`, `3 lines of a.rs`.
-    fn what(&self) -> String {
+    /// `the changes of a.rs`, `the new file a.rs`, `3 lines of a.rs`.
+    pub fn what(&self) -> String {
         match self {
-            Discard::Files(files) => match &files[..] {
-                [file] => format!("the changes of {}", file.path.display()),
-                files => format!("the changes of {} files", files.len()),
-            },
+            Discard::File(file, true) => format!("the new file {}", file.path.display()),
+            Discard::File(file, false) => format!("the changes of {}", file.path.display()),
             Discard::Lines(file, lines, _) => {
                 let path = file.path.display();
                 match lines.removed.len() + lines.added.len() {
@@ -71,8 +70,8 @@ pub struct StagingState {
     pub error: Option<String>,
     /// What is asked to be discarded, until that is confirmed or not.
     pub asking: Option<Discard>,
-    /// What was discarded last, and the patch that puts it back.
-    pub discarded: Option<(String, PathBuf)>,
+    /// What was discarded, the last one last, and the patches that put it back.
+    pub discarded: Vec<(String, PathBuf)>,
 }
 
 impl StagingState {
@@ -108,7 +107,7 @@ impl StagingState {
             clicked: BTreeMap::new(),
             error: None,
             asking: None,
-            discarded: None,
+            discarded: Vec::new(),
         }
     }
 }
@@ -448,8 +447,7 @@ impl DiffView {
             self.chosen_lines()?,
             self.shown_stamp,
         );
-        self.staging.asking = Some(lines);
-        cx.notify();
+        self.ask_discard(lines, cx);
         Ok(())
     }
 
@@ -460,9 +458,16 @@ impl DiffView {
             return Err("it has a conflict: resolve it, or abort the merge".into());
         }
         let file = self.changed_path(index).ok_or("no such file")?;
-        self.staging.asking = Some(Discard::Files(vec![file]));
-        cx.notify();
+        let new = (self.files.get(index)).is_some_and(|file| file.status == Status::Added);
+        self.ask_discard(Discard::File(file, new), cx);
         Ok(())
+    }
+
+    fn ask_discard(&mut self, asked: Discard, cx: &mut Context<Self>) {
+        self.staging.asking = Some(asked);
+        // Why the last one was refused is not about this one.
+        self.pr.sync_error = None;
+        cx.notify();
     }
 
     /// Discards what [`Self::ask_discard_lines`] or [`Self::ask_discard_file`] asked about.
@@ -474,29 +479,32 @@ impl DiffView {
             window,
             cx,
             move |repo| match &asked {
-                Discard::Files(files) => repo.discard(files),
+                Discard::File(file, _) => repo.discard(std::slice::from_ref(file)),
                 Discard::Lines(file, lines, of) => {
                     still(repo, file, *of)?;
                     repo.discard_lines(file, lines)
                 }
             },
-            move |this, kept, _| this.staging.discarded = Some((what, kept)),
+            move |this, kept, _| this.staging.discarded.push((what, kept)),
         )?;
         self.staging.asking = None;
         Ok(())
     }
 
-    /// Puts what was discarded last back in the work tree.
+    /// Puts what was discarded last back in the work tree. What was before it is offered next.
     pub fn undo_discard(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let kept = self.staging.discarded.clone();
+        let kept = self.staging.discarded.last().cloned();
         let (_, patch) = kept.ok_or("nothing was discarded here")?;
-        let undo = move |repo: &Repo| repo.undiscard(&patch);
-        self.work_on(window, cx, undo, |this, (), _| {
-            this.staging.discarded = None;
+        let undo = {
+            let patch = patch.clone();
+            move |repo: &Repo| repo.undiscard(&patch)
+        };
+        self.work_on(window, cx, undo, move |this, (), _| {
+            this.staging.discarded.retain(|(_, kept)| *kept != patch);
         })
     }
 
@@ -589,7 +597,7 @@ impl DiffView {
                 match made {
                     Ok((base, commit)) => {
                         this.staging.amend = false;
-                        this.staging.discarded = None;
+                        this.staging.discarded.clear();
                         this.staging.asking = None;
                         // Not text written since.
                         if this.staging.message.read(cx).value() == message {
@@ -707,6 +715,7 @@ impl DiffView {
         let said = self.header_messages(cx);
         let muted = cx.theme().muted_foreground;
         let line = || h_flex().gap_2().px_3().pb_2().text_sm();
+        let rows = Some(crate::DIFF_ROWS_CONTEXT);
         let asking = self.staging.asking.as_ref().map(|asked| {
             line()
                 .debug_selector(|| "ask-discard".into())
@@ -716,6 +725,7 @@ impl DiffView {
                         .danger()
                         .xsmall()
                         .label("Discard")
+                        .tooltip_with_action("Discard", &crate::Confirm, rows)
                         .debug_selector(|| "discard-yes".into())
                         .on_click(cx.listener(|this, _, window, cx| {
                             let result = this.discard(window, cx);
@@ -727,13 +737,14 @@ impl DiffView {
                         .ghost()
                         .xsmall()
                         .label("Cancel")
+                        .tooltip_with_action("Cancel", &ClearSelection, Some(crate::DIFF_CONTEXT))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.staging.asking = None;
                             cx.notify();
                         })),
                 )
         });
-        let discarded = self.staging.discarded.as_ref().map(|(what, _)| {
+        let discarded = self.staging.discarded.last().map(|(what, _)| {
             line()
                 .debug_selector(|| "discarded".into())
                 .text_color(muted)
@@ -743,6 +754,7 @@ impl DiffView {
                         .outline()
                         .xsmall()
                         .label("Put back")
+                        .tooltip_with_action("Put back", &crate::PutBackDiscarded, rows)
                         .disabled(self.staging.working)
                         .debug_selector(|| "undo-discard".into())
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -757,7 +769,7 @@ impl DiffView {
                         .icon(IconName::X)
                         .tooltip("Dismiss")
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.staging.discarded = None;
+                            this.staging.discarded.clear();
                             cx.notify();
                         })),
                 )

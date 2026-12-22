@@ -485,7 +485,9 @@ impl Repo {
         }
         let (kept, added): (Vec<&Path>, Vec<&Path>) = paths.iter().partition(|path| {
             let object = format!("HEAD:{}", path.display());
-            self.git(&["cat-file", "-e", &object]).is_ok()
+            // Not a directory: that is of other files.
+            let kind = self.git(&["cat-file", "-t", &object]);
+            kind.is_ok_and(|kind| kind.trim_ascii() != b"tree")
         });
         let of: HashSet<&Path> = paths.iter().copied().collect();
         for path in &kept {
@@ -600,6 +602,7 @@ impl Repo {
         let before = self.tree_with(files)?;
         let done = work();
         let after = self.tree_with(files)?;
+        let after = self.without_replaced(&after, &before, files)?;
         // As `git apply` reads it, whatever the user's settings make of a diff.
         let mut args = vec!["diff", "-U3", "--binary", "--no-renames", "--no-color"];
         args.extend(["--no-ext-diff", "--no-textconv"]);
@@ -638,19 +641,58 @@ impl Repo {
         Ok(self.root().join(String::from_utf8_lossy(&path).trim_end()))
     }
 
+    /// The tree `after` without the files that are not in `before` because one of `files` is in
+    /// their place: a file where `HEAD` has a directory, or in a directory where it has a file.
+    /// The work tree did not have them either, so a patch of the two trees is not to delete them.
+    fn without_replaced(
+        &self,
+        after: &str,
+        before: &str,
+        files: &[ChangedPath],
+    ) -> Result<String, String> {
+        let args = ["diff-tree", "-r", "-z", "--name-only", "--no-renames"];
+        let changed = self.git(&[&args[..], &[after, before]].concat());
+        let changed = changed.map_err(|e| e.to_string())?;
+        let of: HashSet<&[u8]> = (files.iter().flat_map(ChangedPath::paths))
+            .map(|path| path.as_os_str().as_encoded_bytes())
+            .collect();
+        let replaced: Vec<u8> = (changed.split_inclusive(|byte| *byte == 0))
+            .filter(|path| !of.contains(path.strip_suffix(&[0]).unwrap_or(path)))
+            .flatten()
+            .copied()
+            .collect();
+        if replaced.is_empty() {
+            return Ok(after.to_owned());
+        }
+        self.tree_from(after, |env| {
+            let remove = ["update-index", "--force-remove", "-z", "--stdin"];
+            self.git_with(&remove, env, &replaced).map(drop)
+        })
+    }
+
     /// A tree of `HEAD` with `files` as the work tree has them.
     fn tree_with(&self, files: &[ChangedPath]) -> Result<String, String> {
+        let from = match self.has_commit("HEAD") {
+            true => "HEAD",
+            false => "--empty",
+        };
+        self.tree_from(from, |env| self.index_as_work_tree(files, env))
+    }
+
+    /// The tree `from` as `change` makes it, in an index of its own that is set in the
+    /// environment `change` is given for git.
+    fn tree_from(
+        &self,
+        from: &str,
+        change: impl FnOnce(&[(&str, &Path)]) -> Result<(), Error>,
+    ) -> Result<String, String> {
         static INDEXES: AtomicU64 = AtomicU64::new(0);
         let count = INDEXES.fetch_add(1, Ordering::Relaxed);
         let index = self.git_file(&format!("detente-index-{}-{count}", std::process::id()))?;
         let tree = (|| {
             let env = [("GIT_INDEX_FILE", index.as_path())];
-            let from = match self.has_commit("HEAD") {
-                true => "HEAD",
-                false => "--empty",
-            };
             self.git_with(&["read-tree", from], &env, b"")?;
-            self.index_as_work_tree(files, &env)?;
+            change(&env)?;
             self.git_with(&["write-tree"], &env, b"")
         })();
         let _ = std::fs::remove_file(&index);
@@ -1063,6 +1105,14 @@ mod tests {
             let refused = repo.discard(&[at(file)]).unwrap_err();
             let why = format!("{other} is in the place of {file}: discard or move it first");
             assert_eq!(refused, why);
+            assert_eq!(status(), was);
+        }
+        // Those in the place of the others, without them.
+        for (file, text) in [("d/in/new", "2\n"), ("e", "3\n")] {
+            let kept = repo.discard(&[at(file)]).unwrap();
+            assert_eq!(read(file), None);
+            repo.undiscard(&kept).unwrap();
+            assert_eq!(read(file).as_deref(), Some(text));
             assert_eq!(status(), was);
         }
         // Together, in any order, all of it is kept.

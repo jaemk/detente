@@ -8,7 +8,7 @@ use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::staging::Staged;
 use detente_gui::diff::DiffView;
 use detente_gui::instance::Instance;
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, Focusable, TestAppContext, VisualTestContext};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Std::new("git")
@@ -299,10 +299,100 @@ fn changes_are_discarded_once_confirmed_and_put_back(cx: &mut TestAppContext) {
     vcx.update(|_, cx| diff.update(cx, |d, cx| d.ask_discard_file(2, cx)))
         .unwrap();
     vcx.run_until_parked();
+    let asked = vcx.update(|_, cx| diff.read(cx).staging.asking.clone());
+    assert_eq!(asked.unwrap().what(), "the new file new.rs");
     click(vcx, "discard-yes");
     assert_eq!(read("new.rs"), None);
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| diff.read(cx).path().display().to_string())
+    };
+    assert_eq!(shown(vcx), "a.rs");
     click(vcx, "undo-discard");
     assert_eq!(read("new.rs").as_deref(), Some("new\n"));
+
+    // The file listed after a discarded one is shown next; the one before it after the last.
+    for (index, next) in [(1, "new.rs"), (1, "a.rs")] {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.select(index, window, cx)));
+        vcx.update(|_, cx| diff.update(cx, |d, cx| d.ask_discard_file(index, cx)))
+            .unwrap();
+        vcx.run_until_parked();
+        click(vcx, "discard-yes");
+        assert_eq!(shown(vcx), next);
+    }
+}
+
+#[gpui::test]
+fn discards_are_confirmed_and_put_back_with_the_keys(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    let (diff, vcx) = open(cx, d);
+    let read = |name: &str| std::fs::read_to_string(d.join(name)).ok();
+    let was = ["a.rs", "new.rs"].map(read);
+    let press = |vcx: &mut VisualTestContext, keys: &str| {
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+    };
+    vcx.update(|window, cx| window.focus(&diff.focus_handle(cx), cx));
+
+    // With nothing asked, enter discards nothing.
+    press(vcx, "enter");
+    assert_eq!(["a.rs", "new.rs"].map(read), was);
+    // On the button for no, it is no.
+    press(vcx, "alt-backspace");
+    press(vcx, "tab");
+    press(vcx, "tab");
+    press(vcx, "enter");
+    // A button is pressed once the key is up.
+    vcx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    vcx.run_until_parked();
+    assert_eq!(["a.rs", "new.rs"].map(read), was);
+    assert!(vcx.debug_bounds("ask-discard").is_none());
+    vcx.update(|window, cx| window.focus(&diff.focus_handle(cx), cx));
+    press(vcx, "alt-backspace enter");
+    let first = read("a.rs");
+    assert_ne!(first, was[0]);
+    // Another discard keeps the one before.
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.ask_discard_file(2, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    press(vcx, "enter");
+    assert_eq!(read("new.rs"), None);
+    press(vcx, "alt-shift-backspace");
+    assert_eq!([read("a.rs"), read("new.rs")], [first, was[1].clone()]);
+    assert!(vcx.debug_bounds("discarded").is_some());
+    press(vcx, "alt-shift-backspace");
+    assert_eq!(["a.rs", "new.rs"].map(read), was);
+    assert!(vcx.debug_bounds("discarded").is_none());
+}
+
+#[gpui::test]
+fn a_new_question_takes_away_why_the_last_was_refused(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    // A directory in the place of a file.
+    std::fs::remove_file(d.join("b.rs")).unwrap();
+    std::fs::create_dir(d.join("b.rs")).unwrap();
+    std::fs::write(d.join("b.rs/in"), "in\n").unwrap();
+    let (diff, vcx) = open(cx, d);
+    let index = |vcx: &mut VisualTestContext, path: &str| {
+        let at = |file: &detente_core::diff::Changed| file.path == Path::new(path);
+        vcx.update(|_, cx| diff.read(cx).files.iter().position(at).unwrap())
+    };
+    let ask = |vcx: &mut VisualTestContext, index: usize| {
+        vcx.update(|_, cx| diff.update(cx, |d, cx| d.ask_discard_file(index, cx)))
+            .unwrap();
+        vcx.run_until_parked();
+    };
+    let gone = index(vcx, "b.rs");
+    ask(vcx, gone);
+    click(vcx, "discard-yes");
+    let why = Some("b.rs/in is in the place of b.rs: discard or move it first");
+    assert_eq!(error(vcx, &diff).as_deref(), why);
+    let within = index(vcx, "b.rs/in");
+    ask(vcx, within);
+    assert_eq!(error(vcx, &diff), None);
 }
 
 #[gpui::test]

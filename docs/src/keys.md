@@ -95,7 +95,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 |------|--------|------|
 | `up` | `SelectPrevious` | Highlight the previous item of a picker or list. |
 | `down` | `SelectNext` | Highlight the next item of a picker or list. |
-| `enter` | `Confirm` | Take the highlighted item of a picker or list. |
+| `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
 | `escape` | `Cancel` | Close a picker, or leave a list. |
 
 ## `Picker > Input`
@@ -111,7 +111,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 |------|--------|------|
 | `up` | `SelectPrevious` | Highlight the previous item of a picker or list. |
 | `down` | `SelectNext` | Highlight the next item of a picker or list. |
-| `enter` | `Confirm` | Take the highlighted item of a picker or list. |
+| `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
 
 ## `TestRun`
 
@@ -119,7 +119,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 |------|--------|------|
 | `up` | `SelectPrevious` | Highlight the previous item of a picker or list. |
 | `down` | `SelectNext` | Highlight the next item of a picker or list. |
-| `enter` | `Confirm` | Take the highlighted item of a picker or list. |
+| `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
 
 ## `Rebase`
 
@@ -127,7 +127,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 |------|--------|------|
 | `up` | `SelectPrevious` | Highlight the previous item of a picker or list. |
 | `down` | `SelectNext` | Highlight the next item of a picker or list. |
-| `enter` | `Confirm` | Take the highlighted item of a picker or list. |
+| `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
 | `escape` | `Cancel` | Close a picker, or leave a list. |
 | `p` | `PickCommit` | Take the selected commit of a rebase as it is. |
 | `r` | `RewordCommit` | Write another message for the selected commit of a rebase. |
@@ -188,6 +188,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 
 | Keys | Action | Does |
 |------|--------|------|
+| `alt-shift-backspace` | `PutBackDiscarded` | Put back what was discarded last in a work tree diff, then what was before it (GITOPS-1). |
+| `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
 | `space` | `NextChange` | Go to the next change: of a diff, across files (WORKSP-8), or in a work tree file, of its changes from HEAD (WORKSP-3). |
 | `shift-space` | `PreviousChange` | Go to the previous change. |
 | `t` | `FilterFiles` | Type in the box that filters a diff's changed files. |
@@ -294,7 +296,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `down` | `SelectNext` | Highlight the next item of a picker or list. |
 | `right` | `OpenDirectory` | Open the file tree's directory at the cursor, or go into it when open. |
 | `left` | `CloseDirectory` | Close the file tree's directory at the cursor, or go to the one holding the row. |
-| `enter` | `Confirm` | Take the highlighted item of a picker or list. |
+| `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
 | `escape` | `Cancel` | Close a picker, or leave a list. |
 | `f2` | `RenameFile` | Ask for the new path of the file or directory at the file tree's cursor, or of the shown file (WORKSP-18). |
 | `delete` | `TrashFile` | Move the file or directory at the file tree's cursor, or the shown file, to the trash, once confirmed (WORKSP-18). |
@@ -306,7 +308,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 |------|--------|------|
 | `up` | `SelectPrevious` | Highlight the previous item of a picker or list. |
 | `down` | `SelectNext` | Highlight the next item of a picker or list. |
-| `enter` | `Confirm` | Take the highlighted item of a picker or list. |
+| `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
 | `escape` | `Cancel` | Close a picker, or leave a list. |
 
 ## `PullSearch > Input`
@@ -521,7 +523,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `k` | `SelectPrevious` | Highlight the previous item of a picker or list. |
 | `l` | `OpenDirectory` | Open the file tree's directory at the cursor, or go into it when open. |
 | `h` | `CloseDirectory` | Close the file tree's directory at the cursor, or go to the one holding the row. |
-| `o` | `Confirm` | Take the highlighted item of a picker or list. |
+| `o` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
 | `a` | `NewFile` | Ask for the path of a file to make, in the directory at the file tree's cursor or of the shown file (WORKSP-18). |
 | `shift-a` | `NewFolder` | Ask for the path of a directory to make, as for a file (WORKSP-18). |
 | `r` | `RenameFile` | Ask for the new path of the file or directory at the file tree's cursor, or of the shown file (WORKSP-18). |
@@ -535,7 +537,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 |------|--------|------|
 | `j` | `SelectNext` | Highlight the next item of a picker or list. |
 | `k` | `SelectPrevious` | Highlight the previous item of a picker or list. |
-| `o` | `Confirm` | Take the highlighted item of a picker or list. |
+| `o` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
 | `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
 | `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
 

@@ -20,8 +20,10 @@ does the shown file. Lines are staged by writing the index's text of the file wi
 changed, so nothing depends on a patch applying.
 
 DiscardLines and DiscardFile put lines or a file back as `HEAD` has them, in the index too, once
-confirmed over the diff (escape is no). An untracked file is deleted. What was discarded is first written as a
-patch under `.git/detente/discarded/`, kept 30 days, and Put Back applies it. A file is not put
+confirmed over the diff (enter is yes, escape no). An untracked file is deleted, and asked about as
+a new file. What was discarded is first written as a patch under `.git/detente/discarded/`, kept 30
+days. PutBackDiscarded applies the last one, then the one before it, until a commit is made; the
+patch changes only the files discarded, also when one was in the place of another. A file is not put
 back over another that is not discarded too: one in a directory that took its place, or one that
 took the place of its directory. A submodule is discarded in its own repository.
 
@@ -41,6 +43,7 @@ Tests: `staging.rs` in the core, `crates/detente-gui/tests/staging.rs`, and the 
 | ToggleFileStaged | alt-shift-i |
 | DiscardLines | alt-backspace |
 | DiscardFile | (Git menu) |
+| PutBackDiscarded | alt-shift-backspace |
 
 ## GITOPS-2 Commit
 
