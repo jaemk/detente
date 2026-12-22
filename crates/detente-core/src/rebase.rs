@@ -101,7 +101,7 @@ impl Plan {
                         "exec git rev-parse HEAD > {before}\n\
                          pick {hash}\n\
                          exec test \"$(git rev-parse HEAD)\" = \"$(cat {before})\" || \
-                         git commit --quiet --amend --allow-empty -F {message}\n"
+                         git commit --quiet --amend --allow-empty --cleanup=whitespace -F {message}\n"
                     );
                 }
             }
@@ -272,7 +272,7 @@ impl Repo {
                     },
                 ))
             }
-            Err(error) => self.stopped(error).map_err(|(_, why)| failed(why)),
+            Err(error) => self.stopped(error).map_err(failed),
         }
     }
 }

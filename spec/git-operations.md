@@ -20,7 +20,7 @@ changed, so nothing depends on a patch applying.
 
 DiscardLines and DiscardFile put lines or a file back as `HEAD` has them, in the index too, once
 confirmed over the diff (escape is no). An untracked file is deleted. What was discarded is first written as a
-patch under `.git/detente/discarded/`, and Put Back applies it.
+patch under `.git/detente/discarded/`, kept 30 days, and Put Back applies it.
 
 What is staged is read again with the work tree, every 2 seconds, so an agent's or a terminal's
 `git add` shows. Once nothing is changed, the tab stays and says so, and lists what changes next.
