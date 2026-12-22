@@ -63,6 +63,13 @@ impl Repo {
             .map_err(|e| e.to_string())
     }
 
+    /// Fetches the commit with the whole hash `sha` from `remote`, which its host must have on a
+    /// branch, a tag, or a pull request.
+    pub fn fetch_commit(&self, remote: &str, sha: &str) -> Result<(), String> {
+        self.git_transfer(&["fetch", "--quiet", "--no-tags", "--", remote, sha])
+            .map_err(|e| format!("could not fetch it: {}", said(&e)))
+    }
+
     /// Fetches from the branch's remote (`git fetch`), and says how far the branch is from its
     /// upstream then.
     pub fn fetch(&self) -> Result<String, String> {

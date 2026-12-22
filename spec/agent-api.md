@@ -20,7 +20,7 @@ Built (`detente_core::mcp`; tests there and in `crates/detente/tests/mcp.rs`): t
 (`initialize`, `ping`, `tools/list`, `tools/call`), connecting on the first tool call and
 reconnecting when the connection drops (a request the dropped connection could not send is
 sent again on the new one; one it sent is an error, since the app may have run it); the session window, made by the first `open`,
-`open_diff`, `open_pr`, `ask`, `tour`, or `add_findings` and replaced when the user closed it;
+`open_diff`, `open_pr`, `open_link`, `ask`, `tour`, or `add_findings` and replaced when the user closed it;
 the tools `open`, `open_diff` (WORKSP-8), `open_pr` and `list_pull_requests` (REVIEW-1),
 `list_issues`, `get_issue`, `get_checks`, `get_check_log`, and `get_pull_request` (GitHub reads
 that open nothing), `draft_pull_request` (AGENT-8), `definition`,
@@ -367,3 +367,6 @@ they are), `web` (the site `[web] url` names), or `desktop` (`detente://`). `det
 instructions say the same for the setting as it is when the session starts. A page the site or
 the app does not show keeps its link, as does a file at a branch whose name may go on in the path
 (`links::given`, `Web::link`, `Link::own`).
+
+The tool `open_link` (command `follow`) shows what a link is to in the session's window: an issue, a
+run (REVIEW-14), a commit, or a file, and a pull request as `open_pr` does.

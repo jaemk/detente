@@ -910,16 +910,17 @@ cask's upgrade.
 
 ## WORKSP-17 Links
 
-A pull request, file, or repository opens from a link.
+A pull request, issue, GitHub Actions run, commit, file, or repository opens from a link.
 
 Built: `detente_core::links` parses `detente://pr/[HOST/]OWNER/NAME/N`,
-`detente://open?repo=[HOST/]OWNER/NAME&path=PATH&line=N[-M]&rev=REV`, GitHub's URLs of a pull
-request, a file (`/blob/`), and a repository, and what `detente review` takes. A name that is not
+`detente://issue/`, `detente://run/`, and `detente://commit/` with the same and a number, an id, or
+a SHA, `detente://open?repo=[HOST/]OWNER/NAME&path=PATH&line=N[-M]&rev=REV`, GitHub's URLs of those,
+of a file (`/blob/`), and of a repository, and what `detente review` takes. A name that is not
 one GitHub gives, a path out of the repository or into `.git`, and a revision that git would read
 as an option or a range are refused, as any page can have such a link. In GitHub's links a
 branch's name can have `/` in it, so each split of it and the path is tried against the revisions
 here (`Repo::place_of`); the branch checked out is the work tree, and a revision not here shows
-the work tree's file and says so.
+the work tree's file and says so. A commit that is not here is fetched by its SHA.
 
 `Workspace::follow_link` opens it in the window from the first folder with a remote of the
 repository: the one shown, those opened lately, then the clone (REVIEW-11). With none the notice

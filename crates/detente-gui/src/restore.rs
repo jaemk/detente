@@ -115,7 +115,7 @@ impl Workspace {
         for tab in waiting {
             let now = matches!(
                 tab.read(cx).what,
-                Reopen::Code { .. } | Reopen::Issue { .. }
+                Reopen::Code { .. } | Reopen::Issue { .. } | Reopen::Run { .. }
             );
             if now {
                 tab.update(cx, |tab, _| tab.waking = true);

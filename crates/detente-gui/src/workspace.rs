@@ -31,6 +31,7 @@ use crate::questions::Asked;
 use crate::remotes::Sync;
 use crate::reopen::Reopen;
 use crate::restore::Waiting;
+use crate::run_page::RunTab;
 use crate::settings_view::SettingsView;
 use crate::test_run::TestRun;
 use crate::tours::Touring;
@@ -134,6 +135,8 @@ pub enum View {
     Graph(Entity<GraphView>),
     /// A run of a repository's tests (REVIEW-12).
     TestRun(Entity<TestRun>),
+    /// A run of a GitHub Actions workflow (REVIEW-14).
+    Run(Entity<RunTab>),
     /// A tab kept from the last run and not read yet (WORKSP-1).
     Waiting(Entity<Waiting>),
 }
@@ -150,6 +153,7 @@ impl View {
             View::Settings(v) => v.read(cx).focus.clone(),
             View::Graph(v) => v.read(cx).focus.clone(),
             View::TestRun(v) => v.read(cx).focus.clone(),
+            View::Run(v) => v.read(cx).focus.clone(),
         }
     }
 
@@ -162,6 +166,7 @@ impl View {
             View::Settings(_) => "Settings".to_owned(),
             View::Graph(v) => v.read(cx).title(),
             View::TestRun(v) => v.read(cx).title(),
+            View::Run(v) => v.read(cx).title(),
             View::Waiting(v) => v.read(cx).title.clone(),
         }
     }
@@ -172,6 +177,7 @@ impl View {
             View::Code(v) => v.read(cx).in_front.set(front),
             View::Diff(v) => v.read(cx).in_front.set(front),
             View::Graph(v) => v.read(cx).in_front.set(front),
+            View::Run(v) => v.read(cx).in_front.set(front),
             View::Conflicts(_)
             | View::Issue(_)
             | View::Settings(_)
@@ -197,6 +203,7 @@ impl View {
             | View::Settings(_)
             | View::Graph(_)
             | View::TestRun(_)
+            | View::Run(_)
             | View::Waiting(_) => false,
         }
     }
@@ -243,6 +250,7 @@ impl View {
             View::Settings(v) => v.clone().into_any_element(),
             View::Graph(v) => v.clone().into_any_element(),
             View::TestRun(v) => v.clone().into_any_element(),
+            View::Run(v) => v.clone().into_any_element(),
             View::Waiting(v) => v.clone().into_any_element(),
         }
     }
@@ -1398,6 +1406,7 @@ impl Workspace {
             View::Settings(_) => return Err(format!("view {} shows the settings", tab.id)),
             View::Graph(_) => return Err(format!("view {} shows the commit graph", tab.id)),
             View::TestRun(_) => return Err(format!("view {} shows a run of tests", tab.id)),
+            View::Run(_) => return Err(format!("view {} shows an Actions run", tab.id)),
             View::Waiting(_) => return Err(format!("view {} is not read yet", tab.id)),
             View::Conflicts(_) => {
                 return Err(format!(
@@ -1480,6 +1489,7 @@ impl Workspace {
                     | View::Settings(_)
                     | View::Graph(_)
                     | View::TestRun(_)
+                    | View::Run(_)
                     | View::Waiting(_) => None,
                 };
                 Some(command::Visible {
@@ -1555,6 +1565,7 @@ impl Workspace {
             (View::Settings(_), _, _) => Err(format!("view {view} shows the settings")),
             (View::Graph(_), _, _) => Err(format!("view {view} shows the commit graph")),
             (View::TestRun(_), _, _) => Err(format!("view {view} shows a run of tests")),
+            (View::Run(_), _, _) => Err(format!("view {view} shows an Actions run")),
             (View::Waiting(_), _, _) => Err(format!("view {view} is not read yet; focus it first")),
             (View::Conflicts(_), _, _) => Err(format!(
                 "view {view} shows conflicts; go to one with resolve_conflict"
@@ -3413,6 +3424,7 @@ impl Workspace {
                 View::Settings(_) => format!("view {view} shows the settings"),
                 View::Graph(_) => format!("view {view} shows the commit graph"),
                 View::TestRun(_) => format!("view {view} shows a run of tests"),
+                View::Run(_) => format!("view {view} shows an Actions run"),
                 View::Waiting(_) => format!("view {view} is not read yet"),
                 View::Code(_) => format!("view {view} has unsaved edits; save them first"),
                 View::Diff(_) => format!("view {view} has text not sent; send or clear it first"),
@@ -4197,6 +4209,7 @@ fn tab_icon(view: &View, cx: &gpui::App) -> IconName {
         View::Settings(_) => IconName::Settings,
         View::Graph(_) => IconName::GitGraph,
         View::TestRun(_) => IconName::FlaskConical,
+        View::Run(_) => IconName::Play,
         View::Waiting(waiting) => match &waiting.read(cx).what {
             Reopen::Code { path, .. } => {
                 let name = path.file_name().map(|n| n.to_string_lossy());
@@ -4205,6 +4218,7 @@ fn tab_icon(view: &View, cx: &gpui::App) -> IconName {
             Reopen::Diff { .. } => IconName::GitCompare,
             Reopen::Pull { .. } => IconName::GitPullRequest,
             Reopen::Issue { .. } => IconName::CircleDot,
+            Reopen::Run { .. } => IconName::Play,
         },
     }
 }
@@ -4323,6 +4337,7 @@ impl Workspace {
                     Reopen::Issue { root, number } => {
                         (root, format!("issue #{number}").into(), None, None)
                     }
+                    Reopen::Run { root, id, .. } => (root, format!("run {id}").into(), None, None),
                 };
                 ViewInfo {
                     view: tab.id,
@@ -4363,6 +4378,17 @@ impl Workspace {
                 base: None,
                 agent,
             },
+            View::Run(view) => {
+                let view = view.read(cx);
+                ViewInfo {
+                    view: tab.id,
+                    repo: view.repo().root().to_path_buf(),
+                    path: format!("run {}", view.id).into(),
+                    rev: None,
+                    base: None,
+                    agent,
+                }
+            }
             View::Graph(view) => ViewInfo {
                 view: tab.id,
                 repo: view.read(cx).repo().root().to_path_buf(),
@@ -4625,6 +4651,7 @@ fn label(view: &View, cx: &gpui::App) -> String {
         View::Settings(_) => "Settings".to_owned(),
         View::Graph(view) => view.read(cx).title(),
         View::TestRun(view) => view.read(cx).title(),
+        View::Run(view) => crate::truncate(&view.read(cx).title(), 40),
         View::Waiting(view) => view.read(cx).title.clone(),
     }
 }
@@ -5096,6 +5123,16 @@ impl Render for Workspace {
                     Err(error) => this.tell(error, cx),
                 }
             }))
+            .on_action(cx.listener(
+                |this, _: &crate::ListRuns, window, cx| match this.toggle_list(
+                    Some(crate::pulls::ListTab::Runs),
+                    window,
+                    cx,
+                ) {
+                    Ok(()) => this.focus_pull_list(window, cx),
+                    Err(error) => this.tell(error, cx),
+                },
+            ))
             .on_action(cx.listener(|this, _: &crate::NewIssue, window, cx| {
                 if let Err(error) = this.start_new_issue(window, cx) {
                     this.tell(error, cx);
@@ -5119,6 +5156,10 @@ impl Render for Workspace {
                 }),
             )
             .on_action(cx.listener(|this, _: &crate::OpenInGitHub, _, cx| {
+                if let Some(View::Run(run)) = this.active_view() {
+                    let url = run.read(cx).url();
+                    return cx.open_url(&url);
+                }
                 match this.github_link(cx) {
                     Ok(link) => {
                         cx.open_url(&link.url);
@@ -5289,6 +5330,19 @@ impl Render for Workspace {
                     this.show_commit(shown.rev.clone(), None, window, cx)
                 }),
             )
+            .on_action(cx.listener(|this, run: &crate::OpenRun, window, cx| {
+                let crate::OpenRun {
+                    root,
+                    repository,
+                    id,
+                } = run.clone();
+                let opened = Repo::discover(&root)
+                    .map_err(|e| e.to_string())
+                    .and_then(|repo| this.open_run(repo, repository, id, window, cx));
+                if let Err(error) = opened {
+                    this.tell(error, cx);
+                }
+            }))
             .on_action(cx.listener(|this, show: &crate::ShowCheckLog, window, cx| {
                 this.show_check_log(show, window, cx)
             }))

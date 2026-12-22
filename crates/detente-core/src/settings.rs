@@ -185,8 +185,8 @@ impl Default for Web {
 
 impl Web {
     /// The page of the site for the page at `url` on github.com, when there is a site and it
-    /// shows such pages: a pull request, an issue, a commit, a comparison, or a repository's
-    /// pull requests. A place in the page (`#issuecomment-1`) is kept.
+    /// shows such pages: a pull request, an issue, an Actions run, a commit, a comparison, or a
+    /// repository's pull requests. A place in the page (`#issuecomment-1`) is kept.
     pub fn link(&self, url: &str) -> Option<String> {
         let site = self.url.trim().trim_end_matches('/');
         let rest = url.strip_prefix("https://github.com/")?;
@@ -204,6 +204,7 @@ impl Web {
             ["pull", n, ..] if number(n) => format!("pr/{owner}/{name}/{n}"),
             ["pulls"] => format!("pr/{owner}/{name}"),
             ["issues", n] if number(n) => format!("issue/{owner}/{name}/{n}"),
+            ["actions", "runs", id, ..] if number(id) => format!("run/{owner}/{name}/{id}"),
             ["commit", sha] if !sha.is_empty() => format!("commit/{owner}/{name}/{sha}"),
             ["compare", range @ ..] if !range.is_empty() => {
                 format!("compare/{owner}/{name}/{}", range.join("/"))

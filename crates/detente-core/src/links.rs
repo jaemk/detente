@@ -1,5 +1,5 @@
-//! Links the app opens (WORKSP-17): its own, `detente://`, and GitHub's to a pull request, a
-//! file, or a repository.
+//! Links the app opens (WORKSP-17): its own, `detente://`, and GitHub's to a pull request, an
+//! issue, an Actions run, a commit, a file, or a repository.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -25,6 +25,20 @@ pub enum Link {
         places: Vec<(Option<String>, PathBuf)>,
         lines: Option<Lines>,
     },
+    Issue {
+        repository: Repository,
+        number: u64,
+    },
+    /// A run of a GitHub Actions workflow.
+    Run {
+        repository: Repository,
+        id: u64,
+    },
+    Commit {
+        repository: Repository,
+        /// Its hash, or the start of it.
+        sha: String,
+    },
     Repository(Repository),
 }
 
@@ -44,9 +58,12 @@ pub fn is_url(arg: &str) -> bool {
 /// Parses one of
 ///
 /// - `detente://pr/OWNER/NAME/N`, with `HOST/` before `OWNER` for an Enterprise host
+/// - `detente://issue/OWNER/NAME/N`, `detente://run/OWNER/NAME/ID`, and
+///   `detente://commit/OWNER/NAME/SHA`, the same way
 /// - `detente://open?repo=OWNER/NAME&path=PATH&line=N` (`N-M` for lines, `rev=REV` for a
 ///   revision; without `path`, the repository)
-/// - a GitHub URL of a pull request, a file (`/blob/REV/PATH#L1-L9`), or a repository
+/// - a GitHub URL of a pull request, an issue, an Actions run or a job of one, a commit, a file
+///   (`/blob/REV/PATH#L1-L9`), or a repository
 /// - what [`github::parse_pull`] takes, e.g. `OWNER/NAME#N`
 pub fn parse(text: &str) -> Option<Link> {
     let text = text.trim();
@@ -66,6 +83,10 @@ fn own(rest: &str) -> Option<Link> {
                 repository: Some(parse_repository(repository)?),
                 number: number.parse().ok().filter(|n| *n > 0)?,
             })
+        }
+        "issue" | "run" | "commit" => {
+            let (repository, which) = path.trim_end_matches('/').rsplit_once('/')?;
+            numbered(what, parse_repository(repository)?, which)
         }
         "open" => {
             let value = |name: &str| {
@@ -89,6 +110,21 @@ fn own(rest: &str) -> Option<Link> {
     }
 }
 
+/// The link to `which` issue, run, or commit, as `what` says, of `repository`.
+fn numbered(what: &str, repository: Repository, which: &str) -> Option<Link> {
+    let number = || which.parse().ok().filter(|n| *n > 0);
+    let sha = || (4..=64).contains(&which.len()) && which.bytes().all(|b| b.is_ascii_hexdigit());
+    match what {
+        "issue" => number().map(|number| Link::Issue { repository, number }),
+        "run" => number().map(|id| Link::Run { repository, id }),
+        "commit" => sha().then(|| Link::Commit {
+            repository,
+            sha: which.to_ascii_lowercase(),
+        }),
+        _ => None,
+    }
+}
+
 fn github(text: &str) -> Option<Link> {
     if let Some(pull) = github::parse_pull(text) {
         let known = |r: &Repository| parse_repository(&r.to_string()).is_some();
@@ -102,9 +138,14 @@ fn github(text: &str) -> Option<Link> {
     let url = url.split('?').next().unwrap_or(url).trim_end_matches('/');
     // `https:`, ``, HOST, OWNER, NAME, then what of it.
     let parts: Vec<String> = url.split('/').skip(5).map(unescape).collect();
-    match parts.first().map(String::as_str) {
-        None => Some(Link::Repository(repository)),
-        Some("blob") => {
+    let named: Vec<&str> = parts.iter().map(String::as_str).collect();
+    match named[..] {
+        [] => Some(Link::Repository(repository)),
+        ["issues", number] => numbered("issue", repository, number),
+        // With `/job/ID` or `/attempts/N` after it.
+        ["actions", "runs", id, ..] => numbered("run", repository, id),
+        ["commit", sha] => numbered("commit", repository, sha),
+        ["blob", ..] => {
             let parts = &parts[1..];
             let places: Vec<_> = (1..parts.len().min(BRANCH_PARTS + 1))
                 .filter_map(|at| {
@@ -159,7 +200,11 @@ impl Link {
     pub fn repository(&self) -> Option<&Repository> {
         match self {
             Link::Pull { repository, .. } => repository.as_ref(),
-            Link::File { repository, .. } | Link::Repository(repository) => Some(repository),
+            Link::File { repository, .. }
+            | Link::Issue { repository, .. }
+            | Link::Run { repository, .. }
+            | Link::Commit { repository, .. }
+            | Link::Repository(repository) => Some(repository),
         }
     }
 
@@ -168,6 +213,9 @@ impl Link {
         let url = self.repository()?.url();
         Some(match self {
             Link::Pull { number, .. } => format!("{url}/pull/{number}"),
+            Link::Issue { number, .. } => format!("{url}/issues/{number}"),
+            Link::Run { id, .. } => format!("{url}/actions/runs/{id}"),
+            Link::Commit { sha, .. } => format!("{url}/commit/{sha}"),
             Link::Repository(_) => url,
             Link::File {
                 repository,
@@ -188,6 +236,9 @@ impl Link {
         let repository = self.repository()?;
         Some(match self {
             Link::Pull { number, .. } => format!("{SCHEME}pr/{repository}/{number}"),
+            Link::Issue { number, .. } => format!("{SCHEME}issue/{repository}/{number}"),
+            Link::Run { id, .. } => format!("{SCHEME}run/{repository}/{id}"),
+            Link::Commit { sha, .. } => format!("{SCHEME}commit/{repository}/{sha}"),
             Link::Repository(_) => format!("{SCHEME}open?repo={repository}"),
             Link::File { places, lines, .. } => {
                 let (rev, path) = places.first()?;
@@ -222,6 +273,11 @@ impl Link {
                 number,
             } => format!("{repository}#{number}"),
             Link::Pull { number, .. } => format!("#{number}"),
+            Link::Issue { repository, number } => format!("issue {repository}#{number}"),
+            Link::Run { repository, id } => format!("run {id} of {repository}"),
+            Link::Commit { repository, sha } => {
+                format!("{} in {repository}", &sha[..sha.len().min(7)])
+            }
             Link::Repository(repository) => repository.to_string(),
             Link::File {
                 repository, places, ..
@@ -367,11 +423,49 @@ mod tests {
             "detente://open?path=a.rs",
             "https://github.com/o/n/blob/main",
             "https://github.com/o/n/blob/--help/a.rs",
-            "https://github.com/o/n/issues/3",
+            "https://github.com/o/n/issues/new",
+            "https://github.com/o/n/actions",
+            "detente://issue/o/n/0",
+            "detente://run/o/n",
+            "detente://commit/o/n/--help",
             // A path on disk is no link.
             "o/n",
         ] {
             assert_eq!(parse(link), None, "{link}");
+        }
+    }
+
+    #[test]
+    fn links_to_issues_runs_and_commits() {
+        let repository = || Repository::new("o", "n");
+        let (issue, run, commit) = (
+            Link::Issue {
+                repository: repository(),
+                number: 3,
+            },
+            Link::Run {
+                repository: repository(),
+                id: 987,
+            },
+            Link::Commit {
+                repository: repository(),
+                sha: "0123abc".into(),
+            },
+        );
+        for (link, to) in [
+            ("detente://issue/o/n/3", &issue),
+            ("https://github.com/o/n/issues/3#issuecomment-1", &issue),
+            ("detente://run/o/n/987", &run),
+            ("https://github.com/o/n/actions/runs/987", &run),
+            ("https://github.com/o/n/actions/runs/987/job/65?pr=1", &run),
+            ("detente://commit/o/n/0123abc", &commit),
+            ("https://github.com/o/n/commit/0123ABC", &commit),
+        ] {
+            assert_eq!(parse(link).as_ref(), Some(to), "{link}");
+        }
+        for link in [issue, run, commit] {
+            assert_eq!(parse(&link.own().unwrap()).as_ref(), Some(&link));
+            assert_eq!(parse(&link.page().unwrap()).as_ref(), Some(&link));
         }
     }
 
@@ -395,9 +489,18 @@ mod tests {
                 Some("pr/o/n/12".into()),
             ),
             ("/pulls", Some("pr/o/n"), None),
-            ("/issues/3", Some("issue/o/n/3"), None),
+            ("/issues/3", Some("issue/o/n/3"), Some("issue/o/n/3".into())),
+            (
+                "/actions/runs/9/job/8",
+                Some("run/o/n/9"),
+                Some("run/o/n/9".into()),
+            ),
             ("/issues", None, None),
-            ("/commit/abc", Some("commit/o/n/abc"), None),
+            (
+                "/commit/abcd",
+                Some("commit/o/n/abcd"),
+                Some("commit/o/n/abcd".into()),
+            ),
             ("/compare/a/b...c", Some("compare/o/n/a/b...c"), None),
             ("", None, Some("open?repo=o/n".into())),
             (

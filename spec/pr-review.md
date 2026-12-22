@@ -620,3 +620,29 @@ comment is marked `refused`, with the reason, until it is edited, deleted, or se
 and a viewed mark goes back. A window that does not show the pull request says it in its notice. A
 review with comments that wait is not submitted (`crates/detente-gui/tests/unsent.rs`). Other
 changes (submitting, resolving, reactions, edits of comments on GitHub) need a connection.
+
+## REVIEW-14 GitHub Actions runs
+
+A run is read, approved, stopped, and started again without going to GitHub.
+
+Built: a tab of a run (`crates/detente-gui/src/run_page.rs`, read by `Client::action_run` in
+`crates/detente-core/src/github/actions.rs`): how it stands, its jobs with their steps and logs, and
+each environment it waits to deploy to, with who can approve it. Buttons approve or reject a
+deployment with a comment, let a run of a contributor new to the repository start, cancel the run,
+and start all of it, its failed jobs, or one job again. Rejecting, approving a deployment, and
+cancelling ask first. While the run goes on or waits, the shown tab of the focused app reads it
+again every 12 s, and sooner after it was acted on.
+
+ListRuns lists the repository's latest runs in the pull request list's place: all, those that wait
+for an approval, those that go on, and those that failed
+(`crates/detente-gui/src/pulls/runs.rs`). A pull request's Checks list the runs of its head that wait
+for an approval, with Review, and a check of GitHub Actions opens its run
+(`crates/detente-gui/src/diff/waiting_runs.rs`). A link to a run opens it (WORKSP-17), and an agent
+can show one (AGENT-12) but has no tool that approves. A tab of a run shows again after a restart.
+Approving a deployment needs the token's Deployments permission and the rest that of Actions; a
+refusal names it. Not verified against GitHub: approving or rejecting a deployment
+(`crates/detente-gui/tests/action_runs.rs` answers in its place).
+
+| Action | Keys |
+|--------|------|
+| ListRuns | ctrl-alt-u (cmd-alt-u on macOS) |

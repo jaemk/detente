@@ -63,6 +63,14 @@ pub async fn run(
         return crate::lsp::answer(request.command, cx).await;
     }
     let read = match &request.command {
+        Command::Follow { repo, link } => {
+            let (repo, link) = (repo.clone(), link.clone());
+            let folders = cx.update(|cx| crate::links::folders(&link, cx));
+            let finding = cx
+                .background_executor()
+                .spawn(async move { find_link(&repo, &link, folders) });
+            finding.await?
+        }
         Command::Open { .. }
         | Command::OpenDiff { .. }
         | Command::OpenPr { .. }
@@ -201,6 +209,7 @@ fn opens_window(request: &Request, cx: &mut App) -> bool {
         Command::Open { .. }
             | Command::OpenDiff { .. }
             | Command::OpenPr { .. }
+            | Command::Follow { .. }
             | Command::Ask { .. }
             | Command::Tour { .. }
             | Command::AddFindings { .. }
@@ -368,6 +377,8 @@ enum Read {
     Diff(Repo, Option<PathBuf>, String, Box<crate::diff::Read>),
     /// `open_pr`: the repository and what the pull request's diff reads.
     Pull(Repo, Box<crate::diff::Read>),
+    /// `open_link`: the link, and what it is to.
+    Link(detente_core::links::Link, Box<crate::links::Found>),
     /// `get_conflicts`, `resolve_conflict`, `mark_resolved`, and `step_operation`: the
     /// repository.
     Conflicts(Repo),
@@ -377,6 +388,19 @@ enum Read {
     Patch(Repo, Box<crate::proposals::Patched>),
     /// `draft_pull_request`: the repository, whose checked out branch can be read.
     Draft(Repo),
+}
+
+/// Finds what `link` is to in the repository at `repo`, else in the first of `folders` that has
+/// its repository.
+fn find_link(repo: &Path, link: &str, folders: Vec<PathBuf>) -> Result<Read, String> {
+    let link = detente_core::links::parse(link).ok_or(format!("detente does not show {link}"))?;
+    match crate::links::find(link.clone(), Repo::discover(repo).ok(), folders)? {
+        crate::links::Found::Nowhere => {
+            let of = link.repository().map(|r| r.to_string()).unwrap_or_default();
+            Err(format!("{of} is in no folder opened here: clone it first"))
+        }
+        found => Ok(Read::Link(link, Box::new(found))),
+    }
 }
 
 /// Reads what `command` needs from git before it runs.
@@ -428,6 +452,7 @@ fn read(command: &Command) -> Result<Read, String> {
             let read = crate::diff::Read::new(&repo, base, Some(&pull.head_oid), None)?;
             Ok(Read::Pull(repo, Box::new(read)))
         }
+        Command::Follow { repo, link } => find_link(repo, link, Vec::new()),
         Command::GetConflicts { repo }
         | Command::ResolveConflict { repo, .. }
         | Command::MarkResolved { repo, .. }
@@ -623,6 +648,33 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                             };
                             let view = ws.open_pull(repo, *pull, base, *read, pane, window, cx)?;
                             ws.record(view, None, did, cx);
+                            Ok::<_, String>(view)
+                        })
+                    })
+                })
+                .map_err(|e| e.to_string())??;
+            Ok(Outcome::Opened {
+                window: target.workspace.read(cx).id,
+                view,
+                highlight: None,
+                held: target.workspace.read(cx).held,
+            })
+        }
+        Command::Follow { .. } => {
+            let Read::Link(link, found) = read else {
+                return Err("the link was not read".into());
+            };
+            let target = window(request.target, true, cx)?;
+            let workspace = target.workspace.clone();
+            let view = target
+                .handle
+                .update(cx, |_, window, cx| {
+                    bring_forward(window, cx);
+                    workspace.update(cx, |ws, cx| {
+                        ws.moving(window, cx, |ws, window, cx| {
+                            let view = ws.open_found(*found, &link, None, window, cx)?;
+                            let title = link.title();
+                            ws.record(view, None, Did::Followed { title }, cx);
                             Ok::<_, String>(view)
                         })
                     })

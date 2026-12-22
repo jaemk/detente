@@ -517,7 +517,7 @@ impl TestRun {
 const ROW: f32 = 20.;
 
 /// `time` as it is said: `12 s`, `3 min 5 s`.
-fn seconds(time: Duration) -> String {
+pub(crate) fn seconds(time: Duration) -> String {
     match time.as_secs() {
         s @ ..60 => format!("{s} s"),
         s => format!("{} min {} s", s / 60, s % 60),

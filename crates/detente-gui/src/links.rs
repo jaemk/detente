@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use detente_core::git::Repo;
 use detente_core::github::{PullRequest, Repository};
 use detente_core::links::{self, Link, Place};
-use gpui::{App, AppContext as _, AsyncApp, Context, Window};
+use gpui::{App, AsyncApp, Context, Window};
 
 use crate::diff::GoTo;
 use crate::palette::Entry;
@@ -22,11 +22,15 @@ pub struct FollowLink {
 }
 
 /// What a link opens, found on disk.
-enum Found {
+pub(crate) enum Found {
     Pull(Repo, Repository, u64),
     /// A file, with its text when it is one.
     File(Repo, Place, Option<String>),
     Repository(Repo),
+    Issue(Repo, u64),
+    Run(Repo, Repository, u64),
+    /// What a commit changed: from which revision, and it read.
+    Commit(Repo, String, String, Box<crate::diff::Read>),
     /// No folder has its repository.
     Nowhere,
 }
@@ -43,7 +47,11 @@ pub(crate) fn entry(text: &str) -> Option<Entry> {
 
 /// Finds what `link` is to in the first of `folders` that has its repository, `shown` being the
 /// work tree in front.
-fn find(link: Link, shown: Option<Repo>, folders: Vec<PathBuf>) -> Result<Found, String> {
+pub(crate) fn find(
+    link: Link,
+    shown: Option<Repo>,
+    folders: Vec<PathBuf>,
+) -> Result<Found, String> {
     let Some(repository) = link.repository().cloned() else {
         let Link::Pull { number, .. } = link else {
             return Ok(Found::Nowhere);
@@ -63,6 +71,30 @@ fn find(link: Link, shown: Option<Repo>, folders: Vec<PathBuf>) -> Result<Found,
     Ok(match link {
         Link::Pull { number, .. } => Found::Pull(repo, repository, number),
         Link::Repository(_) => Found::Repository(repo),
+        Link::Issue { number, .. } => {
+            // Issues are read of one of its remotes: a fork's clone has two.
+            let (_, read) = repo.github()?;
+            if !read.same(&repository) {
+                return Err(format!("the issues shown here are {read}'s"));
+            }
+            Found::Issue(repo, number)
+        }
+        Link::Run { id, .. } => Found::Run(repo, repository, id),
+        Link::Commit { sha, .. } => {
+            // One not here yet is fetched, which takes its whole hash.
+            if !repo.has_commit(&sha)
+                && sha.len() >= 40
+                && let Some(remote) = repo.remote_naming(&repository)
+            {
+                repo.fetch_commit(&remote, &sha)?;
+            }
+            if !repo.has_commit(&sha) {
+                return Err("the commit is not in the repository here".into());
+            }
+            let base = repo.parent_or_empty(&sha);
+            let read = crate::diff::Read::new(&repo, &base, Some(&sha), None)?;
+            Found::Commit(repo, base, sha, Box::new(read))
+        }
         Link::File { places, .. } => {
             let place = repo.place_of(&repository, &places).ok_or("no such file")?;
             let text = match repo.read(place.rev.as_deref(), &place.path) {
@@ -74,6 +106,21 @@ fn find(link: Link, shown: Option<Repo>, folders: Vec<PathBuf>) -> Result<Found,
             Found::File(repo, place, text)
         }
     })
+}
+
+/// The folders the repository of the link `text` is looked for in: those opened lately, then
+/// where it would be cloned to.
+pub(crate) fn folders(text: &str, cx: &App) -> Vec<PathBuf> {
+    links::parse(text).map_or(Vec::new(), |link| folders_of(&link, cx))
+}
+
+fn folders_of(link: &Link, cx: &App) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = (cx.try_global::<RecentFolders>())
+        .map(|recent| recent.folders.clone())
+        .unwrap_or_default();
+    let clones = &crate::settings::settings(cx).clone;
+    folders.extend((link.repository()).and_then(|r| clones.folder_of(r).ok()));
+    folders
 }
 
 /// Opens each of `urls`, which the system handed over, in the window in front, or in a new one.
@@ -125,7 +172,8 @@ impl Workspace {
     pub fn ask_for_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let copied = cx.read_from_clipboard().and_then(|item| item.text());
         let copied = copied.filter(|text| links::parse(text).is_some());
-        let placeholder = "Paste a link to a pull request, file, or repository, or OWNER/NAME#N";
+        let placeholder =
+            "Paste a link to a pull request, issue, run, commit, or file, or OWNER/NAME#N";
         self.palette_show(Vec::new(), placeholder, "not a link", window, cx);
         self.palette_types(&copied.unwrap_or_default(), Box::new(entry), window, cx);
     }
@@ -147,18 +195,24 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut folders: Vec<PathBuf> = (cx.try_global::<RecentFolders>())
-            .map(|recent| recent.folders.clone())
-            .unwrap_or_default();
-        let clones = &crate::settings::settings(cx).clone;
-        folders.extend((link.repository()).and_then(|r| clones.folder_of(r).ok()));
+        let folders = folders_of(&link, cx);
         let (wanted, shown) = (link.clone(), self.shown_repo(cx));
-        let found = cx.background_spawn(async move { find(wanted, shown, folders) });
+        let looking = format!("Opening {}...", link.title());
+        let found = crate::busy::transfer(looking, cx, async move { find(wanted, shown, folders) });
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let opened =
-                    found.and_then(|found| this.open_found(found, &link, thread, window, cx));
+                let opened = match found {
+                    Ok(Found::Nowhere) => {
+                        if let Some(repository) = link.repository() {
+                            let why = format!("{repository} is in no folder opened here");
+                            this.offer_clone(&link, why, cx);
+                        }
+                        return;
+                    }
+                    Ok(found) => this.open_found(found, &link, thread, window, cx),
+                    Err(error) => Err(error),
+                };
                 if let Err(error) = opened {
                     let error = format!("could not open {}: {error}", link.title());
                     this.tell(&error, cx);
@@ -170,14 +224,15 @@ impl Workspace {
         .detach();
     }
 
-    fn open_found(
+    /// Opens what `link` was found to be. Returns the view that shows it.
+    pub(crate) fn open_found(
         &mut self,
         found: Found,
         link: &Link,
         thread: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         self.notice = None;
         cx.notify();
         match found {
@@ -194,11 +249,24 @@ impl Workspace {
                         diff.go_once_read(GoTo::Thread(thread), window, cx)
                     });
                 }
-                Ok(())
+                Ok(id)
             }
             Found::Repository(repo) => {
                 record_recent(repo.root(), cx);
-                self.open_repository(repo, None, window, cx)
+                self.open_repository(repo, None, window, cx)?;
+                self.shown().ok_or_else(|| "nothing is open".into())
+            }
+            Found::Issue(repo, number) => {
+                record_recent(repo.root(), cx);
+                self.reopen_issue_tab(&repo, number, window, cx)
+            }
+            Found::Run(repo, repository, id) => {
+                record_recent(repo.root(), cx);
+                self.open_run(repo, repository, id, window, cx)
+            }
+            Found::Commit(repo, base, sha, read) => {
+                record_recent(repo.root(), cx);
+                self.open_diff_read(repo, None, base, Some(sha), Some(*read), None, window, cx)
             }
             Found::File(repo, place, text) => {
                 record_recent(repo.root(), cx);
@@ -206,25 +274,17 @@ impl Workspace {
                     Link::File { lines, .. } => *lines,
                     _ => None,
                 };
-                self.open_text(repo, place.rev, place.path, text, lines, None, window, cx)?;
+                let (view, _) =
+                    self.open_text(repo, place.rev, place.path, text, lines, None, window, cx)?;
                 if let Some(rev) = place.missing {
                     self.tell(
                         format!("{rev} is not here: this is the work tree's file"),
                         cx,
                     );
                 }
-                Ok(())
+                Ok(view)
             }
-            Found::Nowhere => {
-                if let Some(repository) = link.repository() {
-                    self.offer_clone(
-                        link,
-                        format!("{repository} is in no folder opened here"),
-                        cx,
-                    );
-                }
-                Ok(())
-            }
+            Found::Nowhere => Err("its repository is in no folder opened here".into()),
         }
     }
 

@@ -4980,6 +4980,10 @@ fn a_failed_actions_check_shows_its_log_at_the_first_error(cx: &mut TestAppConte
             let seen = seen.clone();
             let client = Client::new(Box::new(|_| Ok(json!({"data": {}}))));
             Ok(client.with_rest(Box::new(move |_, path| {
+                // Which runs wait is read when it opens.
+                if path.contains("head_sha=") {
+                    return Ok(b"{}".to_vec());
+                }
                 seen.lock().unwrap().push(path.to_owned());
                 let stamp = "2024-05-01T10:00:00.0000000Z";
                 let log = format!("{stamp} cargo test\n{stamp} ##[error]it failed\n");
@@ -5057,6 +5061,10 @@ fn failed_checks_are_run_again_once_for_each_run(cx: &mut TestAppContext) {
             let (seen, refused) = (seen.clone(), refused.clone());
             let client = Client::new(Box::new(|_| Ok(json!({"data": {}}))));
             Ok(client.with_rest(Box::new(move |_, path| {
+                // Which runs wait is read when it opens.
+                if path.contains("head_sha=") {
+                    return Ok(b"{}".to_vec());
+                }
                 seen.lock().unwrap().push(path.to_owned());
                 match refused.load(std::sync::atomic::Ordering::SeqCst) {
                     true => Err("403: not allowed".into()),
