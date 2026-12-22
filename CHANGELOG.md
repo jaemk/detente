@@ -58,6 +58,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Links: `detente://pr/OWNER/NAME/N` and `detente://open?repo=OWNER/NAME&path=PATH&line=N`, and
   GitHub's to pull requests, files, and repositories. Open Link... (`secondary-k secondary-l`),
   the command palette, `detente LINK`, and on macOS the system open them.
+- For You also lists the pull requests assigned to you, and those that mention you.
 - `detente install-desktop` lists detente among a Linux desktop's applications, with its icon, and
   opens `detente://` links with it.
 - Clone, for a pull request in For You whose repository is not on disk, and `detente clone
