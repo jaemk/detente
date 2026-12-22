@@ -2644,3 +2644,57 @@ fn a_long_scroll_keeps_at_most_a_hundred_diffs(cx: &mut TestAppContext) {
     assert_eq!(path, Path::new("f139.rs"));
     assert!((90..=100).contains(&kept), "{kept}");
 }
+
+#[gpui::test]
+fn the_next_file_is_computed_while_one_is_read(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    for name in ["m1.rs", "m2.rs", "m3.rs"] {
+        std::fs::write(d.join(name), "one\n").unwrap();
+    }
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "files"]);
+    for name in ["m1.rs", "m2.rs", "m3.rs"] {
+        std::fs::write(d.join(name), "two\n").unwrap();
+    }
+    run(cx, diff(d, "", None, None)).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let view = vcx.update(|_, cx| {
+        let view = w.workspace.read(cx).active_view().unwrap();
+        view.diff().unwrap().clone()
+    });
+    let ready = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| view.read(cx).ready_ahead().map(|p| p.display().to_string()))
+    };
+    assert_eq!(ready(vcx).as_deref(), Some("m2.rs"));
+
+    // It shows at once: nothing is waited for.
+    let step = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| {
+            view.update(cx, |d, cx| {
+                d.step_file(1, window, cx);
+                (
+                    d.path().display().to_string(),
+                    d.loading,
+                    d.diff.text.clone(),
+                )
+            })
+        })
+    };
+    let (path, loading, _) = step(vcx);
+    assert_eq!((path.as_str(), loading), ("m2.rs", None));
+    vcx.run_until_parked();
+    assert_eq!(ready(vcx).as_deref(), Some("m3.rs"));
+
+    // Not as it was before it changed.
+    std::fs::write(d.join("m3.rs"), "three and more\n").unwrap();
+    let (path, loading, _) = step(vcx);
+    assert_eq!((path.as_str(), loading), ("m2.rs", Some(2)));
+    vcx.run_until_parked();
+    let text = vcx.update(|_, cx| view.read(cx).diff.text.clone());
+    assert!(text.contains("three and more"), "{text}");
+    assert_eq!(ready(vcx), None, "it is the last");
+}

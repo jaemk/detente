@@ -39,6 +39,7 @@ use crate::{
 };
 
 mod actions;
+mod ahead;
 mod all;
 mod comments;
 mod conversation;
@@ -415,6 +416,8 @@ pub struct DiffView {
     item_of_row: Vec<usize>,
     /// How many of the first `items` are about the whole file.
     file_items: usize,
+    /// The diff computed of the file after the shown one ([`ahead`]).
+    ahead: Option<ahead::Ahead>,
     /// Rows of the shown diff that are not folded though away from any change.
     unfolded: Vec<Range<usize>>,
     /// The file `reload` lists again, with the cursor's line in its old and new versions: shown
@@ -810,6 +813,7 @@ impl DiffView {
             files,
             selected: 0,
             loading: None,
+            ahead: None,
             diff: Diff::default(),
             words: Vec::new(),
             unfolded: Vec::new(),
@@ -1404,6 +1408,7 @@ impl DiffView {
         // no longer listed, so nothing done meanwhile goes to the file now at its old place.
         let listed = files.iter().position(|f| f.path == shown);
         self.reloading = Some((shown, old, new));
+        self.ahead = None;
         self.files = files;
         self.selected = listed.unwrap_or(self.files.len());
         self.select_later(selected, false, window, cx);
@@ -1466,13 +1471,17 @@ impl DiffView {
         if self.show_kept(index, at_last, window, cx) {
             return;
         }
-        let Some(file) = self.files.get(index) else {
-            return;
-        };
         if folds {
             self.show(index, Ok(None), window, cx);
             return;
         }
+        if let Some(computed) = self.take_ahead(index) {
+            self.show_at(index, computed, at_last, window, cx);
+            return;
+        }
+        let Some(file) = self.files.get(index) else {
+            return;
+        };
         self.loading = Some(index);
         let how = self.compute_for(file);
         let (repo, path, from) = (self.repo.clone(), file.path.clone(), file.from.clone());
@@ -1490,14 +1499,26 @@ impl DiffView {
                 if !still {
                     return;
                 }
-                this.show(index, computed, window, cx);
-                if at_last && let Some(last) = this.diff.hunks().last().copied() {
-                    this.move_to(last, window, cx);
-                }
+                this.show_at(index, computed, at_last, window, cx);
             });
         })
         .detach();
         cx.notify();
+    }
+
+    /// [`Self::show`], or at the last change when `at_last`.
+    fn show_at(
+        &mut self,
+        index: usize,
+        computed: Result<Option<Prepared>, String>,
+        at_last: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show(index, computed, window, cx);
+        if at_last && let Some(last) = self.diff.hunks().last().copied() {
+            self.move_to(last, window, cx);
+        }
     }
 
     /// Shows `computed`, the diff of file `index`, at its first change; `None` folds it.
@@ -1565,6 +1586,7 @@ impl DiffView {
         self.reveal_selected(cx);
         self.load_images(window, cx);
         self.find_arrived(window, cx);
+        self.compute_ahead(cx);
         window.set_window_title(&self.title());
         cx.notify();
     }
