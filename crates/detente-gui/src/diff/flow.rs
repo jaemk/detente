@@ -37,24 +37,16 @@ impl Finish {
     }
 }
 
-/// Runs `send` on each of `items` until one fails: those sent, and the error.
-fn send_each(
+/// Runs `send` with a client: what was sent, and the error, which is that of connecting when
+/// it cannot be made.
+fn send_all(
     connect: Writer,
-    items: Vec<String>,
-    mut send: impl FnMut(&mut Client, &str) -> Result<(), String>,
+    send: impl FnOnce(&mut Client) -> (Vec<String>, Option<String>),
 ) -> (Vec<String>, Option<String>) {
-    let mut client = match connect.client() {
-        Ok(client) => client,
-        Err(error) => return (Vec::new(), Some(error)),
-    };
-    let mut sent = Vec::new();
-    for item in items {
-        if let Err(error) = send(&mut client, &item) {
-            return (sent, Some(error));
-        }
-        sent.push(item);
+    match connect.client() {
+        Ok(mut client) => send(&mut client),
+        Err(error) => (Vec::new(), Some(error)),
     }
-    (sent, None)
 }
 
 impl DiffView {
@@ -267,9 +259,7 @@ impl DiffView {
         let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
         let (sending, order) = (paths.clone(), paths);
         let sent = crate::busy::spawn("Saving the viewed marks...", cx, async move {
-            send_each(connect, sending, |client, path| {
-                client.set_viewed(&id, path, true)
-            })
+            send_all(connect, |client| client.view_all(&id, &sending))
         });
         cx.spawn(async move |this, cx| {
             let (sent, error) = sent.await;
@@ -326,8 +316,8 @@ impl DiffView {
             .collect()
     }
 
-    /// Resolves the unresolved outdated threads, here and then on GitHub one after another. The
-    /// ones GitHub does not take are unresolved again, and the error is shown.
+    /// Resolves the unresolved outdated threads, here and then on GitHub. The ones GitHub does
+    /// not take are unresolved again, and the error is shown.
     pub fn resolve_outdated(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         let outdated = self.outdated_open();
         let pull = self.pull.as_mut().ok_or("not a pull request")?;
@@ -349,7 +339,7 @@ impl DiffView {
         let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
         let threads = ids.clone();
         let sent = crate::busy::spawn("Saving the threads...", cx, async move {
-            send_each(connect, threads, |client, id| client.set_resolved(id, true))
+            send_all(connect, |client| client.resolve_all(&threads))
         });
         cx.spawn(async move |this, cx| {
             let (sent, error) = sent.await;

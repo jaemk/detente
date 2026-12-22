@@ -208,6 +208,10 @@ mod tests {
         assert!(!path.exists());
         std::fs::write(&path, "[{}]").unwrap();
         assert_eq!(load(&path), [], "another version's");
+        save(&path, &unsent[1..2]).unwrap();
+        assert_eq!(load(&path), unsent[1..2]);
+        let aside = path.with_extension("json.broken");
+        assert_eq!(std::fs::read(aside).unwrap(), b"[{}]", "its text is kept");
     }
 
     #[test]

@@ -373,8 +373,10 @@ fn many_files_are_marked_viewed_and_threads_resolved_at_once(cx: &mut TestAppCon
     cx.update(detente_gui::init);
     // GitHub refuses b.rs and thread T_3.
     let sent = github(cx, |_, vars| {
-        let refused = vars["path"] == "b.rs" || vars.to_string().contains("T_3");
-        refused.then(|| json!({"errors": [{"message": "no"}]}))
+        let vars = vars.as_object().unwrap().iter();
+        let refused = vars.filter(|(_, value)| *value == "b.rs" || *value == "T_3");
+        let errors = refused.map(|(name, _)| json!({"message": "no", "path": [name]}));
+        Some(json!({"data": {}, "errors": errors.collect::<Vec<_>>()}))
     });
     let dir = tempfile::tempdir().unwrap();
     let (mut pull, base) = repository(dir.path());
@@ -413,8 +415,11 @@ fn many_files_are_marked_viewed_and_threads_resolved_at_once(cx: &mut TestAppCon
         "{refused}"
     );
     let marked = sent_as(&sent, "markFileAsViewed");
-    let marked: Vec<_> = marked.iter().map(|v| v["path"].as_str().unwrap()).collect();
-    assert_eq!(marked, ["Cargo.lock", "a.rs", "b.rs"]);
+    let asked = [
+        json!({"pull": "PR_12", "of0": "Cargo.lock"}),
+        json!({"pull": "PR_12", "of0": "a.rs", "of1": "b.rs"}),
+    ];
+    assert_eq!(marked, asked);
 
     vcx.dispatch_action(detente_gui::ResolveOutdatedThreads);
     vcx.run_until_parked();

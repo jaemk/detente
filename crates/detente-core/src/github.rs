@@ -1964,7 +1964,9 @@ impl Connection {
                 }
                 explained(&why.message, host)
             }),
-            _ => Err(why.message),
+            Ok(_) => Err(why.message),
+            // A sign in that ended says more than the refusal does.
+            Err(error) => Err(error),
         }
     }
 
@@ -2523,6 +2525,9 @@ fn side(side: Side) -> &'static str {
         Side::Right => "RIGHT",
     }
 }
+
+/// How many changes are asked for in one request ([`Client::each`]).
+const MUTATIONS: usize = 25;
 
 /// Fields a pull request is read without when the token may not read them, or a field in them.
 const UNREADABLE: &[&str] = &["requestedReviewer", "checkSuite", "baseRef"];
@@ -3427,6 +3432,66 @@ impl Client {
         );
         self.graphql(&query, json!({ "pull": pull, "path": path }))
             .map(drop)
+    }
+
+    /// Marks the files `paths` of the pull request with node id `pull` viewed, many in one
+    /// request: those marked, and why the others are not.
+    pub fn view_all(&mut self, pull: &str, paths: &[String]) -> (Vec<String>, Option<String>) {
+        let field = "markFileAsViewed(input: {pullRequestId: $pull, path: $of})";
+        self.each(field, "String!", json!({ "pull": pull }), paths)
+    }
+
+    /// Resolves the review threads with node ids `threads`, many in one request: those resolved,
+    /// and why the others are not.
+    pub fn resolve_all(&mut self, threads: &[String]) -> (Vec<String>, Option<String>) {
+        let field = "resolveReviewThread(input: {threadId: $of})";
+        self.each(field, "ID!", json!({}), threads)
+    }
+
+    /// Runs the mutation `field` for each of `items`, its variable `$of` of type `kind`, with the
+    /// ids `shared` by all: the items it was done for, and an error when it was not for all. An
+    /// item refused does not keep the others from being done; a request that failed does.
+    fn each(
+        &mut self,
+        field: &str,
+        kind: &str,
+        shared: Value,
+        items: &[String],
+    ) -> (Vec<String>, Option<String>) {
+        let (mut done, mut refused) = (Vec::new(), None);
+        for items in items.chunks(MUTATIONS) {
+            let mut variables = shared.clone();
+            let ids: Vec<String> = (shared.as_object().into_iter().flatten())
+                .map(|(name, _)| format!("${name}: ID!"))
+                .collect();
+            let (mut declared, mut fields) = (ids, String::new());
+            for (i, item) in items.iter().enumerate() {
+                declared.push(format!("$of{i}: {kind}"));
+                let field = field.replace("$of", &format!("$of{i}"));
+                fields.push_str(&format!(" of{i}: {field} {{ clientMutationId }}"));
+                variables[format!("of{i}")] = json!(item);
+            }
+            let query = format!("mutation({}) {{{fields} }}", declared.join(", "));
+            let sent = (self.transport)(json!({ "query": query, "variables": variables }));
+            let response = match sent {
+                Ok(response) => response,
+                Err(error) => return (done, Some(error)),
+            };
+            let errors = response["errors"].as_array().map_or(&[][..], Vec::as_slice);
+            let of = |e: &Value| e["path"][0].as_str().map(str::to_owned);
+            let why =
+                |e: &Value| explained(e["message"].as_str().unwrap_or("unknown error"), &self.host);
+            if let Some(error) = errors.iter().find(|e| of(e).is_none()) {
+                return (done, Some(why(error)));
+            }
+            refused = refused.or_else(|| errors.first().map(why));
+            let failed: Vec<String> = errors.iter().filter_map(of).collect();
+            let kept = (items.iter().enumerate())
+                .filter(|(i, _)| !failed.contains(&format!("of{i}")))
+                .map(|(_, item)| item.clone());
+            done.extend(kept);
+        }
+        (done, refused)
     }
 
     /// Replies `body` to the review thread with node id `thread`, returning the comment: in
@@ -4918,6 +4983,51 @@ mod tests {
     }
 
     #[test]
+    fn many_files_are_marked_viewed_in_few_requests() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let no = |at: &str| json!({"message": format!("no {at}"), "path": [at]});
+        let pages = vec![
+            json!({"data": {"of0": null}, "errors": [no("of3"), no("of10")]}),
+            json!({"data": {}}),
+            json!({"data": null, "errors": [{"message": "too many requests"}]}),
+        ];
+        let mut client = Client::new(transport(pages, sent.clone()));
+        let paths: Vec<String> = (0..MUTATIONS + 2).map(|i| format!("{i}.rs")).collect();
+        // Those refused do not keep the rest from being marked.
+        let (done, error) = client.view_all("PR_1", &paths);
+        let marked = paths.iter().filter(|p| *p != "3.rs" && *p != "10.rs");
+        assert_eq!(done, marked.cloned().collect::<Vec<_>>());
+        assert_eq!(error.as_deref(), Some("no of3"));
+        // A request that failed marked none, and no more is asked.
+        let (done, error) = client.view_all("PR_1", &paths);
+        assert_eq!(
+            (done.len(), error.as_deref()),
+            (0, Some("too many requests"))
+        );
+
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent.len(), 3);
+        let query = "mutation($pull: ID!, $of0: String!, $of1: String!) { \
+             of0: markFileAsViewed(input: {pullRequestId: $pull, path: $of0}) { clientMutationId } \
+             of1: markFileAsViewed(input: {pullRequestId: $pull, path: $of1}) { clientMutationId } }";
+        assert_eq!(sent[1]["query"], query);
+        let variables = json!({"pull": "PR_1", "of0": "25.rs", "of1": "26.rs"});
+        assert_eq!(sent[1]["variables"], variables);
+    }
+
+    #[test]
+    fn threads_are_resolved_together() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mut client = Client::new(transport(vec![json!({"data": {}})], sent.clone()));
+        let threads = ["T_1".to_owned(), "T_2".to_owned()];
+        assert_eq!(client.resolve_all(&threads), (threads.to_vec(), None));
+        let query = "mutation($of0: ID!, $of1: ID!) { \
+             of0: resolveReviewThread(input: {threadId: $of0}) { clientMutationId } \
+             of1: resolveReviewThread(input: {threadId: $of1}) { clientMutationId } }";
+        assert_eq!(sent.lock().unwrap()[0]["query"], query);
+    }
+
+    #[test]
     fn threads_are_replied_to_resolved_and_unresolved() {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let comment = json!({"id": "C_9", "author": {"login": "me"}, "body": "done",
@@ -5928,6 +6038,18 @@ mod tests {
             Err("GitHub answered 401".into())
         );
         assert_eq!(*sent.borrow(), ["t1"], "the token read again is the same");
+        // With none to read any more, why is said.
+        static KEPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+        let ended = Connection::with_token(|_| {
+            match KEPT.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                true => Ok("t0".into()),
+                false => Err("the GitHub sign in expired".into()),
+            }
+        });
+        assert_eq!(
+            ended.sent(GITHUB, |_| Err::<u8, _>(unknown())),
+            Err("the GitHub sign in expired".into())
+        );
         // Other failures are not sent again.
         let down = |_: &str| {
             Err::<u8, _>(Refused {

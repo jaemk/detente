@@ -17,6 +17,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   too, and counts them on Commit.
 - Lines of a file written since its diff was read are not staged or discarded: they are chosen
   again.
+- Marking many files viewed, and resolving many threads, takes one request for every 25, and one
+  GitHub refuses does not keep the rest from being done.
+- A sign in that ended is said when GitHub refuses its token.
+- A list detente keeps (the outbox, unsent text) that cannot be read is set aside as
+  `NAME.broken` in place of being written over.
 
 ## [0.13.0] - 2026-12-22
 
