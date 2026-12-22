@@ -71,10 +71,14 @@ shot() { # shot NAME WHAT_IT_SHOULD_SHOW
 }
 
 # Clicks in the app window's editor area: without a window manager, keys reach the app only
-# after a click (moving the pointer is not enough).
+# after a click (moving the pointer is not enough). Not before the view is drawn: what is there
+# until then is the start page, with links.
 focus() {
   local id
   id=$(xdotool search --classname detente | tail -1)
+  # The empty end of the menu bar, which gives the window the keys and makes it draw.
+  xdotool mousemove --window "$id" 1200 12 click 1
+  sleep 1
   xdotool mousemove --window "$id" 900 600 click 1
   sleep 0.3
 }

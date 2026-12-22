@@ -490,7 +490,10 @@ mod tests {
         // The older one, and only it.
         assert!(repo.apply_stash(&all[1].oid, true).is_ok());
         assert_eq!(read(), "first\n");
-        assert_eq!(repo.stashes().unwrap(), all[..1]);
+        let left = repo.stashes().unwrap();
+        // Not the ages, which go on.
+        let oids = |all: &[Stash]| all.iter().map(|s| s.oid.clone()).collect::<Vec<_>>();
+        assert_eq!(oids(&left), oids(&all[..1]));
         assert!(repo.drop_stash(&all[1].oid).is_err());
         git(d, &["checkout", "-q", "."]);
         assert_eq!(
