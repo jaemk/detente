@@ -2609,6 +2609,7 @@ impl Workspace {
         cx.subscribe_in(view, window, Self::review_sent).detach();
         cx.subscribe_in(view, window, Self::choose_pull_base)
             .detach();
+        cx.subscribe_in(view, window, Self::choose_changed).detach();
     }
 
     /// Lists the branches `diff`'s pull request can be opened into, in the palette.
@@ -2639,6 +2640,27 @@ impl Workspace {
             cx,
         );
         self.palette_choose_in_use(cx);
+    }
+
+    /// Lists the declarations `diff` changes, in the palette, unless another tab is shown by now.
+    fn choose_changed(
+        &mut self,
+        diff: &Entity<DiffView>,
+        changed: &crate::diff::ListChanged,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = self.active_tab();
+        let shown = shown.and_then(|id| self.diff(id)) == Some(diff);
+        if shown {
+            self.palette_show(
+                changed.entries(),
+                "Go to a changed declaration",
+                "no declaration matches",
+                window,
+                cx,
+            );
+        }
     }
 
     /// Shows the conflicts a pull request's base has with its branch, once they are merged in

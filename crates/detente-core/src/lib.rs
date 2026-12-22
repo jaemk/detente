@@ -47,6 +47,7 @@ pub mod saved;
 pub mod settings;
 pub mod staging;
 pub mod terminal;
+pub mod threads;
 pub mod ui_thread;
 pub mod unsent;
 pub mod update;

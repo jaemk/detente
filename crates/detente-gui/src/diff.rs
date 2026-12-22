@@ -10,12 +10,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use detente_core::command::{Columns, Lines, Owner, Style};
+use detente_core::declarations::InDiff;
 use detente_core::diff::{Change, Changed, Diff, Row, Status};
 use detente_core::git::{NOT_TEXT, Repo};
 use detente_core::github::{
     self, Client, PullRequest, PullState, Repository, ReviewEvent, ReviewThread, Side, Viewed,
 };
-use detente_core::navigate::Symbol;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::highlighter::SyntaxHighlighter;
@@ -44,6 +44,7 @@ mod ahead;
 mod all;
 mod comments;
 mod conversation;
+mod declarations;
 mod edit;
 mod find;
 mod flow;
@@ -60,6 +61,7 @@ mod unsent;
 
 pub use crate::picker::Pick;
 pub use actions::{PullAction, checkout_branch};
+pub use declarations::{GoToChanged, ListChanged};
 pub use edit::SetPullBase;
 pub use find::{FIND_CONTEXT, FindState, find_in};
 pub use flow::Finish;
@@ -497,9 +499,10 @@ pub struct DiffView {
     pub for_agent: Vec<AgentNote>,
     /// The find bar and what it found in the shown file.
     pub find: FindState,
-    /// The declarations of the shown diff with the rows each takes, in order: a fold names the
-    /// one the change after it is in.
-    declarations: Vec<(Range<usize>, Symbol)>,
+    /// The declarations of the shown diff: a fold names the one the change after it is in.
+    pub declarations: InDiff,
+    /// Where to go in the file of this index once it shows.
+    landing: Option<(usize, declarations::Landing)>,
     /// The shown file's language and line ending, for the status bar.
     pub kind: crate::chrome::FileKind,
     /// Whether the shown file's diff was computed, or was found to fold.
@@ -648,7 +651,7 @@ pub struct Prepared {
     highlighter: SyntaxHighlighter,
     words: Vec<Vec<Range<usize>>>,
     kind: crate::chrome::FileKind,
-    declarations: Vec<(Range<usize>, Symbol)>,
+    declarations: InDiff,
 }
 
 impl Prepared {
@@ -659,7 +662,7 @@ impl Prepared {
             highlighter: SyntaxHighlighter::new("text"),
             words: Vec::new(),
             kind: Default::default(),
-            declarations: Vec::new(),
+            declarations: InDiff::default(),
         };
         match computed {
             Ok(prepared) => (prepared.unwrap_or_else(empty), None),
@@ -670,15 +673,25 @@ impl Prepared {
     /// Prepares `diff`, of file `path`.
     pub fn new(path: &Path, diff: Diff) -> Self {
         let language = crate::language_for(path, &diff.text);
-        let mut highlighter = SyntaxHighlighter::new(language.unwrap_or("text"));
-        highlighter.update(None, &ropey::Rope::from_str(&diff.text), None);
-        let words = diff.words();
+        // The text is parsed for highlighting and each version for its declarations, at once.
+        let (highlighter, words, declarations) = std::thread::scope(|scope| {
+            let read = scope.spawn(|| {
+                (
+                    diff.words(),
+                    detente_core::declarations::in_diff(path, &diff),
+                )
+            });
+            let mut highlighter = SyntaxHighlighter::new(language.unwrap_or("text"));
+            highlighter.update(None, &ropey::Rope::from_str(&diff.text), None);
+            let (words, declarations) = read.join().unwrap_or_default();
+            (highlighter, words, declarations)
+        });
         let kind = crate::chrome::FileKind {
             language: crate::language_name(language),
             crlf: diff.crlf,
         };
         Prepared {
-            declarations: detente_core::declarations::in_diff(path, &diff),
+            declarations,
             diff,
             highlighter,
             words,
@@ -886,7 +899,8 @@ impl DiffView {
             viewed_marks,
             for_agent: Vec::new(),
             find: FindState::new(window, cx),
-            declarations: Vec::new(),
+            declarations: InDiff::default(),
+            landing: None,
             kind: Default::default(),
             loaded: false,
             all: None,
@@ -1612,6 +1626,7 @@ impl DiffView {
         self.reveal_selected(cx);
         self.load_images(cx);
         self.find_arrived(window, cx);
+        self.land(window, cx);
         self.compute_ahead(cx);
         window.set_window_title(&self.title());
         cx.notify();
@@ -2236,6 +2251,13 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(index) = self.file_by(by, cx) {
+            self.select_later(index, at_last, window, cx);
+        }
+    }
+
+    /// The listed file `by` files after the one being loaded, else the shown one.
+    fn file_by(&self, by: isize, cx: &App) -> Option<usize> {
         let listed = self.listed(cx);
         let from = self.loading.unwrap_or(self.selected);
         let to = match listed.iter().position(|i| *i == from) {
@@ -2245,9 +2267,10 @@ impl DiffView {
                 if by > 0 { after + by - 1 } else { after + by }
             }
         };
-        if let Some(&index) = usize::try_from(to).ok().and_then(|to| listed.get(to)) {
-            self.select_later(index, at_last, window, cx);
-        }
+        usize::try_from(to)
+            .ok()
+            .and_then(|to| listed.get(to))
+            .copied()
     }
 
     /// Whether the pull request shown has a review pending, which new comments go into.
@@ -2778,7 +2801,7 @@ impl DiffView {
     /// innermost one that begins above it. After the last change, the one the file ends in.
     pub fn fold_declaration(&self, rows: &Range<usize>) -> Option<String> {
         let after = rows.end.min(self.diff.rows.len().checked_sub(1)?);
-        let (declared, _) = (self.declarations.iter())
+        let (declared, _) = (self.declarations.rows.iter())
             .rfind(|(declared, _)| declared.start < rows.end && declared.contains(&after))?;
         let span = self.diff.spans.get(declared.start)?;
         Some(self.diff.text[span.clone()].trim().to_owned())
@@ -4261,6 +4284,24 @@ impl Render for DiffView {
                     this.report(result, cx);
                 }))
             })
+            .on_action(
+                cx.listener(|this, _: &crate::ChangedDeclarations, window, cx| {
+                    this.list_changed(window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, go: &GoToChanged, window, cx| {
+                    this.go_to_changed(go, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &crate::NextDeclaration, window, cx| {
+                this.step_declaration(1, window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::PreviousDeclaration, window, cx| {
+                    this.step_declaration(-1, window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &NextFile, window, cx| this.step_file(1, window, cx)))
             .on_action(
                 cx.listener(|this, _: &PreviousFile, window, cx| this.step_file(-1, window, cx)),

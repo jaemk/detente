@@ -536,6 +536,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-g", FileEnd, Some(DIFF_CONTEXT)),
         KeyBinding::new("] c", crate::NextChange, Some(DIFF_CONTEXT)),
         KeyBinding::new("[ c", crate::PreviousChange, Some(DIFF_CONTEXT)),
+        KeyBinding::new("] m", crate::NextDeclaration, Some(DIFF_CONTEXT)),
+        KeyBinding::new("[ m", crate::PreviousDeclaration, Some(DIFF_CONTEXT)),
         KeyBinding::new("] f", crate::NextFile, Some(DIFF_CONTEXT)),
         KeyBinding::new("[ f", crate::PreviousFile, Some(DIFF_CONTEXT)),
         KeyBinding::new("] t", crate::NextComment, Some(DIFF_CONTEXT)),

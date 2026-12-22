@@ -28,6 +28,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with owner `user`.
 - Images in a diff can be compared by swiping between the two versions or blending them, beside
   side by side, and are drawn with every file in one scroll too.
+- `secondary-shift-o` in a diff (Go > Changed Declarations...) lists the functions, types, and other
+  declarations it changes, in all of its files, with the lines added and removed in each.
+  `alt-shift-down` and `alt-shift-up` step through them.
 - One key per step of a review, while no box has the focus: `space` and `shift-space` (next and
   previous change), `v` (viewed, and the next file), `c` (comment), `e` (resolve), `a`
   (approve, sent by `secondary-enter`), and `?` (what can be done, with its keys), beside `r`.

@@ -131,6 +131,9 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-down` | `NextChange` | Go to the next change: of a diff, across files (WORKSP-8), or in a work tree file, of its changes from HEAD (WORKSP-3). |
 | `shift-f7` | `PreviousChange` | Go to the previous change. |
 | `alt-up` | `PreviousChange` | Go to the previous change. |
+| `alt-shift-down` | `NextDeclaration` | Go to the next declaration a diff changes, across files. |
+| `alt-shift-up` | `PreviousDeclaration` | Go to the previous declaration a diff changes, across files. |
+| `secondary-shift-o` | `ChangedDeclarations` | List the functions, types, and other declarations a diff changes, in all of its files, in a picker (REVIEW-3). |
 | `f6` | `NextComment` | Go to a pull request's next unresolved thread, across files (REVIEW-5). |
 | `shift-f6` | `PreviousComment` | Go to a pull request's previous unresolved thread, across files. |
 | `down` | `LineDown` | Move a diff's cursor down a line. |
@@ -439,6 +442,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
 | `] c` | `NextChange` | Go to the next change: of a diff, across files (WORKSP-8), or in a work tree file, of its changes from HEAD (WORKSP-3). |
 | `[ c` | `PreviousChange` | Go to the previous change. |
+| `] m` | `NextDeclaration` | Go to the next declaration a diff changes, across files. |
+| `[ m` | `PreviousDeclaration` | Go to the previous declaration a diff changes, across files. |
 | `] f` | `NextFile` | Show the next file of a diff. |
 | `[ f` | `PreviousFile` | Show the previous file of a diff. |
 | `] t` | `NextComment` | Go to a pull request's next unresolved thread, across files (REVIEW-5). |
