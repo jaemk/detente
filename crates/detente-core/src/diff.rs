@@ -60,40 +60,48 @@ impl Repo {
         numstat.extend(rev);
         numstat.push("--");
         numstat.extend(scope.as_deref());
-        // Untracked files are diffed as files meant to be added, in a copy of the index, so
-        // that one `base` holds (a review snapshot, WORKSP-9) shows its changes since.
-        let untracked = match rev {
+        let mut changed = match rev {
+            Some(_) => self.diffed(&numstat, &args, &[])?,
             None => {
-                let mut args = vec!["ls-files", "-z", "--others", "--exclude-standard", "--"];
-                args.extend(scope.as_deref());
-                // A repository inside the work tree, listed as its directory (`sub/`), cannot
-                // be added.
-                let listed = self.git(&args)?;
-                (listed.split(|b| *b == 0))
-                    .filter(|p| !p.is_empty() && !p.ends_with(b"/"))
-                    .flat_map(|p| p.iter().copied().chain([0]))
-                    .collect()
+                self.with_untracked(scope.as_deref(), |env| self.diffed(&numstat, &args, env))?
             }
-            Some(_) => Vec::new(),
-        };
-        let mut changed = if untracked.is_empty() {
-            self.diffed(&numstat, &args, &[])?
-        } else {
-            let add = [
-                "--literal-pathspecs",
-                "add",
-                "-N",
-                "--pathspec-from-file=-",
-                "--pathspec-file-nul",
-            ];
-            self.with_index_copy(|env| {
-                self.git_with(&add, env, &untracked)?;
-                self.diffed(&numstat, &args, env)
-            })?
         };
         changed.sort_by(|a, b| a.path.cmp(&b.path));
         self.mark_generated(&mut changed)?;
         Ok(changed)
+    }
+
+    /// Runs `diff`, a diff of the work tree within the pathspec `scope`, with the environment
+    /// it needs to have the untracked files: they are diffed as files meant to be added, in a
+    /// copy of the index, so that one the other side holds (a review snapshot, WORKSP-9) shows
+    /// its changes since.
+    pub(crate) fn with_untracked<T>(
+        &self,
+        scope: Option<&str>,
+        diff: impl FnOnce(&[(&str, &Path)]) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let mut args = vec!["ls-files", "-z", "--others", "--exclude-standard", "--"];
+        args.extend(scope);
+        // A repository inside the work tree, listed as its directory (`sub/`), cannot be added.
+        let listed = self.git(&args)?;
+        let untracked: Vec<u8> = (listed.split(|b| *b == 0))
+            .filter(|p| !p.is_empty() && !p.ends_with(b"/"))
+            .flat_map(|p| p.iter().copied().chain([0]))
+            .collect();
+        if untracked.is_empty() {
+            return diff(&[]);
+        }
+        let add = [
+            "--literal-pathspecs",
+            "add",
+            "-N",
+            "--pathspec-from-file=-",
+            "--pathspec-file-nul",
+        ];
+        self.with_index_copy(|env| {
+            self.git_with(&add, env, &untracked)?;
+            diff(env)
+        })
     }
 
     /// The files `git names` lists with the line counts of `git numstat`, run with `env`.
@@ -493,34 +501,8 @@ impl Diff {
                 continue;
             }
             for (old, new) in removed.clone().zip(added.clone()) {
-                let a = tokens(&self.text[self.spans[old].clone()]);
-                let b = tokens(&self.text[self.spans[new].clone()]);
-                let (was, now): (Vec<&str>, Vec<&str>) = (
-                    a.iter().map(|t| t.1).collect(),
-                    b.iter().map(|t| t.1).collect(),
-                );
-                let ops = capture_diff_slices(Algorithm::Myers, &was, &now);
-                let common = ops.iter().any(|op| match op {
-                    DiffOp::Equal { old_index, len, .. } => was[*old_index..old_index + len]
-                        .iter()
-                        .any(|word| !word.trim().is_empty()),
-                    _ => false,
-                });
-                if !common {
-                    continue;
-                }
-                for op in ops {
-                    if matches!(op, DiffOp::Equal { .. }) {
-                        continue;
-                    }
-                    let (was, now) = (op.old_range(), op.new_range());
-                    if !was.is_empty() {
-                        out[old].push(a[was.start].0.start..a[was.end - 1].0.end);
-                    }
-                    if !now.is_empty() {
-                        out[new].push(b[now.start].0.start..b[now.end - 1].0.end);
-                    }
-                }
+                let line = |row: usize| &self.text[self.spans[row].clone()];
+                (out[old], out[new]) = changed_words(line(old), line(new));
             }
         }
         out
@@ -594,6 +576,37 @@ impl Diff {
             Row::Added { .. } => (r, a + 1),
         })
     }
+}
+
+/// The words that differ between two versions of a line, as byte ranges in each; none when they
+/// have no word in common.
+pub(crate) fn changed_words(old: &str, new: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+    let (a, b) = (tokens(old), tokens(new));
+    let (was, now): (Vec<&str>, Vec<&str>) = (
+        a.iter().map(|t| t.1).collect(),
+        b.iter().map(|t| t.1).collect(),
+    );
+    let ops = capture_diff_slices(Algorithm::Myers, &was, &now);
+    let common = ops.iter().any(|op| match op {
+        DiffOp::Equal { old_index, len, .. } => was[*old_index..old_index + len]
+            .iter()
+            .any(|word| !word.trim().is_empty()),
+        _ => false,
+    });
+    let (mut removed, mut added) = (Vec::new(), Vec::new());
+    for op in ops {
+        if !common || matches!(op, DiffOp::Equal { .. }) {
+            continue;
+        }
+        let (was, now) = (op.old_range(), op.new_range());
+        if !was.is_empty() {
+            removed.push(a[was.start].0.start..a[was.end - 1].0.end);
+        }
+        if !now.is_empty() {
+            added.push(b[now.start].0.start..b[now.end - 1].0.end);
+        }
+    }
+    (removed, added)
 }
 
 /// The words of `line` with their byte ranges: runs of letters, digits and `_`, runs of

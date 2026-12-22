@@ -290,6 +290,14 @@ it: that one and those after it go back (`diff/flow.rs`). While no box in the di
 PreviousChange), `v` (MarkViewedAndNext), `x` (MarkChangeRead), `c` (NewComment), `r` (ReplyToThread), `e`
 (ResolveThread), `a` (ApprovePull, REVIEW-6), and `?` (the command palette, which lists what
 applies with its keys). Tests: `crates/detente-gui/tests/review_flow.rs`.
+Moved code: once a diff's files are listed, `git diff -U0` of them all is read off the UI thread
+(`Repo::hunks`), and lines removed in one hunk and added in another are matched
+(`detente_core::moved`), ignoring their indentation: blocks of at least 3 lines and 40 letters and
+digits, or 5 lines when lines were edited in it (up to 3 in a row), of which two thirds are the
+same. Generated files, and diffs of over 200,000 changed lines, are left out. Both ends have a line
+over them saying where the other is, which a click or FollowMove (`m`) goes to; lines that are the
+same are gray, and those edited keep their color, with the words that differ from the line they
+were (`diff/moved.rs`, `crates/detente-gui/tests/diff.rs`).
 `ChangedDeclarations` lists the declarations (ARCH-4) the listed files' changes are in, by file, in
 the palette: each with the names it is in, its kind, whether it was added or removed, and its
 lines added and removed (`declarations::in_diff`, `diff/declarations.rs`). A line counts for the

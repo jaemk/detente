@@ -54,6 +54,7 @@ impl DiffView {
         let shown = self.path().to_path_buf();
         let selected = files.iter().position(|f| f.path == shown).unwrap_or(0);
         self.files = files;
+        self.find_moves(cx);
         self.select(selected, window, cx);
         Ok(())
     }

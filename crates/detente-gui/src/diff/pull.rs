@@ -1321,6 +1321,7 @@ impl DiffView {
                     Item::Threads(threads) | Item::Outdated(threads) => threads.contains(&index),
                     Item::Row(_)
                     | Item::Fold(_)
+                    | Item::Moved(..)
                     | Item::Draft
                     | Item::Notes(_)
                     | Item::ForAgent(_)
