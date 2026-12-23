@@ -1,6 +1,6 @@
 ---
 name: detente
-description: Drive the detente code review window from the shell with `detente agent`. Show files, diffs, and pull requests beside the terminal, highlight and annotate lines, ask the user questions anchored to code, walk them through tours, list review findings for them to triage, and propose patches for them to accept. Use when the `detente` command is installed and you want to show the user code rather than paste it, or review changes with them. When the detente MCP server's tools are available, call those instead.
+description: Drive the detente code review window from the shell with `detente agent`. Show files, diffs, and pull requests beside the terminal, highlight and annotate lines, ask the user questions anchored to code, walk them through tours, list review findings for them to triage, and propose patches for them to accept. Use when the `detente` command is installed and you want to show the user code rather than paste it, or review changes with them. Also use it before giving the user a link to a pull request, issue, commit, or Actions run on GitHub, as they may want it to lead to detente instead. When the detente MCP server's tools are available, call those instead.
 ---
 
 # detente
