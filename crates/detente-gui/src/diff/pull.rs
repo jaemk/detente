@@ -1680,7 +1680,7 @@ impl DiffView {
                     .child(
                         div()
                             .flex_none()
-                            .child(format!("{} files", pull.files.len())),
+                            .child(crate::activity::counted(pull.files.len(), "file")),
                     )
                     .child(
                         div()
@@ -1799,19 +1799,7 @@ impl DiffView {
                     .px_3()
                     .pt_2()
                     .pb_1()
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .gap_1()
-                            .px(px(6.))
-                            .py(px(1.))
-                            .rounded_full()
-                            .bg(color.opacity(0.15))
-                            .text_color(color)
-                            .text_xs()
-                            .child(Icon::from(state_icon).xsmall())
-                            .child(state),
-                    )
+                    .child(crate::chrome::state(state_icon, state, color))
                     .children(reviews)
                     .children(merge)
                     .children(auto_merge)
@@ -1841,7 +1829,7 @@ impl DiffView {
                                         .min_w_0()
                                         .truncate()
                                         .font_semibold()
-                                        .child(pull.title.clone()),
+                                        .child(crate::chrome::title(&pull.title, cx)),
                                 ),
                             }),
                     ),

@@ -3914,7 +3914,15 @@ impl Render for DiffView {
             true => (self.files.iter()).fold((0, 0), |(removed, added), file| {
                 (removed + file.deletions, added + file.additions)
             }),
-            false => self.diff.counts(),
+            // One not shown has nothing to count.
+            false => match self
+                .files
+                .get(self.selected)
+                .filter(|_| self.folded().is_some())
+            {
+                Some(file) => (file.deletions, file.additions),
+                None => self.diff.counts(),
+            },
         };
         // Where the cursor is, as a code view says it, colored by the change it is in.
         let color = match self.cursor_row() {
@@ -4145,7 +4153,9 @@ impl Render for DiffView {
                     .border_b_1()
                     .border_color(border)
                     .text_color(muted)
-                    .when(all, |d| d.child(format!("{} files", self.files.len())))
+                    .when(all, |d| {
+                        d.child(crate::activity::counted(self.files.len(), "file"))
+                    })
                     // A renamed file shows where it came from before its path.
                     .when(!all, |d| {
                         let from = self.files.get(self.selected).and_then(|f| f.from.as_ref());
@@ -4582,7 +4592,7 @@ impl DiffView {
             Some(_) if self.pr.opening.is_some() => "no files yet".into(),
             Some(p) => format!("{} / {} viewed", p.viewed_files, p.files),
             None => match self.listed(cx).len() {
-                count if count == self.files.len() => format!("{count} files"),
+                count if count == self.files.len() => crate::activity::counted(count, "file"),
                 count => format!("{count} of {} files", self.files.len()),
             },
         };

@@ -580,6 +580,7 @@ impl Workspace {
                             row.state = issue.state.clone();
                             row.title = issue.title.clone();
                             row.labels = issue.labels.clone();
+                            row.label_colors = issue.label_colors.clone();
                         }
                         if let Some(shown) = this.shown_issue(&root, number) {
                             let mut issue = issue;
@@ -1308,74 +1309,75 @@ impl Workspace {
     /// The list panel's view of the shown issue.
     pub(crate) fn issue_panel(&self, shown: &ShownIssue, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (muted, danger, success, tint, border, fg) = (
+        let (muted, danger, tint, border, fg) = (
             theme.muted_foreground,
             theme.danger,
-            theme.success,
             theme.sidebar,
             theme.border,
             theme.foreground,
         );
         let url = shown.issue.as_ref().map(|issue| issue.url.clone());
-        let header = h_flex()
-            .justify_between()
+        let back = shown.tab.is_none().then(|| {
+            Button::new("issue-back")
+                .ghost()
+                .xsmall()
+                .icon(IconName::ChevronLeft)
+                .label("Issues")
+                .tooltip("Back to the issues")
+                .on_click(cx.listener(|this, _, window, cx| this.close_issue(window, cx)))
+        });
+        let buttons = h_flex()
+            .flex_none()
+            .gap_1()
             .text_sm()
             .text_color(muted)
-            .child(match shown.tab {
-                Some(_) => div().into_any_element(),
-                None => Button::new("issue-back")
+            .children(shown.tab.is_none().then(|| {
+                let button = Button::new("issue-open-tab")
                     .ghost()
                     .xsmall()
-                    .icon(IconName::ChevronLeft)
-                    .label("Issues")
-                    .tooltip("Back to the issues")
-                    .on_click(cx.listener(|this, _, window, cx| this.close_issue(window, cx)))
-                    .into_any_element(),
-            })
+                    .icon(IconName::Maximize)
+                    .tooltip("Open in Tab")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_issue_tab(window, cx)));
+                div()
+                    .debug_selector(|| "issue-open-tab".into())
+                    .child(button)
+            }))
             .child(
-                h_flex()
-                    .gap_1()
-                    .children(shown.tab.is_none().then(|| {
-                        let button = Button::new("issue-open-tab")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Maximize)
-                            .tooltip("Open in Tab")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.open_issue_tab(window, cx)),
-                            );
-                        div()
-                            .debug_selector(|| "issue-open-tab".into())
-                            .child(button)
-                    }))
-                    .child(
-                        Button::new("issue-refresh")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::RefreshCw)
-                            .loading(shown.loading)
-                            .tooltip("Read the issue again")
-                            .on_click(cx.listener(|this, _, _, cx| this.read_issue(cx))),
-                    )
-                    .children(url.map(|url| {
-                        Button::new("issue-github")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::ExternalLink)
-                            .tooltip("Open it on GitHub")
-                            .on_click(move |_, _, cx| cx.open_url(&url))
-                    })),
-            );
+                Button::new("issue-refresh")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::RefreshCw)
+                    .loading(shown.loading)
+                    .tooltip("Read the issue again")
+                    .on_click(cx.listener(|this, _, _, cx| this.read_issue(cx))),
+            )
+            .children(url.map(|url| {
+                Button::new("issue-github")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::ExternalLink)
+                    .tooltip("Open it on GitHub")
+                    .on_click(move |_, _, cx| cx.open_url(&url))
+            }));
+        // In a tab, beside the title once there is one.
+        let (header, beside) = match shown.tab.is_some() && shown.issue.is_some() {
+            true => (None, Some(buttons)),
+            false => {
+                let start = div().children(back);
+                let header = h_flex().justify_between().child(start).child(buttons);
+                (Some(header), None)
+            }
+        };
         // What the boxes and buttons under the click act on.
         let at = (shown.tab.is_some()).then(|| (shown.root.clone(), shown.number));
         let mut body = v_flex()
             .gap_2()
             .capture_any_mouse_down(cx.listener(move |this, _, _, _| this.issue_at = at.clone()))
-            .child(header);
+            .children(header);
         if let Some(issue) = &shown.issue {
             let open = issue.state == "open";
-            let state =
-                crate::chrome::chip(issue.state.clone(), if open { success } else { muted });
+            let (icon, color) = crate::chrome::issue_icon(open, cx);
+            let state = crate::chrome::state(icon, issue.state.clone(), color);
             let author = issue.author.clone().unwrap_or("someone".into());
             let about = self.issue_assignees(shown, issue, cx);
             // Who wrote it and when, over what they wrote.
@@ -1439,7 +1441,10 @@ impl Workspace {
                 Some((title, _)) => Input::new(title).small().into_any_element(),
                 None => div()
                     .font_semibold()
-                    .child(format!("#{} {}", issue.number, issue.title))
+                    .child(crate::chrome::title(
+                        &format!("#{} {}", issue.number, issue.title),
+                        cx,
+                    ))
                     .into_any_element(),
             };
             let editing = shown.texts.as_ref().map(|(_, body)| {
@@ -1499,7 +1504,8 @@ impl Workspace {
                         .gap_2()
                         .child(div().pt(px(2.)).child(state))
                         .child(div().flex_1().min_w_0().child(title))
-                        .children(edit),
+                        .children(edit)
+                        .children(beside),
                 )
                 .children(about)
                 .child(labels)
@@ -1713,7 +1719,14 @@ impl Workspace {
             .labels
             .iter()
             .enumerate()
-            .map(|(i, name)| pill(("issue-label", i), name, IconName::X, "Remove the label"))
+            .map(|(i, name)| {
+                let color = issue.label_colors.get(i).map_or("", String::as_str);
+                let (label, tip) = (name.clone(), "Remove the label");
+                crate::picker::label_pill(("issue-label", i), name, color, IconName::X, tip, cx)
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.toggle_issue_label(&label, cx)),
+                    )
+            })
             .collect();
         let row = h_flex()
             .flex_wrap()

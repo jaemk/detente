@@ -30,7 +30,9 @@ pub use news::{News, Told, What};
 pub use references::link_references;
 pub use rules::Rules;
 pub use stack::{Joining, Merging, Stack, StackPlace, Stacked};
-pub use timeline::{Check, Event, Label, Person, Reviewer, TimelineItem};
+pub use timeline::{
+    Check, Event, Label, Person, Reviewer, TimelineItem, row_labels, row_summary, rows,
+};
 
 /// The host of GitHub itself.
 pub const GITHUB: &str = "github.com";
@@ -769,7 +771,7 @@ pub fn run_word(state: &str) -> String {
 fn pull_item_fields(place: &str) -> String {
     format!(
         "number title url isDraft state updatedAt mergeable additions deletions \
-         author {{ login ... on User {{ name }} }} labels(first: 5) {{ nodes {{ name }} }} \
+         author {{ login ... on User {{ name }} }} labels(first: 5) {{ nodes {{ name color }} }} \
          comments {{ totalCount }} {} {CHECKS_STATE_FIELDS} {place}",
         Reviews::FIELDS
     )
@@ -785,6 +787,7 @@ fn found(data: &Value) -> impl Iterator<Item = &Value> {
 
 /// A searched pull request or issue.
 fn read_item(node: &Value) -> Result<Item, String> {
+    let labels = timeline::labels(node);
     Ok(Item {
         number: node["number"].as_u64().ok_or("an item has no number")?,
         title: node["title"].as_str().unwrap_or_default().to_owned(),
@@ -794,12 +797,8 @@ fn read_item(node: &Value) -> Result<Item, String> {
             .unwrap_or_default()
             .to_ascii_lowercase(),
         draft: node["isDraft"].as_bool().unwrap_or(false),
-        labels: node["labels"]["nodes"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|l| l["name"].as_str().map(str::to_owned))
-            .collect(),
+        label_colors: labels.iter().map(|l| l.color.clone()).collect(),
+        labels: labels.into_iter().map(|l| l.name).collect(),
         comments: node["comments"]["totalCount"].as_u64().unwrap_or(0),
         updated_at: node["updatedAt"].as_str().unwrap_or_default().to_owned(),
         url: node["url"].as_str().unwrap_or_default().to_owned(),
@@ -1046,6 +1045,9 @@ pub struct Item {
     pub state: String,
     pub draft: bool,
     pub labels: Vec<String>,
+    /// The colors of `labels`, in order, as [`Label::color`]. Not given to agents.
+    #[serde(skip)]
+    pub label_colors: Vec<String>,
     pub comments: u64,
     /// When it last changed (RFC 3339).
     pub updated_at: String,
@@ -2200,6 +2202,9 @@ pub struct Issue {
     pub labels: Vec<String>,
     /// The node ids of `labels`, in order.
     pub label_ids: Vec<String>,
+    /// The colors of `labels`, in order, as [`Label::color`]. Not given to agents.
+    #[serde(skip)]
+    pub label_colors: Vec<String>,
     pub assignees: Vec<String>,
     /// The node ids of `assignees`, in order.
     #[serde(default)]
@@ -3198,7 +3203,7 @@ impl Client {
              pageInfo {{ hasNextPage endCursor }} nodes {{ \
              ... on PullRequest {{ {} }} \
              ... on Issue {{ number title url state updatedAt \
-               author {{ login ... on User {{ name }} }} labels(first: 5) {{ nodes {{ name }} }} \
+               author {{ login ... on User {{ name }} }} labels(first: 5) {{ nodes {{ name color }} }} \
                comments {{ totalCount }} }} }} }} }}",
             pull_item_fields(self.place_fields())
         );
@@ -3466,7 +3471,7 @@ impl Client {
              id number title body url state createdAt viewerCanUpdate \
              author { login ... on User { name } } \
              reactionGroups { content viewerHasReacted reactors { totalCount } } \
-             labels(first: 100) { nodes { id name } } assignees(first: 10) { nodes { id login } } \
+             labels(first: 100) { nodes { id name color } } assignees(first: 10) { nodes { id login } } \
              comments(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { \
                __typename id createdAt author { login ... on User { name } } body url \
                viewerCanUpdate viewerCanDelete isMinimized minimizedReason viewerCanMinimize \
@@ -3488,6 +3493,7 @@ impl Client {
                 .filter_map(|n| n[key].as_str().map(str::to_owned))
                 .collect()
         };
+        let labels = timeline::labels(node);
         let mut issue = Issue {
             id: node["id"].as_str().unwrap_or_default().to_owned(),
             number,
@@ -3499,8 +3505,9 @@ impl Client {
                 .unwrap_or_default()
                 .to_ascii_lowercase(),
             author: timeline::handle(&node["author"]),
-            labels: names(&node["labels"], "name"),
-            label_ids: names(&node["labels"], "id"),
+            label_ids: labels.iter().map(|l| l.id.clone()).collect(),
+            label_colors: labels.iter().map(|l| l.color.clone()).collect(),
+            labels: labels.into_iter().map(|l| l.name).collect(),
             assignees: names(&node["assignees"], "login"),
             assignee_ids: names(&node["assignees"], "id"),
             can_edit: node["viewerCanUpdate"].as_bool() == Some(true),
@@ -5919,7 +5926,7 @@ mod tests {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let page = json!({"data": {"search": {"nodes": [
             {"number": 7, "title": "Crash", "url": "u7", "state": "OPEN", "updatedAt": "t",
-             "author": {"login": "ann"}, "labels": {"nodes": [{"name": "bug"}]},
+             "author": {"login": "ann"}, "labels": {"nodes": [{"name": "bug", "color": "d73a4a"}]},
              "comments": {"totalCount": 3}},
             {},
             {"number": 6, "title": "Add", "url": "u6", "state": "MERGED", "isDraft": false,
@@ -5958,6 +5965,7 @@ mod tests {
                 state: "open".into(),
                 draft: false,
                 labels: vec!["bug".into()],
+                label_colors: vec!["d73a4a".into()],
                 comments: 3,
                 updated_at: "t".into(),
                 url: "u7".into(),
