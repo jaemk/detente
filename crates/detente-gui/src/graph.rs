@@ -336,6 +336,8 @@ impl GraphView {
                 .child(Icon::new(icon).xsmall().text_color(color))
                 .child(crate::truncate(name, 40))
         };
+        let when = jiff::Timestamp::from_second(commit.time);
+        let when = when.map(|at| at.to_string()).unwrap_or_default();
         let row = h_flex()
             .id(("commit", at))
             .debug_selector(move || format!("commit-{at}"))
@@ -358,20 +360,23 @@ impl GraphView {
                     .child(commit.subject.clone()),
             )
             .child(
-                div()
+                h_flex()
                     .flex_none()
-                    .w(px(140.))
-                    .truncate()
+                    .w(px(150.))
+                    .gap_1()
                     .text_xs()
                     .text_color(muted)
-                    .child(commit.author.clone()),
+                    .child(crate::chrome::avatar(&commit.author))
+                    .child(div().min_w_0().truncate().child(commit.author.clone())),
             )
             .child(
-                div()
+                h_flex()
                     .flex_none()
+                    .w(px(80.))
+                    .justify_end()
                     .text_xs()
                     .text_color(muted)
-                    .child(crate::code::history::date(commit.time)),
+                    .child(crate::chrome::ago(&when)),
             )
             .child(
                 div()

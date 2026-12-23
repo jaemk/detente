@@ -359,7 +359,7 @@ fn linked_color(state: &str, cx: &gpui::App) -> Hsla {
 impl Render for AboutCard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (border, bg, danger) = (theme.border, theme.background, theme.danger);
+        let (border, bg) = (theme.border, theme.background);
         let folded = crate::layout::folded(Section::Details, cx);
         let heading = crate::diff::fold_heading(Section::Details, folded, cx);
         let card = v_flex()
@@ -386,11 +386,16 @@ impl Render for AboutCard {
                     .debug_selector(|| "about-again".into())
                     .on_click(cx.listener(|this, _, _, cx| this.read(cx)))
             });
-            h_flex()
-                .flex_wrap()
-                .gap_2()
+            v_flex()
+                .items_start()
+                .gap_1()
                 .debug_selector(|| "about-error".into())
-                .child(div().text_xs().text_color(danger).child(error))
+                .child(crate::sign_in::error_line(
+                    "about-sign-in",
+                    &error,
+                    None,
+                    cx,
+                ))
                 .children(again)
         });
         let Some(about) = &self.about else {

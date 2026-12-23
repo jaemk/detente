@@ -221,6 +221,59 @@ pub fn stack_mark(place: Option<StackPlace>, cx: &App) -> Option<impl IntoElemen
     )
 }
 
+/// How long before `now` the RFC 3339 time `at` was, e.g. `3d`; none when it is not one (the
+/// recently viewed have none).
+pub fn since(at: &str, now: jiff::Timestamp) -> Option<String> {
+    let at: jiff::Timestamp = at.parse().ok()?;
+    let elapsed = std::time::Duration::try_from(now.duration_since(at)).unwrap_or_default();
+    Some(crate::activity::age(elapsed))
+}
+
+/// The local day and minute of an RFC 3339 time: `2026-12-12 09:30`.
+pub fn moment(at: &str) -> String {
+    match at.parse::<jiff::Timestamp>() {
+        Ok(time) => (time.to_zoned_datetime(jiff::tz::TimeZone::system()))
+            .strftime("%Y-%m-%d %H:%M")
+            .to_string(),
+        Err(_) => at.to_owned(),
+    }
+}
+
+/// When the RFC 3339 time `at` was, as read at a glance: `3d ago` within a month of `now`, else
+/// its day.
+pub fn when(at: &str, now: jiff::Timestamp) -> String {
+    let within = (at.parse::<jiff::Timestamp>().ok())
+        .is_some_and(|at| now.duration_since(at).as_secs() < 30 * 86400);
+    match since(at, now).filter(|_| within) {
+        Some(age) if age == "now" => "just now".into(),
+        Some(age) => format!("{age} ago"),
+        None => crate::issue::date(at),
+    }
+}
+
+/// [`when`] the RFC 3339 time `at` was, with the minute in a tooltip.
+pub fn ago(at: &str) -> impl IntoElement + use<> {
+    let exact = moment(at);
+    div()
+        .id(SharedString::from(format!("at-{at}")))
+        .flex_none()
+        .child(when(at, jiff::Timestamp::now()))
+        .tooltip(move |window, cx| {
+            gpui::component::tooltip::Tooltip::new(exact.clone()).build(window, cx)
+        })
+}
+
+/// The lines a change adds and deletes, in their colors.
+pub fn line_counts(added: u64, deleted: u64, cx: &App) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    h_flex()
+        .debug_selector(|| "line-counts".into())
+        .flex_none()
+        .gap_1()
+        .child((div().text_color(theme.success)).child(format!("+{added}")))
+        .child((div().text_color(theme.red)).child(format!("-{deleted}")))
+}
+
 /// The icon of a listed pull request's combined check state: a check, a cross, or a clock while
 /// they run, saying which in a tooltip. `None` when it has no checks.
 pub fn checks_mark(state: Option<&str>, cx: &App) -> Option<impl IntoElement + use<>> {
@@ -541,5 +594,27 @@ mod tests {
             ]
         );
         assert_eq!(fill_over(styles.clone(), Vec::new()), styles);
+    }
+
+    #[test]
+    fn rows_say_how_long_ago_they_were_updated() {
+        let now = "2026-12-19T12:00:00Z".parse().unwrap();
+        let since = |at: &str| since(at, now);
+        assert_eq!(since("2026-12-19T11:57:00Z").as_deref(), Some("3m"));
+        assert_eq!(since("2026-12-16T11:00:00Z").as_deref(), Some("3d"));
+        assert_eq!(since("2026-09-01T00:00:00Z").as_deref(), Some("3mo"));
+        assert_eq!(since("2024-12-01T00:00:00Z").as_deref(), Some("2y"));
+        // GitHub's clock ahead of this one.
+        assert_eq!(since("2026-12-19T12:00:30Z").as_deref(), Some("now"));
+        assert_eq!(since(""), None);
+    }
+
+    #[test]
+    fn a_time_long_ago_is_said_as_its_day() {
+        let now = "2026-12-19T12:00:00Z".parse().unwrap();
+        assert_eq!(when("2026-12-19T11:59:58Z", now), "just now");
+        assert_eq!(when("2026-12-16T11:00:00Z", now), "3d ago");
+        assert_eq!(when("2026-10-02T12:00:00Z", now), "2026-10-02");
+        assert_eq!(when("t", now), "t");
     }
 }

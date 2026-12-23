@@ -32,14 +32,17 @@ review` or `open_pr`, open or not, latest first. The latest 50 are kept in
 `DETENTE_RECENT` names) (`detente_core::recent`). In the window, secondary-alt-p lists the same
 three groups in the side panel for the repository of the focused pane's view (else the first
 view's), read off the UI thread, with refresh and close icon buttons, each group headed by its
-count, and each row its state icon and title over its number, author, the combined state of its
-checks (a check, a cross, or a clock while they run, `checks_state`; left out when it has none or
-the token may not read them), and how many approve (a green check in a circle) and ask for
-changes (a red cross in one) by each reviewer's latest review that does either
-(`detente_core::github::Reviews`; a search result adds its comment count and labels as chips;
-the recently viewed have a muted icon, their state and reviews unread). How long ago it was last
-updated is at the right of its title (`3d`; the day in the tooltip; not for the recently
-viewed). While the app is in front the groups are read again every 3 minutes without
+count, and each row its state icon and title over its number and author, and at the right how it
+stands: a chip when it conflicts, its comment count, its place in a stack, how many approve (a
+green check in a circle) and ask for changes (a red cross in one) by each reviewer's latest review
+that does either (`detente_core::github::Reviews`), the combined state of its checks (a check, a
+cross, or a clock while they run, `checks_state`; left out when it has none or the token may not
+read them), and the lines it adds and deletes. A search result adds its labels as chips. How long
+ago it was last updated is at the right of its title (`3d`; the minute in the tooltip). The
+recently viewed show from the disk at once, their icon muted, then as GitHub has them now, merged
+and closed ones too, read in one request after the lists (`Client::viewed`); one GitHub does not
+give stays as it was. A group that could not be read is left out, the error over them saying why.
+While the app is in front the groups are read again every 3 minutes without
 showing it, and soon after coming back to it (`Workspace::reread_lists`); a read that fails
 leaves them as they were, and the keys stay on the pull request they were at. When all three
 groups are empty, one line says so in place of the groups, with a button
@@ -410,8 +413,9 @@ areas tell apart. A click on the heading of any but the timeline folds the secti
 in every pull request and after a restart (`layout::toggle_fold`). Checks are listed failed first, then unfinished, then the rest, and lead
 with an icon for their
 state; states and thread states are chips; reviewers, thread authors, comments, and reviews
-lead with the author's avatar, and other timeline events with an icon for their kind, with the
-date on the right. A user shows as `login (Display
+lead with the author's avatar, and other timeline events with an icon for their kind, and when
+it was on the right: `3d ago` within a month, else its day, with the minute in the tooltip
+(`chrome::ago`, as on comments, issues, runs, and the commit graph). A user shows as `login (Display
 Name)` wherever GitHub gives a name different from the login (`timeline::handle`). The header's
 Threads button (`DiffView::show_threads`) opens a panel of only the threads, grouped by file under
 its path, then by line, outdated ones last (`DiffView::threads_order`), with the same rows

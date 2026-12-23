@@ -916,7 +916,7 @@ impl<'a> Server<'a> {
         let mut client = (self.github)(&github::repo_host(&dir)?)?;
         let (repository, lists) = github::list(&dir, &mut client)?;
         let recent = match &self.recent {
-            Some(recent) => crate::recent::of(recent, &repository),
+            Some(recent) => client.viewed(&repository, crate::recent::of(recent, &repository)),
             None => Vec::new(),
         };
         Ok(json!({

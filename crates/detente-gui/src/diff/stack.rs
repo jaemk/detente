@@ -246,7 +246,7 @@ impl DiffView {
     /// A pull request of the stack's card; a click shows it.
     fn stack_row(&self, layer: &Layer, top: bool, shown: bool, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (muted, success, red) = (theme.muted_foreground, theme.success, theme.red);
+        let muted = theme.muted_foreground;
         let (hover, active, warning) = (theme.list_hover, theme.list_active, theme.warning);
         let (icon, color) = crate::chrome::pull_icon(layer.state, layer.draft, cx);
         let number = layer.number;
@@ -297,16 +297,11 @@ impl DiffView {
                     .text_xs()
                     .children(crate::chrome::review_counts(layer.reviews, cx))
                     .children(crate::chrome::checks_mark(layer.checks, cx))
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_color(success)
-                                    .child(format!("+{}", layer.additions)),
-                            )
-                            .child(div().text_color(red).child(format!("-{}", layer.deletions))),
-                    ),
+                    .child(crate::chrome::line_counts(
+                        layer.additions,
+                        layer.deletions,
+                        cx,
+                    )),
             )
             .into_any_element()
     }

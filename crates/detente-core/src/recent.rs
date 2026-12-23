@@ -69,11 +69,8 @@ pub fn record(path: &Path, pull: &PullRequest) -> Result<(), String> {
                 title: pull.title.clone(),
                 author: pull.author.clone(),
                 draft: pull.draft,
-                updated_at: String::new(),
                 url: pull.url.clone(),
-                reviews: Default::default(),
-                checks_state: None,
-                stack: None,
+                ..PullSummary::default()
             },
             viewed_at: now(),
         },
@@ -426,12 +423,8 @@ mod tests {
                 number,
                 title: format!("T{number}"),
                 author: Some("a".into()),
-                draft: false,
-                updated_at: String::new(),
                 url: "u".into(),
-                reviews: Default::default(),
-                checks_state: None,
-                stack: None,
+                ..PullSummary::default()
             },
             viewed_at: 0,
         }

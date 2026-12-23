@@ -1526,12 +1526,16 @@ fn list_pulls() -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_default();
     let listed = github::repo_host(&cwd)
         .and_then(|host| github::Connection::new().client(&host))
-        .and_then(|mut client| github::list(&cwd, &mut client));
-    match listed {
-        Ok((repository, mut lists)) => {
+        .and_then(|mut client| {
+            let (repository, mut lists) = github::list(&cwd, &mut client)?;
             if let Some(recent) = detente_core::recent::path() {
-                lists.recent = detente_core::recent::of(&recent, &repository);
+                let recent = detente_core::recent::of(&recent, &repository);
+                lists.recent = client.viewed(&repository, recent);
             }
+            Ok((repository, lists))
+        });
+    match listed {
+        Ok((repository, lists)) => {
             println!("{repository}\n");
             print!("{}", lists.text());
             ExitCode::SUCCESS
