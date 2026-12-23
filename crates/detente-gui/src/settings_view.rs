@@ -1,17 +1,21 @@
 //! The settings tab (WORKSP-12): what the settings file chooses, as controls. It reads the
 //! settings on each draw, and a change is written to the file, which stays the source.
 
+mod colors;
 mod fields;
 mod servers;
 
 use detente_core::settings::{
     Choice, DisplayChoice, Flag, Settings, Text, ThemeChoice, TokenSource,
 };
-use gpui::component::button::Button;
+use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex, v_flex};
 use gpui::prelude::*;
-use gpui::{Action, AnyElement, Context, ElementId, FocusHandle, SharedString, Window, div, px};
+use gpui::{
+    Action, AnyElement, Context, ElementId, FocusHandle, ScrollHandle, SharedString, Window, div,
+    px,
+};
 
 use crate::appearance::SetSetting;
 use crate::settings::AppSettings;
@@ -21,7 +25,16 @@ pub struct SettingsView {
     fields: Vec<fields::Field>,
     adding: fields::Adding,
     servers: Vec<servers::Editing>,
+    /// Whether the syntax colors are shown.
+    syntax: bool,
+    picked: Option<colors::Picked>,
+    scroll: ScrollHandle,
+    /// The section to be scrolled to once it is drawn.
+    go_to: Option<&'static str>,
 }
+
+/// The section of the account, the token, and the hosts.
+pub(crate) const GITHUB: &str = "GitHub";
 
 /// How wide the names of the settings are, with the space after them.
 const LABEL: f32 = 200.;
@@ -44,9 +57,19 @@ impl SettingsView {
             fields: Vec::new(),
             adding,
             servers: Vec::new(),
+            syntax: false,
+            picked: None,
+            scroll: ScrollHandle::new(),
+            go_to: None,
         };
         view.sync(window, cx);
         view
+    }
+
+    /// Scrolls to the section `title`.
+    pub(crate) fn go_to(&mut self, title: &'static str, cx: &mut Context<Self>) {
+        self.go_to = Some(title);
+        cx.notify();
     }
 }
 
@@ -134,12 +157,6 @@ impl Render for SettingsView {
         let settings = crate::settings::settings(cx);
         let muted = cx.theme().muted_foreground;
         let note = move |text: SharedString| div().text_sm().text_color(muted).child(text);
-        let section = |title: &'static str, rows: Vec<AnyElement>| {
-            v_flex()
-                .gap_2()
-                .child(div().font_weight(gpui::FontWeight::BOLD).child(title))
-                .children(rows)
-        };
         let open_file = Button::new("settings-file")
             .small()
             .outline()
@@ -154,18 +171,13 @@ impl Render for SettingsView {
             }))
             .child(open_file);
         let page = v_flex()
-            .id("settings")
             .track_focus(&self.focus)
             .key_context("Settings")
             .debug_selector(|| "settings".into())
-            .size_full()
-            .overflow_y_scroll()
-            .p_4()
-            .gap_4()
-            .child(header);
+            .size_full();
         if let Some(error) = unread {
             let error = div().text_color(cx.theme().danger).child(error);
-            return page.child(error).child(note(
+            return (page.p_4().gap_4().child(header).child(error)).child(note(
                 "Nothing can be changed here until the file is fixed.".into(),
             ));
         }
@@ -382,19 +394,60 @@ impl Render for SettingsView {
             cx,
         ));
         starting.push(note("Read when the app starts.".into()).into_any_element());
-        let in_file =
-            vec![note("Colors and key bindings are edited in the file.".into()).into_any_element()];
-        page.child(section("Appearance", appearance))
-            .child(section("Editing", editing))
-            .child(section("Agents", agents))
-            .child(section("Diffs", diffs))
-            .child(section("GitHub", github))
-            .child(section("Tests", tests))
-            .child(section("Cloning", cloning))
-            .child(section("Phone", phone))
-            .child(section("Language servers", servers))
-            .child(section("Updates", updates))
-            .child(section("Starting", starting))
-            .child(section("In the file", in_file))
+        let in_file = vec![note("Key bindings are edited in the file.".into()).into_any_element()];
+        let sections = [
+            ("Appearance", appearance),
+            ("Colors", self.colors(cx)),
+            ("Editing", editing),
+            ("Agents", agents),
+            ("Diffs", diffs),
+            (GITHUB, github),
+            ("Tests", tests),
+            ("Cloning", cloning),
+            ("Phone", phone),
+            ("Language servers", servers),
+            ("Updates", updates),
+            ("Starting", starting),
+            ("In the file", in_file),
+        ];
+        if let Some(title) = self.go_to.take()
+            && let Some(at) = sections.iter().position(|(known, _)| *known == title)
+        {
+            self.scroll.scroll_to_top_of_item(at);
+        }
+        let titles = sections.each_ref().map(|(title, _)| *title);
+        let links = titles.map(|title| {
+            let id = format!("settings-to-{title}");
+            Button::new(SharedString::from(id.clone()))
+                .xsmall()
+                .ghost()
+                .label(title)
+                .debug_selector(move || id)
+                .on_click(cx.listener(move |this, _, _, cx| this.go_to(title, cx)))
+        });
+        let top = v_flex()
+            .px_4()
+            .py_2()
+            .gap_1()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(header)
+            .child(h_flex().flex_wrap().gap_1().children(links));
+        let sections = sections.map(|(title, rows)| {
+            v_flex()
+                .gap_2()
+                .child(div().font_weight(gpui::FontWeight::BOLD).child(title))
+                .children(rows)
+        });
+        let body = v_flex()
+            .id("settings-sections")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .p_4()
+            .gap_4()
+            .children(sections);
+        page.child(top).child(body)
     }
 }

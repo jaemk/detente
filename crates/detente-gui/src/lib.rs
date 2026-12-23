@@ -541,6 +541,8 @@ actions!(
         /// Show the settings in a tab, as switches and lists over the settings file
         /// (WORKSP-12).
         ShowSettings,
+        /// Show the GitHub account, where the token is from, and the hosts in the settings tab.
+        ShowGitHubSettings,
         /// Choose the light or dark theme, or the system's, and keep it in the settings file
         /// (WORKSP-11).
         ChooseTheme,

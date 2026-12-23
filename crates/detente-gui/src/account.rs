@@ -135,7 +135,7 @@ pub(crate) fn chip(cx: &App) -> Option<AnyElement> {
             .label(SharedString::from(account.login.clone()))
             .tooltip(how)
             .on_click(|_, window, cx| {
-                window.dispatch_action(Box::new(crate::ShowSettings), cx);
+                window.dispatch_action(Box::new(crate::ShowGitHubSettings), cx);
             })
             .into_any_element(),
     )

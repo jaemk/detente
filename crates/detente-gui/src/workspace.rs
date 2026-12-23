@@ -2304,8 +2304,13 @@ impl Workspace {
     }
 
     /// Shows the settings tab, adding one to the focused pane when the window has none
-    /// (WORKSP-12).
-    pub fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// (WORKSP-12), at `section` when it is given.
+    pub fn show_settings(
+        &mut self,
+        section: Option<&'static str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let found = self.panes().into_iter().find_map(|pane| {
             let index = (pane.tabs.iter()).position(|t| matches!(t.view, View::Settings(_)))?;
             Some((pane.id, index))
@@ -2321,6 +2326,9 @@ impl Workspace {
             }
         };
         self.activate(pane, index, window, cx);
+        if let (Some(section), Some(View::Settings(view))) = (section, self.active_view()) {
+            view.clone().update(cx, |view, cx| view.go_to(section, cx));
+        }
     }
 
     /// Lists the commits of the shown repository's checked out branch in the palette, 200
@@ -5259,8 +5267,13 @@ impl Render for Workspace {
                 this.show_check_log(show, window, cx)
             }))
             .on_action(cx.listener(|this, _: &crate::ShowSettings, window, cx| {
-                this.show_settings(window, cx)
+                this.show_settings(None, window, cx)
             }))
+            .on_action(
+                cx.listener(|this, _: &crate::ShowGitHubSettings, window, cx| {
+                    this.show_settings(Some(crate::settings_view::GITHUB), window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &crate::ShowHistory, window, cx| {
                 this.show_history(0, window, cx)
             }))
