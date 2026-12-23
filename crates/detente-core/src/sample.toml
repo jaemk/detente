@@ -54,6 +54,7 @@
 # token = "auto"       # where the token comes from: "gh", "env", or "keychain"
 # token_env = "GITHUB_TOKEN"
 # read_ahead = true    # false: pull requests asking for your review are read only when opened
+# avatars = true       # false: a letter in place of the pictures of github.com's accounts
 
 ## A GitHub Enterprise host, with a token of its own: github.com's is never sent to it.
 # [github.hosts."ghe.example.com"]

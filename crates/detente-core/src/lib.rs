@@ -13,6 +13,7 @@
 // The list of MCP tools is one `json!`.
 #![recursion_limit = "256"]
 
+pub mod avatars;
 pub mod bookmarks;
 pub mod branches;
 pub mod clones;

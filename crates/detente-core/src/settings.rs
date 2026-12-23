@@ -62,6 +62,8 @@ pub struct GitHub {
     /// Whether the pull requests that ask for the user's review are read, and their commits
     /// fetched, when they are listed, before the user opens them (REVIEW-1).
     pub read_ahead: bool,
+    /// Whether the pictures of github.com's accounts show beside their names (REVIEW-1).
+    pub avatars: bool,
     /// The GitHub Enterprise hosts, by name. No token is found for a host not here.
     pub hosts: BTreeMap<String, Host>,
 }
@@ -105,6 +107,7 @@ impl Default for GitHub {
             token: TokenSource::Auto,
             token_env: "GITHUB_TOKEN".into(),
             read_ahead: true,
+            avatars: true,
             hosts: BTreeMap::new(),
         }
     }
@@ -787,6 +790,8 @@ pub enum Flag {
     SideBySide,
     /// [`GitHub::read_ahead`].
     ReadAhead,
+    /// [`GitHub::avatars`].
+    Avatars,
     /// [`Lsp::enabled`].
     LanguageServers,
     /// [`Update::check`].
@@ -809,6 +814,7 @@ impl Flag {
             Flag::NotifyReviews => (&["notify"], "reviews"),
             Flag::SideBySide => (&["diff"], "side_by_side"),
             Flag::ReadAhead => (&["github"], "read_ahead"),
+            Flag::Avatars => (&["github"], "avatars"),
             Flag::LanguageServers => (&["lsp"], "enabled"),
             Flag::CheckForUpdates => (&["update"], "check"),
             Flag::CloneSsh => (&["clone"], "ssh"),
@@ -828,6 +834,7 @@ impl Flag {
             Flag::NotifyReviews => settings.notify.reviews,
             Flag::SideBySide => settings.diff.side_by_side,
             Flag::ReadAhead => settings.github.read_ahead,
+            Flag::Avatars => settings.github.avatars,
             Flag::LanguageServers => settings.lsp.enabled,
             Flag::CheckForUpdates => settings.update.check,
             Flag::CloneSsh => settings.clone.ssh,
@@ -1976,13 +1983,14 @@ mod tests {
 
     #[test]
     fn the_token_source_is_read() {
-        let text = "[github]\ntoken = \"env\"\ntoken_env = \"GH_PAT\"\nread_ahead = false";
+        let text = "[github]\ntoken = \"env\"\ntoken_env = \"GH_PAT\"\nread_ahead = false\navatars = false";
         assert_eq!(
             Settings::parse(text).unwrap().github,
             GitHub {
                 token: TokenSource::Env,
                 token_env: "GH_PAT".into(),
                 read_ahead: false,
+                avatars: false,
                 hosts: BTreeMap::new(),
             }
         );

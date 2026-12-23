@@ -693,6 +693,7 @@ socket = ""       # the app's socket, read at start; "": the default place (ARCH
 token = "auto"    # or "gh", "env", "keychain" (`detente auth set-token`); ARCH-3
 token_env = "GITHUB_TOKEN"
 read_ahead = true # false: pull requests asking for review are read only when opened; REVIEW-1
+avatars = true    # false: a letter in place of the pictures of accounts on github.com; REVIEW-1
 
 [lsp]             # language servers (NAVIGA-8)
 enabled = true    # false: none; definitions and references are searched for by name

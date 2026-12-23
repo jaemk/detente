@@ -346,6 +346,12 @@ impl Render for SettingsView {
                 "settings-read-ahead",
                 "Read the pull requests asking for your review before you open them",
             ),
+            flag(
+                &settings,
+                Flag::Avatars,
+                "settings-avatars",
+                "Show the pictures of accounts on github.com",
+            ),
             options("Token from", sources),
             self.text(
                 Text::TokenEnv,

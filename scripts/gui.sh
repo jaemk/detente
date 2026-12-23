@@ -86,7 +86,9 @@ start() {
     printf '#!/bin/sh\necho "$@" >>"%s"\n' "$state/opened.log" >"$state/offline/xdg-open"
     rm -f "$state/opened.log"
     chmod +x "$state/offline/gh" "$state/offline/xdg-open"
+    # Requests without a token, e.g. for the pictures of accounts, go to a proxy that is not there.
     env -u GH_TOKEN -u GITHUB_TOKEN PATH="$state/offline:$PATH" RUST_LOG="${RUST_LOG:-info}" \
+      ALL_PROXY="http://127.0.0.1:9" \
       DBUS_SESSION_BUS_ADDRESS="unix:path=$state/offline/no-bus" \
       "$bin" serve >"$state/app.log" 2>&1 &
   else

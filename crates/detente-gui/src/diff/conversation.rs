@@ -79,11 +79,9 @@ fn event_icon(event: &Event) -> IconName {
 }
 
 /// An avatar, or an icon in the same space, leading a row.
-fn lead(event: &Event, actor: &str, color: Hsla) -> AnyElement {
+fn lead(event: &Event, badge: crate::avatars::Badge, color: Hsla) -> AnyElement {
     match event {
-        Event::Review { .. } | Event::Comment { .. } => {
-            crate::chrome::avatar(actor).into_any_element()
-        }
+        Event::Review { .. } | Event::Comment { .. } => badge.into_any_element(),
         event => div()
             .flex_none()
             .size(px(18.))
@@ -515,7 +513,7 @@ impl DiffView {
                         .py_0p5()
                         .text_sm()
                         .when(thread.resolved, |d| d.opacity(0.6))
-                        .child(crate::chrome::avatar(&author))
+                        .child(self.badge(&author))
                         .child(div().flex_1().min_w_0().truncate().child(excerpt)),
                 )
             })
@@ -535,7 +533,7 @@ impl DiffView {
                     h_flex()
                         .gap_2()
                         .text_xs()
-                        .child(crate::chrome::avatar(&author))
+                        .child(self.badge(&author))
                         .child(div().font_semibold().text_color(fg).child(author))
                         .child(
                             div()
@@ -637,6 +635,15 @@ impl DiffView {
             .on_click(cx.listener(move |this, _, window, cx| this.show_threads(!open, window, cx)))
     }
 
+    /// The badge of `name`, an account on the pull request's host.
+    pub(super) fn badge(&self, name: &str) -> crate::avatars::Badge {
+        let badge = crate::avatars::badge(name);
+        match &self.pull {
+            Some(pull) => badge.on(&pull.repository.host),
+            None => badge,
+        }
+    }
+
     /// Who approved the pull request, and who requested changes, as chips for the header beside
     /// its state: up to 2 are named, and the tooltip names all. A click shows the conversation,
     /// which lists the reviewers.
@@ -674,10 +681,7 @@ impl DiffView {
             let people = names.iter().take(2).map(|name| {
                 // The login alone: the tooltip has the display name.
                 let login = name.split(" (").next().unwrap_or(name).to_owned();
-                h_flex()
-                    .gap_1()
-                    .child(crate::chrome::avatar(name))
-                    .child(login)
+                h_flex().gap_1().child(self.badge(name)).child(login)
             });
             Some(
                 h_flex()
@@ -1092,7 +1096,13 @@ impl DiffView {
                     h_flex()
                         .gap_2()
                         .text_sm()
-                        .child(crate::chrome::avatar(&reviewer.name))
+                        .child(
+                            match reviewer.state.is_some() || reviewer.user_id.is_some() {
+                                true => self.badge(&reviewer.name),
+                                // A team, whose name can be another account's login.
+                                false => crate::avatars::badge(&reviewer.name),
+                            },
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -1297,7 +1307,7 @@ impl DiffView {
                         .text_sm()
                         .child(lead(
                             &item.event,
-                            item.actor.as_deref().unwrap_or("ghost"),
+                            self.badge(item.actor.as_deref().unwrap_or("ghost")),
                             muted,
                         ))
                         .child(

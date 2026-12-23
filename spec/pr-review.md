@@ -88,7 +88,17 @@ kept, so it opens as one read before does. The viewer's own among the first 10 l
 opened before, so have a copy, follow when they changed. Those open in a tab or whose copy is as new as the
 list are passed over, one is tried once until it changes, a failure ends it and is only logged,
 and closing the list stops it. `[github] read_ahead = false` (WORKSP-12) turns it off
-(`Workspace::read_ahead`, `detente_core::saved::read_ahead`). Others can be chosen meanwhile, each read in its own tab, and a tab that finishes
+(`Workspace::read_ahead`, `detente_core::saved::read_ahead`).
+
+An avatar is the picture of the account on github.com, asked for without a token
+(`https://github.com/LOGIN.png`) as it is first drawn, 4 at a time off the UI thread, and kept for a
+week in `avatars` beside the recently viewed's file, at most 500 (`detente_core::avatars`). It is a
+letter in a color of the name while it is read, when the account has none, for a team or a git author,
+and for an account on another host, whose name is not sent to github.com
+(`crates/detente-gui/src/avatars.rs`, `crates/detente-gui/tests/avatars.rs`). `[github] avatars =
+false` (WORKSP-12) shows letters only.
+
+Others can be chosen meanwhile, each read in its own tab, and a tab that finishes
 does not come forward; one whose tab is open comes forward and is read again
 (`Workspace::start_pull`, `crates/detente-gui/src/pulls.rs`,
 `crates/detente-gui/tests/pull_list.rs`). The base and head commits are fetched in one `git

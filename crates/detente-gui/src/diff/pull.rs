@@ -1642,7 +1642,14 @@ impl DiffView {
             .min_w_0()
             .gap_2()
             .overflow_hidden()
-            .child(div().flex_none().text_color(fg).child(author.to_owned()))
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .text_color(fg)
+                    .child(self.badge(author))
+                    .child(author.to_owned()),
+            )
             .when(!unread, |d| {
                 // The branches give way to what follows them.
                 let branch = |name: String| {
@@ -1973,7 +1980,7 @@ impl DiffView {
                     .child(Icon::new(IconName::MessageSquare).xsmall())
                     .child(div().flex_none().child(lines))
                     .children(tags())
-                    .child(crate::chrome::avatar(&author))
+                    .child(self.badge(&author))
                     .child(
                         div()
                             .flex_1()
@@ -2008,7 +2015,7 @@ impl DiffView {
                                 .gap_2()
                                 .items_center()
                                 .text_xs()
-                                .child(crate::chrome::avatar(&author))
+                                .child(self.badge(&author))
                                 .child(div().font_semibold().text_color(fg).child(author))
                                 .child(
                                     div()

@@ -57,6 +57,7 @@ command = ""         # run by your shell at the repository's root; "": by its fi
 token = "auto"       # or "gh", "env", "keychain"; see "GitHub token"
 token_env = "GITHUB_TOKEN"
 read_ahead = true    # false: pull requests asking for your review, and your own you opened before, are read only when opened
+avatars = true       # false: a letter in place of the pictures of accounts on github.com
 
 [github.hosts."ghe.example.com"]  # a GitHub Enterprise host; see "GitHub token"
 token = "auto"       # or "gh", "env" (which needs token_env), "keychain"
