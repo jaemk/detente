@@ -16,7 +16,8 @@ use gpui::{
 };
 
 /// `path` (from the repository at `root`) as its directories, muted, each followed by a
-/// chevron, then its file name. Clicking a part shows it in the file tree (`RevealPath`); a
+/// chevron, then its file name. Without room for all, the directories go first, from the root on.
+/// Clicking a part shows it in the file tree (`RevealPath`); a
 /// right-click offers to copy the path, absolute or from the root, or to reveal the file.
 pub fn breadcrumb(root: &Path, path: &Path, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
@@ -27,6 +28,41 @@ pub fn breadcrumb(root: &Path, path: &Path, cx: &App) -> impl IntoElement + use<
         .collect();
     let last = parts.len().saturating_sub(1);
     let (absolute, relative) = (root.join(path), path.to_path_buf());
+    let name = move |at: usize, part: String| {
+        let to: PathBuf = path.components().take(at + 1).collect();
+        let dir = at != last;
+        div()
+            .id(("crumb", at))
+            .cursor_pointer()
+            .hover(|d| d.underline())
+            .child(part)
+            .on_click(move |_, window, cx| {
+                let reveal = crate::RevealPath {
+                    path: to.clone(),
+                    dir,
+                };
+                window.dispatch_action(Box::new(reveal), cx);
+            })
+    };
+    let mut parts: Vec<_> = (parts.into_iter().enumerate())
+        .map(|(at, part)| name(at, part))
+        .collect();
+    let file = parts.pop();
+    let dirs = parts.into_iter().map(|part| {
+        h_flex().flex_none().gap_1().child(part.flex_none()).child(
+            Icon::from(IconName::ChevronRight)
+                .xsmall()
+                .text_color(muted.opacity(0.6)),
+        )
+    });
+    let mut dirs = h_flex()
+        .min_w_0()
+        .gap_1()
+        .overflow_hidden()
+        .justify_end()
+        .text_color(muted)
+        .children(dirs);
+    dirs.style().flex_shrink = Some(1000.);
     h_flex()
         .id("breadcrumb")
         .min_w_0()
@@ -48,36 +84,12 @@ pub fn breadcrumb(root: &Path, path: &Path, cx: &App) -> impl IntoElement + use<
                 .show(event.position, window, cx);
             cx.stop_propagation();
         })
-        .children(parts.into_iter().enumerate().map(move |(at, part)| {
-            let to: PathBuf = path.components().take(at + 1).collect();
-            let dir = at != last;
-            let name = div()
-                .id(("crumb", at))
-                .flex_none()
-                .cursor_pointer()
-                .hover(|d| d.underline())
-                .child(part)
-                .on_click(move |_, window, cx| {
-                    let reveal = crate::RevealPath {
-                        path: to.clone(),
-                        dir,
-                    };
-                    window.dispatch_action(Box::new(reveal), cx);
-                });
-            if !dir {
-                h_flex().min_w_0().child(name.text_color(fg))
-            } else {
-                h_flex()
-                    .flex_none()
-                    .gap_1()
-                    .text_color(muted)
-                    .child(name)
-                    .child(
-                        Icon::from(IconName::ChevronRight)
-                            .xsmall()
-                            .text_color(muted.opacity(0.6)),
-                    )
-            }
+        .child(dirs)
+        .children(file.map(|file| {
+            (file.debug_selector(|| "breadcrumb-file".into()))
+                .min_w_0()
+                .truncate()
+                .text_color(fg)
         }))
 }
 

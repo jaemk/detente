@@ -1651,13 +1651,12 @@ impl DiffView {
                     .child(author.to_owned()),
             )
             .when(!unread, |d| {
-                // The branches give way to what follows them.
+                // The head's gives way to what follows it.
                 let branch = |name: String| {
                     let (selector, whole) = (format!("head-{name}"), name.clone());
                     div()
                         .id(SharedString::from(selector.clone()))
                         .debug_selector(move || selector)
-                        .min_w(px(40.))
                         .px(px(6.))
                         .rounded_sm()
                         .text_xs()
@@ -1668,14 +1667,14 @@ impl DiffView {
                             gpui::component::tooltip::Tooltip::new(whole.clone()).build(window, cx)
                         })
                 };
-                d.child(branch(checkout_branch(pull)))
+                d.child(branch(checkout_branch(pull)).min_w(px(40.)))
                     .child(
                         Icon::from(IconName::ArrowRight)
                             .xsmall()
                             .text_color(muted)
                             .flex_none(),
                     )
-                    .child(branch(pull.base_ref.clone()))
+                    .child(branch(pull.base_ref.clone()).flex_none().max_w(px(160.)))
                     .children(stack)
                     .child(
                         div()
