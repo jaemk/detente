@@ -2,6 +2,8 @@
 //! draws Markdown knows no such thing, so each is written as a code block holding a [`Details`],
 //! which it can be told to draw another way.
 
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize};
 
 use super::references::{code_span, fence_run};
@@ -41,6 +43,39 @@ impl Details {
 /// in code, or in a comment is left as it is.
 pub fn fold_details(markdown: &str, page: &str) -> String {
     let mut out = String::with_capacity(markdown.len());
+    walk(markdown, page, |piece| match piece {
+        Piece::Text(range) => out.push_str(&markdown[range]),
+        Piece::Folded(block) => {
+            // A blank line ends the HTML before it, which would take the block as its text.
+            if !out.is_empty() {
+                out.push_str(if out.ends_with('\n') { "\n" } else { "\n\n" });
+            }
+            out.push_str(&format!("~~~{DETAILS}\n{block}\n~~~\n\n"));
+        }
+    });
+    out
+}
+
+/// Where the text of `markdown` is that [`fold_details`] leaves as it is.
+pub(super) fn pieces(markdown: &str) -> Vec<Range<usize>> {
+    let mut pieces = Vec::new();
+    walk(markdown, "", |piece| {
+        if let Piece::Text(range) = piece {
+            pieces.push(range);
+        }
+    });
+    pieces
+}
+
+enum Piece {
+    /// A line left as it is.
+    Text(Range<usize>),
+    /// A `<details>`, as the text of its code block.
+    Folded(String),
+}
+
+/// Gives `each` the pieces of `markdown` in order.
+fn walk(markdown: &str, page: &str, mut each: impl FnMut(Piece)) {
     let mut fence = None;
     let mut comment = false;
     let mut at = 0;
@@ -52,11 +87,7 @@ pub fn fold_details(markdown: &str, page: &str) -> String {
             && let Some((details, length)) = read(rest, page)
             && let Ok(block) = serde_json::to_string(&details)
         {
-            // A blank line ends the HTML before it, which would take the block as its text.
-            if !out.is_empty() {
-                out.push_str(if out.ends_with('\n') { "\n" } else { "\n\n" });
-            }
-            out.push_str(&format!("~~~{DETAILS}\n{block}\n~~~\n\n"));
+            each(Piece::Folded(block));
             at += length;
             continue;
         }
@@ -71,10 +102,9 @@ pub fn fold_details(markdown: &str, page: &str) -> String {
                 (None, None) => comment,
             };
         }
-        out.push_str(line);
+        each(Piece::Text(at..at + line.len()));
         at += line.len();
     }
-    out
 }
 
 /// The first line of `text`, with its line break.
@@ -83,7 +113,7 @@ fn first_line(text: &str) -> &str {
 }
 
 /// Moves `fence`, the fence of the code block open before `line`, past it.
-fn step_fence(line: &str, fence: &mut Option<(char, usize)>) {
+pub(super) fn step_fence(line: &str, fence: &mut Option<(char, usize)>) {
     let inner = line.trim_start_matches([' ', '>']);
     let run = fence_run(inner);
     *fence = match *fence {

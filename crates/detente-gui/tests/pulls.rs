@@ -1369,6 +1369,65 @@ fn details_in_a_description_are_folded_until_clicked(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_task_in_a_description_is_ticked_with_a_click(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    let text = "- [x] done #7\n- [ ] left";
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap_or_default();
+                if query.contains("updatePullRequest(") {
+                    record.lock().unwrap().push(body["variables"].clone());
+                } else if query.contains("... on Issue { body }") {
+                    // Written on since it was read.
+                    let body = format!("New.\n\n{text}");
+                    return Ok(json!({"data": {"node": {"body": body}}}));
+                }
+                Ok(json!({"data": {}}))
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.body = text.into();
+    pull.can_edit = true;
+    let command = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: fork,
+        pane: None,
+    };
+    run(cx, command).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = &mut VisualTestContext::from_window(w.handle, cx);
+    vcx.run_until_parked();
+    // The boxes are at the start of the card's last lines.
+    let card = vcx.debug_bounds("pull-body").expect("the description");
+    let mut up = 8.;
+    while sent.lock().unwrap().is_empty() && up < 40. {
+        let at = card.bottom_left() + gpui::point(gpui::px(16.), gpui::px(-up));
+        vcx.simulate_click(at, Modifiers::none());
+        vcx.run_until_parked();
+        up += 6.;
+    }
+    let body = "New.\n\n- [x] done #7\n- [x] left";
+    assert_eq!(
+        *sent.lock().unwrap(),
+        [json!({"pull": "PR_12", "body": body})]
+    );
+    let shown = vcx.update(|_, cx| {
+        let view = w.workspace.read(cx).active_view().unwrap().diff().unwrap();
+        view.read(cx).pull.as_ref().unwrap().body.clone()
+    });
+    assert_eq!(shown, "- [x] done #7\n- [x] left");
+}
+
+#[gpui::test]
 fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     // GitHub refuses a rebase merge (the branch moved) and takes the other changes; reading the

@@ -308,7 +308,11 @@ with secondary held or the middle button, and for any other page or a place in a
 opens in the browser (`crates/detente-gui/src/markdown.rs`). GitHub's alerts (`> [!NOTE]`) have
 their title, icon, and color, in Markdown files and agents' text too, and a `<details>` shows its
 summary until it is clicked (`github::fold_details`), which holds until the app closes; one in a
-list or a quote is shown whole. A line under the header saying what failed or was done has a button
+list or a quote is shown whole. The box of a task in the description of a pull request or an issue
+the viewer may edit is ticked with a click (`Client::tick`): it shows so at once, the description is
+read again and written with only that box changed, one at a time, and the box is put back, with why,
+when GitHub refuses or the task is not in it any more. Those in a `<details>` and in comments are
+not clickable. A line under the header saying what failed or was done has a button
 dismissing it.
 
 ## REVIEW-3 Files

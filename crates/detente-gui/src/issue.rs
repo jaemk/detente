@@ -5,6 +5,7 @@ use detente_core::git::Repo;
 use detente_core::github::{
     self, CloseReason, CommentKind, Event, Hiding, Issue, Reaction, Repository, TimelineItem,
 };
+use detente_core::github::{Described, Task};
 use detente_core::unsent::Unsent;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
@@ -734,6 +735,51 @@ impl Workspace {
             move |client, id| client.update_issue(id, &title, &body),
             |shown| shown.texts = None,
         );
+    }
+
+    /// Ticks the `nth` task of the shown issue's description ([`Task`]), or takes its tick off.
+    /// It shows at once, and is put back with an error when GitHub refuses.
+    pub fn tick_issue_task(&mut self, nth: usize, ticked: bool, cx: &mut Context<Self>) {
+        let Some((root, number)) = self.shown_key() else {
+            return;
+        };
+        let shown = self.acted_issue_mut();
+        let Some(shown) = shown.filter(|s| s.issue.as_ref().is_some_and(|i| i.can_edit)) else {
+            return;
+        };
+        let Some(issue) = shown.issue.as_mut() else {
+            return;
+        };
+        let task = Task::new(&issue.body, nth);
+        let Some((task, body)) = task.and_then(|t| Some((t.clone(), t.tick(&issue.body, ticked)?)))
+        else {
+            return;
+        };
+        issue.body = body;
+        shown.error = None;
+        let (id, undone) = (issue.id.clone(), task.clone());
+        let connect = cx.default_global::<GitHub>().clone();
+        let at = root.clone();
+        let sent = crate::busy::spawn("Saving to GitHub...", cx, async move {
+            (connect.0(&github::repo_host(&at)?)?).tick(Described::Issue, &id, &task, ticked)
+        });
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let Err(error) = sent.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                let Some(shown) = this.shown_issue(&root, number) else {
+                    return;
+                };
+                if let Some(issue) = shown.issue.as_mut()
+                    && let Some(body) = undone.tick(&issue.body, !ticked)
+                {
+                    issue.body = body;
+                }
+                shown.error = Some(format!("could not change the task: {error}"));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Lists who can be assigned to the shown issue, or hides the list.
@@ -1472,14 +1518,26 @@ impl Workspace {
             });
             let read = v_flex()
                 .gap_1()
-                .child(markdown(
-                    ("issue-body", issue.number as usize),
-                    if issue.body.is_empty() {
-                        "_No description._".into()
-                    } else {
-                        issue.body.clone()
-                    },
-                ))
+                .child(match issue.can_edit && !issue.body.is_empty() {
+                    true => {
+                        let workspace = cx.weak_entity();
+                        let id = ("issue-body", issue.number as usize);
+                        let tick = move |nth, ticked, _: &mut Window, cx: &mut App| {
+                            let _ = workspace
+                                .update(cx, |this, cx| this.tick_issue_task(nth, ticked, cx));
+                        };
+                        crate::markdown::with_tasks(id, &issue.body, &issue.url, tick)
+                            .into_any_element()
+                    }
+                    false => markdown(
+                        ("issue-body", issue.number as usize),
+                        if issue.body.is_empty() {
+                            "_No description._".into()
+                        } else {
+                            issue.body.clone()
+                        },
+                    ),
+                })
                 .child(comments::footer(
                     &open_comments,
                     &Said {

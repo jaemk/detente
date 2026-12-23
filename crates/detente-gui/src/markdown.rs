@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher as _};
 use std::sync::OnceLock;
 
-use detente_core::github::{DETAILS, Details, fold_details, link_references};
+use detente_core::github::{DETAILS, Details, fold_details, link_references, task_at};
 use gpui::component::text::{MarkdownExtensions, MarkdownNode, TextView, markdown_ast};
 use gpui::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui::{
@@ -65,6 +65,22 @@ pub fn github(id: impl Into<ElementId>, markdown: &str, page: &str) -> TextView 
                 None => log::info!("not opened: {url}"),
             },
         )
+}
+
+/// [`github`] of a description the viewer may edit: a click on the box of a task calls `tick` with
+/// which one it is ([`Task::new`](detente_core::github::Task::new)), and whether it is to be ticked.
+pub(crate) fn with_tasks(
+    id: impl Into<ElementId>,
+    markdown: &str,
+    page: &str,
+    tick: impl Fn(usize, bool, &mut Window, &mut App) + Send + Sync + 'static,
+) -> TextView {
+    let drawn = linked(markdown, page);
+    github(id, markdown, page).on_task_toggle(move |event, window, cx| {
+        if let Some(nth) = task_at(&drawn, event.marker_range().start) {
+            tick(nth, event.checked(), window, cx);
+        }
+    })
 }
 
 /// Opens `url`, clicked with `event`: in the app when it shows what is there, unless clicked with

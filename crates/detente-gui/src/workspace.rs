@@ -3944,7 +3944,15 @@ impl Workspace {
                 }))
                 .tooltip({
                     let title = tab.view.title(cx);
-                    let title = title.strip_prefix("detente: ").unwrap_or(&title).to_owned();
+                    let title = title.strip_prefix("detente: ").unwrap_or(&title);
+                    let title = match &tab.view {
+                        // As its header has it.
+                        View::Issue(_) => crate::chrome::plain_title(title),
+                        View::Diff(v) if v.read(cx).pull.is_some() => {
+                            crate::chrome::plain_title(title)
+                        }
+                        _ => title.to_owned(),
+                    };
                     move |window, cx| {
                         gpui::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
                     }

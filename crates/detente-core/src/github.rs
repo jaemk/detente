@@ -22,6 +22,7 @@ mod references;
 mod resolve;
 mod rules;
 mod stack;
+mod tasks;
 mod timeline;
 
 pub use about::{About, Deleted, HIDE_REASONS, Hiding, Linked, Milestone, Subscription};
@@ -34,6 +35,7 @@ pub use news::{News, Told, What};
 pub use references::{link_references, with_emoji};
 pub use rules::Rules;
 pub use stack::{Joining, Merging, Stack, StackPlace, Stacked};
+pub use tasks::{Described, Task, task_at};
 pub use timeline::{
     Check, Event, Label, Person, Reviewer, TimelineItem, row_labels, row_summary, rows,
 };

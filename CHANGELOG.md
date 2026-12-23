@@ -13,6 +13,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   link commit hashes and `owner/name#12`, and show an address on GitHub by its name.
 - For You has an Inbox: your unread GitHub notifications, to open or mark done. Created lists your
   own open pull requests in every repository.
+- Clicking the box of a task in the description of a pull request or an issue you may edit ticks it on
+  GitHub.
 - The commit graph has a search box (`ctrl-f`, `cmd-f` on macOS): words of the message,
   `author:NAME`, `path:src/`, or a hash. Escape goes back to the graph, at the commit selected.
 

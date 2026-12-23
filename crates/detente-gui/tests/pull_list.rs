@@ -15,6 +15,9 @@ use detente_gui::workspace::SideTab;
 use gpui::{Focusable, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
+/// The description of an issue with a task.
+const TASK: &str = "It **crashes**\n\n- [ ] look";
+
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Std::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
@@ -1687,7 +1690,7 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
                         .map(|n| json!({"id": if *n == "bug" { "L1" } else { "L2" }, "name": n}))
                         .collect();
                     return Ok(json!({"data": {"repository": {"issue": {
-                        "id": "I_7", "number": 7, "title": "Crash", "body": "It **crashes**",
+                        "id": "I_7", "number": 7, "title": "Crash", "body": TASK,
                         "url": "u7", "state": issue_state.0, "createdAt": "2026-12-01T00:00:00Z",
                         "author": {"login": "ann"}, "labels": {"nodes": labels},
                         "viewerCanUpdate": true,
@@ -1698,8 +1701,15 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
                              "body": "Same here", "url": "c1"}]},
                     }}}}));
                 }
+                if query.contains("node(id: $id) { ... on PullRequest { body }") {
+                    return Ok(json!({"data": {"node": {"body": TASK}}}));
+                }
                 if query.contains("updateIssue(") {
                     let v = &body["variables"];
+                    if v["title"].is_null() {
+                        assert_eq!(v["body"], "It **crashes**\n\n- [x] look");
+                        return Err("no".into());
+                    }
                     assert_eq!((&v["title"], &v["body"]), (&json!("Boom"), &json!("Why")));
                     return Err("no".into());
                 }
@@ -2073,6 +2083,20 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.cancel_issue_edit(cx)));
     assert!(boxes(vcx).is_none());
     assert!(!vcx.update(|_, cx| ws.read(cx).has_unsaved(cx)));
+
+    // A task ticked shows so at once, and is not once GitHub refused.
+    let body = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            let shown = list.issue.as_ref().unwrap();
+            shown.issue.as_ref().unwrap().body.clone()
+        })
+    };
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.tick_issue_task(0, true, cx)));
+    assert_eq!(body(vcx), TASK.replace("[ ]", "[x]"));
+    vcx.run_until_parked();
+    assert_eq!(body(vcx), TASK);
+    assert_eq!(error(vcx).as_deref(), Some("could not change the task: no"));
 
     // Assignees are taken off and added.
     let click = |vcx: &mut VisualTestContext, selector: &'static str| {
