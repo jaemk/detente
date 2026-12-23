@@ -36,6 +36,8 @@ struct Hub {
     state: Mutex<(String, Option<String>)>,
     posted: Mutex<Vec<(String, Option<Value>)>>,
     read: Mutex<Vec<String>>,
+    /// Whether GitHub has no jobs for the run.
+    no_jobs: Mutex<bool>,
     refuses: Mutex<Option<String>>,
 }
 
@@ -81,6 +83,9 @@ impl Hub {
                         {"environment": {"id": 6, "name": "docs"},
                          "current_user_can_approve": false,
                          "reviewers": [{"type": "User", "reviewer": {"login": "bo"}}]}]),
+                    path if path.starts_with("runs/9/jobs") && *self.no_jobs.lock().unwrap() => {
+                        json!({"jobs": []})
+                    }
                     path if path.starts_with("runs/9/jobs") => json!({"jobs": [
                         {"id": 1, "name": "build", "status": "completed",
                          "conclusion": if ended { "failure" } else { "success" },
@@ -181,6 +186,17 @@ fn shown(ws: &Entity<Workspace>, vcx: &mut VisualTestContext) -> Entity<RunTab> 
 }
 
 const LINK: &str = "https://github.com/o/r/actions/runs/9/job/1";
+
+#[gpui::test]
+fn a_run_without_jobs_says_so(cx: &mut TestAppContext) {
+    let (_dir, hub, ws, vcx) = open(cx);
+    hub.stand("completed", Some("failure"));
+    follow(&ws, vcx, LINK);
+    assert!(vcx.debug_bounds("run-no-jobs").is_none());
+    *hub.no_jobs.lock().unwrap() = true;
+    click(vcx, "run-refresh");
+    assert!(vcx.debug_bounds("run-no-jobs").is_some());
+}
 
 #[gpui::test]
 fn a_run_that_waits_to_deploy_is_approved_once_asked(cx: &mut TestAppContext) {

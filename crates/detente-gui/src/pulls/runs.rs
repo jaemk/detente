@@ -122,7 +122,11 @@ impl Workspace {
                         .text_color(color)
                         .child(run_word(&run.state)),
                 )
-                .child(part(format!("{} #{}", run.workflow, run.number)))
+                // One on a schedule, or started by hand, is titled as its workflow.
+                .child(part(match run.title == run.workflow {
+                    true => format!("#{}", run.number),
+                    false => format!("{} #{}", run.workflow, run.number),
+                }))
                 .children(run.branch.clone().map(part));
             entry(
                 ("run", id as usize),
