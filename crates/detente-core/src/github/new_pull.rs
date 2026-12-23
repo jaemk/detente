@@ -97,6 +97,18 @@ pub fn suggest(commits: &[Commit], template: Option<&str>) -> (String, String) {
 }
 
 impl Repo {
+    /// The name of the branch checked out.
+    pub fn checked_out(&self) -> Result<String, String> {
+        let out = self.git(&["symbolic-ref", "-q", "--short", "HEAD"]);
+        let branch = String::from_utf8_lossy(&out.unwrap_or_default())
+            .trim()
+            .to_owned();
+        match branch.is_empty() {
+            true => Err("no branch is checked out: switch to one, or make one".into()),
+            false => Ok(branch),
+        }
+    }
+
     /// The branch checked out, as a new pull request's head.
     pub fn head_branch(&self) -> Result<HeadBranch, String> {
         let text = |args: &[&str]| -> Option<String> {
@@ -105,8 +117,7 @@ impl Repo {
             (!text.is_empty()).then_some(text)
         };
         let (remote, repository) = self.github()?;
-        let branch = text(&["symbolic-ref", "-q", "--short", "HEAD"])
-            .ok_or("no branch is checked out: switch to one, or make one")?;
+        let branch = self.checked_out()?;
         let oid = text(&["rev-parse", "--verify", "-q", "HEAD^{commit}"])
             .ok_or_else(|| format!("{branch} has no commits"))?;
         // As `git push` picks it, except that a branch tracking no remote goes to `origin`, a

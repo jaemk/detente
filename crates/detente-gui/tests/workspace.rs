@@ -338,6 +338,26 @@ fn open_path_shows_a_file_or_says_why_not_in_its_window(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn the_directories_above_a_file_give_way_to_its_name(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let path = format!("{}/its_own_name.rs", ["a_directory"; 12].join("/"));
+    std::fs::create_dir_all(dir.path().join(&path).parent().unwrap()).unwrap();
+    std::fs::write(dir.path().join(&path), "one\n").unwrap();
+    run(cx, Target::Focused, open(dir.path(), &path, None, None)).unwrap();
+    let window = cx.update(|cx| cx.global::<Instance>().windows[0].handle);
+    let vcx = VisualTestContext::from_window(window, cx).into_mut();
+    let mut file = |width: f32| {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
+        vcx.run_until_parked();
+        vcx.debug_bounds("breadcrumb-file").unwrap()
+    };
+    let (wide, narrow) = (file(3000.), file(800.));
+    assert_eq!(wide.size, narrow.size);
+    assert!(narrow.right() < gpui::px(800.), "{narrow:?}");
+}
+
+#[gpui::test]
 fn bad_paths_are_refused(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

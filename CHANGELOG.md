@@ -26,6 +26,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `detente open` takes links as `detente` does.
 - Tabs of files with one name in different repositories show which repository each is of.
 - A run that failed before any job started says so.
+- The Runs tab lists the runs of one workflow, or of the checked out branch.
 - A pull request's header shows its base branch whole, and a file's header its name, before the head
   branch and the directories. Rows of the lists show their whole title on hover.
 - The commit graph dims merges, and shows code in subjects without its backticks.

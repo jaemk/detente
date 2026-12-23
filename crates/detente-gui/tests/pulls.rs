@@ -5454,6 +5454,24 @@ fn the_header_names_a_forks_branch_and_dismisses_its_lines_and_failed_checks_com
     let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
     assert!(vcx.debug_bounds("head-them/fix").is_some());
 
+    // A long head branch is cut in a narrow window, and the base's name is not.
+    let long = "a-long-name-for-a-branch-".repeat(6);
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            d.pull.as_mut().unwrap().head_ref = long.clone();
+            cx.notify();
+        })
+    });
+    let selector: &'static str = format!("head-them/{long}").leak();
+    let mut widths = |width: f32| {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.)));
+        vcx.run_until_parked();
+        [selector, "head-main"].map(|branch| vcx.debug_bounds(branch).unwrap().size.width)
+    };
+    let (wide, narrow) = (widths(3000.), widths(900.));
+    assert!(narrow[0] < wide[0]);
+    assert_eq!(narrow[1], wide[1]);
+
     let top = |vcx: &mut VisualTestContext, check| vcx.debug_bounds(check).unwrap().top();
     let tops = ["check-2", "check-1", "check-0", "check-3"].map(|check| top(vcx, check));
     assert!(tops.is_sorted_by(|a, b| a < b), "{tops:?}");

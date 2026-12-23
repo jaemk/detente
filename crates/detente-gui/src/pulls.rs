@@ -1512,6 +1512,7 @@ impl Workspace {
                     })
                     .child(
                         Button::new("refresh-pulls")
+                            .debug_selector(|| "refresh-pulls".into())
                             .ghost()
                             .xsmall()
                             .icon(IconName::RefreshCw)

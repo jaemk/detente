@@ -706,8 +706,8 @@ cancelling ask first. While the run goes on or waits, the shown tab of the focus
 again every 12 s, and sooner after it was acted on.
 
 ListRuns lists the repository's latest runs in the pull request list's place: all, those that wait
-for an approval, those that go on, and those that failed
-(`crates/detente-gui/src/pulls/runs.rs`). A pull request's Checks list the runs of its head that wait
+for an approval, those that go on, and those that failed, and of these only one workflow's or the
+checked out branch's (`crates/detente-gui/src/pulls/runs.rs`). A pull request's Checks list the runs of its head that wait
 for an approval, with Review, and a check of GitHub Actions opens its run
 (`crates/detente-gui/src/diff/waiting_runs.rs`). A link to a run opens it (WORKSP-17), and an agent
 can show one (AGENT-12) but has no tool that approves. A tab of a run shows again after a restart.
