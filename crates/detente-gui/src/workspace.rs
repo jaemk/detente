@@ -5225,7 +5225,13 @@ impl Render for Workspace {
             )
             .on_action(
                 cx.listener(|this, _: &crate::ChooseSyntaxColors, window, cx| {
-                    this.choose_syntax_scheme(window, cx)
+                    let dark = cx.theme().mode.is_dark();
+                    this.choose_syntax_scheme(dark, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, of: &crate::ChooseSyntaxColorsOf, window, cx| {
+                    this.choose_syntax_scheme(of.dark, window, cx)
                 }),
             )
             .on_action(cx.listener(|this, _: &crate::ChooseCodeFont, window, cx| {

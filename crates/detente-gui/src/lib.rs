@@ -630,6 +630,14 @@ pub struct ShowCommitDiff {
     pub rev: String,
 }
 
+/// List the syntax color schemes to choose the dark theme's, else the light one's, from
+/// (WORKSP-11).
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct ChooseSyntaxColorsOf {
+    pub dark: bool,
+}
+
 /// List the commits of the checked out branch after the newest `skip` (NAVIGA-12).
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]

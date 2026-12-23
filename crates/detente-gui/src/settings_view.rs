@@ -192,21 +192,28 @@ impl Render for SettingsView {
             ThemeChoice::Light => "Light",
             ThemeChoice::Dark => "Dark",
         };
-        let scheme = |name: &Option<String>| name.clone().unwrap_or_else(|| "default".to_owned());
-        let schemes = format!(
-            "{} (light), {} (dark)",
-            scheme(&settings.colors.light.syntax_scheme),
-            scheme(&settings.colors.dark.syntax_scheme)
+        let scheme = |of: &detente_core::settings::Palette| {
+            (of.syntax_scheme.clone()).unwrap_or_else(|| "default".to_owned())
+        };
+        let (light, dark) = (
+            scheme(&settings.colors.light),
+            scheme(&settings.colors.dark),
         );
         let code_family = or_default(&font.code_family, "System monospace");
         let family = or_default(&font.family, "The code font");
         let appearance = vec![
             chosen("Theme", theme.into(), "settings-theme", crate::ChooseTheme),
             chosen(
-                "Syntax colors",
-                schemes,
-                "settings-syntax",
-                crate::ChooseSyntaxColors,
+                "Light syntax colors",
+                light,
+                "settings-syntax-light",
+                crate::ChooseSyntaxColorsOf { dark: false },
+            ),
+            chosen(
+                "Dark syntax colors",
+                dark,
+                "settings-syntax-dark",
+                crate::ChooseSyntaxColorsOf { dark: true },
             ),
             chosen(
                 "Code font",
