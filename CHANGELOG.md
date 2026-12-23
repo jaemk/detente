@@ -32,6 +32,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the way. `get_pull_request` gives agents the stack.
 - Comments, reviewers, and issues show the pictures of their accounts on github.com. They are kept
   for a week, and `[github] avatars = false` (Settings > GitHub) shows letters in their place.
+- The welcome page lists the pull requests that wait for your review, of any repository on
+  github.com, and opens them.
 - Permissions the GitHub App was not given where it is installed are named in the settings tab, at a
   refused action, and by `detente auth status`, with where to accept them.
 - Where the GitHub App cannot be installed, a refusal and the sign-in panel offer `gh`'s token or the

@@ -56,6 +56,7 @@ pub mod pulls;
 pub mod questions;
 pub mod remotes;
 pub mod reopen;
+pub mod requests;
 pub mod restore;
 pub mod run_page;
 pub mod settings;
@@ -1739,6 +1740,7 @@ pub fn serve() -> anyhow::Result<()> {
         bookmarks::init(cx);
         crash_log();
         cx.set_global(diff::PullCopies(detente_core::saved::path()));
+        requests::init(cx);
         avatars::init(
             detente_core::avatars::Avatars::new(detente_core::avatars::dir()),
             cx,
@@ -1868,6 +1870,7 @@ pub fn run(path: Option<&Path>) {
         bookmarks::init(cx);
         crash_log();
         cx.set_global(diff::PullCopies(detente_core::saved::path()));
+        requests::init(cx);
         avatars::init(
             detente_core::avatars::Avatars::new(detente_core::avatars::dir()),
             cx,

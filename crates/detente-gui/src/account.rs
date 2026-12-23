@@ -36,6 +36,7 @@ impl Service for Real {
 
     fn used(&self, cx: &mut App) {
         cx.set_global(crate::diff::GitHub::default());
+        crate::requests::forget(cx);
     }
 }
 
