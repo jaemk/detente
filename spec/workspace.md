@@ -380,9 +380,14 @@ with conflicts in a conflict tab). What stops it shows in a bar over the panes u
 open or a click on its close button. An empty pane shows the welcome page: buttons for Open
 Folder... and Open File..., the repositories shown lately (before any was, two next steps:
 signing in to GitHub, or whose account is, and `claude mcp add detente -- detente mcp` with
-Copy, `first_run.rs`), and Settings and Documentation, each
+Copy, `first_run.rs`), the pull requests of any repository on github.com that wait for the user's
+review, and Settings and Documentation, each
 action with the key the keymap binds to it in the `Workspace` context (remapped keys included;
-`key_text`).
+`key_text`). The requests are the last 5 updated, as the For You tab's rows (REVIEW-1), with how many
+there are when there are more. They are read when the page is drawn and what was read is over 3
+minutes old, and again when another account is used; without any, or a token, the page does not
+mention them. A click opens one as its link does (WORKSP-17), offering to clone a repository in no
+folder known (`crates/detente-gui/src/requests.rs`, `crates/detente-gui/tests/requests.rs`).
 
 Built: `Workspace::open_repository` and `start::open_window` in
 `crates/detente-gui/src/start.rs` (`crates/detente-gui/tests/workspace.rs`). `Workspace::open_path` and `Workspace::choose_and_open` take a path from the dialog.

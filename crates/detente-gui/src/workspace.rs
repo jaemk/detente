@@ -4555,7 +4555,7 @@ fn welcome(window: &Window, cx: &gpui::App) -> gpui::Div {
         });
     v_flex()
         .debug_selector(|| "welcome".into())
-        .w(px(420.))
+        .w(px(520.))
         .max_w_full()
         .gap_5()
         .child(
@@ -4573,6 +4573,7 @@ fn welcome(window: &Window, cx: &gpui::App) -> gpui::Div {
         )
         .child(buttons)
         .children(crate::first_run::steps(cx))
+        .children(crate::requests::section(cx))
         .when(!recent.is_empty(), |d| {
             d.child(
                 v_flex()
@@ -4673,6 +4674,7 @@ impl Render for Workspace {
         self.keep_unsent(window, cx);
         if self.panes().iter().any(|pane| pane.tabs.is_empty()) {
             crate::first_run::prepare(cx);
+            crate::requests::prepare(cx);
         }
         let theme = cx.theme();
         let (bg, fg, border, sidebar) = (

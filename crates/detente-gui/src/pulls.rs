@@ -1842,7 +1842,6 @@ impl Workspace {
         for (heading, key, pulls, none) in sections {
             let rows = pulls.iter().zip(first..).map(|(pull, at)| {
                 let number = pull.number;
-                // The recently viewed have no state: their icon is muted.
                 // Until they are read, the recently viewed have no state: their icon is muted.
                 let (icon, color) = match (pull.state, key) {
                     (None, "recent") if !pull.draft => (IconName::GitPullRequest, muted),
@@ -1991,6 +1990,24 @@ impl Workspace {
                 .into_any_element(),
         )
     }
+}
+
+/// The row of `item`, a pull request of `repository`, outside the list.
+pub(crate) fn request_row(
+    id: impl Into<gpui::ElementId>,
+    repository: &Repository,
+    item: &Item,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let (icon, color) = item_icon(item, false, cx);
+    let changed = unseen(repository, item.number, &item.updated_at, cx);
+    let mark = changed.then(|| unseen_mark(item.number, cx));
+    let name = format!("{repository}#{}", item.number);
+    let details = item_details(mark, name, item, cx);
+    let (title, updated) = (item.title.clone(), &item.updated_at);
+    entry(
+        id, icon, color, title, updated, details, false, false, false, cx,
+    )
 }
 
 /// What the second line of a searched pull request or issue shows, `name` first.
