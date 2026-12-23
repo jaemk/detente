@@ -2,6 +2,7 @@
 //! repository that ask for the user's review, the user's own, and those viewed lately, and those
 //! of any repository that ask for their review, each opened from the list.
 
+mod inbox;
 mod queue;
 mod runs;
 
@@ -29,6 +30,8 @@ use gpui::{
 use crate::diff::GitHub;
 use crate::start::RecentFolders;
 use crate::workspace::Workspace;
+
+pub use inbox::Inbox;
 
 pub use queue::NextUp;
 pub use runs::RunList;
@@ -211,6 +214,8 @@ pub struct PullList {
     /// The search of the `Pulls` and `Issues` tabs, once either was shown.
     pub search: Option<ItemSearch>,
     pub for_you: ForYou,
+    /// The For You tab's other half, shown in place of those pull requests.
+    pub inbox: Inbox,
     /// What the Runs tab lists.
     pub runs: RunList,
     /// The issue read in the panel in place of the lists.
@@ -255,6 +260,8 @@ pub enum Listed {
     Issue(u64),
     /// A row of the For You tab, by where it is in [`ForYou::requests`].
     Request(usize),
+    /// A notification of the inbox, by where it is in [`Inbox::notices`].
+    Notice(usize),
     /// A GitHub Actions run, by its id.
     Run(u64),
 }
@@ -274,6 +281,9 @@ impl PullList {
                 .flatten()
                 .map(|pull| Listed::Pull(pull.number))
                 .collect(),
+            (ListTab::ForYou, _) if self.inbox.shown => {
+                (0..self.inbox.notices.len()).map(Listed::Notice).collect()
+            }
             (ListTab::ForYou, _) => (0..self.for_you.requests.len())
                 .map(Listed::Request)
                 .collect(),
@@ -314,6 +324,13 @@ impl PullList {
             Listed::Request(at) => {
                 let (_, item) = self.for_you.requests.get(at)?;
                 Some(said(item.number, &item.title))
+            }
+            Listed::Notice(at) => {
+                let notice = self.inbox.notices.get(at)?;
+                Some(match notice.number {
+                    Some(number) => said(number, &notice.title),
+                    None => notice.title.clone(),
+                })
             }
         }
     }
@@ -441,8 +458,13 @@ impl Workspace {
         let mut old = self.pull_list.take();
         // The requests of every repository are of no work tree, so they stay with their tab
         // when another work tree is listed.
-        let for_you = (old.as_mut())
-            .map(|list| std::mem::take(&mut list.for_you))
+        let (for_you, inbox) = (old.as_mut())
+            .map(|list| {
+                (
+                    std::mem::take(&mut list.for_you),
+                    std::mem::take(&mut list.inbox),
+                )
+            })
             .unwrap_or_default();
         let first_tab = match old.as_ref().map(|list| list.tab) {
             Some(ListTab::ForYou) => ListTab::ForYou,
@@ -482,6 +504,7 @@ impl Workspace {
             tab,
             search,
             for_you,
+            inbox,
             runs,
             issue,
             creating,
@@ -525,7 +548,7 @@ impl Workspace {
             let tab = list.tab;
             self.read_lists(list.repo.clone(), true, cx);
             match tab {
-                ListTab::ForYou => self.read_for_you(true, cx),
+                ListTab::ForYou => self.read_for_viewer(true, cx),
                 ListTab::Runs => self.read_runs(true, cx),
                 _ => {}
             }
@@ -537,7 +560,8 @@ impl Workspace {
         let Some(list) = self.pull_list.as_mut() else {
             return;
         };
-        if list.for_you.concern == concern {
+        let from_inbox = std::mem::take(&mut list.inbox.shown);
+        if list.for_you.concern == concern && !from_inbox {
             return;
         }
         list.for_you = ForYou {
@@ -546,6 +570,14 @@ impl Workspace {
         };
         list.cursor = None;
         self.read_for_you(false, cx);
+    }
+
+    /// Reads what the For You tab shows: the inbox, or its pull requests.
+    fn read_for_viewer(&mut self, quiet: bool, cx: &mut Context<Self>) {
+        match self.pull_list.as_ref().is_some_and(|l| l.inbox.shown) {
+            true => self.read_inbox(quiet, cx),
+            false => self.read_for_you(quiet, cx),
+        }
     }
 
     /// Reads the pull requests of every repository that concern the viewer, off the UI
@@ -570,7 +602,7 @@ impl Workspace {
         let concern = list.for_you.concern;
         let reading = match concern {
             Concern::Review => "Reading review requests...",
-            Concern::Assigned | Concern::Mentioned => "Reading pull requests...",
+            _ => "Reading pull requests...",
         };
         let read = crate::busy::read_when(!quiet, reading, cx, async move {
             let host = github::repo_host(&root).unwrap_or_else(|_| github::GITHUB.into());
@@ -811,7 +843,7 @@ impl Workspace {
         self.list_pulls(cx)?;
         self.run_item_search(window, cx);
         match self.pull_list.as_ref().map(|list| list.tab) {
-            Some(ListTab::ForYou) => self.read_for_you(false, cx),
+            Some(ListTab::ForYou) => self.read_for_viewer(false, cx),
             Some(ListTab::Runs) => self.read_runs(false, cx),
             _ => {}
         }
@@ -911,7 +943,7 @@ impl Workspace {
             self.run_item_search(window, cx);
         }
         match tab {
-            ListTab::ForYou => self.read_for_you(false, cx),
+            ListTab::ForYou => self.read_for_viewer(false, cx),
             ListTab::Runs => self.read_runs(false, cx),
             _ => {}
         }
@@ -1394,6 +1426,7 @@ impl Workspace {
             }
             Some(Listed::Issue(number)) => self.open_issue(number, window, cx),
             Some(Listed::Request(at)) => self.open_request(at, window, cx),
+            Some(Listed::Notice(at)) => self.open_notice(at, window, cx),
             Some(Listed::Run(id)) => {
                 let result = self.open_listed_run(id, window, cx);
                 self.list_failed(result, cx);
@@ -1798,6 +1831,7 @@ impl Workspace {
                 (true, false) if for_you.error.is_none() => {
                     let none = match for_you.concern {
                         Concern::Review => "No open pull request asks for your review",
+                        Concern::Opened => "You have no open pull request",
                         Concern::Assigned => "No open pull request is assigned to you",
                         Concern::Mentioned => "No open pull request mentions you",
                     };
@@ -1806,15 +1840,17 @@ impl Workspace {
                 (true, false) => None,
                 (false, _) => Some(github::results(for_you.requests.len(), for_you.total)),
             };
+            let inbox = list.inbox.shown;
             let choices = [
                 (Concern::Review, "concern-review", "To review"),
+                (Concern::Opened, "concern-opened", "Created"),
                 (Concern::Assigned, "concern-assigned", "Assigned"),
                 (Concern::Mentioned, "concern-mentioned", "Mentioned"),
             ]
             .map(|(concern, id, label)| {
                 Button::new(id)
                     .xsmall()
-                    .map(|b| match for_you.concern == concern {
+                    .map(|b| match for_you.concern == concern && !inbox {
                         true => b.secondary().selected(true),
                         false => b.ghost(),
                     })
@@ -1822,18 +1858,36 @@ impl Workspace {
                     .debug_selector(move || id.into())
                     .on_click(cx.listener(move |this, _, _, cx| this.set_concern(concern, cx)))
             });
-            body = body
-                .child(h_flex().gap_1().children(choices))
-                .children((for_you.error.as_ref()).map(|error| {
-                    let page = for_you.concern.page().to_owned();
-                    crate::sign_in::error_line("for-you-sign-in", error, Some(page), cx)
-                }))
-                .children((for_you.unfound.as_ref()).map(|unfound| self.draw_unfound(unfound, cx)))
-                .children(status.map(|status| div().text_xs().text_color(muted).child(status)))
-                .when(for_you.requests.is_empty() && for_you.loading, |d| {
-                    d.child(crate::busy::placeholder("requests-reading", 6))
-                })
-                .child(v_flex().gap_0p5().children(rows));
+            let choices = h_flex().flex_wrap().gap_1().children(choices).child(
+                Button::new("show-inbox")
+                    .xsmall()
+                    .map(|b| match inbox {
+                        true => b.secondary().selected(true),
+                        false => b.ghost(),
+                    })
+                    .label("Inbox")
+                    .tooltip("Your unread notifications on GitHub")
+                    .debug_selector(|| "show-inbox".into())
+                    .on_click(cx.listener(|this, _, _, cx| this.show_inbox(cx))),
+            );
+            body = body.child(choices);
+            if inbox {
+                body = body.child(self.draw_inbox(list, cursor_at, reveal, cx));
+            } else {
+                body = body
+                    .children((for_you.error.as_ref()).map(|error| {
+                        let page = for_you.concern.page().to_owned();
+                        crate::sign_in::error_line("for-you-sign-in", error, Some(page), cx)
+                    }))
+                    .children(
+                        (for_you.unfound.as_ref()).map(|unfound| self.draw_unfound(unfound, cx)),
+                    )
+                    .children(status.map(|status| div().text_xs().text_color(muted).child(status)))
+                    .when(for_you.requests.is_empty() && for_you.loading, |d| {
+                        d.child(crate::busy::placeholder("requests-reading", 6))
+                    })
+                    .child(v_flex().gap_0p5().children(rows));
+            }
         }
         if list.tab == ListTab::Runs {
             body = body.child(self.draw_runs(list, cursor_at, reveal, cx));

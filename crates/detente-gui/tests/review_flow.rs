@@ -747,6 +747,7 @@ impl Stacks {
             RestMethod::Get => ("get", Value::Null),
             RestMethod::Post(body) => ("post", body.unwrap_or_default()),
             RestMethod::Put(body) => ("put", body),
+            RestMethod::Patch | RestMethod::Delete => return Err(format!("405: {path}")),
         };
         if path.starts_with("actions/") {
             return Ok(json!({ "workflow_runs": [] }).to_string().into_bytes());

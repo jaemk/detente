@@ -26,7 +26,7 @@ pub struct NextUp {
 impl PullList {
     /// Whether the For You tab shows, listing what asks for the user's review.
     fn lists_requests(&self) -> bool {
-        self.tab == ListTab::ForYou && self.for_you.concern == Concern::Review
+        self.tab == ListTab::ForYou && !self.inbox.shown && self.for_you.concern == Concern::Review
     }
 
     /// The pull requests asking for the user's review, in the list's order.
