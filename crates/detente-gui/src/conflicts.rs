@@ -1369,7 +1369,16 @@ impl ConflictView {
                     .disabled(self.undo.is_empty()),
             )
             .child(separator())
-            .child(button("edit", "Edit the result", Box::new(EditResult)).icon(IconName::Pencil))
+            .child(
+                button("edit", "Edit the result", Box::new(EditResult))
+                    .icon(IconName::Pencil)
+                    .debug_selector(|| "edit-result".into())
+                    // Not by the action, which a button with the focus does not take.
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.edit(window, cx);
+                        cx.notify();
+                    })),
+            )
             .child(
                 button(
                     "edit-whole",
@@ -2035,6 +2044,9 @@ impl Render for ConflictView {
                 this.find_step(-1, window, cx);
             }))
             .on_action(cx.listener(|this, _: &EditResult, window, cx| {
+                if crate::chrome::on_button(&this.focus, window) {
+                    return cx.propagate();
+                }
                 this.edit(window, cx);
                 cx.notify();
             }))

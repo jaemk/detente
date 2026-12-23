@@ -271,6 +271,14 @@ pub(crate) fn panel(
         .child(title)
 }
 
+/// Whether a button (or a checkbox, a link) within the view that `focus` is of has the focus,
+/// as after tab: enter presses it then, and is not for the view's selected row. The view's
+/// handler of enter passes it on (`cx.propagate()`), as a handled key presses nothing.
+pub(crate) fn on_button(focus: &gpui::FocusHandle, window: &gpui::Window) -> bool {
+    let typing = |context: &gpui::KeyContext| context.contains("Input");
+    !focus.is_focused(window) && !window.context_stack().last().is_some_and(typing)
+}
+
 /// `panel`, `width` wide, over the middle of `window`.
 pub(crate) fn over_window(
     panel: gpui::Stateful<gpui::Div>,

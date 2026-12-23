@@ -190,6 +190,24 @@ fn the_graph_lists_commits_and_shows_what_one_changed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn enter_presses_the_button_with_the_focus(cx: &mut TestAppContext) {
+    let dir = repo();
+    let (ws, graph, vcx) = open(cx, dir.path());
+    vcx.dispatch_action(detente_gui::ShowGraph);
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("up down");
+    vcx.run_until_parked();
+    let tabs = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).panes()[0].tabs.len());
+    let before = tabs(vcx);
+    assert!(vcx.update(|_, cx| graph.read(cx).selected.is_some()));
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(tabs(vcx), before, "not the selected commit");
+}
+
+#[gpui::test]
 fn the_graph_follows_commits_made_elsewhere(cx: &mut TestAppContext) {
     let dir = repo();
     let d = dir.path();

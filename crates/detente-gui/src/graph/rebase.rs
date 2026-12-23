@@ -523,6 +523,9 @@ impl GraphView {
             .on_action(cx.listener(|this, _: &RewordCommit, window, cx| this.reword(window, cx)))
             .on_action(cx.listener(|this, _: &StartRebase, _, cx| this.start_rebase(cx)))
             .on_action(cx.listener(|this, _: &Confirm, window, cx| {
+                if crate::chrome::on_button(&this.focus, window) {
+                    return cx.propagate();
+                }
                 let planning = this.planning.as_ref();
                 if let Some(step) = planning.and_then(|p| p.plan.steps.get(p.selected)) {
                     let rev = step.hash.clone();

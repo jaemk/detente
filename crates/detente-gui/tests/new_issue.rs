@@ -191,6 +191,22 @@ fn an_issue_is_opened_from_a_template(cx: &mut TestAppContext) {
     assert_eq!(writing(vcx), Some(true));
     assert_eq!(shown(vcx), texts("it fails", "## Want"));
 
+    // Enter presses the button reached with tab: Back is the first.
+    vcx.update(|window, cx| {
+        let focus = ws.read(cx).pull_list.as_ref().unwrap().focus.clone();
+        window.focus(&focus, cx);
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("enter");
+    vcx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    assert_eq!(writing(vcx), Some(false));
+    vcx.dispatch_action(detente_gui::NewIssue);
+    assert_eq!(writing(vcx), Some(true));
+
     // Without a title nothing is sent; refused, the form stays with its text.
     let create = |vcx: &mut VisualTestContext| {
         click(vcx, "new-issue-create");

@@ -226,7 +226,7 @@ pub struct PullList {
     pub error: Option<String>,
     /// The row the keys are at, in [`PullList::rows`].
     pub cursor: Option<usize>,
-    focus: FocusHandle,
+    pub focus: FocusHandle,
     scroll: ScrollHandle,
     /// Set when the cursor moves: its row scrolls into view when next drawn.
     reveal: Rc<Cell<bool>>,
@@ -1297,9 +1297,12 @@ impl Workspace {
     /// Opens the row at the list's cursor: a pull request in the focused pane, an issue in
     /// the panel.
     pub fn list_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(list) = self.pull_list.as_ref().filter(|l| l.listing()) else {
+        let Some(list) = self.pull_list.as_ref() else {
             return;
         };
+        if crate::chrome::on_button(&list.focus, window) || !list.listing() {
+            return cx.propagate();
+        }
         match list.cursor.and_then(|at| list.rows().get(at).copied()) {
             Some(Listed::Pull(number)) => {
                 let result = self.open_listed(number, window, cx);

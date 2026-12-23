@@ -35,6 +35,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `enter` presses the button reached with `tab` in the commit graph, the rebase list, a test run, the
+  conflict view, the file tree, and the pull request list. It opened the selected row instead, and
+  did nothing on the buttons that open a pull request or an issue.
 - `escape` goes back to the diff from a button in it reached with `tab`, and from the commit message.
   The diff's keys did nothing until it was clicked.
 - A new file in a directory that took the place of a tracked file can be put back once discarded,

@@ -445,6 +445,18 @@ fn state(v: &ConflictView, file: usize, region: usize) -> State {
 }
 
 #[gpui::test]
+fn enter_on_a_button_does_not_edit_the_result(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    cx.simulate_keystrokes("tab");
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |v, _| assert!(v.editing.is_none()));
+    // The button for it does.
+    let edit = cx.debug_bounds("edit-result").unwrap().center();
+    cx.simulate_click(edit, gpui::Modifiers::none());
+    view.read_with(cx, |v, _| assert!(v.editing.is_some()));
+}
+
+#[gpui::test]
 fn edit_and_apply_the_result(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, session(), None);
     cx.simulate_keystrokes("enter");

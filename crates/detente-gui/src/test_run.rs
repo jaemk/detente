@@ -641,7 +641,10 @@ impl Render for TestRun {
             .size_full()
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.step(false, cx)))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.step(true, cx)))
-            .on_action(cx.listener(|this, _: &Confirm, _, cx| {
+            .on_action(cx.listener(|this, _: &Confirm, window, cx| {
+                if crate::chrome::on_button(&this.focus, window) {
+                    return cx.propagate();
+                }
                 if let Some(at) = this.selected {
                     this.open(at, 0, cx);
                 }

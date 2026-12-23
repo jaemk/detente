@@ -535,7 +535,12 @@ impl Render for GraphView {
             .size_full()
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.step(-1, cx)))
-            .on_action(cx.listener(|this, _: &Confirm, window, cx| this.show_selected(window, cx)))
+            .on_action(cx.listener(|this, _: &Confirm, window, cx| {
+                if crate::chrome::on_button(&this.focus, window) {
+                    return cx.propagate();
+                }
+                this.show_selected(window, cx);
+            }))
             .child(header)
             .children(
                 (self.error.clone())

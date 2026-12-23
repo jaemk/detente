@@ -654,7 +654,8 @@ pending input). The docs' key page (`docs/src/keys.md`) is written from the defa
 Key bindings map keystrokes, including multi-key sequences (`g g`, `] a`), to actions, per
 context (code view, conflicts, picker). The defaults are the bindings of CONFLI-4 and NAVIGA-*;
 the settings file adds, replaces, or removes any of them. Single letters in a diff are bound in
-`DiffRows`, which it has only while no box in it has the focus.
+`DiffRows`, which it has only while no box in it has the focus. Enter presses the button that has the
+focus (tab reaches them), in every view, and acts on the selected row only from the rows or a box.
 
 A vim mode, off by default and turned on by a setting, makes code views modal:
 
