@@ -4969,6 +4969,9 @@ impl Render for Workspace {
                 d.on_action(cx.listener(|this, _: &crate::Problems, window, cx| {
                     this.show_problems(window, cx)
                 }))
+                .on_action(cx.listener(
+                    |this, _: &crate::FilterFiles, window, cx| this.filter_files(window, cx),
+                ))
             })
             .on_drag_move(cx.listener(
                 |this, event: &DragMoveEvent<crate::tree::DraggedTree>, window, cx| {

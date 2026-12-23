@@ -21,9 +21,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The settings tab chooses the syntax color scheme of the theme that is not shown too.
 - The settings tab lists the key bindings the file makes, finds the default ones and the actions
   without keys, and changes, adds, and removes them, with the keys pressed or typed.
+- `t` in a diff goes to the box that filters its files (`FilterFiles`). In it the arrows step through
+  the files, enter goes back to the diff, and escape takes the filter off.
 
 ### Changed
 
+- A list of changed files with none to show says why.
 - A setting chosen in the app is written on its commented line in a file detente started, not
   after it.
 

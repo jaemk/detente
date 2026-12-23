@@ -190,6 +190,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 |------|--------|------|
 | `space` | `NextChange` | Go to the next change: of a diff, across files (WORKSP-8), or in a work tree file, of its changes from HEAD (WORKSP-3). |
 | `shift-space` | `PreviousChange` | Go to the previous change. |
+| `t` | `FilterFiles` | Type in the box that filters a diff's changed files. |
 | `v` | `MarkViewedAndNext` | Mark the shown file of a pull request or work tree diff viewed and show the next one not viewed (REVIEW-3). |
 | `x` | `MarkChangeRead` | Mark the change at a diff's cursor, or those selected, read, and go to the file's next one that is not; after its last, mark the file viewed and show the next one not viewed. |
 | `m` | `FollowMove` | Go from code that a diff moves to where it was, or from there to where it is (REVIEW-3). |

@@ -277,6 +277,8 @@ actions!(
         NextFile,
         /// Show the previous file of a diff.
         PreviousFile,
+        /// Type in the box that filters a diff's changed files.
+        FilterFiles,
         /// Mark the shown file of a pull request or work tree diff viewed, or unviewed when
         /// it is (REVIEW-3).
         ToggleViewed,
@@ -950,6 +952,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         // Reviewing with one key each, while no box has the focus (REVIEW-3).
         KeyBinding::new("space", NextChange, Some(DIFF_ROWS_CONTEXT)),
         KeyBinding::new("shift-space", PreviousChange, Some(DIFF_ROWS_CONTEXT)),
+        KeyBinding::new("t", FilterFiles, Some(DIFF_ROWS_CONTEXT)),
         KeyBinding::new("v", MarkViewedAndNext, Some(DIFF_ROWS_CONTEXT)),
         KeyBinding::new("x", MarkChangeRead, Some(DIFF_ROWS_CONTEXT)),
         KeyBinding::new("m", FollowMove, Some(DIFF_ROWS_CONTEXT)),
@@ -1315,6 +1318,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Previous Changed Declaration", PreviousDeclaration),
                 MenuItem::action("Next File", NextFile),
                 MenuItem::action("Previous File", PreviousFile),
+                MenuItem::action("Filter Files", FilterFiles),
                 MenuItem::action("Next Comment", NextComment),
                 MenuItem::action("Previous Comment", PreviousComment),
                 MenuItem::separator(),
