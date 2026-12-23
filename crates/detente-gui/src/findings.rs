@@ -9,7 +9,7 @@ use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, h_flex, v_flex};
-use gpui::component::{Disableable, Sizable};
+use gpui::component::{Disableable, Sizable, StyledExt};
 use gpui::{AnyElement, App, ClickEvent, Context, Entity, Task, Window, div, prelude::*};
 
 use crate::diff::DiffView;
@@ -765,7 +765,12 @@ impl Workspace {
         }
         let theme = cx.theme();
         let (muted, active) = (theme.muted_foreground, theme.list_active);
-        let (danger, warning) = (theme.danger, theme.warning);
+        let (danger, warning, success) = (theme.danger, theme.warning, theme.success);
+        let said = |severity: Severity| match severity {
+            Severity::High => ("high", danger),
+            Severity::Medium => ("medium", warning),
+            Severity::Low => ("low", muted),
+        };
         let touring = self.open_tour().is_some();
         let reviewable = self
             .pull_view(cx)
@@ -783,20 +788,27 @@ impl Workspace {
                 cx,
             ))
         });
+        // How many of each severity are not dismissed.
+        let counts: Vec<_> = [Severity::High, Severity::Medium, Severity::Low]
+            .into_iter()
+            .filter_map(|severity| {
+                let count = (order.iter())
+                    .filter(|f| f.finding.severity == severity && f.status != Triage::Dismissed)
+                    .count();
+                let (label, color) = said(severity);
+                (count > 0).then(|| crate::chrome::chip(format!("{count} {label}"), color))
+            })
+            .collect();
         let rows: Vec<_> = order
             .into_iter()
             .map(|f| {
                 let id = f.id;
                 let selected = self.selected_finding == Some(id);
-                let (label, color) = match f.finding.severity {
-                    Severity::High => ("high", danger),
-                    Severity::Medium => ("medium", warning),
-                    Severity::Low => ("low", muted),
-                };
+                let (label, color) = said(f.finding.severity);
                 let status = match f.status {
-                    Triage::Accepted if f.in_review => Some("in review"),
-                    Triage::Dismissed => Some("not an issue"),
-                    _ => f.sent.then_some("sent"),
+                    Triage::Accepted if f.in_review => Some(("in review", success)),
+                    Triage::Dismissed => Some(("not an issue", muted)),
+                    _ => f.sent.then_some(("sent", success)),
                 };
                 let chosen = f.status == Triage::Accepted;
                 let choose = Checkbox::new(("choose-finding", id))
@@ -819,26 +831,29 @@ impl Workspace {
                     .hover(|d| d.bg(active))
                     .when(f.status == Triage::Dismissed, |d| d.opacity(0.6))
                     .child(
-                        div()
-                            .w_12()
-                            .flex_none()
-                            .text_xs()
-                            .text_color(color)
-                            .child(label),
-                    )
-                    .child(
                         v_flex()
                             .min_w_0()
                             .flex_1()
+                            .gap_0p5()
                             .child(f.finding.title.clone())
                             .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(f.finding.place.describe()),
+                                h_flex()
+                                    .gap_2()
+                                    .child(crate::chrome::chip(label, color))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child(f.finding.place.describe()),
+                                    )
+                                    .children(
+                                        status.map(|(s, color)| crate::chrome::chip(s, color)),
+                                    ),
                             ),
                     )
-                    .children(status.map(|s| div().text_xs().text_color(muted).child(s)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Err(error) = this.select_finding(id, window, cx) {
                             this.tell(error, cx);
@@ -865,9 +880,14 @@ impl Workspace {
                     h_flex()
                         .gap_2()
                         .text_sm()
-                        .text_color(muted)
-                        .child(div().flex_1().child("Findings"))
-                        .child(format!("{chosen} chosen of {}", self.findings.len()))
+                        .child(div().font_semibold().child("Findings"))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(format!("{chosen} of {} chosen", self.findings.len())),
+                        )
                         .child(
                             Button::new("choose-all-findings")
                                 .ghost()
@@ -884,6 +904,7 @@ impl Workspace {
                                 .on_click(cx.listener(|this, _, _, cx| this.choose_all(false, cx))),
                         ),
                 )
+                .child(h_flex().gap_1().children(counts))
                 .children(remove_dismissed)
                 .children(rows)
                 .when(open > 0 && !touring, |d| {

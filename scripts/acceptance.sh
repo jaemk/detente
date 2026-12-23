@@ -484,7 +484,7 @@ scenario_tour() {
   check "tour answers with a tour id" "$r" '.outcome == "tour_started"'
   t=$(jq -r .tour <<<"$r")
   reaches "the first step's lines are shown" '.side.section == "tour" and .views[0].path == "src/lib.rs"'
-  shot step1 "tour panel 'Step 1 of 2' with the note (code and bold), Agree/Dismiss, comment box, Back/Next; the diff of src/lib.rs at f3, the added line 12 'x * 3' filled teal (blue over its green) with a '1' badge by its number, and a note 'Was +.' under it; the panel lists 'line 12: Was +.'"
+  shot step1 "tour panel, a bold 'Tour' and 'Step 1 of 2' over a line in two parts (the first dark, the second grey), with the note (code and bold), Agree/Dismiss, comment box, Back/Next; the diff of src/lib.rs at f3, the added line 12 'x * 3' filled teal (blue over its green) with a '1' badge by its number, and a note 'Was +.' under it; the panel lists 'line 12: Was +.'"
   focus
   key F9
   answers "F9 moves to the second step" "{\"command\":\"get_tour\",\"tour\":$t}" \
@@ -503,18 +503,18 @@ scenario_findings() {
   r=$(gui send '{"command":"list_findings"}')
   check "both are open" "$r" '[.findings[].status] == ["open", "open"]'
   reaches "the findings are in front" '.side.section == "findings"'
-  shot list "findings panel: '0 chosen of 2' with All and None, then 'Overflow' (high) above 'Name is vague' (low), each with an unticked checkbox at its left"
+  shot list "findings panel: a bold 'Findings', '0 of 2 chosen', All and None over the chips '1 high' (red) and '1 low' (grey), then 'Overflow' above 'Name is vague', each with its severity as a chip before its place, and with an unticked checkbox at its left"
   # Window coordinates of Overflow's checkbox, then of its title.
   local id
   id=$(xdotool search --classname detente | tail -1)
-  xdotool mousemove --window "$id" 1087 73 click 1
+  xdotool mousemove --window "$id" 1087 95 click 1
   answers "ticking Overflow's box chooses it (accepted), oldest first" '{"command":"list_findings"}' \
     '[.findings[].status] == ["open", "accepted"]'
-  xdotool mousemove --window "$id" 1180 75 click 1
+  xdotool mousemove --window "$id" 1180 97 click 1
   sleep 0.4
   r=$(gui send '{"command":"list_findings"}')
   check "clicking its title selects it, still chosen" "$r" '[.findings[].status] == ["open", "accepted"]'
-  shot chosen "'1 chosen of 2'; Overflow ticked and selected, below it its body ('x + 3' can overflow, bold), a 'Not an issue' button, and a box 'Note for the agent (and the review)'; under the list 'Tour the open findings' and 'Ask the agent to fix 1'; src/lib.rs shown at lines 11-13"
+  shot chosen "'1 of 2 chosen'; Overflow ticked and selected, below it its body ('x + 3' can overflow, bold), a 'Not an issue' button, and a box 'Note for the agent (and the review)'; under the list 'Tour the open findings' and 'Ask the agent to fix 1'; src/lib.rs shown at lines 11-13"
 }
 
 scenario_patch() {

@@ -46,6 +46,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   merged or closed. `detente review` and `list_pull_requests` give the same.
 - A pull request's Actions start with how it stands (its approvals, checks, and conflicts), over a row
   of buttons to merge it, one to change it, and one to work on it locally.
+- Findings count each severity over the list and show it as a chip beside the place, which leaves the
+  title the whole width. A tour has a line with a part for each step, colored by what you made of it;
+  click one to go to it.
 - Comments, the timeline, and the commit graph say how long ago (`3d ago`), with the exact time in a
   tooltip, and the graph has its authors' badges.
 - The branch names in a pull request's header are cut short before what follows them is.

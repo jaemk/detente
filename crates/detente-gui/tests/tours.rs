@@ -359,6 +359,11 @@ fn a_tour_lists_its_steps_and_is_ended_early(cx: &mut TestAppContext) {
     click(vcx, "tour-steps");
     click(vcx, "tour-step-1");
     assert_eq!(state(vcx, 1).1, 1);
+    // The line's parts go to their steps too.
+    click(vcx, "tour-part-0");
+    assert_eq!(state(vcx, 1).1, 0);
+    click(vcx, "tour-part-1");
+    assert_eq!(state(vcx, 1).1, 1);
     let ws = w.workspace.clone();
     vcx.update(|_, cx| {
         ws.update(cx, |ws, cx| ws.judge(1, Verdict::Dismiss, cx))
