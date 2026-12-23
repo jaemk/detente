@@ -978,6 +978,10 @@ fn texts_are_typed_in_the_settings_tab_and_written_to_the_file(cx: &mut TestAppC
     click(vcx, "settings-tests-o/n-remove");
     assert_eq!(tests(vcx), []);
     assert!(vcx.debug_bounds("settings-tests-o/n").is_none());
+    // The box that had the keys is gone, and they still do what they are bound to.
+    press(vcx, "secondary-shift-p");
+    assert!(vcx.debug_bounds("palette").is_some());
+    press(vcx, "escape");
 
     // A host's token is from a variable once that is named.
     put(vcx, "settings-new-host", "ghe.example.com");

@@ -1530,6 +1530,8 @@ pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
                 workspace.tell_of_last_run(cx);
                 Workspace::watch_unsent(cx);
                 Workspace::watch_outbox(cx);
+                cx.on_focus_lost(window, Workspace::take_lost_focus)
+                    .detach();
                 cx.observe_window_activation(window, |_, window, cx| {
                     if window.is_window_active() {
                         let handle = window.window_handle();

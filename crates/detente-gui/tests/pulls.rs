@@ -4837,6 +4837,10 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
     let tree =
         vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.tree_focus(cx).is_focused(window)));
     assert!(tree, "the focus stays in the tree");
+    assert!(
+        vcx.update(|_, cx| ws.read(cx).tree.all_files),
+        "which is shown, not the diff's changed files"
+    );
     assert_eq!(
         run(vcx, Command::GetReview { pull: None }),
         Ok(Outcome::Review {
