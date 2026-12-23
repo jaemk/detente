@@ -416,7 +416,7 @@ scenario_pull() {
   shot threads "the header's threads button (now selected) replaced the conversation in the side panel (its tabs now Threads, selected, and Activity) with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Resolve outdated, Show all (the filter is still on), then under a 'src/lib.rs 2' heading src/lib.rs:12 (open) and src/lib.rs:5 (outdated, so last); no checks, reviewers, or timeline"
   gui click 1045 168
   sleep 0.5
-  shot actions "the header's Actions opened a row under it: 'It conflicts with main: resolve the conflicts to merge it.' in grey, then Resolve conflicts (filled), Rebase and merge and Squash and merge (both greyed out, no Merge commit), Close, Check out fix, and Cancel"
+  shot actions "the header's Actions opened a panel under it: a line with how it stands, the last part a red cross and 'conflicts with main', and an x at the right; then a row named Merge with Resolve conflicts (filled), Rebase and merge and Squash and merge (both greyed out, no Merge commit), one named Pull request ending in Close, and one named Local with Check out fix, Start language server, and Run tests"
   # A line of the diff, which gives it the keys.
   gui click 680 420
   key a

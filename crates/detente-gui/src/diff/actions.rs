@@ -146,6 +146,95 @@ pub(super) fn merge_note(pull: &PullRequest) -> Option<(Option<&'static str>, St
     })
 }
 
+/// How a part of what merging turns on stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stands {
+    Good,
+    Waits,
+    Bad,
+}
+
+/// What merging `pull`, an open one, turns on, in a few words each: its reviews, its checks, and
+/// its base.
+fn stands(pull: &PullRequest) -> Vec<(Stands, String)> {
+    let by = |state: &str| -> Vec<&str> {
+        (pull.reviewers.iter())
+            .filter(|reviewer| reviewer.state.as_deref() == Some(state))
+            .map(|reviewer| reviewer.name.split(" (").next().unwrap_or_default())
+            .collect()
+    };
+    let (approved, against) = (by("approved").len(), by("changes_requested"));
+    let wanted = pull.rules.approvals as usize;
+    let reviews = match against[..] {
+        [name] => Some((Stands::Bad, format!("{name} requested changes"))),
+        [_, ..] => Some((
+            Stands::Bad,
+            format!("{} reviewers requested changes", against.len()),
+        )),
+        [] if approved < wanted => {
+            Some((Stands::Waits, format!("{approved} of {wanted} approvals")))
+        }
+        [] if approved == 1 => Some((Stands::Good, "1 approval".into())),
+        [] if approved > 0 => Some((Stands::Good, format!("{approved} approvals"))),
+        [] if pull.reviewers.iter().any(|r| r.state.is_none()) => {
+            Some((Stands::Waits, "review requested".into()))
+        }
+        [] => None,
+    };
+    let mut ranks = [0; 3];
+    for check in &pull.checks {
+        ranks[super::conversation::check_rank(&check.state)] += 1;
+    }
+    let of = match pull.checks.len() {
+        1 => "1 check".to_owned(),
+        all => format!("{all} checks"),
+    };
+    let checks = match ranks {
+        [0, 0, 0] => None,
+        [0, 0, _] => Some((Stands::Good, format!("{of} passed"))),
+        [0, running, _] => Some((Stands::Waits, format!("{running} of {of} to finish"))),
+        [failed, _, _] => Some((Stands::Bad, format!("{failed} of {of} failed"))),
+    };
+    let base = &pull.base_ref;
+    let base = pull.merge_state.map(|state| match state {
+        MergeState::Conflicts => (Stands::Bad, format!("conflicts with {base}")),
+        MergeState::Behind => (Stands::Waits, format!("behind {base}")),
+        MergeState::Unknown => (Stands::Waits, "looking for conflicts".into()),
+        _ => (Stands::Good, format!("no conflicts with {base}")),
+    });
+    [reviews, checks, base].into_iter().flatten().collect()
+}
+
+/// Buttons in a row named `name`; none without any.
+fn row(name: &'static str, buttons: Vec<AnyElement>, muted: gpui::Hsla) -> Option<AnyElement> {
+    (!buttons.is_empty()).then(|| {
+        h_flex()
+            .debug_selector(move || format!("actions-{name}"))
+            .items_start()
+            .gap_2()
+            .child(
+                // As high as a button, so that the name is beside the first line of them.
+                h_flex()
+                    .flex_none()
+                    .w(px(84.))
+                    .h_6()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(name),
+            )
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap_2()
+                    .items_center()
+                    .children(buttons),
+            )
+            .into_any_element()
+    })
+}
+
 /// What GitHub will do on its own with `pull`, when auto-merge is on.
 fn auto_merge_note(pull: &PullRequest) -> Option<String> {
     let auto = pull
@@ -727,8 +816,9 @@ impl DiffView {
             .on_click(cx.listener(move |this, _, _, cx| this.show_actions(!open, cx)))
     }
 
-    /// The actions panel: merging (each way asking to confirm), marking ready, closing or
-    /// reopening, and checking the branch out, as the pull request's state allows.
+    /// The actions panel: how the pull request stands, then a row each to merge it (each way
+    /// asking to confirm), change it (ready, draft, base, closed), and work on it here, as its
+    /// state allows.
     pub(super) fn actions_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pull = self.pull.as_ref().filter(|_| self.pr.actions_open)?;
         let acting = self.pr.acting;
@@ -1114,22 +1204,83 @@ impl DiffView {
             .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::RunTests), cx));
         let cancel = Button::new("close-actions")
             .ghost()
-            .small()
-            .label("Cancel")
+            .xsmall()
+            .icon(IconName::X)
+            .tooltip("Hide the actions")
             .on_click(cx.listener(|this, _, _, cx| this.show_actions(false, cx)));
-        let note = merge_note(pull).map(|(_, why)| {
+        let theme = cx.theme();
+        let (good, waits, bad) = (theme.success, theme.warning, theme.red);
+        let (muted, fg) = (theme.muted_foreground, theme.foreground);
+        let stands = if open { stands(pull) } else { Vec::new() };
+        let stands = stands.into_iter().map(|(stands, text)| {
+            let (icon, color) = match stands {
+                Stands::Good => (IconName::CircleCheck, good),
+                Stands::Waits => (IconName::Clock, waits),
+                Stands::Bad => (IconName::CircleX, bad),
+            };
+            h_flex()
+                .gap_1()
+                .child(Icon::new(icon).xsmall().text_color(color))
+                .child(text)
+        });
+        let heading = h_flex()
+            .items_start()
+            .gap_2()
+            .child(
+                h_flex()
+                    .debug_selector(|| "standing".into())
+                    .flex_1()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap_x_4()
+                    .gap_y_1()
+                    .text_sm()
+                    .text_color(fg)
+                    .children(stands),
+            )
+            .child(cancel);
+        // The line above says as much of these.
+        let said = [MergeState::Conflicts, MergeState::Unknown].map(Some);
+        let note = merge_note(pull).filter(|_| !said.contains(&pull.merge_state));
+        let note = note.map(|(_, why)| {
             div()
                 .debug_selector(|| "merge-note".into())
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
                 .child(why)
         });
+        let merging = [
+            push.map(IntoElement::into_any_element),
+            resolve.map(IntoElement::into_any_element),
+            update.map(IntoElement::into_any_element),
+            rebase.map(IntoElement::into_any_element),
+            enqueue.map(IntoElement::into_any_element),
+            dequeue.map(IntoElement::into_any_element),
+            merge.map(IntoElement::into_any_element),
+            disable.map(IntoElement::into_any_element),
+            revert.map(IntoElement::into_any_element),
+            restore.map(IntoElement::into_any_element),
+        ];
+        let changing = [
+            state.map(IntoElement::into_any_element),
+            draft.map(IntoElement::into_any_element),
+            base.map(IntoElement::into_any_element),
+            close.map(IntoElement::into_any_element),
+        ];
+        let merging: Vec<_> = merging.into_iter().flatten().collect();
+        let changing: Vec<_> = changing.into_iter().flatten().collect();
+        let working = vec![
+            checkout.into_any_element(),
+            server.into_any_element(),
+            tests.into_any_element(),
+        ];
         Some(
             v_flex()
                 .gap_1()
                 .px_3()
                 .pb_2()
                 .max_w(px(900.))
+                .child(heading)
                 .children(note)
                 .children(auto)
                 .children(queue_note)
@@ -1137,30 +1288,9 @@ impl DiffView {
                 .children(commit)
                 .children(delete)
                 .children(kept_for)
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .items_center()
-                        .children(push)
-                        .children(resolve)
-                        .children(update)
-                        .children(rebase)
-                        .children(enqueue)
-                        .children(dequeue)
-                        .children(merge)
-                        .children(revert)
-                        .children(restore)
-                        .children(disable)
-                        .children(state)
-                        .children(draft)
-                        .children(base)
-                        .children(close)
-                        .child(checkout)
-                        .child(server)
-                        .child(tests)
-                        .child(div().child(cancel)),
-                )
+                .children(row("Merge", merging, muted))
+                .children(row("Pull request", changing, muted))
+                .children(row("Local", working, muted))
                 .into_any_element(),
         )
     }
@@ -1189,5 +1319,76 @@ mod tests {
         assert_eq!(checkout_branch(&pull), "them/fix");
         pull.head_repository = None;
         assert_eq!(checkout_branch(&pull), "fix", "a deleted fork");
+    }
+
+    #[test]
+    fn what_merging_turns_on_is_said_in_a_few_words() {
+        let read = |with: serde_json::Value| -> Vec<(Stands, String)> {
+            let mut pull = serde_json::json!({
+                "id": "PR_1", "repository": {"owner": "o", "name": "n"}, "number": 1,
+                "title": "t", "body": "", "url": "u", "state": "open", "draft": false,
+                "author": null, "base_ref": "main", "head_ref": "fix", "base_oid": "a",
+                "head_oid": "b", "head_repository": "o/n", "additions": 0, "deletions": 0,
+                "files": [], "threads": []
+            });
+            let fields = pull.as_object_mut().unwrap();
+            fields.extend(with.as_object().unwrap().clone());
+            let mut pull: PullRequest = serde_json::from_value(pull).unwrap();
+            let requested = pull.reviewers.iter().any(|r| r.state.is_none());
+            pull.rules.approvals = if requested {
+                0
+            } else {
+                pull.reviewers.len() as u64
+            };
+            stands(&pull)
+        };
+        let said = |all: &[(Stands, &str)]| -> Vec<(Stands, String)> {
+            (all.iter())
+                .map(|(stands, text)| (*stands, (*text).to_owned()))
+                .collect()
+        };
+        let by = |name: &str, state: &str| serde_json::json!({"name": name, "state": state});
+        let check = |state: &str| serde_json::json!({"name": state, "state": state, "url": null});
+        assert_eq!(read(serde_json::json!({})), said(&[]), "none asked for");
+        assert_eq!(
+            read(serde_json::json!({"reviewers": [{"name": "ann", "state": null}]})),
+            said(&[(Stands::Waits, "review requested")])
+        );
+        assert_eq!(
+            read(serde_json::json!({
+                "reviewers": [by("ann (Ann)", "approved"), by("bob", "commented")],
+                "checks": [check("success"), check("pending"), check("skipped")],
+                "merge_state": "behind",
+            })),
+            said(&[
+                (Stands::Waits, "1 of 2 approvals"),
+                (Stands::Waits, "1 of 3 checks to finish"),
+                (Stands::Waits, "behind main"),
+            ])
+        );
+        assert_eq!(
+            read(serde_json::json!({
+                "reviewers": [by("ann", "approved"), by("bob (Bob)", "changes_requested")],
+                "checks": [check("failure"), check("pending")],
+                "merge_state": "conflicts",
+            })),
+            said(&[
+                (Stands::Bad, "bob requested changes"),
+                (Stands::Bad, "1 of 2 checks failed"),
+                (Stands::Bad, "conflicts with main"),
+            ])
+        );
+        assert_eq!(
+            read(serde_json::json!({
+                "reviewers": [by("ann", "approved"), by("bob", "approved")],
+                "checks": [check("success")],
+                "merge_state": "clean",
+            })),
+            said(&[
+                (Stands::Good, "2 approvals"),
+                (Stands::Good, "1 check passed"),
+                (Stands::Good, "no conflicts with main"),
+            ])
+        );
     }
 }

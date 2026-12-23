@@ -33,17 +33,21 @@ pub(crate) fn state_color(state: &str, cx: &App) -> Hsla {
     }
 }
 
-/// `checks` with their places in it: the failed ones first, then those still to finish, then
-/// the rest, each in the order they were in.
-fn failed_first(checks: &[Check]) -> impl Iterator<Item = (usize, &Check)> {
-    let rank = |check: &Check| match check.state.as_str() {
+/// Where a check in `state` is listed: 0 when it failed, 1 while it is to finish, else 2.
+pub(super) fn check_rank(state: &str) -> usize {
+    match state {
         "failure" | "error" | "cancelled" | "timed_out" | "startup_failure" => 0,
         "pending" | "expected" | "queued" | "in_progress" | "waiting" | "requested"
         | "action_required" => 1,
         _ => 2,
-    };
+    }
+}
+
+/// `checks` with their places in it: the failed ones first, then those still to finish, then
+/// the rest, each in the order they were in.
+fn failed_first(checks: &[Check]) -> impl Iterator<Item = (usize, &Check)> {
     let mut ordered: Vec<_> = checks.iter().enumerate().collect();
-    ordered.sort_by_key(|(_, check)| rank(check));
+    ordered.sort_by_key(|(_, check)| check_rank(&check.state));
     ordered.into_iter()
 }
 
