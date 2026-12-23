@@ -40,6 +40,10 @@ Applies the [magic wand](conflicts.md) to the repository's unmerged files, or th
 
 With `--keep ours|theirs`, takes files that are not text merges (deleted on one side, binary, a symbolic link, or a submodule) and keeps that side of each, deleting the file when that side did.
 
+## `detente link [--to github|web|desktop] URL...`
+
+Prints the link to give for each page on GitHub, as `[agent] links` in the [settings](settings.md) says; see [Working with an agent](agents.md#links-to-github).
+
 ## `detente mcp`
 
 Runs the [agent API](agents.md) as an MCP server on stdin and stdout.

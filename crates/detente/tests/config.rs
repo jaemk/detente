@@ -114,3 +114,28 @@ fn keys_lists_the_defaults_then_the_files() {
         Some("Workspace  alt-o  OpenFolder  (settings)")
     );
 }
+
+#[test]
+fn link_prints_what_the_setting_says() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let link = |args: &[&str]| {
+        let mut cmd = Command::cargo_bin("detente").unwrap();
+        cmd.arg("link").args(args).env("DETENTE_CONFIG", &path);
+        cmd
+    };
+    let pull = "https://github.com/o/n/pull/12";
+    let release = "https://github.com/o/n/releases/tag/v1";
+    // Without a file, GitHub's.
+    link(&[pull]).assert().success().stdout(format!("{pull}\n"));
+    std::fs::write(&path, "[agent]\nlinks = \"web\"\n").unwrap();
+    link(&[pull, release]).assert().success().stdout(format!(
+        "https://detente.kominick.com/pr/o/n/12\n{release}\n"
+    ));
+    link(&["--to", "desktop", pull])
+        .assert()
+        .success()
+        .stdout("detente://pr/o/n/12\n");
+    std::fs::write(&path, "[agent]\nlinks = \"elsewhere\"\n").unwrap();
+    link(&[pull]).assert().code(2).stdout("");
+}

@@ -184,18 +184,34 @@ impl Default for Web {
 }
 
 impl Web {
-    /// The page of the site for the pull request at `url` on github.com
-    /// (`https://github.com/OWNER/NAME/pull/N`), when there is a site and it is one.
-    pub fn pull_link(&self, url: &str) -> Option<String> {
+    /// The page of the site for the page at `url` on github.com, when there is a site and it
+    /// shows such pages: a pull request, an issue, a commit, a comparison, or a repository's
+    /// pull requests. A place in the page (`#issuecomment-1`) is kept.
+    pub fn link(&self, url: &str) -> Option<String> {
         let site = self.url.trim().trim_end_matches('/');
-        let path = url.strip_prefix("https://github.com/")?;
-        let mut parts = path.split('/');
-        let (owner, name) = (parts.next()?, parts.next()?);
-        let number = (parts.next()? == "pull").then(|| parts.next())??;
-        let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+        let rest = url.strip_prefix("https://github.com/")?;
+        let (rest, place) = match rest.find('#') {
+            Some(at) => rest.split_at(at),
+            None => (rest, ""),
+        };
+        let path = rest.split('?').next().unwrap_or(rest).trim_end_matches('/');
+        let parts: Vec<&str> = path.split('/').collect();
+        let [owner, name, what @ ..] = &parts[..] else {
+            return None;
+        };
+        let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+        let page = match what {
+            ["pull", n, ..] if number(n) => format!("pr/{owner}/{name}/{n}"),
+            ["pulls"] => format!("pr/{owner}/{name}"),
+            ["issues", n] if number(n) => format!("issue/{owner}/{name}/{n}"),
+            ["commit", sha] if !sha.is_empty() => format!("commit/{owner}/{name}/{sha}"),
+            ["compare", range @ ..] if !range.is_empty() => {
+                format!("compare/{owner}/{name}/{}", range.join("/"))
+            }
+            _ => return None,
+        };
         let named = !owner.is_empty() && !name.is_empty();
-        (!site.is_empty() && named && digits && parts.next().is_none())
-            .then(|| format!("{site}/pr/{owner}/{name}/{number}"))
+        (!site.is_empty() && named).then(|| format!("{site}/{page}{place}"))
     }
 }
 
@@ -249,7 +265,29 @@ impl Default for Update {
     }
 }
 
-/// The agent started from a window (AGENT-11).
+/// Where the links to GitHub that agents give the user lead (AGENT-12).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinksTo {
+    #[default]
+    GitHub,
+    /// The site [`Web::url`] names.
+    Web,
+    /// The app, by `detente://` links.
+    Desktop,
+}
+
+impl LinksTo {
+    pub fn name(self) -> &'static str {
+        match self {
+            LinksTo::GitHub => "github",
+            LinksTo::Web => "web",
+            LinksTo::Desktop => "desktop",
+        }
+    }
+}
+
+/// The agent started from a window (AGENT-11), and what any agent is told.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Agent {
@@ -258,6 +296,7 @@ pub struct Agent {
     /// The terminal it runs in: a program, or on macOS an application's name; empty: the
     /// system's.
     pub terminal: String,
+    pub links: LinksTo,
 }
 
 impl Default for Agent {
@@ -265,6 +304,7 @@ impl Default for Agent {
         Agent {
             command: "claude".into(),
             terminal: String::new(),
+            links: LinksTo::default(),
         }
     }
 }
@@ -915,6 +955,8 @@ pub enum Choice {
     TokenSource(TokenSource),
     /// [`Settings::display`].
     Display(DisplayChoice),
+    /// [`Agent::links`].
+    Links(LinksTo),
     Text(Text, String),
     /// [`Tests::repositories`]: a repository's name and its command, `None` to take it out.
     RepositoryTests(String, Option<String>),
@@ -1072,6 +1114,7 @@ pub fn write_choice(path: &Path, choice: &Choice) -> Result<(), String> {
             };
             (&[], "display", Some(toml_edit::value(name)))
         }
+        Choice::Links(links) => (&["agent"], "links", Some(toml_edit::value(links.name()))),
         Choice::Text(setting, text) => {
             setting.check(text)?;
             let (table, key) = setting.place();
@@ -1362,6 +1405,10 @@ mod tests {
         }
         write_choice(&path, &Choice::Display(DisplayChoice::X11)).unwrap();
         assert_eq!(Settings::load(&path).unwrap().display, DisplayChoice::X11);
+        for links in [LinksTo::Web, LinksTo::Desktop, LinksTo::GitHub] {
+            write_choice(&path, &Choice::Links(links)).unwrap();
+            assert_eq!(Settings::load(&path).unwrap().agent.links, links);
+        }
 
         // What cannot be one is said, and not written.
         let was = std::fs::read_to_string(&path).unwrap();
@@ -1530,32 +1577,31 @@ mod tests {
     }
 
     #[test]
-    fn a_pull_request_on_github_has_a_page_on_the_phone_site() {
+    fn pages_on_github_have_pages_on_the_phone_site() {
         let web = Web::default();
         assert_eq!(
-            web.pull_link("https://github.com/o/r.s/pull/12").as_deref(),
+            web.link("https://github.com/o/r.s/pull/12").as_deref(),
             Some("https://detente.kominick.com/pr/o/r.s/12")
         );
         let other = Settings::parse("[web]\nurl = \"https://phone.example/\"\n").unwrap();
         assert_eq!(
-            other
-                .web
-                .pull_link("https://github.com/o/r/pull/12")
-                .as_deref(),
+            other.web.link("https://github.com/o/r/pull/12").as_deref(),
             Some("https://phone.example/pr/o/r/12")
         );
-        // No site, another host, or not a pull request: no link.
+        // No site, another host, or a page it does not have: no link.
         let none = Settings::parse("[web]\nurl = \"\"\n").unwrap();
-        assert_eq!(none.web.pull_link("https://github.com/o/r/pull/12"), None);
+        assert_eq!(none.web.link("https://github.com/o/r/pull/12"), None);
         for url in [
             "https://ghe.example.com/o/r/pull/12",
-            "https://github.com/o/r/issues/12",
             "https://github.com/o/r/pull/",
-            "https://github.com/o/r/pull/12/files",
             "https://github.com/o//pull/12",
             "https://github.com/o/r/pull/x",
+            "https://github.com/o/r/commit",
+            "https://github.com/o/r/compare",
+            "https://github.com/o/r",
+            "https://github.com/o",
         ] {
-            assert_eq!(web.pull_link(url), None, "{url}");
+            assert_eq!(web.link(url), None, "{url}");
         }
     }
 

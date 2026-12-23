@@ -61,6 +61,20 @@ jq -n --rawfile patch fix.patch '{patch: $patch, title: "Handle the empty list"}
   | detente agent --session S propose_patch -
 ```
 
+## Links to GitHub
+
+The user chooses where the links you give them lead, in detente's settings. Before you give the
+user links to pages on GitHub, pass them to `detente link` and give what it prints instead:
+
+```sh
+detente link https://github.com/OWNER/NAME/pull/12 https://github.com/OWNER/NAME/issues/3
+```
+
+Each is printed as it was, as its page on detente's site, or as a `detente://` link, which opens
+the page in the app. When it prints `detente://` for the one pull request or file you are talking
+about, show it with `open_pr` or `open` too. Text you write on GitHub itself (pull requests,
+comments, commit messages) and files keep GitHub's links.
+
 ## Show code
 
 ```sh

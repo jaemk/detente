@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::command::{self, Command, Layout, Lines, Outcome, Style, Target};
 use crate::github;
+use crate::settings::{LinksTo, Settings};
 
 /// The protocol version answered when the client asks for none.
 const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -296,7 +297,7 @@ impl<'a> Server<'a> {
         let params = message.get("params").cloned().unwrap_or(Value::Null);
         self.current = Some(id.clone());
         let result = match method {
-            "initialize" => Ok(initialize(&params)),
+            "initialize" => Ok(initialize(&params, &settings())),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": tools() })),
             "tools/call" => Ok(self.call_tool(&params)),
@@ -1515,11 +1516,35 @@ fn error(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
-fn initialize(params: &Value) -> Value {
+/// The user's settings, the defaults when they cannot be read.
+fn settings() -> Settings {
+    let path = crate::settings::path();
+    (path.and_then(|path| Settings::load(&path).ok())).unwrap_or_default()
+}
+
+/// What an agent is told of the links the user wants (AGENT-12), after the instructions.
+fn links_wanted(settings: &Settings) -> String {
+    match settings.agent.links {
+        LinksTo::Web if !settings.web.url.trim().is_empty() => format!(
+            " When you give the user a link to a pull request, issue, commit, comparison, or list \
+             of pull requests on github.com, give it on {site} in place of GitHub: \
+             {site}/pr/OWNER/NAME/N, /issue/OWNER/NAME/N, /commit/OWNER/NAME/SHA, \
+             /compare/OWNER/NAME/A...B, /pr/OWNER/NAME. `detente link URL` prints it.",
+            site = settings.web.url.trim().trim_end_matches('/'),
+        ),
+        LinksTo::Desktop => " The user reads GitHub in detente: show a pull request with open_pr \
+            and a file with open in place of giving a GitHub link. In a list, give \
+            detente://pr/OWNER/NAME/N links; `detente link URL` prints them."
+            .into(),
+        _ => String::new(),
+    }
+}
+
+fn initialize(params: &Value, settings: &Settings) -> Value {
     let version = (params.get("protocolVersion").and_then(Value::as_str))
         .filter(|asked| PROTOCOL_VERSIONS.contains(asked))
         .unwrap_or(PROTOCOL_VERSION);
-    json!({
+    let mut told = json!({
         "protocolVersion": version,
         "capabilities": { "tools": {}, "resources": { "subscribe": true } },
         "serverInfo": { "name": "detente", "version": env!("CARGO_PKG_VERSION") },
@@ -1545,7 +1570,11 @@ fn initialize(params: &Value) -> Value {
             meanwhile. The user can also send messages from the window: when there is nothing \
             else to do, run `detente wait message --window W` (W is the window id open returns) \
             in the background, and call get_messages when it ends.",
-    })
+    });
+    if let Some(Value::String(instructions)) = told.get_mut("instructions") {
+        instructions.push_str(&links_wanted(settings));
+    }
+    told
 }
 
 /// The `style` argument; `None` when missing or null.
@@ -2941,7 +2970,26 @@ mod tests {
         assert_eq!(replies.len(), 3, "notifications get no reply");
         assert_eq!(replies[0]["result"]["protocolVersion"], "2025-03-26");
         // One it does not speak gets the latest it does.
-        let unknown = initialize(&json!({"protocolVersion": "2099-01-01"}));
+        let told = |text: &str| {
+            let settings = Settings::parse(text).unwrap();
+            let told = initialize(&json!({}), &settings);
+            told["instructions"].as_str().unwrap().to_owned()
+        };
+        let plain = told("");
+        assert!(!plain.contains("link"), "{plain}");
+        let site = told("[agent]\nlinks = \"web\"\n[web]\nurl = \"https://phone.example/\"\n");
+        assert!(
+            site.contains("https://phone.example/pr/OWNER/NAME/N"),
+            "{site}"
+        );
+        assert_eq!(told("[agent]\nlinks = \"web\"\n[web]\nurl = \"\"\n"), plain);
+        let app = told("[agent]\nlinks = \"desktop\"\n");
+        assert!(app.starts_with(&plain) && app.contains("detente://pr/OWNER/NAME/N"));
+
+        let unknown = initialize(
+            &json!({"protocolVersion": "2099-01-01"}),
+            &Settings::default(),
+        );
         assert_eq!(unknown["protocolVersion"], PROTOCOL_VERSION);
         assert_eq!(replies[0]["result"]["serverInfo"]["name"], "detente");
         let names: Vec<&str> = replies[1]["result"]["tools"]

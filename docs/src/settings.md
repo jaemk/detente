@@ -45,6 +45,7 @@ ssh = false          # true: ssh is tried before https; the other is tried when 
 [agent]              # Start Agent Here; see "Working with an agent"
 command = "claude"   # what starts it, run by your shell in the repository
 terminal = ""        # e.g. "kitty", or "iTerm" on macOS; "": the system's
+links = "github"     # what agents give in place of GitHub links: "web" (the site above) or "desktop" (this app)
 
 [tests]              # Run Tests; see "Running the tests" in "Pull requests"
 command = ""         # run by your shell at the repository's root; "": by its files (cargo test)

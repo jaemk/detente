@@ -8,6 +8,7 @@ use crate::command::Lines;
 use crate::git::Repo;
 use crate::github::{self, Repository};
 use crate::markdown::unescape;
+use crate::settings::{LinksTo, Settings};
 
 /// What a link is to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,6 +182,38 @@ impl Link {
         })
     }
 
+    /// The app's own link to it (`detente://`). `None` for a pull request of no named
+    /// repository, and for a file at a branch whose name may go on in the path.
+    pub fn own(&self) -> Option<String> {
+        let repository = self.repository()?;
+        Some(match self {
+            Link::Pull { number, .. } => format!("{SCHEME}pr/{repository}/{number}"),
+            Link::Repository(_) => format!("{SCHEME}open?repo={repository}"),
+            Link::File { places, lines, .. } => {
+                let (rev, path) = places.first()?;
+                let commit =
+                    |rev: &str| rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit());
+                let plain =
+                    |rev: &String| ["main", "master", "HEAD"].contains(&&**rev) || commit(rev);
+                if places.len() > 1 && !rev.as_ref().is_some_and(plain) {
+                    return None;
+                }
+                let path = github::percent_encoded(path.as_os_str().as_encoded_bytes());
+                let rev = (rev.as_ref())
+                    .map(|rev| format!("&rev={}", github::percent_encoded(rev.as_bytes())));
+                let lines = lines.map(|lines| match lines.start == lines.end {
+                    true => format!("&line={}", lines.start),
+                    false => format!("&line={}-{}", lines.start, lines.end),
+                });
+                format!(
+                    "{SCHEME}open?repo={repository}&path={path}{}{}",
+                    rev.unwrap_or_default(),
+                    lines.unwrap_or_default()
+                )
+            }
+        })
+    }
+
     /// What it opens, in a few words: `o/n#12`, `src/a.rs in o/n`, `o/n`.
     pub fn title(&self) -> String {
         match self {
@@ -198,6 +231,18 @@ impl Link {
             }
         }
     }
+}
+
+/// The link to give the user for `url`, a page on GitHub, as they chose (AGENT-12): `url`
+/// itself when neither the site nor the app shows such a page.
+pub fn given(url: &str, settings: &Settings) -> String {
+    let url = url.trim();
+    let other = match settings.agent.links {
+        LinksTo::GitHub => None,
+        LinksTo::Web => settings.web.link(url),
+        LinksTo::Desktop => parse(url).and_then(|link| link.own()),
+    };
+    other.unwrap_or_else(|| url.to_owned())
 }
 
 /// Where a link to a file leads in a repository on disk ([`Repo::place_of`]).
@@ -328,6 +373,64 @@ mod tests {
         ] {
             assert_eq!(parse(link), None, "{link}");
         }
+    }
+
+    #[test]
+    fn links_are_given_as_the_user_chose() {
+        let to = |links: &str| Settings::parse(&format!("[agent]\nlinks = \"{links}\"\n")).unwrap();
+        let (github, web, desktop) = (to("github"), to("web"), to("desktop"));
+        let site = |rest: &str| format!("https://detente.kominick.com/{rest}");
+        let on = |rest: &str| format!("https://github.com/o/n{rest}");
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        for (url, page, own) in [
+            ("/pull/12", Some("pr/o/n/12"), Some("pr/o/n/12".to_owned())),
+            (
+                "/pull/12/files?w=1",
+                Some("pr/o/n/12"),
+                Some("pr/o/n/12".into()),
+            ),
+            (
+                "/pull/12#issuecomment-1",
+                Some("pr/o/n/12#issuecomment-1"),
+                Some("pr/o/n/12".into()),
+            ),
+            ("/pulls", Some("pr/o/n"), None),
+            ("/issues/3", Some("issue/o/n/3"), None),
+            ("/issues", None, None),
+            ("/commit/abc", Some("commit/o/n/abc"), None),
+            ("/compare/a/b...c", Some("compare/o/n/a/b...c"), None),
+            ("", None, Some("open?repo=o/n".into())),
+            (
+                "/blob/main/src/a%20b.rs#L3-L9",
+                None,
+                Some("open?repo=o/n&path=src/a%20b.rs&rev=main&line=3-9".into()),
+            ),
+            (
+                &format!("/blob/{sha}/src/a.rs#L3"),
+                None,
+                Some(format!("open?repo=o/n&path=src/a.rs&rev={sha}&line=3")),
+            ),
+            // The branch may be `fix/x`.
+            ("/blob/fix/x/a.rs", None, None),
+            ("/releases/tag/v1", None, None),
+        ] {
+            let url = on(url);
+            assert_eq!(given(&url, &github), url);
+            assert_eq!(given(&url, &web), page.map_or(url.clone(), site), "{url}");
+            let own = own.map(|own| format!("{SCHEME}{own}"));
+            if let Some(own) = &own {
+                let same = parse(own).unwrap();
+                assert_eq!(same.repository(), parse(&url).unwrap().repository());
+            }
+            assert_eq!(given(&url, &desktop), own.unwrap_or(url));
+        }
+        // Another host is not on the site, and in the app.
+        let other = "https://ghe.example.com/o/n/pull/3";
+        assert_eq!(given(other, &web), other);
+        assert_eq!(given(other, &desktop), "detente://pr/ghe.example.com/o/n/3");
+        // Without a site, GitHub's.
+        let none = Settings::parse("[agent]\nlinks = \"web\"\n[web]\nurl = \"\"\n").unwrap();
+        assert_eq!(given(&on("/pull/1"), &none), on("/pull/1"));
     }
 
     #[test]

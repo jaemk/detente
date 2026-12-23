@@ -157,3 +157,9 @@ the handler of `detente://` (WORKSP-17) with `xdg-mime`, and prints both paths. 
 the windows' app id, so a dock groups them under it. It runs the `detente` on `PATH` when that is a
 link to this binary, which outlasts an upgrade, else this binary's path. `--remove` deletes both
 (`crates/detente/src/desktop.rs`, `crates/detente/tests/cli.rs`).
+
+## CLI-16 `detente link [--to github|web|desktop] URL...`
+
+Prints, a line for each, the link to give for a page on GitHub as the setting `[agent] links` says
+(AGENT-12), or as `--to` does. A page the site or the app does not show is printed as it was.
+Exits 2 when the settings file cannot be read (`crates/detente/tests/config.rs`).

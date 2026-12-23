@@ -358,3 +358,12 @@ terminals, and the shell stays when it ends. On Linux the terminal is `[agent] t
 than a program's name is run as it is with the command after it. On macOS the script is a
 `.command` file that removes itself, opened with the application `[agent] terminal` names, else
 the one the system opens such files with (`crates/detente-core/src/terminal.rs`).
+
+## AGENT-12 Links to GitHub
+
+Built: `[agent] links` is where the links to GitHub that agents give the user lead: `github` (as
+they are), `web` (the site `[web] url` names), or `desktop` (`detente://`). `detente link URL...`
+(CLI-16) prints them so, the skill has the agent run it before giving a link, and the MCP
+instructions say the same for the setting as it is when the session starts. A page the site or
+the app does not show keeps its link, as does a file at a branch whose name may go on in the path
+(`links::given`, `Web::link`, `Link::own`).

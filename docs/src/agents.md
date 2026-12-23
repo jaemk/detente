@@ -54,6 +54,18 @@ Run the skill with an argument for a common step:
 | `/detente show PATH[:LINES]` | opens the file in the window |
 | `/detente end` | ends its session |
 
+## Links to GitHub
+
+`[agent] links` in the [settings](settings.md) (Settings > Agents) says where the links an agent gives you lead:
+
+| `links` | A link to a pull request |
+| --- | --- |
+| `"github"` | `https://github.com/OWNER/NAME/pull/N` |
+| `"web"` | its page on the [phone site](phone.md), as for an issue, a commit, a comparison, and a repository's pull requests |
+| `"desktop"` | `detente://pr/OWNER/NAME/N`, which opens it in the app, as for a file and a repository; the agent shows the one it is talking about |
+
+Pages the site or the app does not show keep their GitHub links. The `detente` skill has the agent run `detente link URL...`, which prints the links to give; `detente mcp` tells it the setting when the session starts.
+
 ## In a sandbox
 
 An agent's sandbox may block shell commands from connecting to the app's socket. That affects `detente agent`, and the `detente wait` commands agents run in the background, also with `detente mcp` (which itself runs outside the sandbox). To allow it, fix the socket's path in the [settings file](settings.md#socket):
