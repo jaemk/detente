@@ -853,6 +853,22 @@ impl<'a> Server<'a> {
         };
         let mut client = (self.github)(&github::pull_host(&dir, &pull)?)?;
         let pull = github::read_pull(&dir, &pull, &mut client)?.pull;
+        // What it is stacked with is beside the rest: it is given without when that fails.
+        let stack = client.stack(&pull).unwrap_or_default();
+        let place = stack.place.map(|place| place.stack);
+        let around = |of: &[github::Stacked]| -> Vec<Value> {
+            of.iter()
+                .map(|p| {
+                    json!({ "number": p.number, "title": p.title, "state": p.state,
+                        "draft": p.draft, "base": p.base_ref, "head": p.head_ref,
+                        "checks_state": p.checks_state, "merge_state": p.merge_state })
+                })
+                .collect()
+        };
+        let stack = (!stack.is_empty()).then(|| {
+            json!({ "number": place, "below": around(&stack.below),
+                "above": around(&stack.above) })
+        });
         // Without the node ids and marks only the window uses.
         let reviewers: Vec<Value> = (pull.reviewers.iter())
             .map(|r| json!({ "name": r.name, "state": r.state }))
@@ -877,6 +893,7 @@ impl<'a> Server<'a> {
             },
             "merge_state": pull.merge_state,
             "missing": pull.missing(),
+            "stack": stack,
             "reviewers": reviewers,
             "labels": labels,
             "checks_state": pull.checks_state,
@@ -1842,7 +1859,7 @@ pub fn tools() -> Value {
     let get_pull_request = json!({
         "name": "get_pull_request",
         "title": "Read a pull request",
-        "description": "Read a pull request: its title, body, author, state, draft, base and head, merge state (as get_checks says), reviewers, labels, checks, changed files, review threads (as get_threads gives them), and conversation (comments, reviews, commits, and other events, oldest first). Give number or url. Opens nothing; open_pr shows it.",
+        "description": "Read a pull request: its title, body, author, state, draft, base and head, merge state (as get_checks says), stack (the pull requests below it, the lowest first, and those above it; number is null when GitHub has not linked them, and stack is null when it is in none), reviewers, labels, checks, changed files, review threads (as get_threads gives them), and conversation (comments, reviews, commits, and other events, oldest first). Give number or url. Opens nothing; open_pr shows it.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -3440,6 +3457,13 @@ mod tests {
                 Ok(match () {
                     _ if query.contains("search(") => search.clone(),
                     _ if query.contains("issue(") => issue.clone(),
+                    _ if query.contains("defaultBranchRef") && query.contains("$down") => {
+                        json!({"data": {"repository": {
+                            "defaultBranchRef": {"name": "trunk"},
+                            "down": {"nodes": [{"number": 1, "title": "Lay it",
+                                "baseRefName": "trunk", "headRefName": "main",
+                                "isDraft": false, "state": "OPEN"}]}}}})
+                    }
                     _ => pull.clone(),
                 })
             })))
@@ -3493,6 +3517,15 @@ mod tests {
             );
             assert_eq!(read["threads"][0]["comments"][0]["body"], "why", "{read}");
             assert_eq!(read["conversation"][0]["body"], "ship it", "{read}");
+            let stack = &read["stack"];
+            assert_eq!(
+                (
+                    &stack["number"],
+                    &stack["below"][0]["number"],
+                    &stack["above"]
+                ),
+                (&Value::Null, &json!(1), &json!([]))
+            );
         }
         let neither = call(&mut server, 7, "get_pull_request", json!({}));
         assert_eq!(neither["isError"], true);

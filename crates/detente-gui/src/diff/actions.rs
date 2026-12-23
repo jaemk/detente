@@ -3,8 +3,10 @@
 //! requesting a review again, checking its branch out in
 //! the work tree (REVIEW-8), and resolving its conflicts there (REVIEW-10).
 
+use std::time::Duration;
+
 use detente_core::github::{
-    About, Check, MergeMessage, MergeMethod, MergeState, PullRequest, PullState,
+    About, Check, MergeMessage, MergeMethod, MergeState, Merging, PullRequest, PullState,
 };
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
@@ -38,6 +40,10 @@ pub enum PullAction {
     Enqueue,
     Dequeue,
 }
+
+/// How long until GitHub is asked again whether it has merged a stack, and how many times.
+const STACK_WAIT: Duration = Duration::from_secs(2);
+const STACK_TRIES: usize = 45;
 
 /// The workflow runs of `checks` that failed, each once.
 pub(super) fn failed_runs(checks: &[Check]) -> Vec<u64> {
@@ -439,7 +445,8 @@ impl DiffView {
         }
         let merge = matches!(action, PullAction::Merge(_));
         let delete = pull.head_ref_id.clone();
-        let delete = delete.filter(|_| merge && self.pr.delete_branch);
+        let standing = self.pr.stack.standing().next().is_some();
+        let delete = delete.filter(|_| merge && self.pr.delete_branch && !standing);
         let repository = pull.repository.clone();
         // A merge GitHub makes later deletes no branch.
         let kept_later = matches!(action, PullAction::AutoMerge(_)) && self.pr.delete_branch;
@@ -449,18 +456,39 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let deleting = delete.is_some();
+        // One in a stack on GitHub is merged, or queued, with those below it.
+        let stacked = self.pr.stack.place.is_some();
+        let below = super::stack::numbers(self.pr.stack.merges_with())
+            .filter(|_| merge || action == PullAction::Enqueue);
+        let (number, timer) = (pull.number, cx.background_executor().clone());
         let deleted = about.and_then(|about| about.deleted);
         let pulls = format!("{}/pull", repository.url());
         let sent = crate::busy::spawn("Sending to GitHub...", cx, async move {
             let mut client = connect.client()?;
             let mut opened = None;
+            let mut merged = Merging::Merged;
             match action {
                 PullAction::Revert => opened = Some(client.revert(&id)?),
                 PullAction::RestoreBranch => {
                     client.restore_branch(&deleted.ok_or("its branch was not deleted")?)?;
                 }
+                PullAction::Enqueue if stacked => {
+                    client.merge_stacked(&repository, number, &head, None, None)?;
+                }
                 PullAction::Enqueue => client.enqueue(&id, &head)?,
                 PullAction::Dequeue => client.dequeue(&id)?,
+                PullAction::Merge(method) if stacked => {
+                    let message = (message.as_ref()).map(|m| (&*m.headline, &*m.body));
+                    let by = Some(method);
+                    merged = client.merge_stacked(&repository, number, &head, by, message)?;
+                    for _ in 0..STACK_TRIES {
+                        let Merging::Pending(asked) = &merged else {
+                            break;
+                        };
+                        timer.timer(STACK_WAIT).await;
+                        merged = client.merging(&repository, number, asked)?;
+                    }
+                }
                 PullAction::Merge(method) => {
                     let message = (message.as_ref()).map(|m| (&*m.headline, &*m.body));
                     client.merge(&id, method, &head, message)?;
@@ -481,9 +509,10 @@ impl DiffView {
                     }
                 }
             }
-            // The merge stands whether or not the branch goes.
+            // One not merged yet still needs its branch. The merge stands whether or not it goes.
+            let delete = delete.filter(|_| merged == Merging::Merged);
             let kept = delete.and_then(|branch| client.delete_ref(&branch).err());
-            Ok::<_, String>((kept, opened))
+            Ok::<_, String>((kept, opened, merged))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
@@ -495,12 +524,20 @@ impl DiffView {
                 this.pr.closing = false;
                 this.pr.reverting = false;
                 match result {
-                    Ok((kept, opened)) => {
+                    Ok((kept, opened, merged)) => {
                         this.pr.actions_open = false;
                         this.pr.merge_filled = None;
                         this.pr.delete_branch = false;
                         let _ = this.refresh_pull(window, cx);
-                        let done = format!("the pull request was {}", action.done());
+                        let with = below.map_or(String::new(), |below| format!(" with {below}"));
+                        let done = match merged {
+                            Merging::Merged => action.done(),
+                            Merging::Queued => PullAction::Enqueue.done(),
+                            Merging::Pending(_) => "taken by GitHub, which is still merging it",
+                        };
+                        let done = format!("the pull request was {done}{with}");
+                        let waits = deleting && merged != Merging::Merged;
+                        let (deleting, kept_later) = (deleting && !waits, kept_later || waits);
                         // After the refresh, which clears the notice.
                         match kept {
                             Some(error) => {
@@ -849,7 +886,17 @@ impl DiffView {
                 .child(Input::new(&self.pr.merge_title).disabled(acting))
                 .child(Textarea::new(&self.pr.merge_body).disabled(acting))
         });
-        let delete = merging.and(pull.head_ref_id.as_ref()).map(|_| {
+        // Deleting a branch can close those opened into it.
+        let standing = super::stack::numbers(self.pr.stack.standing());
+        let deletes = merging.and(pull.head_ref_id.as_ref());
+        let kept_for = deletes.and(standing.as_ref()).map(|standing| {
+            div()
+                .debug_selector(|| "branch-kept".into())
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(format!("Its branch is kept for {standing}."))
+        });
+        let delete = deletes.filter(|_| standing.is_none()).map(|_| {
             let checkbox = Checkbox::new("delete-branch")
                 .label("Delete the branch after merging")
                 .checked(self.pr.delete_branch)
@@ -908,7 +955,19 @@ impl DiffView {
                         })),
                 ),
         });
-        let update = can_update_branch(pull).then(|| {
+        // The base merged into a branch of a stack on GitHub leaves the stack one it cannot merge.
+        let stacked = self.pr.stack.place.is_some();
+        let rebase = (can_update_branch(pull) && stacked).then(|| {
+            let url = pull.url.clone();
+            Button::new("rebase-stack")
+                .debug_selector(|| "rebase-stack".into())
+                .small()
+                .icon(IconName::ExternalLink)
+                .label("Rebase the stack on GitHub")
+                .tooltip("Its page there has a button that rebases each branch on the one below")
+                .on_click(move |_, _, cx| cx.open_url(&url))
+        });
+        let update = (can_update_branch(pull) && !stacked).then(|| {
             let label = "Update branch".to_string();
             act("update-branch", label, PullAction::UpdateBranch, cx)
                 .debug_selector(|| "update-branch".into())
@@ -1074,8 +1133,10 @@ impl DiffView {
                 .children(note)
                 .children(auto)
                 .children(queue_note)
+                .children(mergeable.then(|| self.stack_note(cx)).flatten())
                 .children(commit)
                 .children(delete)
+                .children(kept_for)
                 .child(
                     h_flex()
                         .flex_wrap()
@@ -1084,6 +1145,7 @@ impl DiffView {
                         .children(push)
                         .children(resolve)
                         .children(update)
+                        .children(rebase)
                         .children(enqueue)
                         .children(dequeue)
                         .children(merge)

@@ -73,6 +73,7 @@ pub fn record(path: &Path, pull: &PullRequest) -> Result<(), String> {
                 url: pull.url.clone(),
                 reviews: Default::default(),
                 checks_state: None,
+                stack: None,
             },
             viewed_at: now(),
         },
@@ -146,6 +147,8 @@ pub struct Layout {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Description,
+    /// The pull requests it is stacked with.
+    Stack,
     Checks,
     Reviewers,
     Assignees,
@@ -160,6 +163,7 @@ pub enum Section {
 #[serde(default)]
 pub struct Folded {
     pub description: bool,
+    pub stack: bool,
     pub checks: bool,
     pub reviewers: bool,
     pub assignees: bool,
@@ -182,6 +186,7 @@ impl Folded {
     fn of(&mut self, section: Section) -> &mut bool {
         match section {
             Section::Description => &mut self.description,
+            Section::Stack => &mut self.stack,
             Section::Checks => &mut self.checks,
             Section::Reviewers => &mut self.reviewers,
             Section::Assignees => &mut self.assignees,
@@ -426,6 +431,7 @@ mod tests {
                 url: "u".into(),
                 reviews: Default::default(),
                 checks_state: None,
+                stack: None,
             },
             viewed_at: 0,
         }

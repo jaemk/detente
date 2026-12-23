@@ -5,7 +5,9 @@ use std::process::Command as Std;
 use std::sync::{Arc, Mutex};
 
 use detente_core::command::{Command, Outcome, Request, Target};
-use detente_core::github::{Client, CloseReason, Event, Item, Open, PullSummary, Reviews};
+use detente_core::github::{
+    Client, CloseReason, Event, Item, Open, PullSummary, Reviews, StackPlace,
+};
 use detente_gui::diff::{DiffView, GitHub};
 use detente_gui::instance::Instance;
 use detente_gui::pulls::{ListTab, Listed, Recent, item_label, row_label};
@@ -52,6 +54,7 @@ fn rows_name_the_pull_request() {
         url: "u".into(),
         reviews: Reviews::default(),
         checks_state: None,
+        stack: None,
     };
     assert_eq!(row_label(&pull), "#12 Fix (me) draft");
     pull.author = None;
@@ -61,6 +64,13 @@ fn rows_name_the_pull_request() {
     assert_eq!(row_label(&pull), "#12 Fix 2 approved");
     pull.checks_state = Some("success".into());
     assert_eq!(row_label(&pull), "#12 Fix 2 approved, checks pass");
+    pull.stack = Some(StackPlace {
+        stack: 9,
+        position: 2,
+        size: 3,
+    });
+    let label = row_label(&pull);
+    assert!(label.ends_with("checks pass 2 of 3 in stack 9"), "{label}");
 }
 
 #[gpui::test]
@@ -264,6 +274,7 @@ fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
                             "updatedAt": "t", "author": {"login": "them"},
                             "commits": {"nodes": [{"commit": {
                                 "statusCheckRollup": {"state": "PENDING"}}}]},
+                            "stackEntry": {"position": 2, "stack": {"number": 9, "size": 3}},
                         }]},
                         "mine": {"nodes": []},
                     }})
@@ -376,6 +387,10 @@ fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
         vcx.debug_bounds("checks").is_some(),
         "its row says how its checks are"
     );
+    assert!(
+        vcx.debug_bounds("stack-mark").is_some(),
+        "and its place in its stack"
+    );
 
     // It shows at once with what the list has of it, its conversation in front.
     vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(12, window, cx)))
@@ -426,12 +441,10 @@ fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
         .lock()
         .unwrap()
         .iter()
-        // The details of the one shown are read after it.
+        // The details and the stack of the one shown are read after it.
         .filter(|body| {
-            !body["query"]
-                .as_str()
-                .unwrap()
-                .contains("issueOrPullRequest")
+            let query = body["query"].as_str().unwrap();
+            !query.contains("issueOrPullRequest") && !query.contains("defaultBranchRef")
         })
         .map(|body| body["variables"]["number"].clone())
         .filter(|n| !n.is_null())
@@ -1008,6 +1021,7 @@ fn search_results_name_labels_comments_and_state() {
         url: "u".into(),
         reviews: Reviews::default(),
         checks_state: None,
+        stack: None,
     };
     assert_eq!(item_label(&item), "#4 Crash (ann) [bug] [ui] 2 comments");
     item.reviews.changes_requested = 1;

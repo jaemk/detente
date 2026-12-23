@@ -1806,6 +1806,7 @@ impl Workspace {
                             .clone()
                             .map(|a| div().min_w_0().truncate().child(a)),
                     )
+                    .children(crate::chrome::stack_mark(pull.stack, cx))
                     .children(crate::chrome::checks_mark(pull.checks_state.as_deref(), cx))
                     .children(crate::chrome::review_counts(pull.reviews, cx))
                     .when(pull.draft, |d| d.child(crate::chrome::chip("draft", muted)));
@@ -1941,6 +1942,7 @@ fn item_details(mark: Option<AnyElement>, name: String, item: &Item, cx: &App) -
                     .child(item.comments.to_string()),
             )
         })
+        .children(crate::chrome::stack_mark(item.stack, cx))
         .children(crate::chrome::checks_mark(item.checks_state.as_deref(), cx))
         .children(crate::chrome::review_counts(item.reviews, cx))
         .children(

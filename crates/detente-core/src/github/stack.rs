@@ -1,37 +1,188 @@
-//! The open pull requests a pull request is stacked with (REVIEW-1): those whose branch it is
-//! opened into, and those opened into its branch.
+//! The pull requests a pull request is stacked with (REVIEW-1): those of its stack on GitHub, or
+//! where it is in none, the open ones whose branch it is opened into and those opened into its
+//! branch. Linking them as a stack, and merging one with those below it.
 
 use std::collections::HashSet;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::{Client, PullRequest};
+use super::{
+    CHECKS_STATE_FIELDS, Client, GITHUB, MERGE_FIELDS, MergeMethod, MergeState, PullRequest,
+    PullState, Repository, RestMethod, Reviews, UNLISTED, merge_state, timeline,
+};
 
-/// An open pull request of a stack.
+/// A pull request's place in a stack on GitHub.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StackPlace {
+    /// The stack's number in the repository.
+    pub stack: u64,
+    /// From 1, the one opened into the stack's base branch.
+    pub position: u64,
+    pub size: u64,
+}
+
+impl StackPlace {
+    /// The fields of a pull request [`StackPlace::read`] reads.
+    const FIELDS: &str = "stackEntry { position stack { number size } }";
+
+    /// ` 2 of 3 in stack 9`, or nothing for one in none.
+    pub(super) fn text(place: Option<StackPlace>) -> String {
+        place.map_or(String::new(), |place| {
+            let (at, size, stack) = (place.position, place.size, place.stack);
+            format!(" {at} of {size} in stack {stack}")
+        })
+    }
+
+    pub(super) fn read(node: &Value) -> Option<StackPlace> {
+        let entry = &node["stackEntry"];
+        Some(StackPlace {
+            stack: entry["stack"]["number"].as_u64()?,
+            position: entry["position"].as_u64()?,
+            size: entry["stack"]["size"].as_u64()?,
+        })
+    }
+}
+
+/// A pull request of a stack.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stacked {
     pub number: u64,
     pub title: String,
     pub author: Option<String>,
+    pub state: PullState,
     pub draft: bool,
     /// The branch it is opened into, and the one it is from.
     pub base_ref: String,
     pub head_ref: String,
+    pub additions: u64,
+    pub deletions: u64,
+    /// As [`PullRequest::checks_state`] and [`PullRequest::merge_state`].
+    pub checks_state: Option<String>,
+    pub merge_state: Option<MergeState>,
+    pub reviews: Reviews,
+    /// Its own place in a stack on GitHub.
+    pub place: Option<StackPlace>,
+    /// Whether it is from a fork, which no stack on GitHub takes.
+    pub fork: bool,
 }
 
-/// The open pull requests around one.
+impl Stacked {
+    /// What GitHub holds against merging it, for those above it, which merge with it.
+    pub fn blocked(&self) -> Option<&'static str> {
+        if self.state != PullState::Open {
+            return None;
+        }
+        Some(match self.merge_state {
+            _ if self.draft => "a draft",
+            Some(MergeState::Conflicts) => "conflicts",
+            _ if self.reviews.changes_requested > 0 => "changes requested",
+            Some(MergeState::Blocked) => "blocked",
+            Some(MergeState::Behind) => "behind the branch below",
+            _ => return None,
+        })
+    }
+}
+
+/// The pull requests around one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Stack {
     /// Those it stands on, the lowest first.
     pub below: Vec<Stacked>,
-    /// Those standing on it, the nearest first. Several may be opened into one branch.
+    /// Those standing on it, the nearest first. Outside a stack on GitHub several may be opened
+    /// into one branch.
     pub above: Vec<Stacked>,
+    /// Its place in a stack on GitHub; `None` where they only follow from their branches.
+    pub place: Option<StackPlace>,
+    /// Whether the host has stacks to link them in.
+    pub linkable: bool,
+}
+
+/// How the pull requests of a [`Stack`] that GitHub has in none are linked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Joining {
+    /// A stack of these, the lowest first.
+    New(Vec<u64>),
+    /// These added on top of a stack, the lowest first.
+    Add { stack: u64, pulls: Vec<u64> },
 }
 
 impl Stack {
     pub fn is_empty(&self) -> bool {
-        self.below.is_empty() && self.above.is_empty()
+        self.below.is_empty() && self.above.is_empty() && self.place.is_none()
     }
+
+    /// Which one of them all it is, from 1 for the lowest, and how many there are.
+    pub fn at(&self) -> (usize, usize) {
+        let at = self.below.len() + 1;
+        (at, at + self.above.len())
+    }
+
+    /// The open ones below, which merge with it when they are in one stack on GitHub.
+    pub fn merges_with(&self) -> impl Iterator<Item = &Stacked> {
+        let linked = self.place.is_some();
+        (self.below.iter()).filter(move |p| linked && p.state == PullState::Open)
+    }
+
+    /// The open ones opened into its own branch.
+    pub fn standing(&self) -> impl Iterator<Item = &Stacked> {
+        let own = self.above.first().map(|p| p.base_ref.as_str());
+        (self.above.iter()).filter(move |p| p.state == PullState::Open && own == Some(&p.base_ref))
+    }
+
+    /// How to link the ones not linked, with `pull` the one they are around: none when all are,
+    /// or when they are no single line of open pull requests of the repository.
+    pub fn joining(&self, pull: &PullRequest) -> Option<Joining> {
+        if !self.linkable || pull.state != PullState::Open {
+            return None;
+        }
+        let own = pull.head_repository.as_deref();
+        let own = own.is_some_and(|head| head.eq_ignore_ascii_case(&pull.repository.to_string()));
+        let around = |p: &Stacked| (p.number, p.base_ref.clone(), p.head_ref.clone(), p.place);
+        let line: Vec<_> = (self.below.iter().map(around))
+            .chain([(
+                pull.number,
+                pull.base_ref.clone(),
+                pull.head_ref.clone(),
+                self.place,
+            )])
+            .chain(self.above.iter().map(around))
+            .collect();
+        // The linked ones, if any, are the lowest, up to the top of their stack.
+        let linked = line.iter().take_while(|p| p.3.is_some()).count();
+        let (stack, free) = line.split_at(linked);
+        let top = stack.last();
+        let topped = top.and_then(|p| p.3).is_none_or(|p| p.position == p.size);
+        // A stack done merging takes no more: a merged one is followed by a new stack.
+        let from = linked.saturating_sub(1);
+        let straight = line[from..].windows(2).all(|two| two[1].1 == two[0].2);
+        let open = (self.below.iter().chain(&self.above))
+            .filter(|p| p.place.is_none())
+            .all(|p| p.state == PullState::Open && !p.fork);
+        let fresh = free.iter().all(|p| p.3.is_none());
+        if free.is_empty() || !own || !topped || !straight || !open || !fresh {
+            return None;
+        }
+        let pulls: Vec<u64> = free.iter().map(|p| p.0).collect();
+        match top.and_then(|p| p.3) {
+            Some(place) => Some(Joining::Add {
+                stack: place.stack,
+                pulls,
+            }),
+            None if pulls.len() > 1 => Some(Joining::New(pulls)),
+            None => None,
+        }
+    }
+}
+
+/// What came of asking GitHub to merge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Merging {
+    Merged,
+    /// Put in the merge queue.
+    Queued,
+    /// Still being merged: ask of it again ([`Client::merging`]).
+    Pending(String),
 }
 
 /// The most steps followed each way.
@@ -41,11 +192,29 @@ const STEPS: usize = 20;
 const BRANCHES: usize = 10;
 
 impl Client {
-    /// The open pull requests `pull` is stacked with, a step each way for each request. One
-    /// opened into the default branch is the lowest.
+    /// Whether the host has stacks of pull requests: github.com, and the tenants on ghe.com. A
+    /// GitHub Enterprise Server without them refuses a query that names one.
+    pub(super) fn has_stacks(&self) -> bool {
+        self.host == GITHUB || self.host.ends_with(".ghe.com")
+    }
+
+    /// The fields [`StackPlace::read`] reads, where the host has them.
+    pub(super) fn place_fields(&self) -> &'static str {
+        match self.has_stacks() {
+            true => StackPlace::FIELDS,
+            false => "",
+        }
+    }
+
+    /// The pull requests `pull` is stacked with: its stack on GitHub and the open ones opened
+    /// into its top, else the open ones by their branches, a step each way for each request.
+    /// One opened into the default branch is the lowest.
     pub fn stack(&mut self, pull: &PullRequest) -> Result<Stack, String> {
         self.owns(&pull.repository)?;
-        let mut stack = Stack::default();
+        let mut stack = Stack {
+            linkable: self.has_stacks(),
+            ..Stack::default()
+        };
         let mut seen = HashSet::from([pull.number]);
         let own = |head: &str| head.eq_ignore_ascii_case(&pull.repository.to_string());
         let mut down = Some(pull.base_ref.clone()).filter(|name| !name.is_empty());
@@ -54,20 +223,31 @@ impl Client {
         if pull.head_repository.as_deref().is_some_and(own) {
             up.push(pull.head_ref.clone());
         }
+        let mut linked = self.has_stacks();
         for _ in 0..STEPS {
-            if down.is_none() && up.is_empty() {
+            if down.is_none() && up.is_empty() && !linked {
                 break;
             }
-            let data = self.stack_step(pull, down.as_deref(), &up)?;
+            let data = self.stack_step(pull, down.as_deref(), &up, linked)?;
+            if std::mem::take(&mut linked) && stack.take_linked(&data["pullRequest"]) {
+                down = None;
+                seen.extend((stack.below.iter().chain(&stack.above)).map(|p| p.number));
+                // What was read above is of its own branch: those on the top are read next.
+                if let Some(top) = stack.above.last() {
+                    let open = top.state == PullState::Open;
+                    up = open.then(|| top.head_ref.clone()).into_iter().collect();
+                    continue;
+                }
+            }
             let default = data["defaultBranchRef"]["name"].as_str();
-            let read = |name: &str| -> Vec<(Stacked, bool)> {
+            let read = |name: &str| -> Vec<Stacked> {
                 (data[name]["nodes"].as_array().into_iter().flatten())
                     .filter_map(stacked)
                     .collect()
             };
             let base = down.take().filter(|base| default != Some(base));
-            let under = read("down").into_iter().find(|(_, fork)| !fork);
-            if let (Some(_), Some((under, _))) = (base, under)
+            let under = read("down").into_iter().find(|p| !p.fork);
+            if let (Some(_), Some(under)) = (base, under)
                 && seen.insert(under.number)
             {
                 down = Some(under.base_ref.clone());
@@ -79,9 +259,9 @@ impl Client {
                 if default == Some(head) {
                     continue;
                 }
-                for (over, fork) in read(&format!("up{i}")) {
+                for over in read(&format!("up{i}")) {
                     if seen.insert(over.number) {
-                        if !fork {
+                        if !over.fork {
                             next.push(over.head_ref.clone());
                         }
                         stack.above.push(over);
@@ -94,55 +274,192 @@ impl Client {
         Ok(stack)
     }
 
-    /// The open pull requests from the branch `down`, and those into each of `up`.
+    /// The open pull requests from the branch `down`, those into each of `up`, and the stack
+    /// `pull` is in when `linked`.
     fn stack_step(
         &mut self,
         pull: &PullRequest,
         down: Option<&str>,
         up: &[String],
+        linked: bool,
     ) -> Result<Value, String> {
-        const FIELDS: &str = "{ nodes { number title isDraft isCrossRepository baseRefName \
-             headRefName author { login ... on User { name } } } }";
+        let fields = format!(
+            "number title isDraft isCrossRepository baseRefName headRefName additions deletions \
+             author {{ login ... on User {{ name }} }} {MERGE_FIELDS} {} {CHECKS_STATE_FIELDS} {}",
+            Reviews::FIELDS,
+            self.place_fields()
+        );
         let mut variables = Map::new();
         variables.insert("owner".into(), json!(pull.repository.owner));
         variables.insert("name".into(), json!(pull.repository.name));
         let (mut declared, mut asked) = (String::new(), String::new());
+        if linked {
+            variables.insert("number".into(), json!(pull.number));
+            declared.push_str(", $number: Int!");
+            asked.push_str(
+                " pullRequest(number: $number) { stackEntry { position stack { number size \
+                 entries(first: 100) { nodes { position pullRequest { ...stacked } } } } } }",
+            );
+        }
         if let Some(down) = down {
             variables.insert("down".into(), json!(down));
             declared.push_str(", $down: String!");
-            asked.push_str(&format!(
-                " down: pullRequests(states: OPEN, headRefName: $down, first: 10) {FIELDS}"
-            ));
+            asked.push_str(
+                " down: pullRequests(states: OPEN, headRefName: $down, first: 10) \
+                 { nodes { ...stacked } }",
+            );
         }
         for (i, up) in up.iter().enumerate() {
             variables.insert(format!("up{i}"), json!(up));
             declared.push_str(&format!(", $up{i}: String!"));
             asked.push_str(&format!(
                 " up{i}: pullRequests(states: OPEN, baseRefName: $up{i}, first: 10, \
-                 orderBy: {{field: CREATED_AT, direction: ASC}}) {FIELDS}"
+                 orderBy: {{field: CREATED_AT, direction: ASC}}) {{ nodes {{ ...stacked }} }}"
             ));
         }
         let query = format!(
             "query($owner: String!, $name: String!{declared}) {{ \
-             repository(owner: $owner, name: $name) {{ defaultBranchRef {{ name }}{asked} }} }}"
+             repository(owner: $owner, name: $name) {{ defaultBranchRef {{ name }}{asked} }} }} \
+             fragment stacked on PullRequest {{ {fields} }}"
         );
-        let mut data = self.graphql(&query, Value::Object(variables))?;
+        // A token that may not read the checks sees the stack without them.
+        let mut data = self.graphql_skipping(&query, Value::Object(variables), UNLISTED)?;
         Ok(data["repository"].take())
+    }
+
+    /// Links `joining`'s pull requests of `repository` on GitHub.
+    pub fn link_stack(&mut self, repository: &Repository, joining: &Joining) -> Result<(), String> {
+        let (path, pulls) = match joining {
+            Joining::New(pulls) => ("stacks".to_owned(), pulls),
+            Joining::Add { stack, pulls } => (format!("stacks/{stack}/add"), pulls),
+        };
+        let body = Some(json!({ "pull_requests": pulls }));
+        self.ask_repository(repository, RestMethod::Post(body), &path)
+            .map(drop)
+    }
+
+    /// Takes the pull requests of stack `number` that are not merged or queued out of it.
+    pub fn unstack(&mut self, repository: &Repository, number: u64) -> Result<(), String> {
+        let path = format!("stacks/{number}/unstack");
+        self.ask_repository(repository, RestMethod::Post(None), &path)
+            .map(drop)
+    }
+
+    /// Merges pull request `number`, of a stack, and the open ones below it when its head is
+    /// still `head`: by `method`, the commit titled and worded as `message` when given, or
+    /// through the merge queue without one. The other ways to merge refuse one of a stack.
+    pub fn merge_stacked(
+        &mut self,
+        repository: &Repository,
+        number: u64,
+        head: &str,
+        method: Option<MergeMethod>,
+        message: Option<(&str, &str)>,
+    ) -> Result<Merging, String> {
+        let mut body = json!({ "sha": head });
+        match method {
+            Some(method) => {
+                body["merge_action"] = json!("direct_merge");
+                body["merge_method"] = json!(method.graphql().to_lowercase());
+            }
+            None => body["merge_action"] = json!("merge_queue"),
+        }
+        if let (Some(_), Some((title, text))) = (method, message) {
+            body["commit_title"] = json!(title);
+            body["commit_message"] = json!(text);
+        }
+        let path = format!("pulls/{number}/merge-async");
+        let answer = self.ask_repository(repository, RestMethod::Put(body), &path)?;
+        merging(&answer)
+    }
+
+    /// What came of the merge of pull request `number` that was [`Merging::Pending`] as `id`.
+    pub fn merging(
+        &mut self,
+        repository: &Repository,
+        number: u64,
+        id: &str,
+    ) -> Result<Merging, String> {
+        let path = format!("pulls/{number}/merge-async/{id}");
+        let answer = self.ask_repository(repository, RestMethod::Get, &path)?;
+        merging(&answer)
+    }
+
+    fn ask_repository(
+        &mut self,
+        repository: &Repository,
+        method: RestMethod,
+        path: &str,
+    ) -> Result<Vec<u8>, String> {
+        self.owns(repository)?;
+        let Repository { owner, name, .. } = repository;
+        self.rest(method, &format!("/repos/{owner}/{name}/{path}"))
     }
 }
 
-/// A pull request read, and whether it is from a fork.
-fn stacked(node: &Value) -> Option<(Stacked, bool)> {
+/// What GitHub's `answer` says of a merge asked for.
+fn merging(answer: &[u8]) -> Result<Merging, String> {
+    let answer: Value =
+        serde_json::from_slice(answer).map_err(|e| format!("GitHub's answer was not read: {e}"))?;
+    let details = &answer["details"];
+    let said = details["message"].as_str();
+    match answer["status"].as_str() {
+        Some("merged") => Ok(Merging::Merged),
+        Some("enqueued") => Ok(Merging::Queued),
+        Some("pending") => match details["uuid"].as_str() {
+            Some(id) => Ok(Merging::Pending(id.to_owned())),
+            None => Err("GitHub is merging it, and did not say as what".into()),
+        },
+        _ => Err(said.unwrap_or("GitHub did not merge it").to_owned()),
+    }
+}
+
+impl Stack {
+    /// Takes the stack on GitHub the pull request `node` is in. Returns whether it is in one.
+    fn take_linked(&mut self, node: &Value) -> bool {
+        self.place = StackPlace::read(node);
+        let Some(place) = self.place else {
+            return false;
+        };
+        let entries = node["stackEntry"]["stack"]["entries"]["nodes"].as_array();
+        let mut entries: Vec<(u64, Stacked)> = (entries.into_iter().flatten())
+            .filter_map(|e| Some((e["position"].as_u64()?, stacked(&e["pullRequest"])?)))
+            .collect();
+        entries.sort_by_key(|(position, _)| *position);
+        for (position, pull) in entries {
+            match position.cmp(&place.position) {
+                std::cmp::Ordering::Less => self.below.push(pull),
+                std::cmp::Ordering::Equal => {}
+                std::cmp::Ordering::Greater => self.above.push(pull),
+            }
+        }
+        true
+    }
+}
+
+/// A pull request read.
+fn stacked(node: &Value) -> Option<Stacked> {
     let text = |name: &str| node[name].as_str().map(str::to_owned);
-    let stacked = Stacked {
+    Some(Stacked {
         number: node["number"].as_u64()?,
         title: text("title")?,
-        author: super::timeline::handle(&node["author"]),
+        author: timeline::handle(&node["author"]),
+        state: match node["state"].as_str() {
+            Some("MERGED") => PullState::Merged,
+            Some("CLOSED") => PullState::Closed,
+            _ => PullState::Open,
+        },
         draft: node["isDraft"].as_bool() == Some(true),
         base_ref: text("baseRefName")?,
         head_ref: text("headRefName")?,
-    };
-    Some((stacked, node["isCrossRepository"].as_bool() == Some(true)))
+        additions: node["additions"].as_u64().unwrap_or(0),
+        deletions: node["deletions"].as_u64().unwrap_or(0),
+        checks_state: timeline::checks(node).0,
+        merge_state: merge_state(node),
+        reviews: Reviews::read(node),
+        place: StackPlace::read(node),
+        fork: node["isCrossRepository"].as_bool() == Some(true),
+    })
 }
 
 #[cfg(test)]
@@ -164,7 +481,7 @@ mod tests {
             let asked = body["variables"].as_object().unwrap();
             let mut data = json!({ "defaultBranchRef": { "name": "main" } });
             for (name, branch) in asked {
-                if name == "owner" || name == "name" {
+                if ["owner", "name", "number"].contains(&name.as_str()) {
                     continue;
                 }
                 let of = |pull: &&(u64, &str, &str, bool)| match name.as_str() {
@@ -229,5 +546,281 @@ mod tests {
     fn a_circle_ends() {
         let open: Open = &[(1, "a", "b", false), (2, "b", "a", false)];
         assert_eq!(stack_of(open), (vec![2], vec![], 2));
+    }
+
+    /// A pull request of the tests: number, branch, base.
+    fn node(number: u64, head: &str, base: &str) -> Value {
+        json!({ "number": number, "title": format!("T{number}"), "author": { "login": "a" },
+            "isDraft": false, "isCrossRepository": false, "baseRefName": base,
+            "headRefName": head, "state": "OPEN", "additions": 3, "deletions": 1,
+            "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+            "latestOpinionatedReviews": { "nodes": [{ "state": "APPROVED" }] },
+            "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "SUCCESS" }}}]}})
+    }
+
+    fn placed(mut node: Value, position: u64, size: u64) -> Value {
+        node["stackEntry"] =
+            json!({ "position": position, "stack": { "number": 9, "size": size } });
+        node
+    }
+
+    fn shown(number: u64, head: &str, base: &str) -> PullRequest {
+        let mut pull = PullRequest::unread(Repository::new("o", "n"), number);
+        (pull.head_ref, pull.base_ref) = (head.into(), base.into());
+        pull.head_repository = Some("o/n".into());
+        pull
+    }
+
+    #[test]
+    fn a_stack_on_github_is_taken_as_it_is_with_what_is_opened_into_its_top() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let asked = sent.clone();
+        // On GitHub: main <- a (1, merged) <- b (2) <- c (3). Then d (4) is opened into c.
+        let mut merged = placed(node(1, "a", "main"), 1, 3);
+        merged["state"] = json!("MERGED");
+        let entries: Vec<Value> = [
+            placed(node(3, "c", "b"), 3, 3),
+            placed(node(2, "b", "main"), 2, 3),
+            merged,
+        ]
+        .into_iter()
+        .map(|p| json!({ "position": p["stackEntry"]["position"], "pullRequest": p }))
+        .collect();
+        let mut client = Client::new(Box::new(move |body: Value| {
+            let variables = &body["variables"];
+            asked.lock().unwrap().push(variables.clone());
+            let up = &variables["up0"];
+            let mut data = json!({ "defaultBranchRef": { "name": "main" }, "down": {"nodes": []} });
+            if variables["number"] == 2 {
+                data["pullRequest"] = json!({ "stackEntry": { "position": 2, "stack":
+                    { "number": 9, "size": 3, "entries": { "nodes": entries } } } });
+            }
+            data["up0"] = match up.as_str() {
+                Some("b") => json!({ "nodes": [node(3, "c", "b")] }),
+                Some("c") => json!({ "nodes": [node(4, "d", "c")] }),
+                _ => json!({ "nodes": [] }),
+            };
+            Ok(json!({ "data": { "repository": data } }))
+        }));
+        let pull = shown(2, "b", "main");
+        let stack = client.stack(&pull).unwrap();
+        let numbers = |of: &[Stacked]| of.iter().map(|p| p.number).collect::<Vec<_>>();
+        assert_eq!(
+            (numbers(&stack.below), numbers(&stack.above)),
+            (vec![1], vec![3, 4])
+        );
+        assert_eq!(
+            stack.place.map(|p| (p.stack, p.position, p.size)),
+            Some((9, 2, 3))
+        );
+        let over = &stack.above[0];
+        assert_eq!((over.additions, over.deletions), (3, 1));
+        assert_eq!(over.checks_state.as_deref(), Some("success"));
+        assert_eq!(
+            (over.reviews.approved, over.merge_state),
+            (1, Some(MergeState::Clean))
+        );
+        assert_eq!(stack.below[0].state, PullState::Merged);
+        assert_eq!(stack.merges_with().count(), 0, "it is merged already");
+        // Asked for the stack, then for what is on its top, and on that.
+        let ups: Vec<Value> = (sent.lock().unwrap().iter())
+            .map(|v| v["up0"].clone())
+            .collect();
+        assert_eq!(ups, ["b", "c", "d"]);
+        let add = Joining::Add {
+            stack: 9,
+            pulls: vec![4],
+        };
+        assert_eq!(stack.joining(&pull), Some(add));
+    }
+
+    #[test]
+    fn one_line_of_open_pull_requests_can_be_linked() {
+        let of = |n: u64, head: &str, base: &str| stacked(&node(n, head, base)).unwrap();
+        let stack = Stack {
+            below: vec![of(1, "a", "main")],
+            above: vec![of(3, "c", "b")],
+            place: None,
+            linkable: true,
+        };
+        let pull = shown(2, "b", "a");
+        assert_eq!(stack.joining(&pull), Some(Joining::New(vec![1, 2, 3])));
+        assert_eq!(stack.merges_with().count(), 0, "they are not linked");
+        let not = |change: fn(&mut Stack)| {
+            let mut stack = stack.clone();
+            change(&mut stack);
+            assert_eq!(stack.joining(&pull), None);
+        };
+        // The host has none.
+        not(|s| s.linkable = false);
+        // Two on one branch.
+        not(|s| s.above.push(stacked(&node(4, "d", "b")).unwrap()));
+        not(|s| s.above[0].fork = true);
+        not(|s| s.below[0].state = PullState::Closed);
+        // Linked below the top of another stack.
+        let place = |position| StackPlace {
+            stack: 9,
+            position,
+            size: 2,
+        };
+        let mut lower = stack.clone();
+        lower.below[0].place = Some(place(1));
+        assert_eq!(lower.joining(&pull), None);
+        lower.below[0].place = Some(place(2));
+        let add = Joining::Add {
+            stack: 9,
+            pulls: vec![2, 3],
+        };
+        assert_eq!(lower.joining(&pull), Some(add));
+        let mut fork = pull.clone();
+        fork.head_repository = Some("me/n".into());
+        assert_eq!(stack.joining(&fork), None);
+        assert_eq!(
+            Stack {
+                linkable: true,
+                ..Stack::default()
+            }
+            .joining(&pull),
+            None
+        );
+    }
+
+    #[test]
+    fn a_host_without_stacks_is_not_asked_of_them() {
+        let queries = Arc::new(Mutex::new(Vec::new()));
+        let sent = queries.clone();
+        let mut client = Client::new(Box::new(move |body: Value| {
+            sent.lock()
+                .unwrap()
+                .push(body["query"].as_str().unwrap().to_owned());
+            Ok(json!({ "data": { "repository": { "defaultBranchRef": { "name": "main" } } } }))
+        }))
+        .with_host("github.example.com");
+        let mut pull = shown(2, "b", "a");
+        pull.repository.host = "github.example.com".into();
+        let stack = client.stack(&pull).unwrap();
+        assert!(stack.is_empty() && !stack.linkable);
+        assert!(
+            queries
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|q| !q.contains("stackEntry"))
+        );
+    }
+
+    #[test]
+    fn what_holds_one_back_is_named() {
+        let blocked = |change: fn(&mut Value)| {
+            let mut node = node(1, "a", "main");
+            change(&mut node);
+            stacked(&node).unwrap().blocked()
+        };
+        assert_eq!(blocked(|_| {}), None);
+        assert_eq!(blocked(|n| n["isDraft"] = json!(true)), Some("a draft"));
+        assert_eq!(
+            blocked(|n| n["mergeable"] = json!("CONFLICTING")),
+            Some("conflicts")
+        );
+        let asked = json!({ "nodes": [{ "state": "CHANGES_REQUESTED" }] });
+        assert_eq!(
+            stacked(&{
+                let mut node = node(1, "a", "main");
+                node["latestOpinionatedReviews"] = asked;
+                node
+            })
+            .unwrap()
+            .blocked(),
+            Some("changes requested")
+        );
+        assert_eq!(
+            blocked(|n| n["mergeStateStatus"] = json!("BLOCKED")),
+            Some("blocked")
+        );
+        assert_eq!(
+            blocked(|n| n["mergeStateStatus"] = json!("BEHIND")),
+            Some("behind the branch below")
+        );
+        // One merged holds nothing back.
+        assert_eq!(
+            blocked(|n| (n["state"], n["isDraft"]) = (json!("MERGED"), json!(true))),
+            None
+        );
+    }
+
+    #[test]
+    fn a_stack_is_linked_merged_and_taken_apart_by_rest() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let asked = sent.clone();
+        let mut client = Client::new(Box::new(|_| Err("no GraphQL".into()))).with_rest(Box::new(
+            move |method, path: &str| {
+                let answer = match (&method, path.rsplit('/').next().unwrap()) {
+                    (RestMethod::Put(_), _) => {
+                        json!({ "status": "pending", "details": { "message": "m", "uuid": "u1" } })
+                    }
+                    (_, "u1") => json!({ "status": "merged", "details": { "sha": "c" } }),
+                    (_, "u2") => json!({ "status": "enqueued", "details": { "message": "m" } }),
+                    (_, "u3") => {
+                        json!({ "status": "failed", "details": { "message": "not linear" } })
+                    }
+                    _ => Value::Null,
+                };
+                asked.lock().unwrap().push((method, path.to_owned()));
+                Ok(answer.to_string().into_bytes())
+            },
+        ));
+        let repository = Repository::new("o", "n");
+        client
+            .link_stack(&repository, &Joining::New(vec![1, 2]))
+            .unwrap();
+        let add = Joining::Add {
+            stack: 9,
+            pulls: vec![3],
+        };
+        client.link_stack(&repository, &add).unwrap();
+        client.unstack(&repository, 9).unwrap();
+        let message = Some(("Title", "Body"));
+        let squash = Some(MergeMethod::Squash);
+        let pending = client.merge_stacked(&repository, 2, "abc", squash, message);
+        assert_eq!(pending, Ok(Merging::Pending("u1".into())));
+        client
+            .merge_stacked(&repository, 2, "abc", None, message)
+            .unwrap();
+        assert_eq!(client.merging(&repository, 2, "u1"), Ok(Merging::Merged));
+        assert_eq!(client.merging(&repository, 2, "u2"), Ok(Merging::Queued));
+        assert_eq!(
+            client.merging(&repository, 2, "u3"),
+            Err("not linear".into())
+        );
+        let sent = sent.lock().unwrap();
+        let post =
+            |body: Value, path: &str| (RestMethod::Post(Some(body)), format!("/repos/o/n/{path}"));
+        assert_eq!(sent[0], post(json!({ "pull_requests": [1, 2] }), "stacks"));
+        assert_eq!(
+            sent[1],
+            post(json!({ "pull_requests": [3] }), "stacks/9/add")
+        );
+        assert_eq!(
+            sent[2],
+            (RestMethod::Post(None), "/repos/o/n/stacks/9/unstack".into())
+        );
+        let put = |body: Value| {
+            (
+                RestMethod::Put(body),
+                "/repos/o/n/pulls/2/merge-async".into(),
+            )
+        };
+        assert_eq!(
+            sent[3],
+            put(
+                json!({ "sha": "abc", "merge_action": "direct_merge", "merge_method": "squash",
+                "commit_title": "Title", "commit_message": "Body" })
+            )
+        );
+        assert_eq!(
+            sent[4],
+            put(json!({ "sha": "abc", "merge_action": "merge_queue" }))
+        );
+        assert_eq!(sent[5].1, "/repos/o/n/pulls/2/merge-async/u1");
     }
 }
