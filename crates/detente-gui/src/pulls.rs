@@ -3,6 +3,7 @@
 //! of any repository that ask for their review, each opened from the list.
 
 mod queue;
+mod runs;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -30,6 +31,7 @@ use crate::start::RecentFolders;
 use crate::workspace::Workspace;
 
 pub use queue::NextUp;
+pub use runs::RunList;
 
 /// The file the pull requests viewed lately are kept in (`detente_core::recent`); an app global
 /// so tests name their own.
@@ -136,6 +138,8 @@ pub enum ListTab {
     Pulls,
     /// All issues, searched.
     Issues,
+    /// The GitHub Actions runs.
+    Runs,
 }
 
 impl ListTab {
@@ -207,6 +211,8 @@ pub struct PullList {
     /// The search of the `Pulls` and `Issues` tabs, once either was shown.
     pub search: Option<ItemSearch>,
     pub for_you: ForYou,
+    /// What the Runs tab lists.
+    pub runs: RunList,
     /// The issue read in the panel in place of the lists.
     pub issue: Option<crate::issue::ShownIssue>,
     /// Whether the form opening a pull request shows in place of the lists
@@ -249,6 +255,8 @@ pub enum Listed {
     Issue(u64),
     /// A row of the For You tab, by where it is in [`ForYou::requests`].
     Request(usize),
+    /// A GitHub Actions run, by its id.
+    Run(u64),
 }
 
 impl PullList {
@@ -269,6 +277,7 @@ impl PullList {
             (ListTab::ForYou, _) => (0..self.for_you.requests.len())
                 .map(Listed::Request)
                 .collect(),
+            (ListTab::Runs, _) => (self.runs.runs.iter().map(|run| Listed::Run(run.id))).collect(),
             (ListTab::Pulls, Some(search)) => search
                 .items
                 .iter()
@@ -297,6 +306,10 @@ impl PullList {
             Listed::Pull(number) | Listed::Issue(number) => {
                 let item = found().find(|i| i.number == number)?;
                 Some(said(number, &item.title))
+            }
+            Listed::Run(id) => {
+                let run = self.runs.runs.iter().find(|run| run.id == id)?;
+                Some(format!("{} #{} {}", run.workflow, run.number, run.title))
             }
             Listed::Request(at) => {
                 let (_, item) = self.for_you.requests.get(at)?;
@@ -376,10 +389,14 @@ impl PullList {
 impl Workspace {
     /// The work tree of the focused pane's view, else of the first view.
     pub(crate) fn shown_repo(&self, cx: &gpui::App) -> Option<Repo> {
-        let repo = |view: &crate::workspace::View| match (view.code(), view.diff()) {
-            (Some(code), _) => Some(code.read(cx).repo().clone()),
-            (_, Some(diff)) => Some(diff.read(cx).repo().clone()),
-            _ => view.graph().map(|graph| graph.read(cx).repo().clone()),
+        use crate::workspace::View;
+        let repo = |view: &View| match view {
+            View::Code(code) => Some(code.read(cx).repo().clone()),
+            View::Diff(diff) => Some(diff.read(cx).repo().clone()),
+            View::Graph(graph) => Some(graph.read(cx).repo().clone()),
+            View::TestRun(run) => Some(run.read(cx).repo().clone()),
+            View::Run(run) => Some(run.read(cx).repo().clone()),
+            View::Conflicts(_) | View::Issue(_) | View::Settings(_) | View::Waiting(_) => None,
         };
         self.active_view()
             .and_then(repo)
@@ -392,7 +409,8 @@ impl Workspace {
         let repo = match (&self.pull_list, self.shown_repo(cx)) {
             (_, Some(repo)) => repo,
             (Some(list), None) => list.repo.clone(),
-            (None, None) => return Err("no repository is shown".into()),
+            // An issue opened from a link shows beside its repository's files.
+            (None, None) => self.tree_repo().ok_or("no repository is shown")?,
         };
         self.list_pulls_of(repo, cx);
         Ok(())
@@ -432,6 +450,10 @@ impl Workspace {
         };
         let reviewed_at = kept.as_ref().map_or(0, |list| list.reviewed_at);
         let writing_issue = kept.as_ref().is_some_and(|list| list.writing_issue);
+        let mut kept = kept;
+        let runs = (kept.as_mut())
+            .map(|list| std::mem::take(&mut list.runs))
+            .unwrap_or_default();
         let (tab, search, issue, creating, repository, lists) = kept.map_or(
             (first_tab, None, None, false, None, PullLists::default()),
             |list| {
@@ -449,6 +471,7 @@ impl Workspace {
             tab,
             search,
             for_you,
+            runs,
             issue,
             creating,
             writing_issue,
@@ -488,10 +511,12 @@ impl Workspace {
     /// be, unless they are being read already.
     pub(crate) fn reread_lists(&mut self, cx: &mut Context<Self>) {
         if let Some(list) = self.pull_list.as_ref().filter(|list| !list.loading) {
-            let for_you = list.tab == ListTab::ForYou;
+            let tab = list.tab;
             self.read_lists(list.repo.clone(), true, cx);
-            if for_you {
-                self.read_for_you(true, cx);
+            match tab {
+                ListTab::ForYou => self.read_for_you(true, cx),
+                ListTab::Runs => self.read_runs(true, cx),
+                _ => {}
             }
         }
     }
@@ -730,8 +755,10 @@ impl Workspace {
     ) -> Result<(), String> {
         self.list_pulls(cx)?;
         self.run_item_search(window, cx);
-        if (self.pull_list.as_ref()).is_some_and(|list| list.tab == ListTab::ForYou) {
-            self.read_for_you(false, cx);
+        match self.pull_list.as_ref().map(|list| list.tab) {
+            Some(ListTab::ForYou) => self.read_for_you(false, cx),
+            Some(ListTab::Runs) => self.read_runs(false, cx),
+            _ => {}
         }
         Ok(())
     }
@@ -828,8 +855,10 @@ impl Workspace {
         if tab.searched() {
             self.run_item_search(window, cx);
         }
-        if tab == ListTab::ForYou {
-            self.read_for_you(false, cx);
+        match tab {
+            ListTab::ForYou => self.read_for_you(false, cx),
+            ListTab::Runs => self.read_runs(false, cx),
+            _ => {}
         }
         cx.notify();
     }
@@ -924,7 +953,7 @@ impl Workspace {
         let kind = match list.tab {
             ListTab::Pulls => Kind::Pulls,
             ListTab::Issues => Kind::Issues,
-            ListTab::Yours | ListTab::ForYou => return,
+            ListTab::Yours | ListTab::ForYou | ListTab::Runs => return,
         };
         let Some(search) = list.search.as_mut() else {
             return;
@@ -986,7 +1015,7 @@ impl Workspace {
         let kind = match list.tab {
             ListTab::Pulls => Kind::Pulls,
             ListTab::Issues => Kind::Issues,
-            ListTab::Yours | ListTab::ForYou => return,
+            ListTab::Yours | ListTab::ForYou | ListTab::Runs => return,
         };
         let Some(search) = list.search.as_mut().filter(|s| !s.searching && !s.more) else {
             return;
@@ -1310,6 +1339,10 @@ impl Workspace {
             }
             Some(Listed::Issue(number)) => self.open_issue(number, window, cx),
             Some(Listed::Request(at)) => self.open_request(at, window, cx),
+            Some(Listed::Run(id)) => {
+                let result = self.open_listed_run(id, window, cx);
+                self.list_failed(result, cx);
+            }
             None => {}
         }
     }
@@ -1428,6 +1461,7 @@ impl Workspace {
                     (ListTab::ForYou, "tab-for-you", "For You"),
                     (ListTab::Pulls, "tab-pulls", "All pull requests"),
                     (ListTab::Issues, "tab-issues", "Issues"),
+                    (ListTab::Runs, "tab-runs", "Runs"),
                 ]
                 .map(|(tab, id, label)| {
                     // The chosen one is filled, the others muted until the mouse is over them.
@@ -1745,6 +1779,9 @@ impl Workspace {
                     d.child(crate::busy::placeholder("requests-reading", 6))
                 })
                 .children(rows);
+        }
+        if list.tab == ListTab::Runs {
+            body = body.child(self.draw_runs(list, cursor_at, reveal, cx));
         }
         let mut first = 0;
         for (heading, key, pulls, none) in sections {

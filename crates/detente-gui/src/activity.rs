@@ -33,6 +33,8 @@ pub enum Did {
     Diffed { base: String, rev: Option<String> },
     /// Opened pull request `number`.
     OpenedPull { number: u64, title: String },
+    /// Opened what a link is to, as `title` names it (AGENT-12).
+    Followed { title: String },
     /// Added `comments` comments to the pending review of pull request `number` (AGENT-8).
     Reviewed { number: u64, comments: usize },
     /// Submitted the pending review of pull request `number` as `event` (AGENT-8).
@@ -171,6 +173,7 @@ impl Activity {
                 }
             }
             Did::OpenedPull { number, title } => format!("pull request #{number} {title}"),
+            Did::Followed { title } => title.clone(),
             Did::Reviewed {
                 number,
                 comments: 1,

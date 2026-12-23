@@ -51,6 +51,8 @@ pub struct PullViewState {
     pub since_left: Option<SinceLeft>,
     /// The open pull requests it is stacked with, once read.
     pub stack: detente_core::github::Stack,
+    /// The Actions runs of its head that wait for a person, once read (REVIEW-14).
+    pub waiting_runs: Vec<detente_core::github::ActionRun>,
     /// The pull request to review next, once the review of this one is sent.
     pub next_review: Option<crate::pulls::NextUp>,
     /// Whether what is said on the pull request (its threads and timeline) and what is past the
@@ -203,6 +205,7 @@ impl PullViewState {
             left_head: None,
             since_left: None,
             stack: Default::default(),
+            waiting_runs: Vec::new(),
             next_review: None,
             partial: false,
             refreshing: false,
@@ -773,6 +776,7 @@ impl DiffView {
         }
         self.count_since_left(cx);
         self.read_stack(cx);
+        self.read_waiting_runs(cx);
         match self.pr.opening.take() {
             Some(_) => self.show_read(read, window, cx),
             None => self.reload_with(read.files, window, cx),

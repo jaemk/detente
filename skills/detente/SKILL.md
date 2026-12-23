@@ -72,8 +72,9 @@ detente link https://github.com/OWNER/NAME/pull/12 https://github.com/OWNER/NAME
 
 Each is printed as it was, as its page on detente's site, or as a `detente://` link, which opens
 the page in the app. When it prints `detente://` for the one pull request or file you are talking
-about, show it with `open_pr` or `open` too. Text you write on GitHub itself (pull requests,
-comments, commit messages) and files keep GitHub's links.
+about, show it with `open_pr` or `open` too, and an issue, commit, or Actions run with `open_link`.
+Text you write on GitHub itself (pull requests, comments, commit messages) and files keep GitHub's
+links.
 
 ## Show code
 
@@ -87,6 +88,9 @@ Keep the `view` id: later calls name it.
 - `open_diff`: `{"base": "main"}` shows the work tree against main, `{"rev": "HEAD"}` the last
   commit, `{"base": "reviewed"}` what changed since `mark_reviewed`. Add `path` to limit it.
 - `open_pr`: `{"pull": 123}` shows a GitHub pull request and the files it changes.
+- `open_link`: `{"url": "https://github.com/OWNER/NAME/actions/runs/ID"}` shows a GitHub Actions run,
+  an issue, or a commit. When a release or a deployment waits for approval, open its run: the user
+  approves it there. Do not approve it yourself.
 - `highlight`: `{"view": 1, "start_line": 44, "end_line": 46, "style": "warning"}`. Styles:
   focus, info, warning, error, added, removed.
 - `annotate`: `{"view": 1, "start_line": 44, "note": "This retries forever."}` (Markdown).

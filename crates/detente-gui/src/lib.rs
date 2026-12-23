@@ -55,6 +55,7 @@ pub mod questions;
 pub mod remotes;
 pub mod reopen;
 pub mod restore;
+pub mod run_page;
 pub mod settings;
 pub mod settings_view;
 pub mod sign_in;
@@ -492,6 +493,8 @@ actions!(
         PullBelow,
         /// List the shown repository's issues, or close the list (REVIEW-1).
         ListIssues,
+        /// List the shown repository's GitHub Actions runs, or close the list (REVIEW-14).
+        ListRuns,
         /// Open a pull request from the branch checked out in the repository the side panel
         /// lists, with a form there (REVIEW-9).
         NewPull,
@@ -626,6 +629,15 @@ pub struct ShowCheckLog {
     pub repository: detente_core::github::Repository,
     pub job: u64,
     pub name: String,
+}
+
+/// Show GitHub Actions run `id` in its tab (REVIEW-14).
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct OpenRun {
+    pub root: std::path::PathBuf,
+    pub repository: detente_core::github::Repository,
+    pub id: u64,
 }
 
 /// Show what commit `rev` changed, in a diff tab (NAVIGA-12).
@@ -1030,6 +1042,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-p", "ctrl-alt-p"), ListPulls, w),
         KeyBinding::new(secondary("cmd-alt-n", "ctrl-alt-n"), NextReview, w),
         KeyBinding::new(secondary("cmd-alt-o", "ctrl-alt-o"), ListIssues, w),
+        KeyBinding::new(secondary("cmd-alt-u", "ctrl-alt-u"), ListRuns, w),
         KeyBinding::new(secondary("cmd-alt-r", "ctrl-alt-r"), MarkReviewed, w),
         KeyBinding::new(secondary("cmd-alt-s", "ctrl-alt-s"), SwitchBranch, w),
         KeyBinding::new(secondary("cmd-alt-g", "ctrl-alt-g"), ShowGraph, w),
@@ -1345,6 +1358,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Next in the Stack", PullAbove),
                 MenuItem::action("Previous in the Stack", PullBelow),
                 MenuItem::action("Issues", ListIssues),
+                MenuItem::action("Action Runs", ListRuns),
                 MenuItem::action("New Pull Request...", NewPull),
                 MenuItem::action("New Issue...", NewIssue),
                 MenuItem::action("Sign In to GitHub...", SignIn),

@@ -1,0 +1,426 @@
+//! GitHub Actions runs (REVIEW-14): listing them, their tab, and approving what they wait for,
+//! in gpui's headless test platform.
+
+use std::path::Path;
+use std::process::Command as Std;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use detente_core::command::{Command, Outcome, Request, Target};
+use detente_core::github::{Check, Client, PullRequest, Repository, RestMethod};
+use detente_gui::diff::GitHub;
+use detente_gui::instance::Instance;
+use detente_gui::run_page::{RunAct, RunTab};
+use detente_gui::start::RecentFolders;
+use detente_gui::workspace::{View, Workspace};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use serde_json::{Value, json};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Std::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+/// What GitHub has of run 9, and what it was sent.
+#[derive(Default)]
+struct Hub {
+    /// Its status and conclusion.
+    state: Mutex<(String, Option<String>)>,
+    posted: Mutex<Vec<(String, Option<Value>)>>,
+    read: Mutex<Vec<String>>,
+    refuses: Mutex<Option<String>>,
+}
+
+impl Hub {
+    fn stand(&self, status: &str, conclusion: Option<&str>) {
+        *self.state.lock().unwrap() = (status.into(), conclusion.map(str::to_owned));
+    }
+
+    fn posted(&self) -> Vec<(String, Option<Value>)> {
+        std::mem::take(&mut *self.posted.lock().unwrap())
+    }
+
+    fn run(&self) -> Value {
+        let (status, conclusion) = self.state.lock().unwrap().clone();
+        json!({"id": 9, "name": "release", "display_title": "release 1.0", "run_number": 7,
+            "run_attempt": 1, "event": "push", "status": status, "conclusion": conclusion,
+            "head_branch": "main", "head_sha": "0123456789", "actor": {"login": "ann"},
+            "run_started_at": "2026-01-02T00:00:00Z", "updated_at": "2026-01-02T00:10:00Z",
+            "html_url": "https://github.com/o/r/actions/runs/9"})
+    }
+
+    fn answer(&self, method: RestMethod, path: &str) -> Result<Vec<u8>, String> {
+        let path = path.trim_start_matches("/repos/o/r/actions/").to_owned();
+        let answer = match method {
+            RestMethod::Post(body) => {
+                self.posted.lock().unwrap().push((path, body));
+                match self.refuses.lock().unwrap().clone() {
+                    Some(error) => return Err(error),
+                    None => json!({}),
+                }
+            }
+            RestMethod::Get => {
+                self.read.lock().unwrap().push(path.clone());
+                let ended = self.state.lock().unwrap().1.is_some();
+                match path.as_str() {
+                    "runs/9" => self.run(),
+                    "runs/9/pending_deployments" => json!([
+                        {"environment": {"id": 5, "name": "production"},
+                         "current_user_can_approve": true, "reviewers": []},
+                        {"environment": {"id": 6, "name": "docs"},
+                         "current_user_can_approve": false,
+                         "reviewers": [{"type": "User", "reviewer": {"login": "bo"}}]}]),
+                    path if path.starts_with("runs/9/jobs") => json!({"jobs": [
+                        {"id": 1, "name": "build", "status": "completed",
+                         "conclusion": if ended { "failure" } else { "success" },
+                         "started_at": "2026-01-02T00:00:00Z",
+                         "completed_at": "2026-01-02T00:01:05Z",
+                         "steps": [{"name": "compile", "status": "completed",
+                                    "conclusion": "failure"}]},
+                        {"id": 2, "name": "publish", "status": "waiting"}]}),
+                    path if path.contains("status=failure") => json!({"workflow_runs": []}),
+                    path if path.starts_with("runs?") => json!({ "workflow_runs": [self.run()] }),
+                    _ => return Err(format!("404: {path}")),
+                }
+            }
+        };
+        Ok(answer.to_string().into_bytes())
+    }
+}
+
+/// A window on a repository whose remote is `o/r`, and the GitHub it reads.
+fn open(
+    cx: &mut TestAppContext,
+) -> (
+    tempfile::TempDir,
+    Arc<Hub>,
+    Entity<Workspace>,
+    &mut VisualTestContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.path().join("a.rs"), "one\n").unwrap();
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["commit", "-qm", "one"]);
+    let url = "https://github.com/o/r.git";
+    git(dir.path(), &["remote", "add", "origin", url]);
+    let hub = Arc::new(Hub::default());
+    hub.stand("waiting", None);
+    let asked = hub.clone();
+    cx.update(|cx| {
+        detente_gui::init(cx);
+        cx.set_global(RecentFolders {
+            file: None,
+            folders: Vec::new(),
+        });
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let asked = asked.clone();
+            let client = Client::new(Box::new(|_| Err("no GraphQL".into())));
+            Ok(client.with_rest(Box::new(move |method, path| asked.answer(method, path))))
+        })));
+    });
+    let open = Command::Open {
+        repo: dir.path().to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let window = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(window.handle, cx).into_mut();
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    (dir, hub, window.workspace, vcx)
+}
+
+fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
+    let request = Request {
+        id: 1,
+        target: Target::Focused,
+        session: None,
+        named: false,
+        command,
+    };
+    let running = cx
+        .update(|cx| cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await));
+    let result = cx.foreground_executor().block_test(running);
+    cx.run_until_parked();
+    result
+}
+
+fn follow(ws: &Entity<Workspace>, vcx: &mut VisualTestContext, link: &str) {
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.follow_link(link, window, cx)));
+    vcx.run_until_parked();
+}
+
+fn click(vcx: &mut VisualTestContext, id: &'static str) {
+    let bounds = vcx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
+    vcx.simulate_click(bounds.center(), Modifiers::none());
+    vcx.run_until_parked();
+}
+
+/// The run's tab in front.
+fn shown(ws: &Entity<Workspace>, vcx: &mut VisualTestContext) -> Entity<RunTab> {
+    let run = vcx.update(|_, cx| match ws.read(cx).active_view() {
+        Some(View::Run(run)) => Some(run.clone()),
+        _ => None,
+    });
+    run.expect("a run is in front")
+}
+
+const LINK: &str = "https://github.com/o/r/actions/runs/9/job/1";
+
+#[gpui::test]
+fn a_run_that_waits_to_deploy_is_approved_once_asked(cx: &mut TestAppContext) {
+    let (_dir, hub, ws, vcx) = open(cx);
+    follow(&ws, vcx, LINK);
+    let run = shown(&ws, vcx);
+    assert_eq!(
+        vcx.update(|_, cx| ws.read(cx).active_view().unwrap().title(cx)),
+        "release #7"
+    );
+    // Another's environment is theirs to approve.
+    assert!(vcx.debug_bounds("run-approve-6").is_none());
+
+    // It is asked about first, and can be left.
+    click(vcx, "run-approve-5");
+    assert_eq!(hub.posted(), []);
+    click(vcx, "run-leave");
+    assert!(vcx.debug_bounds("run-sure").is_none());
+
+    vcx.update(|window, cx| {
+        let comment = run.read(cx).comment.clone();
+        comment.update(cx, |box_, cx| box_.set_value(" ship it ", window, cx));
+    });
+    click(vcx, "run-approve-5");
+    hub.stand("in_progress", None);
+    click(vcx, "run-sure");
+    let sent = json!({"environment_ids": [5], "state": "approved", "comment": "ship it"});
+    assert_eq!(
+        hub.posted(),
+        [("runs/9/pending_deployments".to_owned(), Some(sent))]
+    );
+    // Read again, it goes on, and nothing is left to approve.
+    vcx.update(|_, cx| {
+        let run = run.read(cx);
+        assert_eq!(run.page.as_ref().unwrap().run.state, "in_progress");
+        assert_eq!(run.done, Some("approved: it goes on"));
+        assert_eq!(run.comment.read(cx).value().as_ref(), "");
+    });
+    assert!(vcx.debug_bounds("run-gates").is_none());
+}
+
+#[gpui::test]
+fn a_deployment_is_rejected_and_a_refusal_is_said(cx: &mut TestAppContext) {
+    let (_dir, hub, ws, vcx) = open(cx);
+    follow(&ws, vcx, LINK);
+    *hub.refuses.lock().unwrap() =
+        Some("403 Forbidden: Resource not accessible by integration".into());
+    click(vcx, "run-reject-5");
+    click(vcx, "run-sure");
+    let sent = json!({"environment_ids": [5], "state": "rejected", "comment": ""});
+    assert_eq!(hub.posted()[0].1, Some(sent));
+    let run = shown(&ws, vcx);
+    let error = vcx.update(|_, cx| run.read(cx).error.clone()).unwrap();
+    assert!(error.contains("Deployments permission"), "{error}");
+    assert!(vcx.debug_bounds("run-error").is_some());
+    assert!(vcx.debug_bounds("run-approve-5").is_some(), "still to do");
+}
+
+#[gpui::test]
+fn a_run_is_cancelled_run_again_and_let_start(cx: &mut TestAppContext) {
+    let (_dir, hub, ws, vcx) = open(cx);
+    hub.stand("in_progress", None);
+    follow(&ws, vcx, LINK);
+    let run = shown(&ws, vcx);
+    assert!(vcx.debug_bounds("run-rerun").is_none(), "it still goes");
+    click(vcx, "run-cancel");
+    hub.stand("completed", Some("cancelled"));
+    click(vcx, "run-sure");
+    assert_eq!(hub.posted(), [("runs/9/cancel".to_owned(), None)]);
+
+    assert!(vcx.debug_bounds("run-cancel").is_none(), "it ended");
+    click(vcx, "run-rerun-failed");
+    click(vcx, "run-rerun");
+    click(vcx, "job-rerun-1");
+    let posted: Vec<String> = hub.posted().into_iter().map(|(path, _)| path).collect();
+    assert_eq!(
+        posted,
+        ["runs/9/rerun-failed-jobs", "runs/9/rerun", "jobs/1/rerun"]
+    );
+    // What the run as shown does not take is not sent.
+    vcx.update(|window, cx| run.update(cx, |run, cx| run.press(RunAct::Start, window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(hub.posted(), []);
+
+    // One of a contributor new to the repository.
+    hub.stand("completed", Some("action_required"));
+    click(vcx, "run-refresh");
+    assert!(vcx.debug_bounds("run-rerun").is_none());
+    click(vcx, "run-start");
+    assert_eq!(hub.posted(), [("runs/9/approve".to_owned(), None)]);
+}
+
+#[gpui::test]
+fn a_run_that_goes_on_is_read_again_until_it_ends(cx: &mut TestAppContext) {
+    let (_dir, hub, ws, vcx) = open(cx);
+    hub.stand("in_progress", None);
+    follow(&ws, vcx, LINK);
+    let reads = |vcx: &mut VisualTestContext| {
+        for _ in 0..8 {
+            vcx.executor().advance_clock(Duration::from_secs(3));
+            vcx.run_until_parked();
+        }
+        let read = std::mem::take(&mut *hub.read.lock().unwrap());
+        read.iter().filter(|path| *path == "runs/9").count()
+    };
+    assert_eq!(reads(vcx), 3, "when opened, then twice");
+    hub.stand("completed", Some("success"));
+    assert_eq!(reads(vcx), 1);
+    assert_eq!(reads(vcx), 0, "it ended");
+
+    // Behind another tab it is not read.
+    hub.stand("in_progress", None);
+    follow(&ws, vcx, LINK);
+    assert!(reads(vcx) > 0);
+    follow(&ws, vcx, "detente://open?repo=o/r&path=a.rs");
+    assert_eq!(reads(vcx), 0);
+}
+
+#[gpui::test]
+fn runs_are_listed_and_open_in_one_tab_which_reopens(cx: &mut TestAppContext) {
+    let (_dir, hub, ws, vcx) = open(cx);
+    vcx.dispatch_action(detente_gui::ListRuns);
+    vcx.run_until_parked();
+    click(vcx, "run-9");
+    let run = shown(&ws, vcx).entity_id();
+    // The keys open it too, in the tab it has.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.focus_pull_list(window, cx)));
+    vcx.simulate_keystrokes("down enter");
+    vcx.run_until_parked();
+    assert_eq!(shown(&ws, vcx).entity_id(), run);
+
+    vcx.dispatch_action(detente_gui::OpenInGitHub);
+    let page = "https://github.com/o/r/actions/runs/9";
+    assert_eq!(vcx.opened_url().as_deref(), Some(page));
+
+    vcx.dispatch_action(detente_gui::CloseTab);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("run-tab").is_none());
+    vcx.dispatch_action(detente_gui::ReopenTab);
+    vcx.run_until_parked();
+    assert_ne!(shown(&ws, vcx).entity_id(), run);
+
+    hub.read.lock().unwrap().clear();
+    click(vcx, "runs-waiting");
+    let read = hub.read.lock().unwrap().clone();
+    assert!(read.contains(&"runs?per_page=50&status=action_required".to_owned()));
+    assert!(vcx.debug_bounds("run-9").is_some());
+    click(vcx, "runs-failed");
+    assert!(vcx.debug_bounds("run-9").is_none());
+}
+
+#[gpui::test]
+fn a_pull_request_shows_the_runs_that_wait_and_opens_a_check_s_run(cx: &mut TestAppContext) {
+    let (dir, _hub, ws, vcx) = open(cx);
+    let d = dir.path();
+    let base = git(d, &["rev-parse", "HEAD"]);
+    git(d, &["checkout", "-q", "-b", "fix"]);
+    std::fs::write(d.join("a.rs"), "two\n").unwrap();
+    git(d, &["commit", "-qam", "fix"]);
+    let mut pull = PullRequest::unread(Repository::new("o", "r"), 3);
+    (pull.base_oid, pull.head_oid) = (base.clone(), git(d, &["rev-parse", "HEAD"]));
+    // Its conversation opens when it has a description.
+    pull.body = "Fixes it.".into();
+    pull.checks = vec![Check {
+        name: "build".into(),
+        state: "success".into(),
+        url: Some("https://github.com/o/r/actions/runs/9/job/1".into()),
+        job: Some(1),
+        run: Some(9),
+    }];
+    let open = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base,
+        pane: None,
+    };
+    run(vcx, open).unwrap();
+    assert!(vcx.debug_bounds("waiting-run-9").is_some());
+    click(vcx, "check-0");
+    let run = shown(&ws, vcx).entity_id();
+    vcx.dispatch_action(detente_gui::GoBack);
+    vcx.run_until_parked();
+    click(vcx, "review-run-9");
+    assert_eq!(shown(&ws, vcx).entity_id(), run);
+}
+
+#[gpui::test]
+fn an_agent_opens_what_a_link_is_to(cx: &mut TestAppContext) {
+    let (dir, _hub, ws, vcx) = open(cx);
+    let head = git(dir.path(), &["rev-parse", "HEAD"]);
+    let mut follow = |link: &str| {
+        let command = Command::Follow {
+            repo: dir.path().to_path_buf(),
+            link: link.into(),
+        };
+        let outcome = run(vcx, command);
+        let front = vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            (ws.shown(), ws.active_view().map(|view| view.title(cx)))
+        });
+        match outcome {
+            Ok(Outcome::Opened { view, .. }) => {
+                assert_eq!(front.0, Some(view), "{link}");
+                Ok(front.1.unwrap())
+            }
+            Ok(other) => panic!("{other:?}"),
+            Err(error) => Err(error),
+        }
+    };
+    assert_eq!(follow(LINK).unwrap(), "release #7");
+    assert_eq!(follow("https://github.com/o/r/issues/4").unwrap(), "#4");
+    let commit = follow(&format!("https://github.com/o/r/commit/{head}")).unwrap();
+    assert!(commit.contains(&head[..7]), "{commit}");
+    let gone = "https://github.com/o/r/commit/0123456";
+    assert!(follow(gone).unwrap_err().contains("not in the repository"));
+    let error = follow("https://github.com/o/other/issues/4").unwrap_err();
+    assert!(error.contains("o/other is in no folder"), "{error}");
+    let error = follow("https://github.com/o/r/releases").unwrap_err();
+    assert!(error.contains("does not show"), "{error}");
+}
+
+#[gpui::test]
+fn the_lists_are_of_the_repository_of_the_run_or_issue_in_front(cx: &mut TestAppContext) {
+    let (_dir, _hub, ws, vcx) = open(cx);
+    for link in [LINK, "https://github.com/o/r/issues/4"] {
+        follow(&ws, vcx, link);
+        let ids: Vec<u64> = vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            let front = ws.shown();
+            ws.panes()
+                .iter()
+                .flat_map(|pane| &pane.tabs)
+                .map(|tab| tab.id)
+                .filter(|id| Some(*id) != front)
+                .collect()
+        });
+        for id in ids {
+            vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.close(id, window, cx)))
+                .unwrap();
+        }
+        vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+            .unwrap();
+        vcx.run_until_parked();
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_pull_list(window, cx)));
+    }
+}

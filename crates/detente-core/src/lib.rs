@@ -10,6 +10,8 @@
     )
 )]
 #![doc = include_str!("../README.md")]
+// The list of MCP tools is one `json!`.
+#![recursion_limit = "256"]
 
 pub mod bookmarks;
 pub mod branches;

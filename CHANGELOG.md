@@ -14,6 +14,16 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `[agent] links` (Settings > Agents) has agents give links to the phone site or to the app
   (`detente://`) in place of GitHub's. `detente link URL...` prints them, and the `detente` skill and
   `detente mcp` tell the agent.
+- A tab of a GitHub Actions run, with its jobs, steps, and logs. It approves or rejects a deployment
+  (e.g. a release), lets a new contributor's run start, cancels the run, and starts jobs again.
+- Review > Action Runs (`ctrl-alt-u`, `cmd-alt-u` on macOS) lists a repository's runs, and a pull
+  request's Checks list those that wait for an approval.
+- Links to issues, Actions runs, and commits open in the app, GitHub's and `detente://` ones. Agents
+  open them with `open_link`.
+
+### Changed
+
+- A GitHub Actions check in a pull request's conversation opens its run in the app, not the browser.
 
 ### Fixed
 

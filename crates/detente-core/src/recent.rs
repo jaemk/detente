@@ -239,6 +239,12 @@ pub enum Reopen {
     },
     /// An issue of the repository of the work tree `root`.
     Issue { root: PathBuf, number: u64 },
+    /// A GitHub Actions run.
+    Run {
+        root: PathBuf,
+        repository: Repository,
+        id: u64,
+    },
 }
 
 /// A tab kept between runs: what it showed, and its title until it shows it again.

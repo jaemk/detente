@@ -1,0 +1,521 @@
+//! Runs of GitHub Actions workflows (REVIEW-14): how each stands, its jobs, and what it waits
+//! for a person to approve.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::{Client, NOT_INSTALLED, Repository, RestMethod};
+
+/// A run of a workflow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionRun {
+    pub id: u64,
+    /// What it is of, e.g. its commit's first line.
+    pub title: String,
+    /// The workflow's name.
+    pub workflow: String,
+    /// Which of its workflow's runs it is, from 1.
+    pub number: u64,
+    /// How many times it was started.
+    pub attempt: u64,
+    /// What started it: `push`, `pull_request`, ...
+    pub event: String,
+    /// As [`super::Check::state`]: how it ended, else what it is doing (`queued`, `in_progress`,
+    /// `waiting`).
+    pub state: String,
+    pub branch: Option<String>,
+    /// The commit it is of.
+    pub head: String,
+    /// Who started it.
+    pub actor: Option<String>,
+    /// When it was started last (RFC 3339).
+    pub started_at: String,
+    pub updated_at: String,
+    pub url: String,
+}
+
+impl ActionRun {
+    /// Whether it waits for someone to approve deploying to an environment ([`Gate`]).
+    pub fn waits_to_deploy(&self) -> bool {
+        self.state == "waiting"
+    }
+
+    /// Whether it was not started, as its author is new to the repository, until a maintainer
+    /// approves it ([`Client::approve_run`]).
+    pub fn waits_to_start(&self) -> bool {
+        self.state == "action_required"
+    }
+
+    /// Whether a person has to approve something for it to go on.
+    pub fn waits(&self) -> bool {
+        self.waits_to_deploy() || self.waits_to_start()
+    }
+
+    /// Whether it is queued, runs, or waits to deploy: it can be cancelled, and not run again.
+    pub fn going(&self) -> bool {
+        matches!(
+            self.state.as_str(),
+            "queued" | "in_progress" | "waiting" | "requested" | "pending"
+        )
+    }
+
+    /// Whether some of its jobs can be run again without the others.
+    pub fn failed(&self) -> bool {
+        matches!(
+            self.state.as_str(),
+            "failure" | "timed_out" | "cancelled" | "startup_failure"
+        )
+    }
+}
+
+/// A job of a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Job {
+    pub id: u64,
+    pub name: String,
+    /// As [`ActionRun::state`].
+    pub state: String,
+    /// When it started and ended (RFC 3339), as far as it did.
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
+    pub url: Option<String>,
+    /// Its steps, in order, each with its state.
+    pub steps: Vec<(String, String)>,
+}
+
+/// An environment a run waits to deploy to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gate {
+    /// The environment's id, which [`Client::review_deployment`] takes.
+    pub environment: u64,
+    pub name: String,
+    /// Whether the viewer is one who may approve it.
+    pub can_approve: bool,
+    /// The users and teams who may.
+    pub reviewers: Vec<String>,
+    /// How many minutes it waits by itself besides.
+    pub wait: u64,
+}
+
+/// A run with its jobs and what it waits for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunPage {
+    pub run: ActionRun,
+    pub jobs: Vec<Job>,
+    pub gates: Vec<Gate>,
+}
+
+/// Which runs of a repository are listed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Runs {
+    #[default]
+    All,
+    /// Those a person has to approve something for.
+    Waiting,
+    /// Those queued or running.
+    Going,
+    Failed,
+}
+
+impl Runs {
+    pub const ALL: [Runs; 4] = [Runs::All, Runs::Waiting, Runs::Going, Runs::Failed];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Runs::All => "All",
+            Runs::Waiting => "Waiting for approval",
+            Runs::Going => "Running",
+            Runs::Failed => "Failed",
+        }
+    }
+
+    /// The statuses GitHub is asked for, one at a time as it takes them.
+    fn statuses(self) -> &'static [&'static str] {
+        match self {
+            Runs::All => &[""],
+            Runs::Waiting => &["&status=waiting", "&status=action_required"],
+            Runs::Going => &["&status=in_progress", "&status=queued"],
+            Runs::Failed => &["&status=failure"],
+        }
+    }
+}
+
+/// How many runs are listed.
+const LISTED: usize = 50;
+/// How many jobs are read at once, the most GitHub gives, and in how many pages at most.
+const JOBS: usize = 100;
+const JOB_PAGES: usize = 5;
+
+fn text(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_owned()
+}
+
+fn some_text(value: &Value) -> Option<String> {
+    value.as_str().filter(|t| !t.is_empty()).map(str::to_owned)
+}
+
+/// How a run, job, or step ended, else what it is doing.
+fn state(node: &Value) -> String {
+    some_text(&node["conclusion"])
+        .filter(|_| node["status"] == "completed")
+        .unwrap_or_else(|| text(&node["status"]))
+}
+
+fn read_run(node: &Value) -> Option<ActionRun> {
+    let workflow = text(&node["name"]);
+    Some(ActionRun {
+        id: node["id"].as_u64()?,
+        title: some_text(&node["display_title"]).unwrap_or_else(|| workflow.clone()),
+        workflow,
+        number: node["run_number"].as_u64().unwrap_or(0),
+        attempt: node["run_attempt"].as_u64().unwrap_or(1),
+        event: text(&node["event"]),
+        state: state(node),
+        branch: some_text(&node["head_branch"]),
+        head: text(&node["head_sha"]),
+        actor: some_text(&node["triggering_actor"]["login"])
+            .or_else(|| some_text(&node["actor"]["login"])),
+        started_at: some_text(&node["run_started_at"]).unwrap_or(text(&node["created_at"])),
+        updated_at: text(&node["updated_at"]),
+        url: text(&node["html_url"]),
+    })
+}
+
+fn read_job(node: &Value) -> Option<Job> {
+    let steps = node["steps"].as_array().into_iter().flatten();
+    Some(Job {
+        id: node["id"].as_u64()?,
+        name: text(&node["name"]),
+        state: state(node),
+        started_at: some_text(&node["started_at"]),
+        completed_at: some_text(&node["completed_at"]),
+        url: some_text(&node["html_url"]),
+        steps: steps.map(|s| (text(&s["name"]), state(s))).collect(),
+    })
+}
+
+fn read_gate(node: &Value) -> Option<Gate> {
+    let reviewers = node["reviewers"].as_array().into_iter().flatten();
+    Some(Gate {
+        environment: node["environment"]["id"].as_u64()?,
+        name: text(&node["environment"]["name"]),
+        can_approve: node["current_user_can_approve"].as_bool() == Some(true),
+        reviewers: reviewers
+            .filter_map(|r| {
+                some_text(&r["reviewer"]["login"]).or(some_text(&r["reviewer"]["name"]))
+            })
+            .collect(),
+        wait: node["wait_timer"].as_u64().unwrap_or(0),
+    })
+}
+
+impl Client {
+    /// The answer to a GET of `path`, under `repository`'s Actions.
+    fn read_actions(&mut self, repository: &Repository, path: &str) -> Result<Value, String> {
+        let answer = self.ask_actions(repository, RestMethod::Get, path)?;
+        serde_json::from_slice(&answer).map_err(|e| format!("GitHub's answer was not read: {e}"))
+    }
+
+    fn ask_actions(
+        &mut self,
+        repository: &Repository,
+        method: RestMethod,
+        path: &str,
+    ) -> Result<Vec<u8>, String> {
+        self.owns(repository)?;
+        let Repository { owner, name, .. } = repository;
+        self.rest(method, &format!("/repos/{owner}/{name}/actions/{path}"))
+    }
+
+    fn post_actions(
+        &mut self,
+        repository: &Repository,
+        body: Option<Value>,
+        path: &str,
+    ) -> Result<(), String> {
+        self.ask_actions(repository, RestMethod::Post(body), path)
+            .map(drop)
+    }
+
+    /// Run `id` of `repository` with the jobs of its last attempt, and what it waits for.
+    pub fn action_run(&mut self, repository: &Repository, id: u64) -> Result<RunPage, String> {
+        let run = self.read_actions(repository, &format!("runs/{id}"))?;
+        let run = read_run(&run).ok_or_else(|| format!("no run {id} of {repository}"))?;
+        let mut jobs = Vec::new();
+        for page in 1..=JOB_PAGES {
+            let path = format!("runs/{id}/jobs?per_page={JOBS}&page={page}");
+            let read = self.read_actions(repository, &path)?;
+            let listed = read["jobs"].as_array().map_or(0, Vec::len);
+            jobs.extend((read["jobs"].as_array().into_iter().flatten()).filter_map(read_job));
+            if listed < JOBS {
+                break;
+            }
+        }
+        let gates = match run.waits_to_deploy() {
+            true => {
+                let read =
+                    self.read_actions(repository, &format!("runs/{id}/pending_deployments"))?;
+                let gates = read.as_array().into_iter().flatten();
+                gates.filter_map(read_gate).collect()
+            }
+            false => Vec::new(),
+        };
+        Ok(RunPage { run, jobs, gates })
+    }
+
+    /// The runs of `repository` that are `which`, the newest first, as many as are listed.
+    pub fn action_runs(
+        &mut self,
+        repository: &Repository,
+        which: Runs,
+    ) -> Result<Vec<ActionRun>, String> {
+        let mut runs = Vec::new();
+        for status in which.statuses() {
+            runs.extend(self.runs_of(repository, status)?);
+        }
+        runs.sort_by(|a: &ActionRun, b| b.started_at.cmp(&a.started_at).then(b.id.cmp(&a.id)));
+        runs.dedup_by_key(|run| run.id);
+        runs.truncate(LISTED);
+        Ok(runs)
+    }
+
+    /// The runs of commit `head` that wait for a person ([`ActionRun::waits`]): what a pull
+    /// request's checks do not say.
+    pub fn waiting_runs(
+        &mut self,
+        repository: &Repository,
+        head: &str,
+    ) -> Result<Vec<ActionRun>, String> {
+        let mut runs = self.runs_of(repository, &format!("&head_sha={head}"))?;
+        runs.retain(ActionRun::waits);
+        Ok(runs)
+    }
+
+    fn runs_of(&mut self, repository: &Repository, query: &str) -> Result<Vec<ActionRun>, String> {
+        let read = self.read_actions(repository, &format!("runs?per_page={LISTED}{query}"))?;
+        let runs = read["workflow_runs"].as_array().into_iter().flatten();
+        Ok(runs.filter_map(read_run).collect())
+    }
+
+    /// The log of job `job` as plain text, its lines' timestamps and colors left out.
+    pub fn check_log(&mut self, repository: &Repository, job: u64) -> Result<String, String> {
+        let log = self.ask_actions(repository, RestMethod::Get, &format!("jobs/{job}/logs"))?;
+        Ok(super::plain_log(&String::from_utf8_lossy(&log)))
+    }
+
+    /// Starts all jobs of run `run` again.
+    pub fn rerun(&mut self, repository: &Repository, run: u64) -> Result<(), String> {
+        self.post_actions(repository, None, &format!("runs/{run}/rerun"))
+    }
+
+    /// Starts the failed jobs of run `run` again.
+    pub fn rerun_failed_jobs(&mut self, repository: &Repository, run: u64) -> Result<(), String> {
+        self.post_actions(repository, None, &format!("runs/{run}/rerun-failed-jobs"))
+    }
+
+    /// Starts job `job` again, and those that need it.
+    pub fn rerun_job(&mut self, repository: &Repository, job: u64) -> Result<(), String> {
+        self.post_actions(repository, None, &format!("jobs/{job}/rerun"))
+    }
+
+    pub fn cancel_run(&mut self, repository: &Repository, run: u64) -> Result<(), String> {
+        self.post_actions(repository, None, &format!("runs/{run}/cancel"))
+    }
+
+    /// Lets run `run`, of a pull request whose author is new to the repository, start.
+    pub fn approve_run(&mut self, repository: &Repository, run: u64) -> Result<(), String> {
+        self.post_actions(repository, None, &format!("runs/{run}/approve"))
+    }
+
+    /// Lets run `run` deploy to `environments` ([`Gate::environment`]), or refuses it, which
+    /// fails the run, with `comment` for those who look at it.
+    pub fn review_deployment(
+        &mut self,
+        repository: &Repository,
+        run: u64,
+        environments: &[u64],
+        approve: bool,
+        comment: &str,
+    ) -> Result<(), String> {
+        let state = if approve { "approved" } else { "rejected" };
+        let body = json!({ "environment_ids": environments, "state": state, "comment": comment });
+        let path = format!("runs/{run}/pending_deployments");
+        (self.post_actions(repository, Some(body), &path)).map_err(|error| {
+            match error.contains(NOT_INSTALLED) {
+                true => "the GitHub App may not approve deployments here: it needs the \
+                         Deployments permission (read and write), accepted where it is installed"
+                    .into(),
+                false => error,
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    type Sent = Arc<Mutex<Vec<(RestMethod, String)>>>;
+
+    /// A client whose REST requests are answered by `answer`, and what it was asked.
+    fn client(answer: impl Fn(&str) -> Result<Value, String> + Send + 'static) -> (Client, Sent) {
+        let sent = Sent::default();
+        let seen = sent.clone();
+        let client = Client::new(Box::new(|_| Err("no GraphQL".into())));
+        let client = client.with_rest(Box::new(move |method, path| {
+            seen.lock().unwrap().push((method, path.to_owned()));
+            answer(path).map(|answer| answer.to_string().into_bytes())
+        }));
+        (client, sent)
+    }
+
+    fn node(id: u64, status: &str, conclusion: Option<&str>) -> Value {
+        json!({"id": id, "name": "release", "display_title": "release 1.0", "run_number": 7,
+            "run_attempt": 2, "event": "push", "status": status, "conclusion": conclusion,
+            "head_branch": "main", "head_sha": "abc", "actor": {"login": "ann"},
+            "triggering_actor": {"login": "bo"}, "created_at": "2026-01-01T00:00:00Z",
+            "run_started_at": format!("2026-01-02T00:00:{id:02}Z"),
+            "updated_at": "2026-01-02T00:10:00Z",
+            "html_url": format!("https://github.com/o/r/actions/runs/{id}")})
+    }
+
+    #[test]
+    fn a_run_is_read_with_its_jobs_and_what_it_waits_for() {
+        let (mut client, sent) = client(|path| {
+            Ok(match path.rsplit('/').next().unwrap() {
+                "9" => node(9, "waiting", None),
+                "pending_deployments" => json!([{"environment": {"id": 5, "name": "release"},
+                    "wait_timer": 0, "current_user_can_approve": true, "reviewers": [
+                        {"type": "User", "reviewer": {"login": "ann"}},
+                        {"type": "Team", "reviewer": {"name": "ops"}}]}]),
+                _ => json!({"jobs": [
+                    {"id": 1, "name": "build", "status": "completed", "conclusion": "success",
+                     "started_at": "2026-01-02T00:00:00Z", "completed_at": "2026-01-02T00:01:00Z",
+                     "html_url": "https://github.com/o/r/actions/runs/9/job/1",
+                     "steps": [{"name": "checkout", "status": "completed",
+                                "conclusion": "success", "number": 1}]},
+                    {"id": 2, "name": "publish", "status": "waiting", "conclusion": null}]}),
+            })
+        });
+        let page = client.action_run(&Repository::new("o", "r"), 9).unwrap();
+        assert!(page.run.waits_to_deploy() && page.run.waits() && page.run.going());
+        assert_eq!(page.run.actor.as_deref(), Some("bo"));
+        assert_eq!((page.run.number, page.run.attempt), (7, 2));
+        let states: Vec<_> = (page.jobs.iter())
+            .map(|j| (j.name.as_str(), j.state.as_str(), j.steps.len()))
+            .collect();
+        assert_eq!(states, [("build", "success", 1), ("publish", "waiting", 0)]);
+        assert_eq!(
+            page.gates,
+            [Gate {
+                environment: 5,
+                name: "release".into(),
+                can_approve: true,
+                reviewers: vec!["ann".into(), "ops".into()],
+                wait: 0,
+            }]
+        );
+        let asked: Vec<_> = sent.lock().unwrap().iter().map(|s| s.1.clone()).collect();
+        let on = |rest: &str| format!("/repos/o/r/actions/runs/9{rest}");
+        let jobs = on("/jobs?per_page=100&page=1");
+        assert_eq!(asked, [on(""), jobs, on("/pending_deployments")]);
+    }
+
+    #[test]
+    fn a_run_that_ended_waits_for_nothing() {
+        let (mut client, sent) = client(|path| {
+            Ok(match path.ends_with("/3") {
+                true => node(3, "completed", Some("failure")),
+                false => json!({ "jobs": [] }),
+            })
+        });
+        let page = client.action_run(&Repository::new("o", "r"), 3).unwrap();
+        assert!(page.run.failed() && !page.run.waits() && !page.run.going());
+        assert_eq!(sent.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn runs_are_listed_by_how_they_stand() {
+        let (mut client, sent) = client(|path| {
+            Ok(match path {
+                p if p.contains("=waiting") => json!({"workflow_runs": [node(1, "waiting", None)]}),
+                p if p.contains("=action_required") => {
+                    json!({"workflow_runs": [node(4, "completed", Some("action_required"))]})
+                }
+                _ => json!({"workflow_runs": [node(8, "completed", Some("success")),
+                    node(7, "waiting", None), node(6, "completed", Some("action_required"))]}),
+            })
+        });
+        let repository = Repository::new("o", "r");
+        let ids = |runs: Vec<ActionRun>| runs.iter().map(|r| r.id).collect::<Vec<_>>();
+        let waiting = client.action_runs(&repository, Runs::Waiting).unwrap();
+        assert!(waiting[0].waits_to_start() && waiting[1].waits_to_deploy());
+        assert_eq!(ids(waiting), [4, 1]);
+        assert_eq!(
+            ids(client.action_runs(&repository, Runs::All).unwrap()),
+            [8, 7, 6]
+        );
+        assert_eq!(
+            ids(client.waiting_runs(&repository, "abc").unwrap()),
+            [7, 6]
+        );
+        let last = sent.lock().unwrap().last().unwrap().1.clone();
+        assert_eq!(last, "/repos/o/r/actions/runs?per_page=50&head_sha=abc");
+    }
+
+    #[test]
+    fn a_run_is_started_stopped_and_approved() {
+        let (mut client, sent) = client(|_| Ok(json!({})));
+        let repository = Repository::new("o", "r");
+        client.rerun(&repository, 9).unwrap();
+        client.rerun_failed_jobs(&repository, 9).unwrap();
+        client.rerun_job(&repository, 2).unwrap();
+        client.cancel_run(&repository, 9).unwrap();
+        client.approve_run(&repository, 9).unwrap();
+        (client.review_deployment(&repository, 9, &[5, 6], true, "go")).unwrap();
+        (client.review_deployment(&repository, 9, &[5], false, "")).unwrap();
+        let sent = sent.lock().unwrap().clone();
+        let post = |path: &str| {
+            let path = format!("/repos/o/r/actions/{path}");
+            (RestMethod::Post(None), path)
+        };
+        assert_eq!(
+            sent[..5],
+            [
+                post("runs/9/rerun"),
+                post("runs/9/rerun-failed-jobs"),
+                post("jobs/2/rerun"),
+                post("runs/9/cancel"),
+                post("runs/9/approve"),
+            ]
+        );
+        let review = |body: Value| {
+            let path = "/repos/o/r/actions/runs/9/pending_deployments".to_owned();
+            (RestMethod::Post(Some(body)), path)
+        };
+        let (go, stop) = (
+            json!({"environment_ids": [5, 6], "state": "approved", "comment": "go"}),
+            json!({"environment_ids": [5], "state": "rejected", "comment": ""}),
+        );
+        assert_eq!(sent[5..], [review(go), review(stop)]);
+    }
+
+    #[test]
+    fn an_app_that_may_not_deploy_says_which_permission_it_needs() {
+        let (mut client, _) = client(|_| Err(format!("403 Forbidden: {NOT_INSTALLED}")));
+        let repository = Repository::new("o", "r");
+        let error = (client.review_deployment(&repository, 9, &[5], true, "")).unwrap_err();
+        assert!(error.contains("Deployments permission"), "{error}");
+    }
+
+    #[test]
+    fn another_host_s_run_is_not_read_here() {
+        let (mut client, sent) = client(|_| Ok(json!({})));
+        let mut there = Repository::new("o", "r");
+        there.host = "ghe.example.com".into();
+        assert!(client.action_run(&there, 9).is_err() && client.cancel_run(&there, 9).is_err());
+        assert!(sent.lock().unwrap().is_empty());
+    }
+}

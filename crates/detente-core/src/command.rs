@@ -665,6 +665,9 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<u64>,
     },
+    /// Opens what `link` is to ([`crate::links::parse`]) from the repository at `repo` when it
+    /// is that one's, else from a folder opened lately that is (AGENT-12).
+    Follow { repo: PathBuf, link: String },
     /// Opens the repository containing `path` (a directory, or a file to show) as `detente PATH`
     /// does (CLI-1): its conflicts in a conflict tab, else a new window showing its work tree.
     /// Without a path, opens a window on the welcome page (WORKSP-14).

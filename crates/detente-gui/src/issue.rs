@@ -241,7 +241,7 @@ impl Workspace {
         let root = list.repo.root().to_path_buf();
         let repository = list.repository.clone();
         let focus = list.focus_handle().clone();
-        if self.show_issue_tab_of(&(root.clone(), number), window, cx) {
+        if (self.show_issue_tab_of(&(root.clone(), number), window, cx)).is_some() {
             return;
         }
         let shown = self.new_shown_issue(root.clone(), repository, number, focus, window, cx);
@@ -401,33 +401,30 @@ impl Workspace {
         tab
     }
 
-    /// Shows the tab of issue `key`, when one shows it.
+    /// Shows the tab of issue `key`, when one shows it. Returns its view.
     fn show_issue_tab_of(
         &mut self,
         key: &(PathBuf, u64),
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) -> Option<u64> {
         let tab = self
             .issue_tabs
             .get(key)
             .and_then(|shown| shown.tab.as_ref());
-        let Some(tab) = tab.map(|(_, tab)| tab.entity_id()) else {
-            return false;
-        };
+        let tab = tab.map(|(_, tab)| tab.entity_id())?;
         let found = self.panes().into_iter().find_map(|pane| {
             let is = |t: &crate::workspace::Tab| match &t.view {
                 View::Issue(view) => view.entity_id() == tab,
                 _ => false,
             };
-            Some((pane.id, pane.tabs.iter().position(is)?))
+            let index = pane.tabs.iter().position(is)?;
+            Some((pane.id, index, pane.tabs[index].id))
         });
-        let Some((pane, index)) = found else {
-            return false;
-        };
+        let (pane, index, view) = found?;
         self.issue_at = Some(key.clone());
         self.activate(pane, index, window, cx);
-        true
+        Some(view)
     }
 
     /// Shows issue `number` of the work tree `repo` in a tab, reading it: what a closed tab is
@@ -450,18 +447,21 @@ impl Workspace {
                 list.issue = None;
             }
         }
-        if !self.show_issue_tab_of(&key, window, cx) {
+        if let Some(view) = self.show_issue_tab_of(&key, window, cx) {
+            return Ok(view);
+        }
+        {
             let repository = repo.github().ok().map(|(_, repository)| repository);
             let focus = cx.focus_handle();
             let shown = self.new_shown_issue(root.clone(), repository, number, focus, window, cx);
             let boxes = self.issue_texts.remove(&key);
-            self.add_issue_tab(shown, window, cx)?;
+            let view = self.add_issue_tab(shown, window, cx)?;
             self.read_issue_at(&root, number, cx);
             if let Some((title, body)) = boxes {
                 self.make_issue_boxes(title, body, window, cx);
             }
+            Ok(view)
         }
-        self.shown().ok_or_else(|| "no view shows the issue".into())
     }
 
     /// Keeps what is written in a tab that is gone, and drops what it showed.

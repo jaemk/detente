@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::git::Repo;
 use crate::settings::TokenSource;
 
+mod actions;
 mod new_pull;
 mod news;
 mod references;
@@ -19,6 +20,7 @@ mod rules;
 mod stack;
 mod timeline;
 
+pub use actions::{ActionRun, Gate, Job, RunPage, Runs};
 pub use new_pull::{HeadBranch, PullTarget, suggest};
 pub use news::{News, Told, What};
 pub use references::link_references;
@@ -746,6 +748,16 @@ pub fn check_word(state: &str) -> String {
         "startup_failure" => "failed to start".into(),
         "action_required" => "needs action".into(),
         other => other.replace('_', " "),
+    }
+}
+
+/// What state `state` of a GitHub Actions run, job, or step says ([`ActionRun::state`]): as
+/// [`check_word`], telling what is queued and what waits for someone.
+pub fn run_word(state: &str) -> String {
+    match state {
+        "queued" | "requested" | "pending" => "queued".into(),
+        "waiting" | "action_required" => "waiting for approval".into(),
+        _ => check_word(state),
     }
 }
 
@@ -3232,24 +3244,6 @@ impl Client {
         let query =
             "mutation($issue: ID!) { reopenIssue(input: {issueId: $issue}) { clientMutationId } }";
         self.graphql(query, json!({ "issue": issue })).map(drop)
-    }
-
-    /// The log of GitHub Actions job `job` as plain text, its lines' timestamps and colors
-    /// left out.
-    pub fn check_log(&mut self, repository: &Repository, job: u64) -> Result<String, String> {
-        self.owns(repository)?;
-        let Repository { owner, name, .. } = repository;
-        let path = format!("/repos/{owner}/{name}/actions/jobs/{job}/logs");
-        let log = self.rest(RestMethod::Get, &path)?;
-        Ok(plain_log(&String::from_utf8_lossy(&log)))
-    }
-
-    /// Starts the failed jobs of GitHub Actions workflow run `run` again.
-    pub fn rerun_failed_jobs(&mut self, repository: &Repository, run: u64) -> Result<(), String> {
-        self.owns(repository)?;
-        let Repository { owner, name, .. } = repository;
-        let path = format!("/repos/{owner}/{name}/actions/runs/{run}/rerun-failed-jobs");
-        self.rest(RestMethod::Post(None), &path).map(drop)
     }
 
     /// The labels of `repository` as (node id, name), by name: all of them, a page at a time.
@@ -6878,22 +6872,6 @@ mod tests {
         // Kept before hosts were.
         let kept: Repository = serde_json::from_value(json!({"owner": "o", "name": "n"})).unwrap();
         assert_eq!(kept, here);
-    }
-
-    #[test]
-    fn a_run_s_failed_jobs_are_started_again() {
-        let asked = Arc::new(Mutex::new(Vec::new()));
-        let seen = asked.clone();
-        let client = Client::new(transport(Vec::new(), Arc::default()));
-        let mut client = client.with_rest(Box::new(move |method, path| {
-            seen.lock().unwrap().push((method, path.to_owned()));
-            Ok(Vec::new())
-        }));
-        let repository = Repository::new("o", "r");
-        client.rerun_failed_jobs(&repository, 9).unwrap();
-        let sent = asked.lock().unwrap().clone();
-        let path = "/repos/o/r/actions/runs/9/rerun-failed-jobs".to_owned();
-        assert_eq!(sent, [(RestMethod::Post(None), path)]);
     }
 
     #[test]

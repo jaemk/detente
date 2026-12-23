@@ -19,13 +19,15 @@ use gpui::{
 use super::{DiffView, Item, Pick};
 
 /// The color of check or review state `state`.
-fn state_color(state: &str, cx: &App) -> Hsla {
+pub(crate) fn state_color(state: &str, cx: &App) -> Hsla {
     let theme = cx.theme();
     match state {
         "success" | "approved" => theme.success,
         "failure" | "error" | "changes_requested" | "cancelled" | "timed_out"
         | "startup_failure" => theme.red,
-        "pending" | "expected" | "action_required" => theme.warning,
+        "pending" | "expected" | "queued" | "in_progress" | "waiting" | "action_required" => {
+            theme.warning
+        }
         _ => theme.muted_foreground,
     }
 }
@@ -45,13 +47,13 @@ fn failed_first(checks: &[Check]) -> impl Iterator<Item = (usize, &Check)> {
 }
 
 /// The icon of check state `state`.
-fn check_icon(state: &str) -> IconName {
+pub(crate) fn check_icon(state: &str) -> IconName {
     match state {
         "success" => IconName::CircleCheck,
         "failure" | "error" | "cancelled" | "timed_out" | "startup_failure" => IconName::CircleX,
         "pending" | "expected" | "queued" | "in_progress" => IconName::Clock,
         // Waits for someone to act, e.g. to approve a run.
-        "action_required" => IconName::TriangleAlert,
+        "action_required" | "waiting" => IconName::TriangleAlert,
         _ => IconName::CircleDashed,
     }
 }
@@ -962,7 +964,9 @@ impl DiffView {
                     .child(crate::chrome::send_hint(cx)),
             )
         });
-        let checks = (pull.checks_state.is_some() || !pull.checks.is_empty()).then(|| {
+        let waiting = &self.pr.waiting_runs;
+        let any_checks = pull.checks_state.is_some() || !pull.checks.is_empty();
+        let checks = (any_checks || !waiting.is_empty()).then(|| {
             let state = pull.checks_state.clone().unwrap_or("none".into());
             let rerun = (!super::actions::failed_runs(&pull.checks).is_empty()).then(|| {
                 Button::new("rerun-failed")
@@ -992,10 +996,12 @@ impl DiffView {
                         .child(div().flex_1())
                         .children(rerun),
                 )
+                .children(waiting.iter().map(|run| self.waiting_run(run, cx)))
                 .children(listed.into_iter().flatten().map(|(i, check)| {
                     let color = state_color(&check.state, cx);
-                    // A check with a page opens it: its run and logs.
+                    // A check opens its run, or its page when it is not of GitHub Actions.
                     let url = check.url.clone();
+                    let run = check.run.map(|id| self.run_opener(&pull.repository, id));
                     let failed = !matches!(
                         check.state.as_str(),
                         "success" | "pending" | "neutral" | "skipped" | "expected"
@@ -1025,10 +1031,16 @@ impl DiffView {
                         .px_1()
                         .rounded_md()
                         .text_sm()
-                        .when_some(url, |d, url| {
-                            d.cursor_pointer()
-                                .hover(|d| d.bg(hover))
-                                .on_click(move |_, _, cx| cx.open_url(&url))
+                        .when(url.is_some() || run.is_some(), |d| {
+                            d.cursor_pointer().hover(|d| d.bg(hover)).on_click(
+                                move |_, window, cx| match (&run, &url) {
+                                    (Some(run), _) => {
+                                        window.dispatch_action(Box::new(run.clone()), cx)
+                                    }
+                                    (None, Some(url)) => cx.open_url(url),
+                                    (None, None) => {}
+                                },
+                            )
                         })
                         .child(
                             Icon::new(check_icon(&check.state))

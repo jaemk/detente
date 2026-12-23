@@ -67,6 +67,14 @@ pub(crate) fn of(view: &View, cx: &gpui::App) -> Option<Reopen> {
                 number: issue.number(),
             })
         }
+        View::Run(run) => {
+            let run = run.read(cx);
+            Some(Reopen::Run {
+                root: run.repo().root().to_path_buf(),
+                repository: run.repository.clone(),
+                id: run.id,
+            })
+        }
         View::Waiting(waiting) => Some(waiting.read(cx).what.clone()),
     }
 }
@@ -111,6 +119,11 @@ enum Reading {
     Issue {
         repo: Repo,
         number: u64,
+    },
+    Run {
+        repo: Repo,
+        repository: Repository,
+        id: u64,
     },
 }
 
@@ -162,6 +175,15 @@ impl Reading {
                 repo: discover(&root)?,
                 repository,
                 number,
+            },
+            Reopen::Run {
+                root,
+                repository,
+                id,
+            } => Self::Run {
+                repo: discover(&root)?,
+                repository,
+                id,
             },
             Reopen::Issue { root, number } => Self::Issue {
                 repo: discover(&root)?,
@@ -261,6 +283,11 @@ impl Workspace {
                 self.start_pull(repo, pull, base, window, cx)?
             }
             Reading::Issue { repo, number } => self.reopen_issue_tab(&repo, number, window, cx)?,
+            Reading::Run {
+                repo,
+                repository,
+                id,
+            } => self.open_run(repo, repository, id, window, cx)?,
         };
         // A tab already showing it stays where it is.
         if let Some((pane, index)) = at
@@ -383,6 +410,11 @@ impl Workspace {
                 self.read_issue_at(&root, number, cx);
                 View::Issue(view)
             }
+            Reading::Run {
+                repo,
+                repository,
+                id,
+            } => View::Run(self.run_view(repo, repository, id, window, cx)),
         }
     }
 }

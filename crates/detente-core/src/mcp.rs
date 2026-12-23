@@ -408,6 +408,7 @@ impl<'a> Server<'a> {
             "open" => self.open(args),
             "open_diff" => self.open_diff(args),
             "open_pr" => self.open_pr(args),
+            "open_link" => self.open_link(args),
             "list_pull_requests" => self.list_pull_requests(args),
             "definition" => self.symbol(args, command::SymbolAsk::Definition),
             "references" => self.symbol(args, command::SymbolAsk::References),
@@ -682,6 +683,23 @@ impl<'a> Server<'a> {
         };
         let outcome = self.send_making_window(open)?;
         to_value(outcome)
+    }
+
+    fn open_link(&mut self, args: &Value) -> Result<Value, String> {
+        let link = string(args, "url")?.ok_or("open_link needs a url")?;
+        // A pull request opens read, as open_pr opens it.
+        if let Some(crate::links::Link::Pull { .. }) = crate::links::parse(&link)
+            && github::parse_pull(&link).is_some()
+        {
+            let mut args = args.clone();
+            args["pull"] = json!(link);
+            return self.open_pr(&args);
+        }
+        if crate::links::parse(&link).is_none() {
+            return Err(format!("detente does not show {link}"));
+        }
+        let repo = self.repo_dir(args)?;
+        to_value(self.send_making_window(Command::Follow { repo, link })?)
     }
 
     /// The repository and work tree file `args`' `path` names, from `repo` or the server's
@@ -1526,15 +1544,17 @@ fn settings() -> Settings {
 fn links_wanted(settings: &Settings) -> String {
     match settings.agent.links {
         LinksTo::Web if !settings.web.url.trim().is_empty() => format!(
-            " When you give the user a link to a pull request, issue, commit, comparison, or list \
-             of pull requests on github.com, give it on {site} in place of GitHub: \
-             {site}/pr/OWNER/NAME/N, /issue/OWNER/NAME/N, /commit/OWNER/NAME/SHA, \
+            " When you give the user a link to a pull request, issue, Actions run, commit, \
+             comparison, or list of pull requests on github.com, give it on {site} in place of GitHub: \
+             {site}/pr/OWNER/NAME/N, /issue/OWNER/NAME/N, /run/OWNER/NAME/ID, \
+             /commit/OWNER/NAME/SHA, \
              /compare/OWNER/NAME/A...B, /pr/OWNER/NAME. `detente link URL` prints it.",
             site = settings.web.url.trim().trim_end_matches('/'),
         ),
         LinksTo::Desktop => " The user reads GitHub in detente: show a pull request with open_pr \
-            and a file with open in place of giving a GitHub link. In a list, give \
-            detente://pr/OWNER/NAME/N links; `detente link URL` prints them."
+            and an issue, Actions run, commit, or file with open_link in place of giving a \
+            GitHub link. In a list, give detente://pr/OWNER/NAME/N links; `detente link URL` \
+            prints them."
             .into(),
         _ => String::new(),
     }
@@ -1552,7 +1572,9 @@ fn initialize(params: &Value, settings: &Settings) -> Value {
             open shows a file (optionally at a revision, scrolled to and highlighting lines) in \
             this session's window and returns the view id; open_diff shows what changed \
             (in the repository, a directory, or a file) between revisions or against the work \
-            tree; open_pr shows a GitHub pull request and its changes; highlight and clear mark \
+            tree; open_pr shows a GitHub pull request and its changes; open_link shows an \
+            issue, a GitHub Actions run (which the user can approve there), or a commit; \
+            highlight and clear mark \
             lines in a \
             view; get_layout and layout read and arrange the window's panes, e.g. to show two \
             files side by side; get_selection reads what the user selected; ask puts a question \
@@ -1903,6 +1925,19 @@ pub fn tools() -> Value {
                     "pane": { "type": "integer", "description": "Pane id (from get_layout) to open in; the focused pane when omitted." },
                 },
                 "required": ["pull"],
+            },
+        },
+        {
+            "name": "open_link",
+            "title": "Open a GitHub page",
+            "description": "Show what a github.com (or detente://) link is to in this session's window: an issue, a GitHub Actions run, a commit, a file, or a pull request. A run shows its jobs, and the buttons with which the user approves a deployment or a release it waits for: open the run for them and leave approving to them. Refused for other pages, and when no folder on this machine has the repository. Returns as open does.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "url": { "type": "string", "description": "e.g. https://github.com/OWNER/NAME/actions/runs/ID" },
+                    "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted. When it is of another, the folders the user opened lately are looked in." },
+                },
+                "required": ["url"],
             },
         },
         {
@@ -2663,7 +2698,7 @@ mod tests {
                     highlight: lines.map(|_| 2),
                     held: false,
                 }),
-                (target, Command::OpenPr { .. }) => Ok(Outcome::Opened {
+                (target, Command::OpenPr { .. } | Command::Follow { .. }) => Ok(Outcome::Opened {
                     window: match target {
                         Target::Window(id) => id,
                         _ => 5,
@@ -2976,7 +3011,7 @@ mod tests {
             told["instructions"].as_str().unwrap().to_owned()
         };
         let plain = told("");
-        assert!(!plain.contains("link"), "{plain}");
+        assert!(!plain.contains("detente link"), "{plain}");
         let site = told("[agent]\nlinks = \"web\"\n[web]\nurl = \"https://phone.example/\"\n");
         assert!(
             site.contains("https://phone.example/pr/OWNER/NAME/N"),
@@ -3004,6 +3039,7 @@ mod tests {
                 "open",
                 "open_diff",
                 "open_pr",
+                "open_link",
                 "list_pull_requests",
                 "definition",
                 "references",
@@ -3111,6 +3147,36 @@ mod tests {
                     )
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn open_link_sends_what_the_app_shows() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let mut open = |id, args: Value| call(&mut server, id, "open_link", args);
+        let refused = |result: Value| result["content"][0]["text"].as_str().unwrap().to_owned();
+        assert_eq!(refused(open(1, json!({}))), "open_link needs a url");
+        let page = "https://github.com/o/n/releases";
+        assert_eq!(
+            refused(open(2, json!({"url": page}))),
+            format!("detente does not show {page}")
+        );
+        assert!(sent.borrow().is_empty());
+
+        let run = "https://github.com/o/n/actions/runs/7";
+        let opened = open(3, json!({"url": run}));
+        assert_eq!(opened["structuredContent"]["outcome"], "opened");
+        let repo = crate::git::Repo::discover(dir.path()).unwrap();
+        let sent = sent.borrow();
+        let Command::Follow { repo: from, link } = &sent[0].1 else {
+            panic!("{:?}", sent[0]);
+        };
+        assert_eq!(link, run);
+        assert_eq!(
+            crate::git::Repo::discover(from).unwrap().root(),
+            repo.root()
         );
     }
 
