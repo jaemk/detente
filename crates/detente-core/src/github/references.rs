@@ -98,7 +98,17 @@ fn link_paragraph(paragraph: &mut String, repository: &str, host: &str, out: &mu
             '\\' => 1 + rest[1..].chars().next().map_or(0, char::len_utf8),
             '`' => code_span(rest),
             '[' => link(rest),
-            '<' => html(rest),
+            '!' | '<' => match image(rest) {
+                Some((length, target)) => {
+                    out.push_str(&text[copied..at]);
+                    out.push_str(&format!("[{}]({target})", &rest[..length]));
+                    at += length;
+                    copied = at;
+                    continue;
+                }
+                None if c == '<' => html(rest),
+                None => 1,
+            },
             'h' | 'w' => url(rest, before),
             '#' | '@' => {
                 if let Some((length, target)) = reference(rest, before, repository, host) {
@@ -173,6 +183,28 @@ fn link(rest: &str) -> usize {
         }
     }
     1
+}
+
+/// The length and URL of the image `rest` starts with, `![TEXT](URL)` or an `img` tag, when it is
+/// on the web.
+fn image(rest: &str) -> Option<(usize, &str)> {
+    let (length, target) = if let Some(image) = rest.strip_prefix('!') {
+        let length = image.starts_with('[').then(|| link(image))?;
+        let (_, target) = image[..length].strip_suffix(')')?.rsplit_once("](")?;
+        (1 + length, target.split_whitespace().next()?)
+    } else {
+        let name = rest.get(1..5)?.to_ascii_lowercase();
+        if !name.starts_with("img") || !name.ends_with([' ', '\n', '\t']) {
+            return None;
+        }
+        let end = rest.find('>')?;
+        let source = rest[..end].split_once("src=")?.1;
+        let quote = source.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        (end + 1, source[1..].split_once(quote)?.0)
+    };
+    let plain = |c: char| !c.is_whitespace() && !"()<>[]\\".contains(c);
+    let web = target.starts_with("https://") || target.starts_with("http://");
+    (web && target.chars().all(plain)).then_some((length, target))
 }
 
 /// How far to go past the `<` `rest` starts with: a comment, an autolink, a tag, or the whole
@@ -282,6 +314,29 @@ mod tests {
             link_references("#1", "https://github.com/o/n/issues/2"),
             issue(1)
         );
+    }
+
+    #[test]
+    fn images_link_to_themselves() {
+        let linked = |markdown: &str| link_references(markdown, PAGE);
+        let image = "![a #1](https://x.y/a.png \"t\")";
+        assert_eq!(
+            linked(&format!("see {image} #2")),
+            format!("see [{image}](https://x.y/a.png) {}", issue(2))
+        );
+        let tag = "<img width=\"9\" alt=\"a\" src=\"https://x.y/a?b=c\" />";
+        assert_eq!(linked(tag), format!("[{tag}](https://x.y/a?b=c)"));
+        for markdown in [
+            "[![a](https://x.y/a.png)](u)",
+            "<a href=\"u\"><img src=\"https://x.y/a.png\"></a>",
+            "![a](docs/a.png) ![b] !",
+            "![a][b]",
+            "`![a](https://x.y/a.png)`",
+            "<img src=https://x.y/a.png>",
+            "<img",
+        ] {
+            assert_eq!(linked(markdown), markdown, "{markdown}");
+        }
     }
 
     #[test]
