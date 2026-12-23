@@ -135,13 +135,13 @@ The agent runs it in the background (in Claude Code, Bash with `run_in_backgroun
 
 ## Tours
 
-A tour is ordered steps, each a file and lines (or a file in a diff) with highlights and a note. You move with Next and Back (`f9` and `shift-f9`) and can agree, dismiss, or comment on each step. The result lists each step's reaction. "Step 1 of 3" opens a list of the steps with what you made of each, and clicking one goes there. "End tour" finishes early.
+A tour is ordered steps, each a file and lines (or a file in a diff) with highlights and a note. You move with Next and Back (`f9` and `shift-f9`) and can agree, dismiss, or comment on each step. The result lists each step's reaction. "Step 1 of 3" opens a list of the steps with what you made of each, and clicking one goes there, as clicking its part of the line under it does: green once agreed with, yellow dismissed, blue commented on. "End tour" finishes early.
 
 ![Step 1 of a tour: a note, Agree and Dismiss, a comment box, and Back and Next beside the diff](images/tour.png)
 
 ## Findings
 
-A finding has a severity (`high`, `medium`, `low`), a place, a title, and a Markdown body. The side panel lists them by severity. Tick the ones you want acted on (`secondary-alt-a` ticks the selected one), or All and None above the list. Select a finding to read it, write a note for the agent about it, or mark it "Not an issue" (`secondary-alt-d`), which tells the agent to leave it. The agent reads all of this with `list_findings` (ticked is `accepted`, not an issue is `dismissed`, the note is `comment`). "Tour the open findings" walks through the unticked ones.
+A finding has a severity (`high`, `medium`, `low`), a place, a title, and a Markdown body. The side panel counts each severity and lists them by it. Tick the ones you want acted on (`secondary-alt-a` ticks the selected one), or All and None above the list. Select a finding to read it, write a note for the agent about it, or mark it "Not an issue" (`secondary-alt-d`), which tells the agent to leave it. The agent reads all of this with `list_findings` (ticked is `accepted`, not an issue is `dismissed`, the note is `comment`). "Tour the open findings" walks through the unticked ones.
 
 "Ask the agent to fix N" sends the agent a message naming the ticked findings with your notes. Those are marked "sent" and unticked until you change your mind about one or edit its note. Remove drops a finding and "Remove all dismissed" the ones that are not issues. The agent has `remove_findings`.
 

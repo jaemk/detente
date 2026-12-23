@@ -6,8 +6,8 @@ use detente_core::command::{Owner, Reaction, Severity, Step, Style, TourStatus, 
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::text::TextView;
-use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
-use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*};
+use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
+use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
 
 use crate::workspace::Workspace;
 
@@ -429,6 +429,37 @@ impl Workspace {
         v_flex().children(rows).into_any_element()
     }
 
+    /// A line with a part for each of the tour's steps, colored by what the user made of it and
+    /// filled at the one shown. Clicking one shows it.
+    fn step_line(&self, tour: &Touring, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let (fg, rest) = (theme.foreground, theme.muted_foreground.opacity(0.3));
+        let (agreed, dismissed, commented) = (theme.success, theme.warning, theme.info);
+        let id = tour.id;
+        let parts = tour.reactions.iter().enumerate().map(|(i, reaction)| {
+            let color = match reaction.verdict {
+                _ if i == tour.current => fg,
+                Some(Verdict::Agree) => agreed,
+                Some(Verdict::Dismiss) => dismissed,
+                None if reaction.comment.is_some() => commented,
+                None => rest,
+            };
+            div()
+                .id(("tour-part", i))
+                .debug_selector(move || format!("tour-part-{i}"))
+                .flex_1()
+                .py_1()
+                .cursor_pointer()
+                .child(div().h(px(4.)).rounded_full().bg(color))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Err(error) = this.go_to_step(id, i, window, cx) {
+                        this.tell(error, cx);
+                    }
+                }))
+        });
+        h_flex().w_full().gap_0p5().children(parts)
+    }
+
     /// The panel showing the open tour's current step, if a tour is under way.
     pub(crate) fn tour_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let tour = self.open_tour()?;
@@ -472,6 +503,7 @@ impl Workspace {
         };
         let agree = judge("agree", "Agree", Verdict::Agree);
         let dismiss = judge("dismiss-step", "Dismiss", Verdict::Dismiss);
+        let line = self.step_line(tour, cx);
         let list = tour.listed.then(|| self.step_list(tour, cx));
         // Done and End tour both finish it with what was judged so far.
         let finishes = |name: &'static str, label: &'static str| {
@@ -498,8 +530,7 @@ impl Workspace {
                     h_flex()
                         .justify_between()
                         .text_sm()
-                        .text_color(muted)
-                        .child("Tour")
+                        .child(div().font_semibold().child("Tour"))
                         .child(
                             Button::new("tour-steps")
                                 .ghost()
@@ -511,6 +542,7 @@ impl Workspace {
                                 ),
                         ),
                 )
+                .child(line)
                 .children(list)
                 .child(div().text_xs().text_color(muted).child(place))
                 .child(crate::chrome::web_links(
