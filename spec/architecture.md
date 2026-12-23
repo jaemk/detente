@@ -82,7 +82,16 @@ whose token a sign in would not change, the panel says so instead (tests in
 
 An error naming where to install the GitHub App shows a button for that in its place, and Use
 gh's Token when the token used is the keychain's and `gh` has one (it sets `token = "gh"`, and
-what failed is read again). An error of a list, a check's log, or a pull request that did not
+what failed is read again), else Use Another Token..., which opens the docs on what to use where
+the app cannot be installed (`github::OTHER_TOKENS`). So does the panel's install page.
+
+A permission added to the GitHub App works only where someone accepted it since. The
+installations not given every permission detente uses (`github::Lacking`, from
+`/user/installations`) are read with the account: the login in the list is in the warning color
+with them in its tooltip, and the settings tab and an error naming where to install the app have
+Accept Permissions on NAME... for each, which opens its page on GitHub. While there are any they
+are read again when a list, a pull request, or the settings tab is shown, and when the window is
+come back to on that tab. `detente auth status` prints them. An error of a list, a check's log, or a pull request that did not
 open has Open on GitHub, which goes to its page there.
 
 Whose token github.com is asked with (`github::account`: the login, where the token comes from,

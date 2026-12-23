@@ -33,7 +33,18 @@ Review > Sign In to GitHub... does what `detente auth login` does for github.com
 
 The list of pull requests shows the login github.com is asked as, and its tooltip where the token comes from. The settings tab (GitHub) shows both, with Sign Out..., which removes the token from the keychain, as does Review > Sign Out of GitHub....
 
-Where the GitHub App is not installed, nothing can be posted and a private repository cannot be read. The error then has Install the GitHub App..., and, when `gh` is signed in too, Use gh's Token, which sets `token = "gh"`.
+Where the GitHub App is not installed, nothing can be posted and a private repository cannot be read. The error then has Install the GitHub App..., and Use gh's Token, which sets `token = "gh"`, or when `gh` is not signed in, Use Another Token..., which opens the section below.
+
+A permission added to the app after it was installed works only once it is accepted there. Until then the login in the list of pull requests is in the warning color, and the settings tab (GitHub) and a refused action have Accept Permissions on NAME..., which opens the installation's page on GitHub. `detente auth status` lists them too.
+
+## Where the app cannot be installed
+
+An organization may not allow the app. Only an owner installs it there; GitHub's install page sends them a request when you are not one. Without it, use one of these, which act as you, in every repository you can use:
+
+- `gh`'s token: `gh auth login`, then in the settings tab (GitHub) set Token from to gh, or in the settings file `token = "gh"`.
+- A [personal access token](#storing-a-personal-access-token): `detente auth set-token` stores it in place of the app's. A classic one needs the `repo` scope, a fine-grained one the [permissions](#permissions) below.
+
+The token is used for every repository on github.com, not only that organization's. An organization that uses SAML single sign-on has to have the token authorized for it (on GitHub: Settings, Developer settings, Personal access tokens, Configure SSO), and one that restricts personal access tokens may have to approve it.
 
 ## GitHub Enterprise
 

@@ -53,6 +53,13 @@ impl SettingsView {
         crate::account::ensure(cx);
         cx.observe_global_in::<AppSettings>(window, Self::sync)
             .detach();
+        // Back from GitHub, where the app's permissions are accepted.
+        cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                crate::account::recheck(cx);
+            }
+        })
+        .detach();
         let adding = fields::Adding::new(window, cx);
         let keys = keys::Keys::new(window, cx);
         let mut view = SettingsView {

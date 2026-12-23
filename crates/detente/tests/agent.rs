@@ -288,6 +288,13 @@ fn the_skill_names_only_tools_and_arguments_that_exist() {
             "the skill calls {tool}, which is not a tool"
         );
     }
+    // Each tool is named in backticks somewhere, but the one `detente agent` does not call.
+    for tool in names.iter().filter(|tool| **tool != "set_label") {
+        assert!(
+            skill.contains(&format!("`{tool}`")),
+            "the skill does not name the tool {tool}"
+        );
+    }
     // Each `snake_case` word in backticks is a tool or an argument.
     let quoted = skill.split('`').skip(1).step_by(2);
     for word in

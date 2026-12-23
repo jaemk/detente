@@ -26,6 +26,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Actions reverts a merged pull request, restores its deleted branch, and adds an open one to its
   base's merge queue or takes it out.
 - Comments can be hidden, with a reason, and shown again. One hidden on GitHub is folded.
+- Permissions the GitHub App was not given where it is installed are named in the settings tab, at a
+  refused action, and by `detente auth status`, with where to accept them.
+- Where the GitHub App cannot be installed, a refusal and the sign-in panel offer `gh`'s token or the
+  docs on using another.
 
 ### Changed
 

@@ -13,6 +13,7 @@ use crate::settings::TokenSource;
 
 mod about;
 mod actions;
+mod installed;
 mod new_pull;
 mod news;
 mod references;
@@ -23,6 +24,7 @@ mod timeline;
 
 pub use about::{About, Deleted, HIDE_REASONS, Hiding, Linked, Milestone, Subscription};
 pub use actions::{ActionRun, Gate, Job, RunPage, Runs};
+pub use installed::{Installed, Lacking};
 pub use new_pull::{HeadBranch, PullTarget, suggest};
 pub use news::{News, Told, What};
 pub use references::link_references;
@@ -1439,10 +1441,10 @@ pub fn keychain_token(host: &str) -> Result<Option<String>, Unkept> {
         .map_err(Unkept::Ended)
 }
 
-/// How many installations of the GitHub App the token of `host` can use.
-pub fn installations(host: &str, token: &str) -> Result<u64, String> {
+/// The installations of the GitHub App the token of `host` can use.
+pub fn installations(host: &str, token: &str) -> Result<Installed, String> {
     crate::ui_thread::waits("a request to GitHub");
-    let url = format!("{}/user/installations?per_page=1", api_urls(host).1);
+    let url = format!("{}/user/installations?per_page=100", api_urls(host).1);
     let mut response = rest_headers(agent().get(url), token)
         .call()
         .map_err(|e| lost(&e))?;
@@ -1450,7 +1452,7 @@ pub fn installations(host: &str, token: &str) -> Result<u64, String> {
     let value: Value = (response.body_mut().read_json())
         .map_err(|e| format!("GitHub answered {status} with no JSON: {e}"))?;
     match status.is_success() {
-        true => Ok(value["total_count"].as_u64().unwrap_or(0)),
+        true => Ok(Installed::of(&value, host)),
         false => Err(format!("GitHub answered {status}")),
     }
 }
@@ -1638,6 +1640,8 @@ pub struct Account {
     pub app: bool,
     /// Whether `gh` has a token too, which could be used in place of the keychain's.
     pub gh: bool,
+    /// Where the GitHub App was not given every permission detente uses.
+    pub lacking: Vec<Lacking>,
 }
 
 /// Whose the token for `host` is that the settings `github` choose.
@@ -1648,10 +1652,14 @@ pub fn account(github: &crate::settings::GitHub, host: &str) -> Result<Account, 
         Unconfirmed::Unasked(said) => said,
     })?;
     let kept = source == TokenSource::Keychain;
+    let app = kept && matches!(kept_token(host), Ok(Some(Kept::App { .. })));
+    // Not known, nothing is said to be missing.
+    let installed = app.then(|| installations(host, &token).unwrap_or_default());
     Ok(Account {
         login,
         source,
-        app: kept && matches!(kept_token(host), Ok(Some(Kept::App { .. }))),
+        app,
+        lacking: installed.unwrap_or_default().lacking,
         gh: kept && from_gh(host).is_some_and(|token| !token.trim().is_empty()),
     })
 }
@@ -1870,6 +1878,11 @@ const NOT_INSTALLED: &str = "Resource not accessible by integration";
 /// How GitHub starts saying that a repository does not exist or the token may not read it.
 const UNSEEN: &str = "Could not resolve to a Repository with the name '";
 
+/// What to use where the GitHub App cannot be installed, e.g. in an organization that does not
+/// allow it.
+pub const OTHER_TOKENS: &str =
+    "https://jaemk.github.io/detente/guide/github-token.html#where-the-app-cannot-be-installed";
+
 /// `error` as GitHub gave it, with what it means when it is the refusal of a GitHub App's
 /// token: the app is not installed on the repository, and where it is installed. A private
 /// repository without the app is answered as one that does not exist.
@@ -1884,10 +1897,7 @@ fn explained(error: &str, host: &str) -> String {
         return error.to_owned();
     };
     let install = crate::github_app::install_url(host, crate::github_app::SLUG);
-    format!(
-        "{why}: install the GitHub App at {install}, or use another token (see `detente auth \
-         status`)"
-    )
+    format!("{why}: install the GitHub App at {install}, or use another token (see {OTHER_TOKENS})")
 }
 
 /// What the keychain holds for a host ([`kept_token`]).
@@ -5976,14 +5986,16 @@ mod tests {
             refused,
             "the GitHub App is not installed on this repository, or may not do this there: \
              install the GitHub App at https://github.com/apps/detente-app/installations/new, or \
-             use another token (see `detente auth status`)"
+             use another token (see https://jaemk.github.io/detente/guide/github-token.html\
+             #where-the-app-cannot-be-installed)"
         );
         let unseen = "Could not resolve to a Repository with the name 'o/secret'.";
         assert_eq!(
             explained(unseen, GITHUB),
             "there is no repository o/secret, or it is private and the token may not read it: \
              install the GitHub App at https://github.com/apps/detente-app/installations/new, or \
-             use another token (see `detente auth status`)"
+             use another token (see https://jaemk.github.io/detente/guide/github-token.html\
+             #where-the-app-cannot-be-installed)"
         );
         assert_eq!(explained("Bad credentials", GITHUB), "Bad credentials");
         let rest = "GitHub answered 403 Forbidden: Resource not accessible by integration";

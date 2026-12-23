@@ -208,6 +208,12 @@ fn an_error_for_want_of_a_token_signs_in(cx: &mut TestAppContext) {
         vcx.opened_url().as_deref(),
         Some("https://github.com/apps/detente-app/installations/new")
     );
+    // Where an organization does not allow it, there are other tokens.
+    click(vcx, "other-token");
+    assert_eq!(
+        vcx.opened_url().as_deref(),
+        Some(detente_core::github::OTHER_TOKENS)
+    );
     fake.installed.store(true, Ordering::SeqCst);
     pass(vcx, 5);
     assert_eq!(step(&ws, vcx), Some(Step::Done { login }));
