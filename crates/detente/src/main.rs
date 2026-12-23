@@ -77,7 +77,7 @@ enum Command {
     /// highlight of its lines. Exits 2 when a file can't be
     /// opened or the app can't be reached.
     Open {
-        /// Files as `PATH`, `PATH:LINE`, or `PATH:START-END`.
+        /// Files as `PATH`, `PATH:LINE`, or `PATH:START-END`, or links as `detente` itself takes.
         #[arg(required = true)]
         paths: Vec<String>,
         /// Show the files at this revision instead of the work tree.
@@ -1313,6 +1313,7 @@ fn read_token() -> Result<String, String> {
 #[cfg(unix)]
 fn open(paths: &[String], rev: Option<String>, mut target: Target) -> ExitCode {
     use detente_core::command::{self, Outcome};
+    use detente_core::links;
 
     let cwd = std::env::current_dir().unwrap_or_default();
     let mut client = match connect() {
@@ -1324,7 +1325,15 @@ fn open(paths: &[String], rev: Option<String>, mut target: Target) -> ExitCode {
     };
     let mut failed = false;
     for arg in paths {
-        let open = match command::open_command(&cwd, arg, rev.clone(), None) {
+        let open = match links::is_url(arg) {
+            true if links::parse(arg).is_none() => Err(format!("detente does not show {arg}")),
+            true => Ok(command::Command::Follow {
+                repo: cwd.clone(),
+                link: arg.clone(),
+            }),
+            false => command::open_command(&cwd, arg, rev.clone(), None),
+        };
+        let open = match open {
             Ok(open) => open,
             Err(error) => {
                 eprintln!("error: {error}");

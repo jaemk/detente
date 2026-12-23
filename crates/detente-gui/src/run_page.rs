@@ -523,6 +523,22 @@ fn allowed(page: &RunPage, act: RunAct) -> bool {
     }
 }
 
+/// Why `page` lists no jobs, when it lists none.
+fn without_jobs(page: &RunPage) -> Option<&'static str> {
+    let run = &page.run;
+    if !page.jobs.is_empty() || run.waits_to_start() {
+        return None;
+    }
+    Some(match (run.going(), run.failed()) {
+        (true, _) => "No job has started yet.",
+        (_, true) => {
+            "It failed before any job started: its workflow file is likely invalid. GitHub's page \
+             says where."
+        }
+        _ => "It ran no jobs.",
+    })
+}
+
 /// How long `job` ran, or has.
 fn took(job: &Job) -> Option<String> {
     if job.state == "skipped" {
@@ -615,6 +631,13 @@ impl Render for RunTab {
                     .child(self.buttons(run, cx))
                     .children(done)
                     .children(error)
+                    .children(without_jobs(page).map(|why| {
+                        div()
+                            .debug_selector(|| "run-no-jobs".into())
+                            .text_sm()
+                            .text_color(muted)
+                            .child(why)
+                    }))
                     .child(v_flex().gap_0p5().children(jobs))
             }
         };

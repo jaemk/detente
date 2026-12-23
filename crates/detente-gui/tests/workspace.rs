@@ -3849,21 +3849,28 @@ fn tabs_with_one_name_show_their_directories() {
     let labels: Vec<String> = ["lib.rs", "lib.rs", "main.rs", "lib.rs"]
         .map(String::from)
         .into();
-    let paths = [
-        Some(PathBuf::from("a/src/lib.rs")),
-        Some(PathBuf::from("lib.rs")),
-        Some(PathBuf::from("src/main.rs")),
+    let at = |root: &str, path: &str| Some((PathBuf::from(root), PathBuf::from(path)));
+    let files = [
+        at("/r/one", "a/src/lib.rs"),
+        at("/r/one", "lib.rs"),
+        at("/r/two", "src/main.rs"),
         None,
     ];
     assert_eq!(
-        tab_hints(&labels, &paths),
+        tab_hints(&labels, &files),
         [Some("a/src".into()), Some(".".into()), None, None]
     );
     // An edited one (`lib.rs *`) keeps them.
     let labels: Vec<String> = ["lib.rs *", "lib.rs"].map(String::from).into();
     assert_eq!(
-        tab_hints(&labels, &paths[..2]),
+        tab_hints(&labels, &files[..2]),
         [Some("a/src".into()), Some(".".into())]
+    );
+    // Of two repositories, they show which.
+    let files = [at("/r/one", "lib.rs"), at("/r/two", "src/lib.rs")];
+    assert_eq!(
+        tab_hints(&labels, &files),
+        [Some("one".into()), Some("two/src".into())]
     );
 }
 

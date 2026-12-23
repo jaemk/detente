@@ -30,10 +30,13 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     highlight: lines.map(|_| 1),
                     held: false,
                 }),
+                Cmd::Follow { link, .. } if link.ends_with("/8") => {
+                    Err("o/n is in no folder opened here".into())
+                }
                 Cmd::OpenDiff { base, .. } if base.as_deref() == Some("missing") => {
                     Err("nothing changed".into())
                 }
-                Cmd::OpenDiff { .. } => Ok(Outcome::Opened {
+                Cmd::OpenDiff { .. } | Cmd::Follow { .. } => Ok(Outcome::Opened {
                     window: 7,
                     view: seen.len() as u64,
                     highlight: None,
@@ -59,6 +62,34 @@ fn repo() -> tempfile::TempDir {
     assert!(ok);
     std::fs::create_dir(dir.path().join("src")).unwrap();
     dir
+}
+
+#[test]
+fn opens_links_too() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let seen = app(&socket);
+    let repo = repo();
+    let issue = |number: u64| format!("https://github.com/o/n/issues/{number}");
+    let (shown, lost, other) = (issue(7), issue(8), "https://example.com/x");
+    Command::cargo_bin("detente")
+        .unwrap()
+        .args(["open", &shown, &lost, other])
+        .current_dir(repo.path())
+        .env(ipc::SOCKET_ENV, &socket)
+        .assert()
+        .code(2)
+        .stdout(format!("{shown}: window 7, view 1\n"))
+        .stderr(predicates::str::contains(format!(
+            "detente does not show {other}"
+        )));
+    let links: Vec<_> = (seen.lock().unwrap().iter())
+        .filter_map(|request| match &request.command {
+            Cmd::Follow { link, .. } => Some(link.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(links, [shown, lost]);
 }
 
 #[test]

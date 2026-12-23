@@ -3856,12 +3856,16 @@ impl Workspace {
         let marked = pane.id == self.focused && matches!(self.root, Node::Split { .. });
         let id = pane.id;
         let (tab_bar, tab_bg, tab_fg) = (theme.tab_bar, theme.background, theme.tab_foreground);
-        // Code views of files with the same name show their directories.
+        // Code views of files with the same name show their directories, and repositories.
         let labels: Vec<String> = pane.tabs.iter().map(|t| label(&t.view, cx)).collect();
-        let paths: Vec<Option<std::path::PathBuf>> = (pane.tabs.iter())
-            .map(|t| t.view.code().map(|c| c.read(cx).location.path.clone()))
+        let files: Vec<_> = (pane.tabs.iter())
+            .map(|t| {
+                let code = t.view.code()?.read(cx);
+                let root = code.repo().root().to_path_buf();
+                Some((root, code.location.path.clone()))
+            })
             .collect();
-        let hints = tab_hints(&labels, &paths);
+        let hints = tab_hints(&labels, &files);
         for (i, tab) in pane.tabs.iter().enumerate() {
             tab.view.set_in_front(i == pane.active, cx);
         }
@@ -4600,18 +4604,37 @@ fn welcome(window: &Window, cx: &gpui::App) -> gpui::Div {
 }
 
 /// What tells apart tabs whose `labels` are the same: the directory of each one's file in
-/// `paths`, from the repository root (`.` at the root). Others get none.
-pub fn tab_hints(labels: &[String], paths: &[Option<std::path::PathBuf>]) -> Vec<Option<String>> {
+/// `files` (a repository's root, and a path from it), from the repository root (`.` at the root),
+/// after the repository's name when they are of more than one. Others get none.
+pub fn tab_hints(
+    labels: &[String],
+    files: &[Option<(std::path::PathBuf, std::path::PathBuf)>],
+) -> Vec<Option<String>> {
     // The ` *` of unsaved edits does not tell two tabs apart.
     let bare: Vec<&str> = labels
         .iter()
         .map(|l| l.strip_suffix(" *").unwrap_or(l))
         .collect();
-    (bare.iter().zip(paths))
-        .map(|(l, path)| {
-            let shared = bare.iter().filter(|other| *other == l).count() > 1;
-            let dir = path.as_ref()?.parent()?.display().to_string();
-            shared.then(|| if dir.is_empty() { ".".into() } else { dir })
+    (bare.iter().zip(files))
+        .map(|(l, file)| {
+            let same = || (bare.iter().zip(files)).filter(|(other, _)| *other == l);
+            let (root, path) = file.as_ref()?;
+            if same().count() < 2 {
+                return None;
+            }
+            let dir = path.parent()?.display().to_string();
+            let elsewhere = |other: &Option<(std::path::PathBuf, _)>| {
+                other.as_ref().is_some_and(|(other, _)| other != root)
+            };
+            let repository = (root.file_name())
+                .filter(|_| same().any(|(_, other)| elsewhere(other)))
+                .map(|name| name.to_string_lossy().into_owned());
+            Some(match (repository, dir.is_empty()) {
+                (Some(repository), true) => repository,
+                (Some(repository), false) => format!("{repository}/{dir}"),
+                (None, true) => ".".into(),
+                (None, false) => dir,
+            })
         })
         .collect()
 }
