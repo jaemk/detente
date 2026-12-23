@@ -35,6 +35,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `escape` goes back to the diff from a button in it reached with `tab`, and from the commit message.
+  The diff's keys did nothing until it was clicked.
 - A new file in a directory that took the place of a tracked file can be put back once discarded,
   and discarding a file that took the place of a tracked directory no longer brings that directory's
   files back too.

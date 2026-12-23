@@ -50,7 +50,7 @@ Tests: `staging.rs` in the core, `crates/detente-gui/tests/staging.rs`, and the 
 Commit the index with a message; amend; sign-off and signing follow git config.
 
 Built: a box under the list of a work tree diff's changed files holds the message (WriteCommit,
-alt-m, goes to it; secondary-enter in it commits), with Amend and Sign off, and a button that says how many files it commits
+alt-m, goes to it; secondary-enter in it commits, escape goes back to the diff), with Amend and Sign off, and a button that says how many files it commits
 and, when it cannot, why. Amend gives the last commit's message to edit when none is written. The
 commit runs `git commit --file=-` off the UI thread, so hooks and signing run as configured; what
 git or a hook says when it fails shows over the message, which is kept. A first line over 72
