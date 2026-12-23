@@ -163,7 +163,11 @@ it is asked every fifth of those times. Checks seen to pass or fail send a notif
 (WORKSP-7); the pull request is not read again until its window is active, or the notification is
 clicked (`crates/detente-gui/tests/pulls.rs`).
 
-The header's Actions opens a row under it with what the pull request's state allows: Squash
+The header's Actions opens a panel under it. Its first line says how an open pull request stands,
+each part with an icon: its approvals (of those needed) or who requested changes, how many of its
+checks failed or are to finish, and whether it conflicts with or is behind its base (`stands`,
+`crates/detente-gui/src/diff/actions.rs`). Then come a row to merge it, one to change it (draft,
+base, closed), and one to work on it locally, with what the pull request's state allows: Squash
 and merge, Merge commit, and Rebase and merge for an open one that is not a draft, those its
 repository allows (`PullRequest::merge_methods`), the one the user merged by last first, each
 asking to confirm (`Confirm: ...` or Not yet) and expecting the head shown, so it fails if the
@@ -173,7 +177,7 @@ then are; a blank title is refused, and edited text counts as not sent (`has_uns
 branch after merging, unchecked, shows when the viewer can delete the head branch and it is in the
 repository, not a fork: after the merge it is deleted on GitHub (`Client::delete_ref`), and when
 that fails the merge stands and the notice says the branch was not deleted. Local branches are not
-touched. Over it a line says what GitHub says of merging
+touched. Over the rows a line says what GitHub says of merging, where the first line does not
 (`PullRequest::merge_state`): conflicts with the base, which disable the merge buttons; a branch
 behind the base; what its base branch's rules still want (`PullRequest::missing`, from the
 rulesets and branch protection in `PullRequest::rules`: approving reviews needed and given, who

@@ -42,6 +42,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Each listed pull request says the lines it adds and deletes, its comments, and whether it conflicts
   with its base. The recently viewed ones are read again, so they say as much, and whether they were
   merged or closed. `detente review` and `list_pull_requests` give the same.
+- A pull request's Actions start with how it stands (its approvals, checks, and conflicts), over a row
+  of buttons to merge it, one to change it, and one to work on it locally.
 - Comments, the timeline, and the commit graph say how long ago (`3d ago`), with the exact time in a
   tooltip, and the graph has its authors' badges.
 - The branch names in a pull request's header are cut short before what follows them is.

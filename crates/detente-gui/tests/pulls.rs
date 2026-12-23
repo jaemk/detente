@@ -1481,10 +1481,17 @@ fn the_header_says_what_stands_in_the_way_of_merging(cx: &mut TestAppContext) {
     assert_eq!(state(vcx), Some(MergeState::Conflicts));
     let chip = vcx.debug_bounds("merge-conflicts").unwrap();
 
-    // It opens the actions, which say why.
+    // It opens the actions, which say why, in rows.
     vcx.simulate_click(chip.center(), gpui::Modifiers::none());
     assert!(vcx.update(|_, cx| diff.read(cx).pr.actions_open));
-    assert!(vcx.debug_bounds("merge-note").is_some());
+    let height = |vcx: &mut VisualTestContext, part: &'static str| {
+        vcx.debug_bounds(part).map(|bounds| bounds.size.height)
+    };
+    assert!(height(vcx, "standing").unwrap() > gpui::px(0.));
+    assert!(height(vcx, "merge-note").is_none(), "said by the line");
+    let tops = ["actions-Merge", "actions-Pull request", "actions-Local"]
+        .map(|row| vcx.debug_bounds(row).unwrap().origin.y);
+    assert!(tops.is_sorted(), "{tops:?}");
 }
 
 #[gpui::test]
