@@ -13,6 +13,7 @@ use crate::settings::TokenSource;
 
 mod about;
 mod actions;
+mod details;
 mod installed;
 mod new_pull;
 mod news;
@@ -24,10 +25,11 @@ mod timeline;
 
 pub use about::{About, Deleted, HIDE_REASONS, Hiding, Linked, Milestone, Subscription};
 pub use actions::{ActionRun, Gate, Job, RunPage, Runs};
+pub use details::{DETAILS, Details, fold_details};
 pub use installed::{Installed, Lacking};
 pub use new_pull::{HeadBranch, OpenBranch, PullTarget, suggest};
 pub use news::{News, Told, What};
-pub use references::link_references;
+pub use references::{link_references, with_emoji};
 pub use rules::Rules;
 pub use stack::{Joining, Merging, Stack, StackPlace, Stacked};
 pub use timeline::{

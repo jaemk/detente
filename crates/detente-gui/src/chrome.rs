@@ -4,7 +4,7 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use detente_core::github::{PullState, Reviews, StackPlace};
+use detente_core::github::{PullState, Reviews, StackPlace, with_emoji};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::native_menu::NativeMenu;
@@ -218,7 +218,8 @@ pub fn state(icon: IconName, name: impl Into<SharedString>, color: Hsla) -> impl
         .child(name.into())
 }
 
-/// The title of a pull request or an issue, with what is between backticks as code.
+/// The title of a pull request or an issue, with what is between backticks as code and `:name:`
+/// as its emoji.
 pub fn title(text: &str, cx: &App) -> gpui::StyledText {
     let (text, code) = code_spans(text);
     let style = HighlightStyle {
@@ -233,13 +234,13 @@ pub fn plain_title(text: &str) -> String {
     code_spans(text).0
 }
 
-/// `text` without the backticks around code, and where the code is in it. One without its pair
-/// stays.
+/// `text` without the backticks around code and with each `:name:` out of it as its emoji, and
+/// where the code is in it. A backtick without its pair stays.
 fn code_spans(text: &str) -> (String, Vec<Range<usize>>) {
     let (mut shown, mut code) = (String::with_capacity(text.len()), Vec::new());
     let mut rest = text;
     while let Some((before, after)) = rest.split_once('`') {
-        shown.push_str(before);
+        shown.push_str(&with_emoji(before));
         rest = match after.split_once('`') {
             Some((inside, after)) if !inside.trim().is_empty() => {
                 let start = shown.len();
@@ -253,7 +254,7 @@ fn code_spans(text: &str) -> (String, Vec<Range<usize>>) {
             }
         };
     }
-    shown.push_str(rest);
+    shown.push_str(&with_emoji(rest));
     (shown, code)
 }
 
@@ -445,22 +446,6 @@ pub(crate) fn over_window(
     gpui::deferred(placed).with_priority(1).into_any_element()
 }
 
-/// `view` opening its links only on the web or as mail, those relative to `base` (the page
-/// its text is from, e.g. a pull request's URL) resolved against it; others, such as
-/// `file:` links or ones relative to no page, do nothing.
-pub fn web_links(
-    view: gpui::component::text::TextView,
-    base: Option<String>,
-) -> gpui::component::text::TextView {
-    view.on_link_click(
-        move |url, event, _, cx| match link_target(url, base.as_deref()) {
-            Some(target) if clicked(event) => cx.open_url(&target),
-            Some(_) => {}
-            None => log::info!("not opened: {url}"),
-        },
-    )
-}
-
 /// Whether `event` on a link follows it: not a right-click or a long press.
 pub(crate) fn clicked(event: &gpui::ClickEvent) -> bool {
     match event {
@@ -473,19 +458,6 @@ pub(crate) fn clicked(event: &gpui::ClickEvent) -> bool {
         gpui::ClickEvent::Keyboard(_) => true,
         gpui::ClickEvent::Touch(click) => !click.long_press,
     }
-}
-
-/// Markdown from GitHub page `page` (a pull request's or an issue's URL), its `#N` and `@name`
-/// linked and its links opening as [`web_links`] does.
-pub fn github_markdown(
-    id: impl Into<gpui::ElementId>,
-    markdown: &str,
-    page: &str,
-) -> gpui::component::text::TextView {
-    let linked = detente_core::github::link_references(markdown, page);
-    let view = gpui::component::text::TextView::markdown(id, linked)
-        .image_source(crate::web_pictures::source);
-    web_links(view, Some(page.to_owned()))
 }
 
 /// Where link `url` goes, relative to page `base` when it is relative: only `http`, `https`,

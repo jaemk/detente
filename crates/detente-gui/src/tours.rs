@@ -5,7 +5,6 @@
 use detente_core::command::{Owner, Reaction, Severity, Step, Style, TourStatus, Triage, Verdict};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
-use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
 
@@ -545,13 +544,11 @@ impl Workspace {
                 .child(line)
                 .children(list)
                 .child(div().text_xs().text_color(muted).child(place))
-                .child(crate::chrome::web_links(
-                    TextView::markdown(("note", at), step.note.clone()),
-                    None,
-                ))
+                .child(crate::markdown::text(("note", at), &step.note))
                 .children(notes.into_iter().enumerate().map(|(i, note)| {
-                    let note = TextView::markdown(("mark", i), note);
-                    div().text_sm().child(crate::chrome::web_links(note, None))
+                    div()
+                        .text_sm()
+                        .child(crate::markdown::text(("mark", i), &note))
                 }))
                 .child(h_flex().gap_2().child(agree).child(dismiss))
                 .child(Textarea::new(&tour.comment))

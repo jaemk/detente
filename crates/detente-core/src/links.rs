@@ -289,6 +289,24 @@ impl Link {
     }
 }
 
+/// Whether the app shows all that the page `url` does: a pull request, an issue, an Actions run,
+/// a commit, or a file, and not a place in a conversation or a page within one of these.
+pub fn shown_here(url: &str) -> bool {
+    let whole = !url.contains(['#', '?']);
+    match parse(url) {
+        Some(Link::Pull { number, .. }) => {
+            whole
+                && ["", "/files", "/changes", "/checks"].iter().any(|tab| {
+                    url.trim_end_matches('/')
+                        .ends_with(&format!("/{number}{tab}"))
+                })
+        }
+        Some(Link::Issue { .. } | Link::Run { .. } | Link::Commit { .. }) => whole,
+        Some(Link::File { .. }) => true,
+        Some(Link::Repository(_)) | None => false,
+    }
+}
+
 /// The link to give the user for `url`, a page on GitHub, as they chose (AGENT-12): `url`
 /// itself when neither the site nor the app shows such a page.
 pub fn given(url: &str, settings: &Settings) -> String {
@@ -368,6 +386,34 @@ mod tests {
                 .collect(),
             lines: lines.map(|(start, end)| Lines { start, end }),
         })
+    }
+
+    #[test]
+    fn pages_the_app_shows_whole_are_told_from_others() {
+        let page = |path: &str| shown_here(&format!("https://github.com/o/n{path}"));
+        for path in [
+            "/pull/12",
+            "/pull/12/files",
+            "/pull/12/",
+            "/issues/3",
+            "/actions/runs/5",
+            "/commit/0123abcd",
+            "/blob/main/src/a.rs#L3",
+        ] {
+            assert!(page(path), "{path}");
+        }
+        for path in [
+            "",
+            "/pull/12#issuecomment-1",
+            "/pull/12/files#diff-1",
+            "/pull/12/commits/0123abcd",
+            "/issues/3#issuecomment-1",
+            "/issues?q=x",
+            "/releases",
+        ] {
+            assert!(!page(path), "{path}");
+        }
+        assert!(!shown_here("mailto:a@b.c"));
     }
 
     #[test]

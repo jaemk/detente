@@ -25,6 +25,7 @@ toml_edit = "0.25.20"
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 ureq = { version = "3.6.0", default-features = false, features = ["gzip", "json", "rustls-no-provider", "platform-verifier"] }
 keyring = "4.2.0"
+emojis = "0.9.1"
 ring = "0.17.14"
 # Declarations (NAVIGA-6), in the versions gpui-component's highlighter uses.
 tree-sitter = "0.27.2"

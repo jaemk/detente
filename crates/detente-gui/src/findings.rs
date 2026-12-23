@@ -7,7 +7,6 @@ use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{Textarea, TextareaState};
-use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::component::{Disableable, Sizable, StyledExt};
 use gpui::{AnyElement, App, ClickEvent, Context, Entity, Task, Window, div, prelude::*};
@@ -984,9 +983,9 @@ impl Workspace {
             .px_2()
             .pb_2()
             .when(!found.finding.body.is_empty(), |d| {
-                d.child(crate::chrome::web_links(
-                    TextView::markdown(("finding-body", id), found.finding.body.clone()),
-                    None,
+                d.child(crate::markdown::text(
+                    ("finding-body", id),
+                    &found.finding.body,
                 ))
             })
             .child(

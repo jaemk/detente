@@ -168,7 +168,7 @@ impl DiffView {
             .map(|(k, part)| match part {
                 BodyPart::Text(text) => {
                     let name = gpui::ElementId::Name(format!("{id}-{k}").into());
-                    crate::chrome::github_markdown(name, &text, page).into_any_element()
+                    crate::markdown::github(name, &text, page).into_any_element()
                 }
                 BodyPart::Suggestion(lines) => {
                     suggestion_box(self.replaced_lines(index).as_deref(), &lines, cx)

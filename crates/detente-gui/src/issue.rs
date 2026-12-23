@@ -1414,7 +1414,7 @@ impl Workspace {
                     .child(div().pl(px(26.)).child(text))
             };
             let markdown = |id: (&'static str, usize), text: String| {
-                crate::chrome::github_markdown(id, &text, &issue.url).into_any_element()
+                crate::markdown::github(id, &text, &issue.url).into_any_element()
             };
             let labels = self.issue_labels(shown, issue, cx);
             let open_comments = shown.open_comments();

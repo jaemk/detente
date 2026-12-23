@@ -1,0 +1,222 @@
+//! Markdown as the app draws it: what agents write, and what is written on GitHub, with its
+//! alerts (`> [!NOTE]`) and its `<details>`, which show only their summary until clicked.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher as _};
+use std::sync::OnceLock;
+
+use detente_core::github::{DETAILS, Details, fold_details, link_references};
+use gpui::component::text::{MarkdownExtensions, MarkdownNode, TextView, markdown_ast};
+use gpui::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui::{
+    AnyElement, App, ClickEvent, ElementId, Global, Hsla, MouseButton, SharedString,
+    StyleRefinement, Window, div, prelude::*, px,
+};
+
+use crate::chrome::{clicked, link_target};
+
+/// How many texts [`linked`] keeps.
+const KEPT: usize = 512;
+
+/// One of GitHub's alerts: the name in its marker, its title, its icon's path, and its color.
+type Alert = (&'static str, &'static str, &'static str, fn(&App) -> Hsla);
+
+/// GitHub's alerts.
+const ALERTS: [Alert; 5] = [
+    ("note", "Note", "icons/info.svg", |cx| cx.theme().blue),
+    ("tip", "Tip", "icons/lightbulb.svg", |cx| cx.theme().success),
+    (
+        "important",
+        "Important",
+        "icons/message-square-warning.svg",
+        |cx| cx.theme().magenta,
+    ),
+    ("warning", "Warning", "icons/triangle-alert.svg", |cx| {
+        cx.theme().warning
+    }),
+    ("caution", "Caution", "icons/octagon-alert.svg", |cx| {
+        cx.theme().danger
+    }),
+];
+
+/// The `<details>` clicked open, or closed when they say to be open, by the hash of each.
+#[derive(Default)]
+struct Turned(HashSet<u64>);
+
+impl Global for Turned {}
+
+/// `markdown` of an agent's or the app's own, whose links open as those of [`github`] do.
+pub(crate) fn text(id: impl Into<ElementId>, markdown: &str) -> TextView {
+    github(id, markdown, "")
+}
+
+/// Markdown from GitHub page `page` (a pull request's or an issue's URL), with what it names
+/// linked. Its links, those relative to `page` resolved against it, open here when the app shows
+/// what they are to, else on the web or as mail; others, such as `file:` links, do nothing.
+pub fn github(id: impl Into<ElementId>, markdown: &str, page: &str) -> TextView {
+    let base = page.to_owned();
+    styled(TextView::markdown(id, linked(markdown, page)))
+        .image_source(crate::web_pictures::source)
+        .on_link_click(
+            move |url, event, window, cx| match link_target(url, Some(&base)) {
+                Some(url) if clicked(event) => open(url, event, window, cx),
+                Some(_) => {}
+                None => log::info!("not opened: {url}"),
+            },
+        )
+}
+
+/// Opens `url`, clicked with `event`: in the app when it shows what is there, unless clicked with
+/// the middle button or secondary held, else in the browser.
+pub(crate) fn open(url: String, event: &ClickEvent, window: &mut Window, cx: &mut App) {
+    let middle =
+        matches!(event, ClickEvent::Mouse(click) if click.up.button == MouseButton::Middle);
+    if middle || event.modifiers().secondary(cx) || !detente_core::links::shown_here(&url) {
+        return cx.open_url(&url);
+    }
+    window.dispatch_action(Box::new(crate::links::OpenPage { url }), cx);
+}
+
+/// `view` with alerts, `<details>`, and code drawn as the app does.
+pub(crate) fn styled(view: TextView) -> TextView {
+    static EXTENSIONS: OnceLock<MarkdownExtensions> = OnceLock::new();
+    // Without a padding the box behind code is measured by the font's capitals, whose height
+    // some fonts do not give (DejaVu Sans Mono): it then covers the lower half of the text.
+    let code = StyleRefinement::default().pt(px(0.)).pb(px(0.));
+    view.inline_code_style(code)
+        .markdown_extensions(EXTENSIONS.get_or_init(extensions).clone())
+}
+
+/// `markdown` of `page` as it is given to be drawn. Views draw it anew each frame, so the texts
+/// drawn last are kept.
+fn linked(markdown: &str, page: &str) -> SharedString {
+    thread_local! {
+        static LINKED: RefCell<HashMap<u64, SharedString>> = RefCell::default();
+    }
+    let key = hash((markdown, page));
+    LINKED.with_borrow_mut(|kept| {
+        if let Some(text) = kept.get(&key) {
+            return text.clone();
+        }
+        if kept.len() >= KEPT {
+            kept.clear();
+        }
+        let text: SharedString = link_references(&fold_details(markdown, page), page).into();
+        kept.insert(key, text.clone());
+        text
+    })
+}
+
+fn hash(of: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    of.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn extensions() -> MarkdownExtensions {
+    let extensions = MarkdownExtensions::default()
+        .block_parser(|node, _| {
+            let markdown_ast::Node::Code(code) = node else {
+                return None;
+            };
+            let named = code.lang.as_deref() == Some(DETAILS);
+            let details = named.then(|| Details::parse(&code.value))??;
+            let (text, source) = (details.summary.clone(), details.source());
+            Some(
+                MarkdownNode::new(DETAILS, details)
+                    .text(text)
+                    .markdown(source),
+            )
+        })
+        .block_renderer(DETAILS, details);
+    (ALERTS.into_iter()).fold(extensions, |all, (name, title, icon, color)| {
+        all.block_surface(name, move |_, cx| alert(title, icon, color(cx)))
+    })
+}
+
+/// What an alert's text is put in, under its title.
+fn alert(title: &'static str, icon: &'static str, color: Hsla) -> gpui::Div {
+    v_flex()
+        .w_full()
+        .gap_1()
+        .pl_3()
+        .pr_2()
+        .py_1()
+        .border_l_2()
+        .border_color(color)
+        .bg(color.opacity(0.06))
+        .child(
+            h_flex()
+                .gap_1()
+                .text_color(color)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(Icon::empty().path(icon).small())
+                .child(title),
+        )
+}
+
+/// A `<details>`: its summary, and under it what it holds while it is open.
+fn details(node: &MarkdownNode, _: &mut Window, cx: &mut App) -> AnyElement {
+    let Some(details) = node.data::<Details>() else {
+        return div().into_any_element();
+    };
+    let at = node.source_range().map_or(0, |range| range.start);
+    let key = hash((&details.page, at, &details.summary, &details.body));
+    let turned = (cx.try_global::<Turned>()).is_some_and(|turned| turned.0.contains(&key));
+    let open = details.open != turned;
+    let chevron = match open {
+        true => IconName::ChevronDown,
+        false => IconName::ChevronRight,
+    };
+    let theme = cx.theme();
+    let selector = format!("details-{}", details.summary);
+    let summary = github(("summary", key), &details.summary, &details.page).selectable(false);
+    let heading = h_flex()
+        .id(("details", key))
+        .debug_selector(move || selector)
+        .gap_1()
+        .items_start()
+        .rounded_sm()
+        .cursor_pointer()
+        .hover(|d| d.bg(theme.list_hover))
+        .on_click(move |_, window, cx| {
+            let turned = &mut cx.default_global::<Turned>().0;
+            if !turned.remove(&key) {
+                turned.insert(key);
+            }
+            window.refresh();
+        })
+        .child(
+            div()
+                .flex_none()
+                .pt(px(6.))
+                .text_color(theme.muted_foreground)
+                .child(Icon::from(chevron).xsmall()),
+        )
+        .child(div().flex_1().min_w_0().child(summary));
+    v_flex()
+        .w_full()
+        .gap_1()
+        .child(heading)
+        .when(open && !details.body.is_empty(), |d| {
+            let body = github(("body", key), &details.body, &details.page);
+            d.child(div().pl(px(18.)).child(body))
+        })
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::AssetSource as _;
+
+    #[test]
+    fn the_icons_of_alerts_load() {
+        for (_, _, icon, _) in super::ALERTS {
+            assert!(
+                crate::assets::Assets.load(icon).unwrap().is_some(),
+                "{icon}"
+            );
+        }
+    }
+}

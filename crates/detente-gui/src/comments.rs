@@ -246,7 +246,7 @@ impl RenderOnce for MarkdownBox {
                 .border_1()
                 .border_color(cx.theme().border)
                 .rounded_md()
-                .child(crate::chrome::github_markdown(markdown, &text, &self.page))
+                .child(crate::markdown::github(markdown, &text, &self.page))
                 .into_any_element()
         } else {
             Textarea::new(&self.state)

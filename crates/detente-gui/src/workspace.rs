@@ -4950,6 +4950,11 @@ impl Render for Workspace {
                 }),
             )
             .on_action(
+                cx.listener(|this, page: &crate::links::OpenPage, window, cx| {
+                    this.open_page(&page.url, window, cx)
+                }),
+            )
+            .on_action(
                 cx.listener(|this, _: &ReopenTab, window, cx| this.reopen_closed(window, cx)),
             )
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
