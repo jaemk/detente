@@ -2013,7 +2013,7 @@ impl DiffView {
                                 .child(
                                     div()
                                         .text_color(muted)
-                                        .child(crate::issue::date(&comment.created_at)),
+                                        .child(crate::chrome::ago(&comment.created_at)),
                                 )
                                 .when(comment.pending, |d| {
                                     d.child(crate::chrome::chip("pending", warning))

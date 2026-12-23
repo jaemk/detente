@@ -578,7 +578,7 @@ impl Render for RunTab {
                     run.branch.clone(),
                     Some(crate::short_rev(&run.head).to_string()),
                     run.actor.clone().map(|actor| format!("by {actor}")),
-                    Some(crate::issue::date(&run.started_at)),
+                    Some(crate::chrome::when(&run.started_at, jiff::Timestamp::now())),
                     attempt,
                 ];
                 let about: Vec<String> = (about.into_iter().flatten())

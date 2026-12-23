@@ -37,6 +37,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Each listed pull request says the lines it adds and deletes, its comments, and whether it conflicts
+  with its base. The recently viewed ones are read again, so they say as much, and whether they were
+  merged or closed. `detente review` and `list_pull_requests` give the same.
+- Comments, the timeline, and the commit graph say how long ago (`3d ago`), with the exact time in a
+  tooltip, and the graph has its authors' badges.
 - The branch names in a pull request's header are cut short before what follows them is.
 - A GitHub Actions check in a pull request's conversation opens its run in the app, not the browser.
 
@@ -44,6 +49,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Merging a pull request that others are opened into no longer offers to delete its branch, which
   can close them.
+- An error in the Details card ran out of the card. It wraps, and offers to sign in.
 - A review requested of a bot names it, not "someone".
 - Help > Documentation and Key Bindings, and the links to the docs in the settings file, the skill,
   and an error, led to pages that are not there.

@@ -768,7 +768,7 @@ pub fn run_word(state: &str) -> String {
 /// The fields of a searched pull request [`read_item`] reads, with `place` those of its stack.
 fn pull_item_fields(place: &str) -> String {
     format!(
-        "number title url isDraft state updatedAt \
+        "number title url isDraft state updatedAt mergeable additions deletions \
          author {{ login ... on User {{ name }} }} labels(first: 5) {{ nodes {{ name }} }} \
          comments {{ totalCount }} {} {CHECKS_STATE_FIELDS} {place}",
         Reviews::FIELDS
@@ -806,6 +806,8 @@ fn read_item(node: &Value) -> Result<Item, String> {
         reviews: Reviews::read(node),
         checks_state: timeline::checks(node).0,
         stack: StackPlace::read(node),
+        conflicts: node["mergeable"] == "CONFLICTING",
+        lines: node["additions"].as_u64().zip(node["deletions"].as_u64()),
     })
 }
 
@@ -822,29 +824,78 @@ fn standing(reviews: &Reviews, checks: Option<&str>) -> String {
     }
 }
 
-/// A pull request in a list (REVIEW-1).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A pull request in a list (REVIEW-1). The recently viewed are kept without what follows their
+/// `url`, until they are read ([`Client::viewed`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct PullSummary {
     pub number: u64,
     pub title: String,
     pub author: Option<String>,
     pub draft: bool,
-    /// When it last changed, as GitHub gives it (RFC 3339); empty in the recently viewed.
+    /// When it last changed, as GitHub gives it (RFC 3339).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub updated_at: String,
     pub url: String,
-    /// None in the recently viewed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<PullState>,
     #[serde(default, skip_serializing_if = "Reviews::is_none")]
     pub reviews: Reviews,
-    /// As [`PullRequest::checks_state`]; `None` without checks and in the recently viewed.
+    /// As [`PullRequest::checks_state`]; `None` without checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks_state: Option<String>,
     /// Its place in a stack on GitHub.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stack: Option<StackPlace>,
+    /// Whether it conflicts with its base.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub conflicts: bool,
+    /// The lines it adds and deletes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<(u64, u64)>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub comments: u64,
+}
+
+fn is_zero(count: &u64) -> bool {
+    *count == 0
 }
 
 impl PullSummary {
+    /// The fields [`PullSummary::read`] reads, with `place` those of its stack.
+    fn fields(place: &str) -> String {
+        format!(
+            "number title url isDraft updatedAt state mergeable additions deletions \
+             comments {{ totalCount }} author {{ login ... on User {{ name }} }} \
+             {} {CHECKS_STATE_FIELDS} {place}",
+            Reviews::FIELDS
+        )
+    }
+
+    fn read(node: &Value) -> Result<Self, String> {
+        let text = |name: &str| node[name].as_str().unwrap_or_default().to_owned();
+        let lines = node["additions"].as_u64().zip(node["deletions"].as_u64());
+        Ok(PullSummary {
+            number: (node["number"].as_u64()).ok_or("a pull request has no number")?,
+            title: text("title"),
+            author: timeline::handle(&node["author"]),
+            draft: node["isDraft"].as_bool().unwrap_or(false),
+            updated_at: text("updatedAt"),
+            url: text("url"),
+            state: match node["state"].as_str() {
+                Some("OPEN") => Some(PullState::Open),
+                Some("MERGED") => Some(PullState::Merged),
+                Some("CLOSED") => Some(PullState::Closed),
+                _ => None,
+            },
+            reviews: Reviews::read(node),
+            checks_state: timeline::checks(node).0,
+            stack: StackPlace::read(node),
+            conflicts: node["mergeable"] == "CONFLICTING",
+            lines,
+            comments: node["comments"]["totalCount"].as_u64().unwrap_or(0),
+        })
+    }
+
     /// The pull request as a line: `#N TITLE (AUTHOR)`, then its reviews and checks
     /// (`2 approved, checks pass`), and `draft` when so.
     pub fn line(&self) -> String {
@@ -854,6 +905,12 @@ impl PullSummary {
         }
         line.push_str(&standing(&self.reviews, self.checks_state.as_deref()));
         line.push_str(&StackPlace::text(self.stack));
+        line.push_str(match self.state {
+            Some(PullState::Merged) => " merged",
+            Some(PullState::Closed) => " closed",
+            _ if self.conflicts => " conflicts",
+            _ => "",
+        });
         if self.draft {
             line.push_str(" draft");
         }
@@ -980,7 +1037,7 @@ impl Concern {
 }
 
 /// A pull request or issue in a search result.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Item {
     pub number: u64,
     pub title: String,
@@ -1002,6 +1059,11 @@ pub struct Item {
     /// Its place in a stack on GitHub.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stack: Option<StackPlace>,
+    /// As [`PullSummary::conflicts`] and [`PullSummary::lines`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub conflicts: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<(u64, u64)>,
 }
 
 impl Item {
@@ -1023,6 +1085,8 @@ impl Item {
         line.push_str(&StackPlace::text(self.stack));
         if self.state != "open" {
             line.push_str(&format!(" {}", self.state));
+        } else if self.conflicts {
+            line.push_str(" conflicts");
         }
         if self.draft {
             line.push_str(" draft");
@@ -3045,10 +3109,8 @@ impl Client {
             "query($requested: String!, $mine: String!) {{ \
              requested: search(type: ISSUE, query: $requested, first: 50) {{ nodes {{ ...pull }} }} \
              mine: search(type: ISSUE, query: $mine, first: 50) {{ nodes {{ ...pull }} }} }} \
-             fragment pull on PullRequest {{ number title url isDraft updatedAt \
-               author {{ login ... on User {{ name }} }} {} {CHECKS_STATE_FIELDS} {} }}",
-            Reviews::FIELDS,
-            self.place_fields()
+             fragment pull on PullRequest {{ {} }}",
+            PullSummary::fields(self.place_fields())
         );
         let search =
             |filter: &str| format!("repo:{repository} is:pr is:open {filter} sort:updated-desc");
@@ -3067,21 +3129,7 @@ impl Client {
                 .flatten()
                 // Search can return issues, which match no fragment and come back empty.
                 .filter(|node| node.get("number").is_some())
-                .map(|node| {
-                    Ok(PullSummary {
-                        number: node["number"]
-                            .as_u64()
-                            .ok_or("a pull request has no number")?,
-                        title: node["title"].as_str().unwrap_or_default().to_owned(),
-                        author: timeline::handle(&node["author"]),
-                        draft: node["isDraft"].as_bool().unwrap_or(false),
-                        updated_at: node["updatedAt"].as_str().unwrap_or_default().to_owned(),
-                        url: node["url"].as_str().unwrap_or_default().to_owned(),
-                        reviews: Reviews::read(node),
-                        checks_state: timeline::checks(node).0,
-                        stack: StackPlace::read(node),
-                    })
-                })
+                .map(PullSummary::read)
                 .collect()
         };
         Ok(PullLists {
@@ -3089,6 +3137,47 @@ impl Client {
             mine: list("mine")?,
             recent: Vec::new(),
         })
+    }
+
+    /// `viewed`, pull requests of `repository` opened lately, as they are now. One GitHub does not
+    /// give stays as it was, as all of them do when it cannot be asked.
+    pub fn viewed(
+        &mut self,
+        repository: &Repository,
+        mut viewed: Vec<PullSummary>,
+    ) -> Vec<PullSummary> {
+        if viewed.is_empty() || self.owns(repository).is_err() {
+            return viewed;
+        }
+        let names: Vec<String> = viewed.iter().map(|p| format!("p{}", p.number)).collect();
+        let asked: String = (viewed.iter().zip(&names))
+            .map(|(pull, name)| {
+                format!(
+                    "{name}: pullRequest(number: {}) {{ ...pull }} ",
+                    pull.number
+                )
+            })
+            .collect();
+        let query = format!(
+            "query($owner: String!, $name: String!) {{ \
+             repository(owner: $owner, name: $name) {{ {asked}}} }} \
+             fragment pull on PullRequest {{ {} }}",
+            PullSummary::fields(self.place_fields())
+        );
+        // One that is gone is an error on its own name.
+        let skipped: Vec<&str> = (names.iter().map(String::as_str))
+            .chain(UNLISTED.iter().copied())
+            .collect();
+        let variables = json!({ "owner": repository.owner, "name": repository.name });
+        let Ok(data) = self.graphql_skipping(&query, variables, &skipped) else {
+            return viewed;
+        };
+        for (pull, name) in viewed.iter_mut().zip(&names) {
+            if let Ok(read) = PullSummary::read(&data["repository"][name]) {
+                *pull = read;
+            }
+        }
+        viewed
     }
 
     /// The pull requests or issues of `repository` that are `open` and match `text`, most
@@ -5702,6 +5791,8 @@ mod tests {
         let pull = |n: u64, draft| {
             json!({"number": n, "title": format!("T{n}"), "url": format!("u{n}"),
                 "isDraft": draft, "updatedAt": "2026-12-07T00:00:00Z", "author": {"login": "a"},
+                "state": "OPEN", "mergeable": if draft { "CONFLICTING" } else { "MERGEABLE" },
+                "additions": 4, "deletions": 1, "comments": {"totalCount": 2},
                 "latestOpinionatedReviews": {"nodes": [
                     {"state": "APPROVED"}, {"state": "CHANGES_REQUESTED"}, {"state": "APPROVED"},
                     {"state": "DISMISSED"}]},
@@ -5736,6 +5827,10 @@ mod tests {
                 draft: false,
                 updated_at: "2026-12-07T00:00:00Z".into(),
                 url: "u3".into(),
+                state: Some(PullState::Open),
+                lines: Some((4, 1)),
+                comments: 2,
+                conflicts: false,
                 reviews: Reviews {
                     approved: 2,
                     changes_requested: 1,
@@ -5757,13 +5852,40 @@ mod tests {
         assert_eq!(
             lists.text(),
             "Review requested:\n  #3 T3 (a) 2 approved, 1 requesting changes, checks fail\n\n\
-             Mine:\n  #5 T5 (a) 2 approved, 1 requesting changes draft\n\n\
+             Mine:\n  #5 T5 (a) 2 approved, 1 requesting changes conflicts draft\n\n\
              Recently viewed:\n  none\n"
         );
         assert_eq!(
             PullLists::default().text(),
             "Review requested:\n  none\n\nMine:\n  none\n\nRecently viewed:\n  none\n"
         );
+    }
+
+    #[test]
+    fn the_viewed_pull_requests_are_read_as_they_are_now() {
+        let viewed = |number: u64| PullSummary {
+            number,
+            title: "as it was".into(),
+            ..Default::default()
+        };
+        let page = json!({"data": {"repository": {
+            "p4": {"number": 4, "title": "as it is", "state": "MERGED", "isDraft": false},
+            "p5": null,
+        }}, "errors": [{"message": "Could not resolve", "path": ["repository", "p5"]}]});
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mut client = Client::new(transport(vec![page], sent.clone()));
+        let repository = Repository::new("o", "n");
+        let read = client.viewed(&repository, vec![viewed(4), viewed(5)]);
+        let lines: Vec<String> = read.iter().map(PullSummary::line).collect();
+        assert_eq!(lines, ["#4 as it is merged", "#5 as it was"]);
+
+        // Refused, they stay; and none are asked for when there are none.
+        let refuses = |_: Value| Err("offline".into());
+        let mut client = Client::new(Box::new(refuses));
+        assert_eq!(client.viewed(&repository, vec![viewed(4)]), [viewed(4)]);
+        let mut client = Client::new(transport(Vec::new(), sent.clone()));
+        assert_eq!(client.viewed(&repository, Vec::new()), []);
+        assert_eq!(sent.lock().unwrap().len(), 1);
     }
 
     #[test]
@@ -5839,9 +5961,7 @@ mod tests {
                 comments: 3,
                 updated_at: "t".into(),
                 url: "u7".into(),
-                reviews: Reviews::default(),
-                checks_state: None,
-                stack: None,
+                ..Item::default()
             }
         );
         assert_eq!(found[1].line(), "#6 Add checks running merged");

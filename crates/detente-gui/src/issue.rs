@@ -1370,7 +1370,7 @@ impl Workspace {
             let author = issue.author.clone().unwrap_or("someone".into());
             let about = self.issue_assignees(shown, issue, cx);
             // Who wrote it and when, over what they wrote.
-            let card = |who: String, when: String, shown: AnyElement| {
+            let card = |who: String, did: Option<&'static str>, at: &str, shown: AnyElement| {
                 v_flex()
                     .gap_1()
                     .p_2()
@@ -1391,7 +1391,14 @@ impl Workspace {
                                     .text_color(fg)
                                     .child(who),
                             )
-                            .child(div().flex_none().text_color(muted).child(when)),
+                            .child(
+                                h_flex()
+                                    .flex_none()
+                                    .gap_1()
+                                    .text_color(muted)
+                                    .children(did)
+                                    .child(crate::chrome::ago(at)),
+                            ),
                     )
                     .child(div().pl(px(26.)).child(shown))
             };
@@ -1488,11 +1495,7 @@ impl Workspace {
                 .children(about)
                 .child(labels)
                 .children(shown.about.clone())
-                .child(card(
-                    author,
-                    format!("opened {}", date(&issue.created_at)),
-                    description,
-                ))
+                .child(card(author, Some("opened"), &issue.created_at, description))
                 .children(issue.comments.iter().enumerate().filter_map(|(i, item)| {
                     let Event::Comment {
                         id,
@@ -1531,7 +1534,7 @@ impl Workspace {
                             cx,
                         ))
                         .children(error.map(|e| div().text_xs().text_color(danger).child(e)));
-                    Some(card(who, date(&item.at), shown.into_any_element()))
+                    Some(card(who, None, &item.at, shown.into_any_element()))
                 }))
                 .children(
                     (shown.comment_error.as_ref())

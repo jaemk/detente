@@ -333,6 +333,17 @@ impl PullList {
         }
     }
 
+    /// Takes `lists`, and the `recent` ones the disk has, those read before as they were then.
+    fn take_with(&mut self, lists: PullLists, mut recent: Vec<PullSummary>) {
+        for pull in &mut recent {
+            let known = self.lists.recent.iter();
+            if let Some(read) = known.into_iter().find(|p| p.number == pull.number) {
+                *pull = read.clone();
+            }
+        }
+        self.take(PullLists { recent, ..lists });
+    }
+
     /// Keeps the listed and found pull requests and issues for `#` to complete.
     fn offer_listed(&self, cx: &mut App) {
         let Some(repository) = &self.repository else {
@@ -650,8 +661,12 @@ impl Workspace {
                     if let Ok((repository, recent, _, Ok(lists))) = read {
                         list.repository = Some(repository);
                         list.error = None;
-                        list.take(PullLists { recent, ..lists });
+                        list.take_with(lists, recent);
                         list.offer_listed(cx);
+                        this.read_viewed(cx);
+                        let Some(list) = this.pull_list.as_ref() else {
+                            return;
+                        };
                         // Those still being read ahead go on; the next read takes up the rest.
                         if list.ahead.as_ref().is_none_or(Task::is_ready) {
                             this.read_ahead(cx);
@@ -666,8 +681,9 @@ impl Workspace {
                         list.repository = Some(repository);
                         match read {
                             Ok(lists) => {
-                                list.take(PullLists { recent, ..lists });
+                                list.take_with(lists, recent);
                                 list.offer_listed(cx);
+                                this.read_viewed(cx);
                                 this.read_ahead(cx);
                             }
                             Err(error) => {
@@ -677,6 +693,45 @@ impl Workspace {
                         }
                     }
                     Err(error) => list.error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Reads how the pull requests viewed lately are now, off the UI thread.
+    fn read_viewed(&mut self, cx: &mut Context<Self>) {
+        let Some(list) = self.pull_list.as_ref() else {
+            return;
+        };
+        let (Some(repository), viewed) = (list.repository.clone(), list.lists.recent.clone())
+        else {
+            return;
+        };
+        if viewed.is_empty() {
+            return;
+        }
+        let connect = cx.default_global::<GitHub>().clone();
+        let root = list.repo.root().to_path_buf();
+        let reading = cx.background_spawn(async move {
+            let mut client = connect.0(&repository.host).ok()?;
+            Some(client.viewed(&repository, viewed))
+        });
+        cx.spawn(async move |this, cx| {
+            let Some(read) = reading.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let list = this.pull_list.as_mut().filter(|l| l.repo.root() == root);
+                let Some(list) = list else {
+                    return;
+                };
+                // One viewed since stays listed.
+                for pull in &mut list.lists.recent {
+                    if let Some(read) = read.iter().find(|p| p.number == pull.number) {
+                        *pull = read.clone();
+                    }
                 }
                 cx.notify();
             });
@@ -1374,7 +1429,7 @@ impl Workspace {
         let reveal =
             |at: usize| cursor_at(at).then(|| reveal_row(list.reveal.clone(), list.scroll.clone()));
         let theme = cx.theme();
-        let (muted, danger, success) = (theme.muted_foreground, theme.danger, theme.success);
+        let (muted, danger) = (theme.muted_foreground, theme.danger);
         let (segment_bg, segment_border, fg) = (theme.muted, theme.border, theme.foreground);
         let name = list.repository.as_ref().map_or_else(
             || "Pull requests".to_string(),
@@ -1695,7 +1750,7 @@ impl Workspace {
                             github::results(search.items.len(), search.total)
                         }),
                 )
-                .children(rows)
+                .child(v_flex().gap_0p5().children(rows))
                 .when(search.searching && search.items.is_empty(), |d| {
                     d.child(crate::busy::placeholder("search-reading", 6))
                 })
@@ -1778,7 +1833,7 @@ impl Workspace {
                 .when(for_you.requests.is_empty() && for_you.loading, |d| {
                     d.child(crate::busy::placeholder("requests-reading", 6))
                 })
-                .children(rows);
+                .child(v_flex().gap_0p5().children(rows));
         }
         if list.tab == ListTab::Runs {
             body = body.child(self.draw_runs(list, cursor_at, reveal, cx));
@@ -1788,28 +1843,39 @@ impl Workspace {
             let rows = pulls.iter().zip(first..).map(|(pull, at)| {
                 let number = pull.number;
                 // The recently viewed have no state: their icon is muted.
-                let (icon, color) = match (pull.draft, key) {
-                    (true, _) => (IconName::GitPullRequestDraft, muted),
-                    (false, "recent") => (IconName::GitPullRequest, muted),
-                    (false, _) => (IconName::GitPullRequest, success),
+                // Until they are read, the recently viewed have no state: their icon is muted.
+                let (icon, color) = match (pull.state, key) {
+                    (None, "recent") if !pull.draft => (IconName::GitPullRequest, muted),
+                    (state, _) => {
+                        crate::chrome::pull_icon(state.unwrap_or(PullState::Open), pull.draft, cx)
+                    }
                 };
                 let changed = (list.repository.as_ref())
                     .is_some_and(|r| unseen(r, number, &pull.updated_at, cx));
                 let mark = (changed && shown != Some(number)).then(|| unseen_mark(number, cx));
                 let details = h_flex()
+                    .flex_1()
                     .min_w_0()
                     .gap_2()
                     .children(mark)
                     .child(div().flex_none().child(format!("#{number}")))
-                    .children(
-                        pull.author
-                            .clone()
-                            .map(|a| div().min_w_0().truncate().child(a)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .children(pull.author.clone()),
                     )
-                    .children(crate::chrome::stack_mark(pull.stack, cx))
-                    .children(crate::chrome::checks_mark(pull.checks_state.as_deref(), cx))
-                    .children(crate::chrome::review_counts(pull.reviews, cx))
-                    .when(pull.draft, |d| d.child(crate::chrome::chip("draft", muted)));
+                    .when(pull.draft, |d| d.child(crate::chrome::chip("draft", muted)))
+                    .child(marks(
+                        pull.conflicts,
+                        pull.comments,
+                        pull.stack,
+                        pull.reviews,
+                        pull.checks_state.as_deref(),
+                        pull.lines,
+                        cx,
+                    ));
                 entry(
                     (key, number as usize),
                     icon,
@@ -1830,6 +1896,10 @@ impl Workspace {
             });
             let count = pulls.len();
             first += count;
+            // The error over the lists says why these are empty.
+            if count == 0 && list.error.is_some() {
+                continue;
+            }
             body = body.child(
                 v_flex()
                     .gap_0p5()
@@ -1849,12 +1919,11 @@ impl Workspace {
                     )
                     .children(rows)
                     .when(pulls.is_empty(), |d| {
-                        d.child(div().px_2().text_xs().text_color(muted.opacity(0.7)).child(
-                            match list.error {
-                                Some(_) => "not read",
-                                None => none,
-                            },
-                        ))
+                        d.child(
+                            (div().px_2().text_xs())
+                                .text_color(muted.opacity(0.7))
+                                .child(none),
+                        )
                     }),
             );
         }
@@ -1928,28 +1997,65 @@ impl Workspace {
 fn item_details(mark: Option<AnyElement>, name: String, item: &Item, cx: &App) -> gpui::Div {
     let muted = cx.theme().muted_foreground;
     h_flex()
+        .flex_1()
         .min_w_0()
         .gap_2()
         .children(mark)
         .child(div().flex_none().child(name))
-        .children(item.author.clone().map(|a| div().flex_none().child(a)))
-        .when(item.comments > 0, |d| {
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_2()
+                .overflow_hidden()
+                .children(item.author.clone().map(|a| div().flex_none().child(a)))
+                .children(
+                    item.labels
+                        .iter()
+                        .map(|l| crate::chrome::chip(l.clone(), muted)),
+                ),
+        )
+        .child(marks(
+            item.conflicts,
+            item.comments,
+            item.stack,
+            item.reviews,
+            item.checks_state.as_deref(),
+            item.lines,
+            cx,
+        ))
+}
+
+/// How a listed pull request or issue stands, at the right end of its row's second line: whether
+/// it conflicts, its comments, its place in a stack, its reviews, its checks, and its lines.
+fn marks(
+    conflicts: bool,
+    comments: u64,
+    stack: Option<github::StackPlace>,
+    reviews: github::Reviews,
+    checks: Option<&str>,
+    lines: Option<(u64, u64)>,
+    cx: &App,
+) -> gpui::Div {
+    let theme = cx.theme();
+    h_flex()
+        .flex_none()
+        .gap_2()
+        .when(conflicts, |d| {
+            d.child(crate::chrome::chip("conflicts", theme.red))
+        })
+        .when(comments > 0, |d| {
             d.child(
                 h_flex()
-                    .flex_none()
                     .gap_0p5()
                     .child(Icon::from(IconName::MessageSquare).xsmall())
-                    .child(item.comments.to_string()),
+                    .child(comments.to_string()),
             )
         })
-        .children(crate::chrome::stack_mark(item.stack, cx))
-        .children(crate::chrome::checks_mark(item.checks_state.as_deref(), cx))
-        .children(crate::chrome::review_counts(item.reviews, cx))
-        .children(
-            item.labels
-                .iter()
-                .map(|l| crate::chrome::chip(l.clone(), muted)),
-        )
+        .children(crate::chrome::stack_mark(stack, cx))
+        .children(crate::chrome::review_counts(reviews, cx))
+        .children(crate::chrome::checks_mark(checks, cx))
+        .children(lines.map(|(added, deleted)| crate::chrome::line_counts(added, deleted, cx)))
 }
 
 /// A search result's icon and its color, by its kind and state.
@@ -1963,14 +2069,6 @@ fn item_icon(item: &Item, issue: bool, cx: &App) -> (IconName, gpui::Hsla) {
         (false, _, true) => (IconName::GitPullRequestDraft, theme.muted_foreground),
         (false, _, false) => (IconName::GitPullRequest, theme.success),
     }
-}
-
-/// How long before `now` the RFC 3339 time `at` was, e.g. `3d`; none when it is not one (the
-/// recently viewed have none).
-fn since(at: &str, now: jiff::Timestamp) -> Option<String> {
-    let at: jiff::Timestamp = at.parse().ok()?;
-    let elapsed = std::time::Duration::try_from(now.duration_since(at)).unwrap_or_default();
-    Some(crate::activity::age(elapsed))
 }
 
 /// A row of the list: an icon, then the title, with how long ago it was `updated` at the right,
@@ -1992,8 +2090,8 @@ fn entry(
     let theme = cx.theme();
     let (hover, active, muted) = (theme.list_hover, theme.list_active, theme.muted_foreground);
     let ring = theme.ring;
-    let age = since(updated, jiff::Timestamp::now()).map(|age| {
-        let day = format!("Updated {}", crate::issue::date(updated));
+    let age = crate::chrome::since(updated, jiff::Timestamp::now()).map(|age| {
+        let when = format!("Updated {}", crate::chrome::moment(updated));
         div()
             .id("updated")
             .flex_none()
@@ -2001,7 +2099,7 @@ fn entry(
             .text_color(muted)
             .child(age)
             .tooltip(move |window, cx| {
-                gpui::component::tooltip::Tooltip::new(day.clone()).build(window, cx)
+                gpui::component::tooltip::Tooltip::new(when.clone()).build(window, cx)
             })
     });
     h_flex()
@@ -2102,22 +2200,4 @@ fn stale(this: &Workspace, id: u64) -> bool {
 pub(crate) fn next_read() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rows_say_how_long_ago_they_were_updated() {
-        let now = "2026-12-19T12:00:00Z".parse().unwrap();
-        let since = |at: &str| since(at, now);
-        assert_eq!(since("2026-12-19T11:57:00Z").as_deref(), Some("3m"));
-        assert_eq!(since("2026-12-16T11:00:00Z").as_deref(), Some("3d"));
-        assert_eq!(since("2026-09-01T00:00:00Z").as_deref(), Some("3mo"));
-        assert_eq!(since("2024-12-01T00:00:00Z").as_deref(), Some("2y"));
-        // GitHub's clock ahead of this one.
-        assert_eq!(since("2026-12-19T12:00:30Z").as_deref(), Some("now"));
-        assert_eq!(since(""), None);
-    }
 }

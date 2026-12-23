@@ -50,11 +50,8 @@ fn rows_name_the_pull_request() {
         title: "Fix".into(),
         author: Some("me".into()),
         draft: true,
-        updated_at: String::new(),
         url: "u".into(),
-        reviews: Reviews::default(),
-        checks_state: None,
-        stack: None,
+        ..PullSummary::default()
     };
     assert_eq!(row_label(&pull), "#12 Fix (me) draft");
     pull.author = None;
@@ -1019,9 +1016,7 @@ fn search_results_name_labels_comments_and_state() {
         comments: 2,
         updated_at: String::new(),
         url: "u".into(),
-        reviews: Reviews::default(),
-        checks_state: None,
-        stack: None,
+        ..Item::default()
     };
     assert_eq!(item_label(&item), "#4 Crash (ann) [bug] [ui] 2 comments");
     item.reviews.changes_requested = 1;
@@ -1098,6 +1093,36 @@ fn the_recently_viewed_list_without_github(cx: &mut TestAppContext) {
         listed,
         (Some("o/n".into()), vec![3], Some("no GitHub token".into()))
     );
+    assert!(vcx.debug_bounds("line-counts").is_none());
+
+    // With GitHub, it is shown as it is now, and stays so while it is read again.
+    let answers = Arc::new(Mutex::new(vec![json!({"data": {"repository": {"p3": {
+        "number": 3, "title": "New", "url": "u3", "state": "MERGED", "isDraft": false,
+        "additions": 5, "deletions": 2, "comments": {"totalCount": 4}}}}})]));
+    vcx.update(|_, cx| {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let answers = answers.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                if body["query"].as_str().unwrap().contains("p3:") {
+                    return answers.lock().unwrap().pop().ok_or("offline".into());
+                }
+                Ok(json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": []}}}))
+            })))
+        })));
+    });
+    for _ in 0..2 {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_list(window, cx)))
+            .unwrap();
+        vcx.run_until_parked();
+        let lines = vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            assert_eq!(list.error, None);
+            let recent = list.lists.recent.iter();
+            recent.map(|p| (p.line(), p.lines)).collect::<Vec<_>>()
+        });
+        assert_eq!(lines, [("#3 New merged".to_owned(), Some((5, 2)))]);
+    }
+    assert!(vcx.debug_bounds("line-counts").is_some());
 }
 
 #[gpui::test]
