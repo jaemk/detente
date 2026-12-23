@@ -20,6 +20,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   request's Checks list those that wait for an approval.
 - Links to issues, Actions runs, and commits open in the app, GitHub's and `detente://` ones. Agents
   open them with `open_link`.
+- A Details card on issues and in a pull request's conversation: the issues it closes or the pull
+  requests that close it, its parent and sub-issues, its milestone, what you are notified of, and
+  whether it is locked, to change where GitHub lets you.
+- Actions reverts a merged pull request, restores its deleted branch, and adds an open one to its
+  base's merge queue or takes it out.
+- Comments can be hidden, with a reason, and shown again. One hidden on GitHub is folded.
 
 ### Changed
 

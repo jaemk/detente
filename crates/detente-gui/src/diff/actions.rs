@@ -1,8 +1,11 @@
 //! What can be done with a pull request as a whole (REVIEW-1): merging it, closing or reopening
-//! it, marking a draft ready for review, requesting a review again, checking its branch out in
+//! it, marking a draft ready for review, reverting it, restoring its branch, its merge queue,
+//! requesting a review again, checking its branch out in
 //! the work tree (REVIEW-8), and resolving its conflicts there (REVIEW-10).
 
-use detente_core::github::{Check, MergeMessage, MergeMethod, MergeState, PullRequest, PullState};
+use detente_core::github::{
+    About, Check, MergeMessage, MergeMethod, MergeState, PullRequest, PullState,
+};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
@@ -28,6 +31,12 @@ pub enum PullAction {
     Draft,
     /// Starts the failed jobs of its GitHub Actions runs again.
     RerunFailed,
+    /// Opens a pull request taking back what the merged one changed.
+    Revert,
+    /// Makes its deleted head branch again.
+    RestoreBranch,
+    Enqueue,
+    Dequeue,
 }
 
 /// The workflow runs of `checks` that failed, each once.
@@ -57,6 +66,10 @@ impl PullAction {
             PullAction::DisableAutoMerge => "taken off auto-merge",
             PullAction::Draft => "converted to a draft",
             PullAction::RerunFailed => "asked to run its failed checks again",
+            PullAction::Revert => "reverted",
+            PullAction::RestoreBranch => "given its branch back",
+            PullAction::Enqueue => "added to the merge queue",
+            PullAction::Dequeue => "taken out of the merge queue",
         }
     }
 
@@ -72,6 +85,10 @@ impl PullAction {
             PullAction::DisableAutoMerge => "turn off auto-merge",
             PullAction::Draft => "convert it to a draft",
             PullAction::RerunFailed => "run the failed checks again",
+            PullAction::Revert => "revert it",
+            PullAction::RestoreBranch => "restore the branch",
+            PullAction::Enqueue => "add it to the merge queue",
+            PullAction::Dequeue => "take it out of the merge queue",
         }
     }
 }
@@ -177,6 +194,7 @@ impl DiffView {
         self.pr.merge_filled = None;
         self.pr.delete_branch = false;
         self.pr.closing = false;
+        self.pr.reverting = false;
         self.pr.rebasing = None;
         if open {
             self.pr.finishing = false;
@@ -361,7 +379,17 @@ impl DiffView {
         if action == PullAction::RerunFailed && runs.is_empty() {
             return Err("no failed check can be run again".into());
         }
+        let about = self.about_pull(cx).cloned();
+        let has = |what: fn(&About) -> bool| about.as_ref().is_some_and(what);
         let allowed = match (action, pull.state) {
+            (PullAction::Revert, PullState::Merged) => has(|a| a.can_revert),
+            (PullAction::RestoreBranch, PullState::Merged | PullState::Closed) => {
+                has(|a| a.deleted.is_some())
+            }
+            (PullAction::Enqueue, PullState::Open) => {
+                !pull.draft && has(|a| a.has_queue && a.queued.is_none())
+            }
+            (PullAction::Dequeue, PullState::Open) => has(|a| a.queued.is_some()),
             (PullAction::RerunFailed, _) => true,
             (PullAction::Merge(_), PullState::Open) => !pull.draft,
             (PullAction::Close, PullState::Open) => true,
@@ -421,9 +449,18 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let deleting = delete.is_some();
+        let deleted = about.and_then(|about| about.deleted);
+        let pulls = format!("{}/pull", repository.url());
         let sent = crate::busy::spawn("Sending to GitHub...", cx, async move {
             let mut client = connect.client()?;
+            let mut opened = None;
             match action {
+                PullAction::Revert => opened = Some(client.revert(&id)?),
+                PullAction::RestoreBranch => {
+                    client.restore_branch(&deleted.ok_or("its branch was not deleted")?)?;
+                }
+                PullAction::Enqueue => client.enqueue(&id, &head)?,
+                PullAction::Dequeue => client.dequeue(&id)?,
                 PullAction::Merge(method) => {
                     let message = (message.as_ref()).map(|m| (&*m.headline, &*m.body));
                     client.merge(&id, method, &head, message)?;
@@ -445,7 +482,8 @@ impl DiffView {
                 }
             }
             // The merge stands whether or not the branch goes.
-            Ok::<_, String>(delete.and_then(|branch| client.delete_ref(&branch).err()))
+            let kept = delete.and_then(|branch| client.delete_ref(&branch).err());
+            Ok::<_, String>((kept, opened))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
@@ -455,8 +493,9 @@ impl DiffView {
                 this.pr.acting = false;
                 this.pr.merging = None;
                 this.pr.closing = false;
+                this.pr.reverting = false;
                 match result {
-                    Ok(kept) => {
+                    Ok((kept, opened)) => {
                         this.pr.actions_open = false;
                         this.pr.merge_filled = None;
                         this.pr.delete_branch = false;
@@ -474,7 +513,15 @@ impl DiffView {
                             None if kept_later => {
                                 this.say_done(format!("{done}; its branch is not deleted"), cx)
                             }
-                            None => this.say_done(done, cx),
+                            None => match opened {
+                                Some(number) => {
+                                    this.say_done(format!("#{number} reverts it: opening it"), cx);
+                                    let link = format!("{pulls}/{number}");
+                                    let open = crate::links::FollowLink { link };
+                                    window.dispatch_action(Box::new(open), cx);
+                                }
+                                None => this.say_done(done, cx),
+                            },
                         }
                     }
                     Err(error) => {
@@ -667,7 +714,86 @@ impl DiffView {
             methods => methods,
         };
         let merging = self.pr.merging.filter(|_| !conflicts);
-        let merge = (pull.state == PullState::Open && !pull.draft).then(|| match merging {
+        let about = self.about_pull(cx).cloned().unwrap_or_default();
+        let queued = about.queued.filter(|_| pull.state == PullState::Open);
+        // A base with a queue is merged into through it; past it is for those let to.
+        let queues = about.has_queue && queued.is_none();
+        let mergeable = pull.state == PullState::Open && !pull.draft && queued.is_none();
+        let enqueue = (mergeable && queues && merging.is_none()).then(|| {
+            act(
+                "enqueue",
+                "Add to merge queue".into(),
+                PullAction::Enqueue,
+                cx,
+            )
+            .debug_selector(|| "enqueue".into())
+            .primary()
+            .disabled(acting || conflicts)
+        });
+        let dequeue = queued.map(|_| {
+            act(
+                "dequeue",
+                "Take out of the queue".into(),
+                PullAction::Dequeue,
+                cx,
+            )
+            .debug_selector(|| "dequeue".into())
+        });
+        let queue_note = queued.map(|place| {
+            let place = match place {
+                0 => String::new(),
+                place => format!(", number {place}"),
+            };
+            div()
+                .debug_selector(|| "queue-note".into())
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(format!(
+                    "It is in the merge queue of {}{place}.",
+                    pull.base_ref
+                ))
+        });
+        let restore = about.deleted.as_ref().map(|deleted| {
+            let label = format!("Restore branch {}", deleted.branch);
+            act("restore-branch", label, PullAction::RestoreBranch, cx)
+                .debug_selector(|| "restore-branch".into())
+        });
+        // Opening a pull request asks first.
+        let revert = (about.can_revert && pull.state == PullState::Merged).then(|| {
+            if !self.pr.reverting {
+                return h_flex().child(
+                    Button::new("revert")
+                        .debug_selector(|| "revert".into())
+                        .small()
+                        .label("Revert")
+                        .tooltip("Open a pull request that takes back its changes")
+                        .disabled(acting)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.pr.reverting = true;
+                            cx.notify();
+                        })),
+                );
+            }
+            let label = "Confirm: open a pull request that reverts it".to_string();
+            h_flex()
+                .gap_2()
+                .child(
+                    act("confirm-revert", label, PullAction::Revert, cx)
+                        .debug_selector(|| "confirm-revert".into())
+                        .danger(),
+                )
+                .child(
+                    Button::new("keep-merged")
+                        .ghost()
+                        .small()
+                        .label("Not yet")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.pr.reverting = false;
+                            cx.notify();
+                        })),
+                )
+        });
+        let merge = mergeable.then(|| match merging {
             Some(method) => h_flex()
                 .gap_2()
                 .items_center()
@@ -706,7 +832,7 @@ impl DiffView {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.ask_merge(Some(method), window, cx);
                         }));
-                    match i == 0 && !conflicts {
+                    match i == 0 && !conflicts && !queues {
                         true => button.primary(),
                         false => button,
                     }
@@ -947,6 +1073,7 @@ impl DiffView {
                 .max_w(px(900.))
                 .children(note)
                 .children(auto)
+                .children(queue_note)
                 .children(commit)
                 .children(delete)
                 .child(
@@ -957,7 +1084,11 @@ impl DiffView {
                         .children(push)
                         .children(resolve)
                         .children(update)
+                        .children(enqueue)
+                        .children(dequeue)
                         .children(merge)
+                        .children(revert)
+                        .children(restore)
                         .children(disable)
                         .children(state)
                         .children(draft)

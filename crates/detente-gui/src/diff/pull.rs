@@ -53,6 +53,8 @@ pub struct PullViewState {
     pub stack: detente_core::github::Stack,
     /// The Actions runs of its head that wait for a person, once read (REVIEW-14).
     pub waiting_runs: Vec<detente_core::github::ActionRun>,
+    /// Its milestone, links, and notifications (REVIEW-15).
+    pub about: Option<Entity<crate::about_card::AboutCard>>,
     /// The pull request to review next, once the review of this one is sent.
     pub next_review: Option<crate::pulls::NextUp>,
     /// Whether what is said on the pull request (its threads and timeline) and what is past the
@@ -119,6 +121,8 @@ pub struct PullViewState {
     pub dismiss_why: Entity<InputState>,
     /// The comment showing the reactions to choose from.
     pub reacting: Option<String>,
+    /// The comment listing the reasons to hide it.
+    pub hiding: Option<String>,
     /// Whether the actions panel (merge, close, check out) shows under the header.
     pub actions_open: bool,
     /// The merge waiting to be confirmed.
@@ -140,6 +144,8 @@ pub struct PullViewState {
     pub(super) picking: Option<crate::picker::Picking>,
     /// Whether closing the pull request waits to be confirmed.
     pub closing: bool,
+    /// Whether reverting it is asked about.
+    pub reverting: bool,
     /// Whether a merge, close, reopen, or ready for review is being sent.
     pub acting: bool,
     /// The button that began what is being sent, which shows so ([`DiffView::pending`]).
@@ -206,6 +212,7 @@ impl PullViewState {
             since_left: None,
             stack: Default::default(),
             waiting_runs: Vec::new(),
+            about: None,
             next_review: None,
             partial: false,
             refreshing: false,
@@ -249,6 +256,7 @@ impl PullViewState {
             dismissing: None,
             dismiss_why,
             reacting: None,
+            hiding: None,
             server: Default::default(),
             actions_open: false,
             merging: None,
@@ -270,6 +278,7 @@ impl PullViewState {
             rebasing: None,
             picking: None,
             closing: false,
+            reverting: false,
             acting: false,
             pressed: None,
             unpushed: None,
@@ -777,6 +786,7 @@ impl DiffView {
         self.count_since_left(cx);
         self.read_stack(cx);
         self.read_waiting_runs(cx);
+        self.read_about(cx);
         match self.pr.opening.take() {
             Some(_) => self.show_read(read, window, cx),
             None => self.reload_with(read.files, window, cx),
@@ -2004,18 +2014,11 @@ impl DiffView {
                                         &comment.body,
                                         cx,
                                     ),
+                                    comment.hiding.hidden.as_deref(),
                                     cx,
                                 ))
                                 .children(commit)
-                                .child(self.comment_footer(
-                                    &comment.id,
-                                    comment.can_edit,
-                                    comment.can_delete,
-                                    &comment.reactions,
-                                    false,
-                                    None,
-                                    cx,
-                                )),
+                                .child(self.comment_footer(&comment.into(), false, None, cx)),
                         )
                 })
                 .collect();

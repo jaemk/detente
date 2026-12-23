@@ -3,7 +3,7 @@
 
 use detente_core::git::Repo;
 use detente_core::github::{
-    self, CloseReason, CommentKind, Event, Issue, Reaction, Repository, TimelineItem,
+    self, CloseReason, CommentKind, Event, Hiding, Issue, Reaction, Repository, TimelineItem,
 };
 use detente_core::unsent::Unsent;
 use gpui::assets::IconName;
@@ -16,7 +16,7 @@ use gpui::{
 
 use std::path::{Path, PathBuf};
 
-use crate::comments::{self, Act, Comments, Found, Open, flip};
+use crate::comments::{self, Act, Comments, Found, Open, Said, flip};
 use crate::diff::GitHub;
 use crate::picker::{self, Pick, Picking};
 use crate::workspace::{View, Workspace};
@@ -67,6 +67,10 @@ pub struct ShownIssue {
     pub deleting: Option<String>,
     /// The node id of the comment whose reactions to choose from are listed.
     pub reacting: Option<String>,
+    /// The node id of the comment whose reasons to hide it are listed.
+    pub hiding: Option<String>,
+    /// Its milestone, links, and notifications (REVIEW-15).
+    pub about: Option<Entity<crate::about_card::AboutCard>>,
     /// A comment's node id and why it was not changed, shown under it.
     pub comment_error: Option<(String, String)>,
 }
@@ -81,6 +85,7 @@ impl ShownIssue {
             saving: self.saving,
             deleting: self.deleting.as_deref(),
             reacting: self.reacting.as_deref(),
+            hiding: self.hiding.as_deref(),
         }
     }
 
@@ -96,6 +101,7 @@ impl ShownIssue {
             reactions: &mut issue.reactions,
             can_edit: false,
             can_delete: false,
+            hiding: None,
         })
     }
 
@@ -213,6 +219,13 @@ impl Comments for Workspace {
             Act::SaveEdit => self.save_issue_edit(window, cx),
             Act::Delete(id) => self.delete_issue_comment(&id, window, cx),
             Act::React(id, content) => self.react_to_issue_comment(&id, &content, window, cx),
+            Act::Hide(id, reason) => self.hide_issue_comment(&id, reason, window, cx),
+            Act::AskHide(id) => {
+                if let Some(shown) = self.acted_issue_mut() {
+                    let open = shown.hiding.as_ref() == Some(&id);
+                    shown.hiding = (!open).then_some(id);
+                }
+            }
             Act::AskDelete(id) => {
                 if let Some(shown) = self.acted_issue_mut() {
                     shown.deleting = id;
@@ -340,6 +353,8 @@ impl Workspace {
             saving: false,
             deleting: None,
             reacting: None,
+            hiding: None,
+            about: None,
             comment_error: None,
         }
     }
@@ -491,6 +506,24 @@ impl Workspace {
         }
     }
 
+    /// Reads the milestone, links, and notifications of the shown issue `number`, which has just
+    /// been read of `repository`.
+    fn read_about_issue(
+        &mut self,
+        root: &Path,
+        number: u64,
+        repository: Repository,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(shown) = self.shown_issue(root, number) else {
+            return;
+        };
+        let card = (shown.about).get_or_insert_with(|| {
+            cx.new(|_| crate::about_card::AboutCard::new(repository, number))
+        });
+        card.update(cx, |card, cx| card.read(cx));
+    }
+
     /// Reads the shown issue again, off the UI thread.
     pub fn read_issue(&mut self, cx: &mut Context<Self>) {
         if let Some((root, number)) = self.shown_key() {
@@ -518,7 +551,7 @@ impl Workspace {
             let issue = client.issue(&repository, number)?;
             // Best effort: the issue shows without the labels to add.
             let labels = client.repo_labels(&repository).unwrap_or_default();
-            Ok::<_, String>((issue, labels))
+            Ok::<_, String>((issue, labels, repository))
         });
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -532,7 +565,7 @@ impl Workspace {
                 };
                 shown.loading = false;
                 match read {
-                    Ok((issue, labels)) => {
+                    Ok((issue, labels, repository)) => {
                         // The issue's row in the search results shows it as now read.
                         if let Some(row) = this.issue_row(&root, number) {
                             row.state = issue.state.clone();
@@ -563,6 +596,7 @@ impl Workspace {
                             shown.issue = Some(issue);
                             shown.repo_labels = labels;
                             this.set_row_comments(&root, number, comments);
+                            this.read_about_issue(&root, number, repository, cx);
                         }
                     }
                     Err(error) => shown.error = Some(error),
@@ -1126,6 +1160,42 @@ impl Workspace {
         );
     }
 
+    /// Hides the shown issue's comment `id` for everyone on GitHub for `reason`, or shows it
+    /// again, then folds it here.
+    pub fn hide_issue_comment(
+        &mut self,
+        id: &str,
+        reason: Option<&'static str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(shown) = self.acted_issue_mut() else {
+            return;
+        };
+        shown.hiding = None;
+        let found = shown.comment(id).and_then(|c| c.hiding);
+        if !found.is_some_and(|hiding| hiding.allowed) {
+            return;
+        }
+        let sent = id.to_owned();
+        self.change_comment(
+            id,
+            match reason {
+                Some(_) => "hide the comment",
+                None => "unhide the comment",
+            },
+            move |client| client.hide_comment(&sent, reason),
+            move |this, key, id, ok, _, _| {
+                let shown = this.shown_issue(&key.0, key.1).filter(|_| ok);
+                if let Some(found) = shown.and_then(|s| s.comment(id)) {
+                    found.hide(reason);
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
     /// Adds the user's reaction `content` to the shown issue's comment `id`, or takes it away
     /// when they have it, here and then on GitHub; when GitHub refuses, it goes back.
     pub fn react_to_issue_comment(
@@ -1391,10 +1461,13 @@ impl Workspace {
                 ))
                 .child(comments::footer(
                     &open_comments,
-                    &issue.id,
-                    false,
-                    false,
-                    &issue.reactions,
+                    &Said {
+                        id: &issue.id,
+                        can_edit: false,
+                        can_delete: false,
+                        hiding: &Hiding::default(),
+                        reactions: &issue.reactions,
+                    },
                     true,
                     (!issue.body.trim().is_empty()).then(|| quote(&issue.id, &issue.body)),
                     cx,
@@ -1414,6 +1487,7 @@ impl Workspace {
                 )
                 .children(about)
                 .child(labels)
+                .children(shown.about.clone())
                 .child(card(
                     author,
                     format!("opened {}", date(&issue.created_at)),
@@ -1425,6 +1499,7 @@ impl Workspace {
                         body,
                         can_edit,
                         can_delete,
+                        hiding,
                         reactions,
                         ..
                     } = &item.event
@@ -1437,15 +1512,20 @@ impl Workspace {
                     let error = (shown.comment_error.as_ref())
                         .filter(|(at, _)| at == id)
                         .map(|(_, error)| error.clone());
+                    let hidden = hiding.hidden.as_deref();
+                    let text = comments::body(&open_comments, id, true, text, hidden, None, cx);
                     let shown = v_flex()
                         .gap_1()
-                        .child(comments::body(&open_comments, id, true, text, None, cx))
+                        .child(text)
                         .child(comments::footer(
                             &open_comments,
-                            id,
-                            *can_edit,
-                            *can_delete,
-                            reactions,
+                            &Said {
+                                id,
+                                can_edit: *can_edit,
+                                can_delete: *can_delete,
+                                hiding,
+                                reactions,
+                            },
                             true,
                             Some(quote),
                             cx,

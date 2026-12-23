@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::git::Repo;
 use crate::settings::TokenSource;
 
+mod about;
 mod actions;
 mod new_pull;
 mod news;
@@ -20,6 +21,7 @@ mod rules;
 mod stack;
 mod timeline;
 
+pub use about::{About, Deleted, HIDE_REASONS, Hiding, Linked, Milestone, Subscription};
 pub use actions::{ActionRun, Gate, Job, RunPage, Runs};
 pub use new_pull::{HeadBranch, PullTarget, suggest};
 pub use news::{News, Told, What};
@@ -2369,6 +2371,8 @@ pub struct ReviewComment {
     #[serde(default)]
     pub can_delete: bool,
     #[serde(default)]
+    pub hiding: Hiding,
+    #[serde(default)]
     pub reactions: Vec<Reaction>,
 }
 
@@ -2548,7 +2552,7 @@ const UNREADABLE: &[&str] = &["requestedReviewer", "checkSuite", "baseRef"];
 const UNLISTED: &[&str] = &["statusCheckRollup"];
 
 const COMMENT_FIELDS: &str = "id author { login ... on User { name } } body createdAt url state \
-     viewerCanUpdate viewerCanDelete \
+     viewerCanUpdate viewerCanDelete isMinimized minimizedReason viewerCanMinimize \
      reactionGroups { content viewerHasReacted reactors { totalCount } }";
 
 /// The fields of a review thread read into a [`ReviewThread`], with its first page of comments
@@ -3340,7 +3344,7 @@ impl Client {
              labels(first: 100) { nodes { id name } } assignees(first: 10) { nodes { id login } } \
              comments(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { \
                __typename id createdAt author { login ... on User { name } } body url \
-               viewerCanUpdate viewerCanDelete \
+               viewerCanUpdate viewerCanDelete isMinimized minimizedReason viewerCanMinimize \
                reactionGroups { content viewerHasReacted reactors { totalCount } } } } } } }";
         let variables = |after: &Value| {
             json!({ "owner": repository.owner, "name": repository.name, "number": number,
@@ -3604,7 +3608,7 @@ impl Client {
         let query = "mutation($pull: ID!, $body: String!) { \
              addComment(input: {subjectId: $pull, body: $body}) { commentEdge { node { \
              __typename id createdAt author { login ... on User { name } } body url \
-             viewerCanUpdate viewerCanDelete \
+             viewerCanUpdate viewerCanDelete isMinimized minimizedReason viewerCanMinimize \
              reactionGroups { content viewerHasReacted reactors { totalCount } } } } } }";
         let data = self.graphql(query, json!({ "pull": pull, "body": body }))?;
         let node = &data["addComment"]["commentEdge"]["node"];
@@ -4100,6 +4104,7 @@ fn review_comment(node: &Value) -> Result<ReviewComment, String> {
         pending: node["state"] == "PENDING",
         can_edit: node["viewerCanUpdate"].as_bool().unwrap_or(false),
         can_delete: node["viewerCanDelete"].as_bool().unwrap_or(false),
+        hiding: about::hiding(node),
         reactions: timeline::reactions(node),
     })
 }
@@ -5050,6 +5055,7 @@ mod tests {
                 pending: false,
                 can_edit: true,
                 can_delete: true,
+                hiding: Default::default(),
                 reactions: vec![Reaction {
                     content: "heart".into(),
                     count: 1,
@@ -5618,6 +5624,7 @@ mod tests {
                         url: "c".into(),
                         can_edit: false,
                         can_delete: false,
+                        hiding: Default::default(),
                         reactions: vec![],
                     }
                 ),
@@ -6180,6 +6187,7 @@ mod tests {
                 url: "u".into(),
                 can_edit: true,
                 can_delete: true,
+                hiding: Default::default(),
                 reactions: vec![Reaction {
                     content: "thumbs_up".into(),
                     count: 2,

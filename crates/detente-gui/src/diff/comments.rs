@@ -1,7 +1,7 @@
 //! The user's comments on a pull request edited and deleted, and reactions to its comments: those
 //! of its review threads and its top-level ones (REVIEW-5).
 
-use detente_core::github::{CommentKind, Event, PullState, REACTIONS, Reaction};
+use detente_core::github::{CommentKind, Event, PullState, REACTIONS};
 use detente_core::outbox::waiting_id;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::Input;
@@ -11,7 +11,7 @@ use gpui::{
 };
 
 use super::DiffView;
-use crate::comments::{self, Act, Comments, Found, Open, flip};
+use crate::comments::{self, Act, Comments, Found, Open, Said, flip};
 use crate::outbox::shared;
 
 impl Comments for DiffView {
@@ -25,6 +25,11 @@ impl Comments for DiffView {
                 Ok(())
             }
             Act::Delete(id) => self.delete_comment(&id, cx),
+            Act::AskHide(id) => {
+                self.toggle_hide_reasons(&id, cx);
+                Ok(())
+            }
+            Act::Hide(id, reason) => self.hide_comment(&id, reason, cx),
             Act::Pick(id) => {
                 self.toggle_reactions(&id, cx);
                 Ok(())
@@ -44,6 +49,7 @@ impl DiffView {
                     kind: CommentKind::Review,
                     can_edit: c.can_edit,
                     can_delete: c.can_delete,
+                    hiding: Some(&mut c.hiding),
                     body: &mut c.body,
                     reactions: &mut c.reactions,
                 });
@@ -216,6 +222,63 @@ impl DiffView {
                     Ok(()) => this.forget_comment(&id),
                     Err(error) => {
                         this.pr.sync_error = Some(format!("could not delete the comment: {error}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Lists why to hide comment `id` under it, or closes the list.
+    pub fn toggle_hide_reasons(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.pr.hiding = match self.pr.hiding.as_deref() {
+            Some(open) if open == id => None,
+            _ => Some(id.to_owned()),
+        };
+        cx.notify();
+    }
+
+    /// Hides comment `id` for everyone on GitHub for `reason` (one of `HIDE_REASONS`' names), or
+    /// shows it again with `None`. Once GitHub has done it, it folds here too; when GitHub
+    /// refuses, the error is shown.
+    pub fn hide_comment(
+        &mut self,
+        id: &str,
+        reason: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let found = self
+            .find_comment(id)
+            .ok_or_else(|| format!("no comment {id}"))?;
+        if !found.hiding.is_some_and(|hiding| hiding.allowed) {
+            return Err("GitHub does not let you hide that comment".into());
+        }
+        self.pr.hiding = None;
+        self.pr.sync_error = None;
+        cx.notify();
+        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
+        let (id, sent_id) = (id.to_owned(), id.to_owned());
+        let sent = crate::busy::spawn("Saving to GitHub...", cx, async move {
+            connect.client()?.hide_comment(&sent_id, reason)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = sent.await;
+            // The write is done: a refresh held for it can run (see `DiffView::writes`).
+            drop(writing);
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        if let Some(found) = this.find_comment(&id) {
+                            found.hide(reason);
+                        }
+                        this.lay_out();
+                    }
+                    Err(error) => {
+                        let what = if reason.is_some() { "hide" } else { "unhide" };
+                        let error = format!("could not {what} the comment: {error}");
+                        this.pr.sync_error = Some(error);
                     }
                 }
                 cx.notify();
@@ -430,16 +493,18 @@ impl DiffView {
             saving: self.sending,
             deleting: self.pr.deleting.as_deref(),
             reacting: self.pr.reacting.as_deref(),
+            hiding: self.pr.hiding.as_deref(),
         }
     }
 
-    /// Comment `id`'s body: `body`, or the box editing it while that is open here (in the
-    /// conversation panel when `panel`).
+    /// Comment `id`'s body: `body`, folded when it is `hidden` (why), or the box editing it
+    /// while that is open here (in the conversation panel when `panel`).
     pub(super) fn comment_body(
         &self,
         id: &str,
         panel: bool,
         body: AnyElement,
+        hidden: Option<&str>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let editing = self.pr.editing.as_ref().is_some_and(|(e, _)| e == id);
@@ -455,7 +520,7 @@ impl DiffView {
                     this.report(result, cx);
                 }))
         });
-        comments::body(&self.open_comments(), id, panel, body, suggest, cx)
+        comments::body(&self.open_comments(), id, panel, body, hidden, suggest, cx)
     }
 
     /// Whether the comment being edited is a thread's that a suggestion could be added to.
@@ -464,19 +529,15 @@ impl DiffView {
             .is_some_and(|index| self.lines_to_suggest_on(index).is_ok())
     }
 
-    /// Comment `id`'s reactions and the buttons to react, edit, and delete it, then `extra`.
-    #[allow(clippy::too_many_arguments)]
+    /// Comment `said`'s reactions and the buttons to react, edit, hide, and delete it, then
+    /// `extra`.
     pub(super) fn comment_footer(
         &self,
-        id: &str,
-        can_edit: bool,
-        can_delete: bool,
-        reactions: &[Reaction],
+        said: &Said,
         panel: bool,
         extra: Option<Button>,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let open = self.open_comments();
-        comments::footer(&open, id, can_edit, can_delete, reactions, panel, extra, cx)
+        comments::footer(&self.open_comments(), said, panel, extra, cx)
     }
 }

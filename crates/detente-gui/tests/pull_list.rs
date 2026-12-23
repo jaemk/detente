@@ -426,6 +426,13 @@ fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
         .lock()
         .unwrap()
         .iter()
+        // The details of the one shown are read after it.
+        .filter(|body| {
+            !body["query"]
+                .as_str()
+                .unwrap()
+                .contains("issueOrPullRequest")
+        })
         .map(|body| body["variables"]["number"].clone())
         .filter(|n| !n.is_null())
         .collect();

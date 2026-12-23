@@ -46,10 +46,14 @@ fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
     result
 }
 
-/// Keeps `body`, sent to GitHub, unless it reads the stack a pull request shown is in.
+/// Keeps `body`, sent to GitHub, unless it reads what a pull request shown reads by itself: the
+/// stack it is in, and its details.
 fn keep(sent: &Mutex<Vec<Value>>, body: &Value) {
     let query = body["query"].as_str().unwrap_or_default();
-    if !query.contains("defaultBranchRef") {
+    if !["defaultBranchRef", "issueOrPullRequest"]
+        .iter()
+        .any(|read| query.contains(read))
+    {
         sent.lock().unwrap().push(body.clone());
     }
 }
@@ -281,6 +285,7 @@ fn thread(path: &str, side: Side, line: Option<u64>, body: &str) -> ReviewThread
             pending: false,
             can_edit: true,
             can_delete: true,
+            hiding: Default::default(),
             reactions: vec![],
         }],
     }
@@ -997,6 +1002,7 @@ fn comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
         pending: false,
         can_edit: false,
         can_delete: false,
+        hiding: Default::default(),
         reactions: vec![Reaction {
             content: "heart".into(),
             count: 1,
@@ -1018,6 +1024,7 @@ fn comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
             url: "u".into(),
             can_edit: true,
             can_delete: true,
+            hiding: Default::default(),
             reactions: vec![],
         },
     }];
@@ -4177,6 +4184,7 @@ fn comment_boxes_complete_names_and_numbers(cx: &mut TestAppContext) {
             url: "u".into(),
             can_edit: false,
             can_delete: false,
+            hiding: Default::default(),
             reactions: Vec::new(),
         },
     }];

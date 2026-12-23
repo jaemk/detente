@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Reaction, text};
+use super::{Hiding, Reaction, about::hiding, text};
 
 /// A label on a pull request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +94,8 @@ pub enum Event {
         /// Whether the viewer may delete it.
         #[serde(default)]
         can_delete: bool,
+        #[serde(default)]
+        hiding: Hiding,
         #[serde(default)]
         reactions: Vec<Reaction>,
     },
@@ -219,7 +221,7 @@ pub(super) const TIMELINE_FIELDS: &str = "
             beforeCommit { oid } afterCommit { oid } }
           ... on PullRequestReview { id submittedAt createdAt author { login ... on User { name } } state body url }
           ... on IssueComment { id createdAt author { login ... on User { name } } body url
-            viewerCanUpdate viewerCanDelete
+            viewerCanUpdate viewerCanDelete isMinimized minimizedReason viewerCanMinimize
             reactionGroups { content viewerHasReacted reactors { totalCount } } }
           ... on ReviewRequestedEvent { createdAt actor { login ... on User { name } }
             requestedReviewer { ... on User { login name } ... on Team { name } } }
@@ -448,6 +450,7 @@ pub(super) fn item(node: &Value) -> Result<Option<TimelineItem>, String> {
                 url: text(node, "url").unwrap_or_default(),
                 can_edit: node["viewerCanUpdate"].as_bool().unwrap_or(false),
                 can_delete: node["viewerCanDelete"].as_bool().unwrap_or(false),
+                hiding: hiding(node),
                 reactions: reactions(node),
             };
             (at()?, handle(&node["author"]), event)

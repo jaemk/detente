@@ -11,6 +11,7 @@
 )]
 #![doc = include_str!("../README.md")]
 
+pub mod about_card;
 pub mod account;
 pub mod activity;
 pub mod appearance;

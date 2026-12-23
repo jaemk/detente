@@ -68,6 +68,7 @@ fn repository(d: &Path) -> (PullRequest, String) {
             pending: false,
             can_edit: false,
             can_delete: false,
+            hiding: Default::default(),
             reactions: vec![],
         }],
     }];
@@ -508,6 +509,11 @@ fn what_is_written_without_a_connection_is_sent_once_there_is_one(
             assert_eq!(diff.pr.replying, None);
             diff.set_comment_text("hm", window, cx);
             diff.post_comment(window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        diff.update(cx, |diff, cx| {
             diff.set_viewed(Path::new("a.rs"), true, cx).unwrap();
         })
     });
