@@ -58,6 +58,13 @@ impl Hub {
             let sent = (name, body["variables"].clone());
             self.sent.lock().unwrap().push(sent);
             json!({"revertPullRequest": {"revertPullRequest": {"number": 13}}})
+        } else if query.contains("issueOrPullRequest(number: $number) { __typename }") {
+            // Asked of a link: 7 is an issue, whatever is shown.
+            let kind = match body["variables"]["number"].as_u64() {
+                Some(7) => "Issue",
+                _ => "PullRequest",
+            };
+            json!({"repository": {"issueOrPullRequest": {"__typename": kind}}})
         } else if query.contains("issueOrPullRequest") {
             json!({"repository": {"id": "R_1", "viewerPermission": "WRITE",
                 "issueOrPullRequest": *self.about.lock().unwrap()}})
