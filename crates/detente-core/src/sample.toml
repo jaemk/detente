@@ -1,6 +1,6 @@
 ## detente settings. To change one, remove the "# " in front of it and set its value.
 ## Each is shown with its default; colors and keys show examples. Changes apply when saved.
-## https://jaemk.github.io/detente/settings.html
+## https://jaemk.github.io/detente/guide/settings.html
 
 # theme = "system"      # or "light", "dark"
 # raise = true          # false: the agent's windows ask for attention instead of coming forward
@@ -122,7 +122,7 @@
 ## Picker, VimNormal, VimVisual, VimOperator, VimInsert, VimSearch, VimDiff, VimTree, or
 ## VimConflicts, and others the docs list. A value is an action name, or ""
 ## to remove the bindings of those keys. Keys may be a sequence ("j j") and use <leader>.
-## `detente config keys` lists the defaults; https://jaemk.github.io/detente/keys.html too.
+## `detente config keys` lists the defaults; https://jaemk.github.io/detente/guide/keys.html too.
 ##
 ## [keys.VimInsert]
 ## "j k" = "vim::Normal"            # jk leaves insert mode

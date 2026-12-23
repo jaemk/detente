@@ -1476,7 +1476,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
 pub const RECENT_IN_MENU: usize = 10;
 
 /// The documentation, which Help > Documentation opens.
-pub const DOCS_URL: &str = "https://jaemk.github.io/detente/";
+pub const DOCS_URL: &str = "https://jaemk.github.io/detente/guide/";
 
 /// The issue tracker, which Help > Report an Issue opens.
 pub const ISSUES_URL: &str = "https://github.com/jaemk/detente/issues";

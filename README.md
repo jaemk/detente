@@ -23,22 +23,29 @@ It is early development. The docs describe what is built; `spec/` lists what is 
 - **GitHub**: pull requests without a checkout, with files' viewed state synced, threads under
   their lines, pending reviews, suggestions, checks, the conversation, and review since your last
   one across force-pushes. Lists of the pull requests asking for your review, and issues. A
-  [site for phones](https://jaemk.github.io/detente/phone.html) reviews them away from the desk.
+  [site for phones](https://jaemk.github.io/detente/guide/phone.html) reviews them away from the desk.
 - **Merge conflicts**: a magic wand settles the obvious ones by lines then by words; you step
   through the rest, keep a side of binary or deleted files, and continue the merge or rebase.
 
 ## Install
 
-With Homebrew (macOS and Linux), from this repository as a tap:
+On macOS and Linux:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh | sh
+```
+
+With Homebrew, from this repository as a tap:
 
 ```sh
 brew tap jaemk/detente https://github.com/jaemk/detente
 brew trust jaemk/detente
-brew install detente          # the binary
-brew install --cask detente   # or, on macOS, Detente.app with `detente` on the PATH
+brew install detente
 ```
 
-Or with cargo (Rust 1.100 or later): `cargo install detente`.
+On macOS, `brew install --cask detente` installs `Detente.app` instead. With cargo (Rust 1.100 or
+later): `cargo install --locked detente`. See
+[Install](https://jaemk.github.io/detente/guide/install.html) for the rest.
 
 ## Usage
 

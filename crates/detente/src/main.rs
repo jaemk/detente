@@ -2020,7 +2020,7 @@ fn blocked(path: &std::path::Path, error: std::io::Error) -> std::io::Error {
             "not allowed to connect to the app's socket {} ({error}). In a sandbox, allow \
              it: in Claude Code, `sandbox.network.allowUnixSockets` with this path (macOS) or \
              `sandbox.network.allowAllUnixSockets` (Linux). The setting `socket` fixes the \
-             path; see https://jaemk.github.io/detente/agents.html#in-a-sandbox",
+             path; see https://jaemk.github.io/detente/guide/agents.html#in-a-sandbox",
             path.display()
         ),
     )

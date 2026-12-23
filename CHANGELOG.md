@@ -6,6 +6,17 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- An install script: `curl --proto '=https' --tlsv1.2 -fsSL
+  https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh | sh` puts the latest
+  release's binary in `~/.local/bin`.
+
+### Fixed
+
+- Help > Documentation and Key Bindings, and the links to the docs in the settings file, the skill,
+  and an error, led to pages that are not there.
+
 ## [0.14.0] - 2026-12-22
 
 ### Added
