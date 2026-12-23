@@ -58,6 +58,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Labels show in their colors in the lists and on issues, and what is between backticks in a title
   shows as code.
 - The conversation puts labels added one after the other in one row, and so the reviews requested.
+- The timeline also says who was assigned, when the base changed, and what became of its stack,
+  auto-merge, merge queue, milestone, and branch. It lists the issues and pull requests that
+  mention it, which open with a click.
 - An issue's tab has its buttons beside its title, and its state has an icon.
 - The branch names in a pull request's header are cut short before what follows them is.
 - A GitHub Actions check in a pull request's conversation opens its run in the app, not the browser.

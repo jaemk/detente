@@ -66,8 +66,8 @@ fn event_icon(event: &Event) -> IconName {
     match event {
         Event::Commit { .. } => IconName::GitCommitHorizontal,
         Event::ForcePushed { .. } => IconName::GitCompare,
-        Event::ReviewRequested { .. } => IconName::UserPlus,
-        Event::ReviewRequestRemoved { .. } => IconName::UserMinus,
+        Event::ReviewRequested { .. } | Event::Assigned { .. } => IconName::UserPlus,
+        Event::ReviewRequestRemoved { .. } | Event::Unassigned { .. } => IconName::UserMinus,
         Event::Labeled { .. } | Event::Unlabeled { .. } => IconName::Tag,
         Event::Closed => IconName::GitPullRequestClosed,
         Event::Reopened => IconName::GitPullRequest,
@@ -76,6 +76,14 @@ fn event_icon(event: &Event) -> IconName {
         Event::ConvertedToDraft => IconName::GitPullRequestDraft,
         Event::Renamed { .. } => IconName::Pencil,
         Event::ReviewDismissed { .. } => IconName::X,
+        Event::BaseChanged { .. } | Event::BranchDeleted { .. } | Event::BranchRestored => {
+            IconName::GitBranch
+        }
+        Event::Stacked { .. } | Event::Unstacked { .. } => IconName::Layers,
+        Event::AutoMergeEnabled | Event::AutoMergeDisabled { .. } => IconName::GitMerge,
+        Event::Queued | Event::Dequeued { .. } => IconName::ListOrdered,
+        Event::Milestoned { .. } | Event::Demilestoned { .. } => IconName::Milestone,
+        Event::Mentioned { .. } => IconName::Link,
         Event::Review { .. } | Event::Comment { .. } => IconName::MessageSquare,
     }
 }
@@ -1197,172 +1205,186 @@ impl DiffView {
             after += row.len();
             (at, row)
         });
-        let items =
-            rows.map(|(i, row)| {
-                let item = &row[0];
-                let labels = detente_core::github::row_labels(row).map(|(added, names)| {
-                    let who = item.actor.as_deref().unwrap_or("ghost");
-                    let color = |name: &str| {
-                        let label = pull.labels.iter().find(|label| label.name == name);
-                        label.map_or("", |label| &label.color)
-                    };
-                    h_flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .child(format!("{who} {}", if added { "added" } else { "removed" }))
-                        .children(
-                            (names.into_iter())
-                                .map(|name| crate::chrome::label(name.to_owned(), color(name), cx)),
-                        )
-                });
-                let color = match &item.event {
-                    Event::Review { state, .. } => state_color(state, cx),
-                    _ => theme.foreground,
+        let items = rows.map(|(i, row)| {
+            let item = &row[0];
+            let labels = detente_core::github::row_labels(row).map(|(added, names)| {
+                let who = item.actor.as_deref().unwrap_or("ghost");
+                let color = |name: &str| {
+                    let label = pull.labels.iter().find(|label| label.name == name);
+                    label.map_or("", |label| &label.color)
                 };
-                let carded = item.body().is_some();
-                let commit = match &item.event {
-                    Event::Commit { oid, .. } => Some(oid.clone()),
-                    _ => None,
-                };
-                let limited = commit.as_ref().is_some_and(|c| shown.contains(c));
-                let comment = match &item.event {
-                    Event::Comment {
-                        id,
-                        can_edit,
-                        can_delete,
-                        hiding,
-                        reactions,
-                        ..
-                    } => Some(Said {
-                        id,
-                        can_edit: *can_edit,
-                        can_delete: *can_delete,
-                        hiding,
-                        reactions,
-                    }),
-                    _ => None,
-                };
-                let pushed = match &item.event {
-                    Event::ForcePushed {
-                        before: Some(before),
-                        after: Some(after),
-                    } => Some((before.clone(), after.clone())),
-                    _ => None,
-                };
-                let quote = item.body().map(|body| {
-                    let body = body.to_owned();
-                    Button::new(("quote", i))
-                        .ghost()
-                        .xsmall()
-                        .label("Quote")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.quote(&body, window, cx);
-                        }))
-                });
-                let review = match &item.event {
-                    Event::Review { id, state, .. } if self.can_dismiss(state) => Some(id.clone()),
-                    _ => None,
-                };
-                let asked = review.is_some() && self.pr.dismissing == review;
-                let why = asked.then(|| self.dismiss_box(cx));
-                let dismiss = review.filter(|_| !asked).map(|id| {
-                    Button::new(("dismiss", i))
-                        .ghost()
-                        .xsmall()
-                        .label("Dismiss...")
-                        .tooltip("Dismiss the review: it neither approves nor blocks then")
-                        .debug_selector(move || format!("dismiss-{i}"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.ask_dismiss(Some(&id), window, cx);
-                        }))
-                });
-                v_flex()
-                    .id(("timeline-item", i))
+                h_flex()
+                    .flex_wrap()
                     .gap_1()
-                    .when(limited, |d| d.bg(active).rounded_md())
-                    .when_some(commit, |d, oid| {
-                        d.cursor_pointer()
-                            .hover(|d| d.bg(theme.list_hover))
-                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                                let extend = event.modifiers().shift;
-                                let result = this.limit_to_commit(&oid, extend, window, cx);
-                                this.report(result, cx);
-                            }))
-                    })
-                    .when_some(pushed, |d, range| {
-                        d.cursor_pointer()
-                            .hover(|d| d.bg(theme.list_hover))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                let ends = [range.0.as_str(), range.1.as_str()];
-                                let result = match this.unready(&ends) {
-                                    Some(why) => Err(why.into()),
-                                    None => this.limit(Some(range.clone()), window, cx),
-                                };
-                                this.report(result, cx);
-                            }))
-                    })
-                    .when(carded, |d| {
-                        d.p_2()
-                            .border_1()
-                            .rounded_md()
-                            .border_color(border)
-                            .bg(sidebar)
-                    })
-                    .child(
-                        h_flex()
-                            .items_start()
-                            .gap_2()
-                            .text_sm()
-                            .child(lead(
-                                &item.event,
-                                self.badge(item.actor.as_deref().unwrap_or("ghost")),
-                                muted,
-                            ))
-                            .child(div().flex_1().min_w_0().text_color(color).map(
-                                |d| match labels {
+                    .child(format!("{who} {}", if added { "added" } else { "removed" }))
+                    .children(
+                        (names.into_iter())
+                            .map(|name| crate::chrome::label(name.to_owned(), color(name), cx)),
+                    )
+            });
+            let color = match &item.event {
+                Event::Review { state, .. } => state_color(state, cx),
+                _ => theme.foreground,
+            };
+            let carded = item.body().is_some();
+            let commit = match &item.event {
+                Event::Commit { oid, .. } => Some(oid.clone()),
+                _ => None,
+            };
+            let limited = commit.as_ref().is_some_and(|c| shown.contains(c));
+            let comment = match &item.event {
+                Event::Comment {
+                    id,
+                    can_edit,
+                    can_delete,
+                    hiding,
+                    reactions,
+                    ..
+                } => Some(Said {
+                    id,
+                    can_edit: *can_edit,
+                    can_delete: *can_delete,
+                    hiding,
+                    reactions,
+                }),
+                _ => None,
+            };
+            let pushed = match &item.event {
+                Event::ForcePushed {
+                    before: Some(before),
+                    after: Some(after),
+                } => Some((before.clone(), after.clone())),
+                _ => None,
+            };
+            let mentioned = match &item.event {
+                Event::Mentioned { url, .. } => Some(url.clone()),
+                _ => None,
+            };
+            let quote = item.body().map(|body| {
+                let body = body.to_owned();
+                Button::new(("quote", i))
+                    .ghost()
+                    .xsmall()
+                    .label("Quote")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.quote(&body, window, cx);
+                    }))
+            });
+            let review = match &item.event {
+                Event::Review { id, state, .. } if self.can_dismiss(state) => Some(id.clone()),
+                _ => None,
+            };
+            let asked = review.is_some() && self.pr.dismissing == review;
+            let why = asked.then(|| self.dismiss_box(cx));
+            let dismiss = review.filter(|_| !asked).map(|id| {
+                Button::new(("dismiss", i))
+                    .ghost()
+                    .xsmall()
+                    .label("Dismiss...")
+                    .tooltip("Dismiss the review: it neither approves nor blocks then")
+                    .debug_selector(move || format!("dismiss-{i}"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.ask_dismiss(Some(&id), window, cx);
+                    }))
+            });
+            v_flex()
+                .id(("timeline-item", i))
+                .gap_1()
+                .when(limited, |d| d.bg(active).rounded_md())
+                .when_some(commit, |d, oid| {
+                    d.cursor_pointer()
+                        .hover(|d| d.bg(theme.list_hover))
+                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                            let extend = event.modifiers().shift;
+                            let result = this.limit_to_commit(&oid, extend, window, cx);
+                            this.report(result, cx);
+                        }))
+                })
+                .when_some(pushed, |d, range| {
+                    d.cursor_pointer()
+                        .hover(|d| d.bg(theme.list_hover))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let ends = [range.0.as_str(), range.1.as_str()];
+                            let result = match this.unready(&ends) {
+                                Some(why) => Err(why.into()),
+                                None => this.limit(Some(range.clone()), window, cx),
+                            };
+                            this.report(result, cx);
+                        }))
+                })
+                .when_some(mentioned, |d, link| {
+                    d.debug_selector(move || format!("mentioned-{i}"))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(theme.list_hover))
+                        .on_click(move |_, window, cx| {
+                            let link = link.clone();
+                            window.dispatch_action(Box::new(crate::links::FollowLink { link }), cx)
+                        })
+                })
+                .when(carded, |d| {
+                    d.p_2()
+                        .border_1()
+                        .rounded_md()
+                        .border_color(border)
+                        .bg(sidebar)
+                })
+                .child(
+                    h_flex()
+                        .items_start()
+                        .gap_2()
+                        .text_sm()
+                        .child(lead(
+                            &item.event,
+                            self.badge(item.actor.as_deref().unwrap_or("ghost")),
+                            muted,
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_color(color)
+                                .map(|d| match labels {
                                     Some(labels) => d.child(labels),
                                     None => d.child(detente_core::github::row_summary(row)),
-                                },
-                            ))
-                            .children(
-                                (comment.as_ref())
-                                    .and_then(|said| crate::outbox::chip(said.id, cx)),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .pt(px(2.))
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(crate::chrome::ago(&item.at)),
-                            ),
-                    )
-                    .children(item.body().map(|body| {
-                        let shown =
-                            crate::chrome::github_markdown(("timeline", i), body, &pull.url)
-                                .into_any_element();
-                        let shown = match &comment {
-                            Some(said) => {
-                                let hidden = said.hiding.hidden.as_deref();
-                                self.comment_body(said.id, true, shown, hidden, cx)
-                            }
-                            None => shown,
-                        };
-                        div().pl(px(26.)).child(shown)
-                    }))
-                    // A comment's Quote is with its other buttons.
-                    .map(|d| match comment {
+                                }),
+                        )
+                        .children(
+                            (comment.as_ref()).and_then(|said| crate::outbox::chip(said.id, cx)),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .pt(px(2.))
+                                .text_xs()
+                                .text_color(muted)
+                                .child(crate::chrome::ago(&item.at)),
+                        ),
+                )
+                .children(item.body().map(|body| {
+                    let shown = crate::chrome::github_markdown(("timeline", i), body, &pull.url)
+                        .into_any_element();
+                    let shown = match &comment {
                         Some(said) => {
-                            let footer = self.comment_footer(&said, true, quote, cx);
-                            d.child(div().pl(px(26.)).child(footer))
+                            let hidden = said.hiding.hidden.as_deref();
+                            self.comment_body(said.id, true, shown, hidden, cx)
                         }
-                        None => {
-                            let any = quote.is_some() || dismiss.is_some();
-                            let buttons = h_flex().pl(px(20.)).children(quote).children(dismiss);
-                            d.children(any.then_some(buttons)).children(why)
-                        }
-                    })
-            });
+                        None => shown,
+                    };
+                    div().pl(px(26.)).child(shown)
+                }))
+                // A comment's Quote is with its other buttons.
+                .map(|d| match comment {
+                    Some(said) => {
+                        let footer = self.comment_footer(&said, true, quote, cx);
+                        d.child(div().pl(px(26.)).child(footer))
+                    }
+                    None => {
+                        let any = quote.is_some() || dismiss.is_some();
+                        let buttons = h_flex().pl(px(20.)).children(quote).children(dismiss);
+                        d.children(any.then_some(buttons)).children(why)
+                    }
+                })
+        });
         let sending = self.sending;
         let post = Button::new("post-comment")
             .primary()

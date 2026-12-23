@@ -4122,6 +4122,43 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn a_mention_in_the_timeline_opens_what_mentions_it(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.timeline = vec![TimelineItem {
+        at: "2026-12-01T00:00:00Z".into(),
+        actor: Some("ann".into()),
+        event: Event::Mentioned {
+            repository: Some("o/other".into()),
+            number: 8,
+            title: "Next".into(),
+            url: "https://github.com/o/other/pull/8".into(),
+        },
+    }];
+    let open = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: fork,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let row = vcx.debug_bounds("mentioned-0").expect("the mention");
+    vcx.simulate_click(row.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    // It is followed here, not in the browser: its repository is in no folder.
+    let notice = vcx.update(|_, cx| w.workspace.read(cx).notice.clone());
+    let notice = notice.unwrap_or_default();
+    assert_eq!(notice, "o/other is in no folder opened here");
+    assert_eq!(vcx.opened_url(), None);
+}
+
+#[gpui::test]
 fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     // GitHub answers comments with what was sent, and refuses "refuse".
