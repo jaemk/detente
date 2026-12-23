@@ -6,12 +6,14 @@ use std::process::Command as Std;
 use std::sync::Arc;
 
 use detente_core::command::{Command, Outcome, Request, Target};
+use detente_core::github::Client;
 use detente_gui::diff::GitHub;
 use detente_gui::instance::Instance;
 use detente_gui::pulls::Recent;
 use detente_gui::start::RecentFolders;
 use detente_gui::workspace::Workspace;
 use gpui::{ClipboardItem, Entity, Modifiers, TestAppContext, VisualTestContext};
+use serde_json::{Value, json};
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Std::new("git")
@@ -153,6 +155,52 @@ fn a_link_to_a_repository_not_on_disk_offers_to_clone_it(cx: &mut TestAppContext
     let root = to.canonicalize().unwrap();
     let lately = cx.update(|_, cx| cx.global::<RecentFolders>().folders.clone());
     assert_eq!(lately, [root]);
+}
+
+#[gpui::test]
+fn a_page_a_text_links_to_opens_here_or_in_the_browser(cx: &mut TestAppContext) {
+    let (dir, clones) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let one = dir.path().join("one");
+    make(&one, "o/one");
+    let (ws, cx) = open(
+        cx,
+        &[&one],
+        clones.path(),
+        "detente://open?repo=o/one&path=a.rs",
+    );
+    // 7 is a pull request, 8 an issue.
+    cx.update(|_, cx| {
+        cx.set_global(GitHub(Arc::new(|_: &str| {
+            Ok(Client::new(Box::new(|body: Value| {
+                let kind = match body["variables"]["number"].as_u64() {
+                    Some(7) => "PullRequest",
+                    _ => "Issue",
+                };
+                let query = body["query"].as_str().unwrap_or_default();
+                match query.contains("{ __typename }") {
+                    true => Ok(json!({"data": {"repository": {
+                        "issueOrPullRequest": {"__typename": kind}}}})),
+                    false => Err("offline".into()),
+                }
+            })))
+        })))
+    });
+    let page = |cx: &mut VisualTestContext, path: &str| {
+        let url = format!("https://github.com/{path}");
+        cx.dispatch_action(detente_gui::links::OpenPage { url });
+        cx.run_until_parked();
+    };
+    page(cx, "o/one/issues/7");
+    assert_eq!(shown(&ws, cx).as_deref(), Some("o/one#7"));
+    page(cx, "o/one/issues/8");
+    let title = cx.update(|_, cx| ws.read(cx).active_view().unwrap().title(cx));
+    assert_eq!(title, "#8");
+    assert_eq!(cx.opened_url(), None);
+    // No folder has its repository: nothing is asked.
+    page(cx, "who/else/issues/7");
+    let url = "https://github.com/who/else/issues/7";
+    assert_eq!(cx.opened_url().as_deref(), Some(url));
+    assert_eq!(notice(&ws, cx), "");
 }
 
 #[gpui::test]

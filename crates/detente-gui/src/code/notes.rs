@@ -8,7 +8,6 @@ use std::ops::Range;
 use detente_core::command::Lines;
 use gpui::component::ActiveTheme;
 use gpui::component::input::{EditorState, GutterDecorationCollection, Spacer, SpacerProvider};
-use gpui::component::text::TextView;
 use gpui::component::{h_flex, v_flex};
 use gpui::{
     App, AvailableSpace, ContentMask, Entity, Hsla, Pixels, SharedString, WeakEntity, div,
@@ -185,10 +184,12 @@ impl CodeView {
                         .border_l_2()
                         .border_color(note.color)
                         .child(div().flex_none().text_sm().text_color(muted).child(at))
-                        .child(div().flex_1().min_w_0().child(crate::chrome::web_links(
-                            TextView::markdown(("note-text", note.id), note.text.clone()),
-                            None,
-                        )))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(crate::markdown::text(("note-text", note.id), &note.text)),
+                        )
                 }))
                 .into_any_element()
         };

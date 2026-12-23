@@ -7,7 +7,6 @@ use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::radio::Radio;
-use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Disableable, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
 
@@ -510,9 +509,9 @@ impl Workspace {
                             d.child(crate::chrome::pager("question", at, open, previous, next))
                         }),
                 )
-                .child(crate::chrome::web_links(
-                    TextView::markdown(("question-text", id), asked.question.text.clone()),
-                    None,
+                .child(crate::markdown::text(
+                    ("question-text", id),
+                    &asked.question.text,
                 ))
                 .child(v_flex().gap_1().children(options))
                 .children(asked.text.as_ref().map(Textarea::new))

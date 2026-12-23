@@ -6,6 +6,23 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Descriptions, comments, and Markdown files show GitHub's alerts (`> [!NOTE]`), and a `<details>`
+  shows its summary until it is clicked. Descriptions and comments also show `:tada:` as its emoji,
+  link commit hashes and `owner/name#12`, and show an address on GitHub by its name.
+
+### Changed
+
+- Links in descriptions, comments, and Markdown files to pull requests, issues, Actions runs,
+  commits, and files open in the app when a folder has their repository. Holding ctrl (cmd on macOS)
+  opens them in the browser.
+
+### Fixed
+
+- The background of code in descriptions and comments covered only the lower half of the text in some
+  fonts, such as DejaVu Sans Mono.
+
 ## [0.15.0] - 2026-12-23
 
 ### Added

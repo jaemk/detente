@@ -20,7 +20,6 @@ use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::highlighter::SyntaxHighlighter;
 use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
-use gpui::component::text::TextView;
 use gpui::component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex,
 };
@@ -1819,9 +1818,9 @@ impl DiffView {
                     .border_color(crate::code::style_color(m.style, theme))
                     .bg(theme.muted.opacity(0.5))
                     .child(div().flex_none().text_sm().text_color(muted).child(at))
-                    .child(div().flex_1().min_w_0().child(crate::chrome::web_links(
-                        TextView::markdown(("note-text", id), m.note.clone().unwrap_or_default()),
-                        None,
+                    .child(div().flex_1().min_w_0().child(crate::markdown::text(
+                        ("note-text", id),
+                        m.note.as_deref().unwrap_or_default(),
                     )))
             })
             .collect();
@@ -1870,10 +1869,7 @@ impl DiffView {
                             .text_color(muted)
                             .child(format!("for the agent, on {at}; waiting for it to read")),
                     )
-                    .child(crate::chrome::web_links(
-                        TextView::markdown(("for-agent-text", i), note.body.clone()),
-                        None,
-                    ))
+                    .child(crate::markdown::text(("for-agent-text", i), &note.body))
             });
         v_flex()
             .w_full()

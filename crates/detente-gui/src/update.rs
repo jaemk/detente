@@ -390,17 +390,14 @@ impl Workspace {
         };
         let notes = |newer: &[Release]| {
             let several = newer.len() > 1;
-            let of = |(at, release): (usize, &Release)| {
-                let title = format!("detente {}", release.version);
-                let title = div().font_weight(gpui::FontWeight::BOLD).child(title);
-                v_flex().gap_1().children(several.then_some(title)).child(
-                    crate::chrome::github_markdown(
-                        ("update-notes", at),
-                        &release.notes,
-                        &release.url,
-                    ),
-                )
-            };
+            let of =
+                |(at, release): (usize, &Release)| {
+                    let title = format!("detente {}", release.version);
+                    let title = div().font_weight(gpui::FontWeight::BOLD).child(title);
+                    v_flex().gap_1().children(several.then_some(title)).child(
+                        crate::markdown::github(("update-notes", at), &release.notes, &release.url),
+                    )
+                };
             v_flex()
                 .id("update-notes")
                 .max_h(px(320.))

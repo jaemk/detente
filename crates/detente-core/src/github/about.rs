@@ -234,6 +234,23 @@ impl Client {
             .ok_or_else(|| format!("no issue or pull request {repository}#{number}"))
     }
 
+    /// Whether `number` of `repository` is a pull request, not an issue: a link to either can
+    /// say it is an issue, which GitHub's own pages redirect.
+    pub fn is_pull(&mut self, repository: &Repository, number: u64) -> Result<bool, String> {
+        self.owns(repository)?;
+        let query = "query($owner: String!, $name: String!, $number: Int!) { \
+             repository(owner: $owner, name: $name) { \
+             issueOrPullRequest(number: $number) { __typename } } }";
+        let data = self.graphql(
+            query,
+            json!({ "owner": repository.owner, "name": repository.name, "number": number }),
+        )?;
+        match data["repository"]["issueOrPullRequest"]["__typename"].as_str() {
+            Some(kind) => Ok(kind == "PullRequest"),
+            None => Err(format!("no issue or pull request {repository}#{number}")),
+        }
+    }
+
     /// The open milestones of `repository`, the one due first at the top.
     pub fn milestones(&mut self, repository: &Repository) -> Result<Vec<Milestone>, String> {
         self.owns(repository)?;

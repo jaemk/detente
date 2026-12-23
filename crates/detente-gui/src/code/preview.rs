@@ -173,7 +173,7 @@ impl CodeView {
         let view = cx.entity().downgrade();
         let (root, from): (PathBuf, PathBuf) =
             (self.repo.root().to_path_buf(), self.location.path.clone());
-        let text = TextView::new(&preview.text)
+        let text = crate::markdown::styled(TextView::new(&preview.text))
             .scrollable(true)
             .selectable(true)
             .image_source(move |uri| image(&root, &from, uri))
@@ -182,7 +182,7 @@ impl CodeView {
                     return;
                 }
                 match crate::chrome::link_target(link, None) {
-                    Some(page) => cx.open_url(&page),
+                    Some(page) => crate::markdown::open(page, event, window, cx),
                     None => {
                         let _ = view.update(cx, |view, cx| view.follow_link(link, window, cx));
                     }

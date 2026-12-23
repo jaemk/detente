@@ -1727,6 +1727,7 @@ dependencies = [
 name = "detente-core"
 version = "0.15.1-dev"
 dependencies = [
+ "emojis",
  "keyring",
  "lsp-types",
  "objc2-foundation 0.3.2",
@@ -1925,6 +1926,15 @@ dependencies = [
  "toml 1.2.2+spec-1.1.0",
  "vswhom",
  "winreg",
+]
+
+[[package]]
+name = "emojis"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "589871e639330783bc20ad89d32ac1b049e02c273d96c907ca27478c8bc674a2"
+dependencies = [
+ "phf 0.13.1",
 ]
 
 [[package]]

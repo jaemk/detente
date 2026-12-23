@@ -295,9 +295,16 @@ after `> ` to the box; clicking a force-push limits the diff to the heads before
 and the viewer can write to its repository (`PullRequest::can_write`): a box asks why, which
 GitHub requires, enter or Dismiss review sends it (`Client::dismiss_review`), and the pull
 request is read again; agents have no tool for it. In descriptions, comments, and issue bodies `#N` links to issue or pull request N
-of the repository and `@name` to the user, as on GitHub, leaving code, links, URLs, and HTML
-alone (`github::link_references`); these open in the browser, which GitHub redirects to the pull
-request when N is one. A line under the header saying what failed or was done has a button
+of the repository, `OWNER/NAME#N` to another's, `@name` to the user, and a whole commit hash to the
+commit, an address of one of these on the same host is shown by its name, and `:name:` is its
+emoji, as on GitHub, leaving code, links, other URLs, and HTML alone (`github::link_references`).
+A click on a link to a pull request, an issue, an Actions run, a commit, or a file opens it here
+when a folder known has its repository (WORKSP-17), GitHub being asked which of the first two N is;
+with secondary held or the middle button, and for any other page or a place in a conversation, it
+opens in the browser (`crates/detente-gui/src/markdown.rs`). GitHub's alerts (`> [!NOTE]`) have
+their title, icon, and color, in Markdown files and agents' text too, and a `<details>` shows its
+summary until it is clicked (`github::fold_details`), which holds until the app closes; one in a
+list or a quote is shown whole. A line under the header saying what failed or was done has a button
 dismissing it.
 
 ## REVIEW-3 Files

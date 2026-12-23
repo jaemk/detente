@@ -21,6 +21,22 @@ pub struct FollowLink {
     pub link: String,
 }
 
+/// Open a page of GitHub's that a text links to, in the app when a folder here has its
+/// repository, else in the browser.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct OpenPage {
+    pub url: String,
+}
+
+/// What is done with a link whose repository is in no folder known.
+enum Elsewhere {
+    /// Offer to clone it.
+    Offer,
+    /// Open this page in the browser.
+    Browse(String),
+}
+
 /// What a link opens, found on disk.
 pub(crate) enum Found {
     Pull(Repo, Repository, u64),
@@ -108,6 +124,21 @@ pub(crate) fn find(
     })
 }
 
+/// `found` of `link`, a pull request when it was taken for an issue: GitHub's links to `#N` name
+/// both the same way. Left as it is when GitHub cannot be asked.
+fn told_apart(found: Found, link: &Link, github: &crate::diff::GitHub) -> Found {
+    let (Found::Issue(_, number), Some(repository)) = (&found, link.repository()) else {
+        return found;
+    };
+    let pull = (github.0)(&repository.host)
+        .and_then(|mut client| client.is_pull(repository, *number))
+        .unwrap_or(false);
+    match found {
+        Found::Issue(repo, number) if pull => Found::Pull(repo, repository.clone(), number),
+        found => found,
+    }
+}
+
 /// The folders the repository of the link `text` is looked for in: those opened lately, then
 /// where it would be cloned to.
 pub(crate) fn folders(text: &str, cx: &App) -> Vec<PathBuf> {
@@ -146,7 +177,10 @@ pub(crate) async fn open(
     thread: Option<String>,
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
-    in_front(cx, |ws, window, cx| ws.open_link(link, thread, window, cx)).await
+    in_front(cx, |ws, window, cx| {
+        ws.open_link(link, thread, Elsewhere::Offer, window, cx)
+    })
+    .await
 }
 
 /// Has the window in front, or a new one, do `what`, and brings it forward.
@@ -183,28 +217,42 @@ impl Workspace {
         let Some(link) = links::parse(text) else {
             return self.tell(format!("not a link detente opens: {text}"), cx);
         };
-        self.open_link(link, None, window, cx);
+        self.open_link(link, None, Elsewhere::Offer, window, cx);
+    }
+
+    /// Opens the page `url` that a text links to ([`OpenPage`]).
+    pub(crate) fn open_page(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match links::parse(url) {
+            Some(link) => self.open_link(link, None, Elsewhere::Browse(url.to_owned()), window, cx),
+            None => cx.open_url(url),
+        }
     }
 
     /// Opens what `link` is to in this window, at `thread` (a node id) of a pull request. What
-    /// stops it is said here; a link whose repository is in no folder known offers to clone it.
+    /// stops it is said here.
     fn open_link(
         &mut self,
         link: Link,
         thread: Option<String>,
+        elsewhere: Elsewhere,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let folders = folders_of(&link, cx);
         let (wanted, shown) = (link.clone(), self.shown_repo(cx));
         let looking = format!("Opening {}...", link.title());
-        let found = crate::busy::transfer(looking, cx, async move { find(wanted, shown, folders) });
+        let github = cx.default_global::<crate::diff::GitHub>().clone();
+        let found = crate::busy::transfer(looking, cx, async move {
+            find(wanted.clone(), shown, folders).map(|found| told_apart(found, &wanted, &github))
+        });
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let opened = match found {
                     Ok(Found::Nowhere) => {
-                        if let Some(repository) = link.repository() {
+                        if let Elsewhere::Browse(url) = elsewhere {
+                            cx.open_url(&url);
+                        } else if let Some(repository) = link.repository() {
                             let why = format!("{repository} is in no folder opened here");
                             this.offer_clone(&link, why, cx);
                         }
@@ -315,7 +363,7 @@ impl Workspace {
             let _ = this.update_in(cx, |this, window, cx| {
                 match cloned {
                     // It has it now, and is among the folders looked in.
-                    Ok(_) => this.open_link(link, None, window, cx),
+                    Ok(_) => this.open_link(link, None, Elsewhere::Offer, window, cx),
                     Err(error) => {
                         let why = format!("could not clone {repository}: {error}");
                         this.offer_clone(&link, why, cx)

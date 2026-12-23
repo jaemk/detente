@@ -930,7 +930,8 @@ the work tree's file and says so. A commit that is not here is fetched by its SH
 
 `Workspace::follow_link` opens it in the window from the first folder with a remote of the
 repository: the one shown, those opened lately, then the clone (REVIEW-11). With none the notice
-bar offers to clone it or to open its page; nothing is cloned without that click. OpenLink
+bar offers to clone it or to open its page; nothing is cloned without that click. For one clicked in
+a text (`links::OpenPage`) the page opens in the browser instead. OpenLink
 (secondary-k secondary-l) and the command palette list a typed link as `Open o/n#12`. The macOS
 bundle registers the scheme (`CFBundleURLTypes`), `detente install-desktop` does on Linux (CLI-15), and `detente LINK` hands one to the running
 app; both use the window in front (`crates/detente-gui/src/links.rs`,

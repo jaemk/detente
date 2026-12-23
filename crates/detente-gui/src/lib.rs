@@ -40,6 +40,7 @@ pub mod keys;
 pub mod layout;
 pub mod links;
 pub mod lsp;
+pub mod markdown;
 pub mod menu_bar;
 pub mod messages;
 pub mod new_issue;

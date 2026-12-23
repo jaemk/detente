@@ -15,7 +15,9 @@ use detente_core::resolution::{Choice, State};
 use detente_core::settings::Settings;
 use detente_gui::diff::{GitHub, Item, PeopleChange, PullAction, new_thread};
 use detente_gui::instance::Instance;
-use gpui::{App, Focusable, SystemNotificationResponse, TestAppContext, VisualTestContext};
+use gpui::{
+    App, Focusable, Modifiers, SystemNotificationResponse, TestAppContext, VisualTestContext,
+};
 use serde_json::{Value, json};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -1324,6 +1326,46 @@ fn a_description_shows_the_pictures_on_github(cx: &mut TestAppContext) {
         asked.sort();
         assert_eq!(asked, ["a-1", "a-2", "a-3"]);
     }
+}
+
+#[gpui::test]
+fn details_in_a_description_are_folded_until_clicked(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.body = "<details>\n<summary>More</summary>\n\n\
+                 <details open><summary>#7</summary>\n\ntext\n</details>\n\n</details>"
+        .into();
+    let command = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: fork,
+        pane: None,
+    };
+    run(cx, command).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = &mut VisualTestContext::from_window(w.handle, cx);
+    vcx.run_until_parked();
+    let summary = vcx.debug_bounds("details-More").expect("its summary");
+    assert!(vcx.debug_bounds("details-#7").is_none());
+    vcx.simulate_click(summary.center(), Modifiers::none());
+    vcx.run_until_parked();
+    let inner = vcx.debug_bounds("details-#7").expect("what it holds");
+    vcx.simulate_click(summary.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("details-#7").is_none());
+
+    // A link clicked with secondary held opens in the browser.
+    vcx.simulate_click(summary.center(), Modifiers::none());
+    vcx.run_until_parked();
+    let link = inner.origin + gpui::point(gpui::px(24.), inner.size.height / 2.);
+    let secondary = vcx.update(|_, cx| Modifiers::secondary_key(cx));
+    vcx.simulate_click(link, secondary);
+    vcx.run_until_parked();
+    let page = vcx.opened_url().expect("the page");
+    assert!(page.ends_with("/issues/7"), "{page}");
 }
 
 #[gpui::test]

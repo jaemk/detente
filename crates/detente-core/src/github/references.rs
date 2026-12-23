@@ -1,11 +1,16 @@
-//! `#N` and `@name` in Markdown from GitHub turned into links, as GitHub shows them.
+//! What GitHub makes of the text of Markdown written there: `#N`, `@name`, and commits are links,
+//! an address on it is shown by its name, and `:name:` is an emoji.
+
+use std::borrow::Cow;
 
 /// HTML elements whose text is left as it is.
 const VERBATIM: [&str; 3] = ["a", "code", "pre"];
 
 /// `markdown` from `page` (a pull request's or an issue's URL) with each `#N` linked to issue
-/// or pull request N of its repository and each `@name` to the user's page. Code, links, URLs,
-/// and HTML tags are left as they are, as is all of it when `page` is not a URL of those.
+/// or pull request N of its repository, `OWNER/NAME#N` to that one's, each `@name` to the user's
+/// page, and each whole commit hash to the commit. The address of any of these on the page's host
+/// is shown as GitHub names it, and `:tada:` is its emoji. Code, links, other URLs, and HTML tags
+/// are left as they are, as is all of it when `page` is not a URL of those.
 pub fn link_references(markdown: &str, page: &str) -> String {
     let Some((repository, host)) = page_parts(page) else {
         return markdown.to_owned();
@@ -59,7 +64,7 @@ fn page_parts(page: &str) -> Option<(&str, &str)> {
 }
 
 /// The fence a line opens or closes: its character and how many.
-fn fence_run(line: &str) -> Option<(char, usize)> {
+pub(super) fn fence_run(line: &str) -> Option<(char, usize)> {
     let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let length = line.len() - line.trim_start_matches(mark).len();
     // Backticks followed by more on the line are a code span.
@@ -109,7 +114,31 @@ fn link_paragraph(paragraph: &mut String, repository: &str, host: &str, out: &mu
                 None if c == '<' => html(rest),
                 None => 1,
             },
-            'h' | 'w' => url(rest, before),
+            ':' => match named_emoji(rest, before) {
+                Some((length, emoji)) => {
+                    out.push_str(&text[copied..at]);
+                    out.push_str(emoji);
+                    at += length;
+                    copied = at;
+                    continue;
+                }
+                None => 1,
+            },
+            c if c.is_ascii_alphanumeric() && starts_word(before) => {
+                let address = url(rest);
+                let named = match address {
+                    0 => word(rest, repository, host),
+                    length => shown_address(&rest[..length], repository, host),
+                };
+                if let Some((length, link)) = named {
+                    out.push_str(&text[copied..at]);
+                    out.push_str(&link);
+                    at += length;
+                    copied = at;
+                    continue;
+                }
+                address.max(1)
+            }
             '#' | '@' => {
                 if let Some((length, target)) = reference(rest, before, repository, host) {
                     out.push_str(&text[copied..at]);
@@ -130,7 +159,7 @@ fn link_paragraph(paragraph: &mut String, repository: &str, host: &str, out: &mu
 
 /// How far to go past the backticks `rest` starts with: the code span they open, or only
 /// themselves when nothing closes it.
-fn code_span(rest: &str) -> usize {
+pub(super) fn code_span(rest: &str) -> usize {
     let ticks = rest.len() - rest.trim_start_matches('`').len();
     let mut at = ticks;
     while let Some(found) = rest[at..].find('`') {
@@ -231,16 +260,166 @@ fn html(rest: &str) -> usize {
         .map_or(end + 1, |at| at + closing.len())
 }
 
-/// How far to go past the `h` or `w` `rest` starts with: the whole URL when it starts one.
-fn url(rest: &str, before: Option<char>) -> usize {
+/// The length of the URL `rest` starts with, 0 when it starts with none.
+fn url(rest: &str) -> usize {
     let starts = ["http://", "https://", "www."]
         .iter()
         .any(|start| rest.starts_with(start));
-    if !starts || before.is_some_and(char::is_alphanumeric) {
-        return 1;
+    match starts {
+        true => (rest.find(|c: char| c.is_whitespace() || c == '<')).unwrap_or(rest.len()),
+        false => 0,
     }
-    rest.find(|c: char| c.is_whitespace() || c == '<')
-        .unwrap_or(rest.len())
+}
+
+/// Whether what follows `before` starts a word, not the middle of one, of a path, or of an
+/// address.
+fn starts_word(before: Option<char>) -> bool {
+    !before.is_some_and(|c| c.is_alphanumeric() || "_#&/\\@.-=+".contains(c))
+}
+
+/// Whether a word ends where `after` starts: at its end, or at what cannot go on in one.
+fn ends_word(after: &str) -> bool {
+    let mut after = after.chars();
+    match after.next() {
+        Some('.') => !after.next().is_some_and(char::is_alphanumeric),
+        Some(c) => !(c.is_alphanumeric() || "_-@/#".contains(c)),
+        None => true,
+    }
+}
+
+/// How many characters of `text` from its start `part` holds of, all of them ASCII.
+fn run(text: &str, part: impl Fn(char) -> bool) -> usize {
+    text.find(|c: char| !c.is_ascii() || !part(c))
+        .unwrap_or(text.len())
+}
+
+/// Whether `text` is a whole commit hash.
+fn is_hash(text: &str) -> bool {
+    text.len() == 40 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The number `text` is, of an issue or a pull request.
+fn is_number(text: &str) -> bool {
+    text.bytes().all(|b| b.is_ascii_digit()) && text.parse::<u64>().is_ok_and(|n| n > 0)
+}
+
+/// `hash` as a commit is named: its start, as code.
+fn short(hash: &str) -> String {
+    format!("`{}`", &hash[..7])
+}
+
+/// The length of the commit hash, `OWNER/NAME#N`, or `OWNER/NAME@HASH` that `rest` starts with,
+/// and the link it is shown as.
+fn word(rest: &str, repository: &str, host: &str) -> Option<(usize, String)> {
+    let owner = run(rest, |c| c.is_ascii_alphanumeric() || c == '-');
+    let (first, after) = rest.split_at(owner);
+    if is_hash(first) && ends_word(after) {
+        let link = format!("[{}]({repository}/commit/{first})", short(first));
+        return Some((owner, link));
+    }
+    let name = after.strip_prefix('/')?;
+    let length = run(name, |c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    let (name, after) = name.split_at(length);
+    if name.is_empty() || first.len() > 39 {
+        return None;
+    }
+    let mark = after.chars().next().filter(|c| matches!(c, '#' | '@'))?;
+    let which = &after[1..][..run(&after[1..], |c| c.is_ascii_alphanumeric())];
+    let whole = owner + 1 + length + 1 + which.len();
+    if !ends_word(&rest[whole..]) {
+        return None;
+    }
+    let of = format!("{first}/{name}");
+    let link = match mark {
+        '#' if is_number(which) => format!("[{of}#{which}]({host}/{of}/issues/{which})"),
+        '@' if is_hash(which) => {
+            format!("[{of}@{}]({host}/{of}/commit/{which})", short(which))
+        }
+        _ => return None,
+    };
+    Some((whole, link))
+}
+
+/// The length of the address `text` holds without the punctuation after it, and the link it is
+/// shown as, when it is of an issue, a pull request, or a commit on `host`: `#N` or `HASH` of
+/// `repository`, else with the repository's name.
+fn shown_address(text: &str, repository: &str, host: &str) -> Option<(usize, String)> {
+    let mut address = text.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '"', '*', '~']);
+    if address.ends_with(')') && !address.contains('(') {
+        address = address.trim_end_matches(')');
+    }
+    let path = address.strip_prefix(host)?.strip_prefix('/')?;
+    let (path, anchor) = path.split_once('#').unwrap_or((path, ""));
+    let [owner, name, kind, which] = path.split('/').collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    let plain = |part: &str| {
+        !part.is_empty()
+            && run(part, |c| c.is_ascii_alphanumeric() || "._-".contains(c)) == part.len()
+    };
+    if !plain(owner) || !plain(name) || !address.chars().all(|c| !"()[]<>\\".contains(c)) {
+        return None;
+    }
+    let of = match repository.strip_prefix(host) == Some(&format!("/{owner}/{name}")) {
+        true => String::new(),
+        false => format!("{owner}/{name}"),
+    };
+    let shown = match kind {
+        "pull" | "issues" if is_number(which) => {
+            let place = match anchor {
+                "" => "",
+                _ if anchor.starts_with("pullrequestreview-") => " (review)",
+                _ if anchor.starts_with("issuecomment-") => " (comment)",
+                _ if anchor.starts_with("discussion_r") => " (comment)",
+                _ => return None,
+            };
+            format!("{of}#{which}{place}")
+        }
+        "commit" if is_hash(which) && anchor.is_empty() => match of.is_empty() {
+            true => short(which),
+            false => format!("{of}@{}", short(which)),
+        },
+        _ => return None,
+    };
+    Some((address.len(), format!("[{shown}]({address})")))
+}
+
+/// The length of the `:name:` that `text` starts with, after `before`, and the emoji it names.
+fn named_emoji(text: &str, before: Option<char>) -> Option<(usize, &'static str)> {
+    if before.is_some_and(|c| c.is_alphanumeric() || c == ':') {
+        return None;
+    }
+    let name = text.strip_prefix(':')?;
+    let length = run(name, |c| c.is_ascii_alphanumeric() || "_+-".contains(c));
+    let after = name[length..].strip_prefix(':')?;
+    if after.starts_with(':') {
+        return None;
+    }
+    let emoji = emojis::get_by_shortcode(&name[..length])?;
+    Some((length + 2, emoji.as_str()))
+}
+
+/// `text` with each `:name:` of an emoji as that emoji, as GitHub shows titles.
+pub fn with_emoji(text: &str) -> Cow<'_, str> {
+    let mut out = String::new();
+    let (mut copied, mut at) = (0, 0);
+    while let Some(found) = text[at..].find(':') {
+        at += found;
+        match named_emoji(&text[at..], text[..at].chars().next_back()) {
+            Some((length, emoji)) => {
+                out.push_str(&text[copied..at]);
+                out.push_str(emoji);
+                at += length;
+                copied = at;
+            }
+            None => at += 1,
+        }
+    }
+    if copied == 0 {
+        return Cow::Borrowed(text);
+    }
+    out.push_str(&text[copied..]);
+    Cow::Owned(out)
 }
 
 /// The length and link target of the reference `rest` starts with, after `before`.
@@ -251,7 +430,7 @@ fn reference(
     host: &str,
 ) -> Option<(usize, String)> {
     // Part of a word, an address, a path, or an entity.
-    if before.is_some_and(|c| c.is_alphanumeric() || "_#&/\\@.-=+".contains(c)) {
+    if !starts_word(before) {
         return None;
     }
     let name = &rest[1..];
@@ -314,6 +493,74 @@ mod tests {
             link_references("#1", "https://github.com/o/n/issues/2"),
             issue(1)
         );
+    }
+
+    #[test]
+    fn commits_and_other_repositories_are_linked() {
+        let linked = |markdown: &str| link_references(markdown, PAGE);
+        let hash = "6aa34bb1f0f0a7a9d1c1b3b3c3d3e3f3a3b3c3d3";
+        for (markdown, shown) in [
+            (
+                format!("in {hash}."),
+                format!("in [`6aa34bb`](https://github.com/o/n/commit/{hash})."),
+            ),
+            (
+                "see a-b/c.d#4, x".to_owned(),
+                "see [a-b/c.d#4](https://github.com/a-b/c.d/issues/4), x".to_owned(),
+            ),
+            (
+                format!("a/b@{hash}"),
+                format!("[a/b@`6aa34bb`](https://github.com/a/b/commit/{hash})"),
+            ),
+        ] {
+            assert_eq!(linked(&markdown), shown);
+        }
+        for markdown in [
+            "6aa34bb and deadbeef",
+            &format!("{hash}0 a{hash} {hash}/x"),
+            "src/lib.rs#L4 a/b#0 a/b/c#1 a/b#1c a/b@main and/or",
+        ] {
+            assert_eq!(linked(markdown), markdown, "{markdown}");
+        }
+    }
+
+    #[test]
+    fn addresses_on_the_host_are_shown_by_name() {
+        let linked = |markdown: &str| link_references(markdown, PAGE);
+        let hash = "6aa34bb1f0f0a7a9d1c1b3b3c3d3e3f3a3b3c3d3";
+        let commit = format!("commit/{hash}");
+        for (path, shown) in [
+            ("o/n/pull/3", "#3"),
+            ("o/n/issues/3#issuecomment-1", "#3 (comment)"),
+            ("o/n/pull/3#discussion_r1", "#3 (comment)"),
+            ("o/n/pull/3#pullrequestreview-1", "#3 (review)"),
+            ("a/b/pull/3", "a/b#3"),
+            (&format!("o/n/{commit}"), "`6aa34bb`"),
+            (&format!("a/b/{commit}"), "a/b@`6aa34bb`"),
+        ] {
+            let url = format!("https://github.com/{path}");
+            assert_eq!(linked(&format!("({url}).")), format!("([{shown}]({url}))."));
+            assert_eq!(linked(&format!("[x]({url})")), format!("[x]({url})"));
+        }
+        for markdown in [
+            "https://github.com/o/n/pull/3/files",
+            "https://github.com/o/n/pull/3#top",
+            "https://github.com/o/n",
+            "https://x.y/o/n/pull/3",
+        ] {
+            assert_eq!(linked(markdown), markdown);
+        }
+    }
+
+    #[test]
+    fn named_emoji_are_shown() {
+        let linked = |markdown: &str| link_references(markdown, PAGE);
+        assert_eq!(linked(":tada: done (:+1:)"), "\u{1f389} done (\u{1f44d})");
+        assert_eq!(with_emoji(":bug: fix"), "\u{1f41b} fix");
+        for text in ["std::bug::x", "10:30:45", ":no-such:", "a :bug", "`:bug:`"] {
+            assert_eq!(linked(text), text);
+        }
+        assert_eq!(with_emoji("a: b: c"), "a: b: c");
     }
 
     #[test]

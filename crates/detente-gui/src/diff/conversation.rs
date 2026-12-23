@@ -947,7 +947,7 @@ impl DiffView {
                 return card;
             }
             if !editing {
-                return card.child(crate::chrome::github_markdown(
+                return card.child(crate::markdown::github(
                     ("pull-description", pull.number as usize),
                     &pull.body,
                     &pull.url,
@@ -1361,7 +1361,7 @@ impl DiffView {
                         ),
                 )
                 .children(item.body().map(|body| {
-                    let shown = crate::chrome::github_markdown(("timeline", i), body, &pull.url)
+                    let shown = crate::markdown::github(("timeline", i), body, &pull.url)
                         .into_any_element();
                     let shown = match &comment {
                         Some(said) => {
