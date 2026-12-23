@@ -112,6 +112,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `up` | `SelectPrevious` | Highlight the previous item of a picker or list. |
 | `down` | `SelectNext` | Highlight the next item of a picker or list. |
 | `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
+| `escape` | `Cancel` | Close a picker, or leave a list. |
+| `secondary-f` | `SearchCommits` | Search the commit graph's commits (GITOPS-8). |
 
 ## `TestRun`
 

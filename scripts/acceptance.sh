@@ -282,7 +282,7 @@ scenario_graph() {
   key ctrl+alt+g
   reaches "ctrl-alt-g shows the commit graph" '[.views[].path] | index("commit graph") != null'
   sleep 1
-  shot graph "a tab of commits: 'go on elsewhere' (later) at the top, 'merge the topic' under it with main-line in bold and the tag v9, and the lines parting into two lanes, the topic's two commits in one and 'work beside the topic' in the other, joined again below; each row with author, date, and hash"
+  shot graph "a tab of commits: 'go on elsewhere' (later) at the top, 'merge the topic' (dimmed) under it with main-line in bold and the tag v9, and the lines parting into two lanes, the topic's two commits in one and 'work beside the topic' in the other, joined again below; each row with author, date, and hash"
   key Down
   key Return
   sleep 1

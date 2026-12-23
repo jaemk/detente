@@ -190,6 +190,58 @@ fn the_graph_lists_commits_and_shows_what_one_changed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_search_lists_commits_and_leads_back_to_the_graph(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    let (ws, graph, vcx) = open(cx, d);
+    let wait = |vcx: &mut VisualTestContext| {
+        vcx.executor().advance_clock(Duration::from_millis(300));
+        vcx.run_until_parked();
+    };
+    let selected =
+        |vcx: &mut VisualTestContext| vcx.update(|_, cx| graph.read(cx).selected.clone().unwrap());
+    vcx.simulate_keystrokes(match cfg!(target_os = "macos") {
+        true => "cmd-f",
+        false => "ctrl-f",
+    });
+    vcx.simulate_input("author:me S");
+    wait(vcx);
+    let mut found = subjects(vcx, &graph);
+    found.sort();
+    assert_eq!(found, ["aside", "first", "second"]);
+    vcx.simulate_input("ide");
+    wait(vcx);
+    assert_eq!(subjects(vcx, &graph), ["aside"]);
+    // Not known to be in the branch or out of it, so what needs to know is not offered.
+    assert!(!menu(vcx, &graph, "aside").contains(&"Merge topic into main".to_owned()));
+
+    // Enter in the box shows what the selected one changed.
+    assert_eq!(selected(vcx), git(d, &["rev-parse", "topic"]));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let changed = vcx.update(|_, cx| {
+        let diff = ws.read(cx).active_view().unwrap().diff();
+        diff.expect("a diff").read(cx).files.len()
+    });
+    assert_eq!(changed, 1);
+
+    // Escape lists the graph again, at the commit found.
+    vcx.dispatch_action(detente_gui::ShowGraph);
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("escape");
+    wait(vcx);
+    assert_eq!(subjects(vcx, &graph).len(), 3);
+    assert_eq!(selected(vcx), git(d, &["rev-parse", "topic"]));
+    let text = vcx.update(|_, cx| graph.read(cx).search.read(cx).value());
+    assert_eq!(text, "");
+
+    // The keys are back at the rows.
+    let before = selected(vcx);
+    vcx.simulate_keystrokes("up up up down down");
+    assert_ne!(selected(vcx), before);
+}
+
+#[gpui::test]
 fn enter_presses_the_button_with_the_focus(cx: &mut TestAppContext) {
     let dir = repo();
     let (ws, graph, vcx) = open(cx, dir.path());
