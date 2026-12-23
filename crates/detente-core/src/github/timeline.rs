@@ -132,6 +132,60 @@ fn short(oid: &str) -> &str {
     oid.get(..7).unwrap_or(oid)
 }
 
+/// `timeline` in rows: labels one account added (or removed) one after the other are in one, and
+/// so are the reviews it requested.
+pub fn rows(timeline: &[TimelineItem]) -> impl Iterator<Item = &[TimelineItem]> {
+    timeline.chunk_by(|a, b| {
+        a.actor == b.actor
+            && matches!(
+                (&a.event, &b.event),
+                (Event::Labeled { .. }, Event::Labeled { .. })
+                    | (Event::Unlabeled { .. }, Event::Unlabeled { .. })
+                    | (Event::ReviewRequested { .. }, Event::ReviewRequested { .. })
+            )
+    })
+}
+
+/// The labels `row`, one of [`rows`], added (`true`) or removed, each once; `None` when it is about
+/// something else.
+pub fn row_labels(row: &[TimelineItem]) -> Option<(bool, Vec<&str>)> {
+    let added = matches!(row.first()?.event, Event::Labeled { .. });
+    let mut labels = Vec::new();
+    for item in row {
+        let (Event::Labeled { label } | Event::Unlabeled { label }) = &item.event else {
+            return None;
+        };
+        if !labels.contains(&label.as_str()) {
+            labels.push(label);
+        }
+    }
+    Some((added, labels))
+}
+
+/// What happened in `row`, one of [`rows`], in a line: as [`TimelineItem::summary`], or "ann
+/// requested reviews from bob and cy".
+pub fn row_summary(row: &[TimelineItem]) -> String {
+    let mut asked: Vec<&str> = Vec::new();
+    for item in row {
+        if let Event::ReviewRequested { reviewer } = &item.event {
+            let name = reviewer.as_deref().unwrap_or("someone");
+            if !asked.contains(&name) {
+                asked.push(name);
+            }
+        }
+    }
+    match (row, &asked[..]) {
+        ([first, ..], [names @ .., last]) if !names.is_empty() => {
+            let who = first.actor.as_deref().unwrap_or("ghost");
+            format!(
+                "{who} requested reviews from {} and {last}",
+                names.join(", ")
+            )
+        }
+        _ => row.first().map_or_else(String::new, TimelineItem::summary),
+    }
+}
+
 impl TimelineItem {
     /// What happened, in a line, e.g. "ann requested changes" or "bob force-pushed
     /// 1234567..89abcde". Review and comment bodies are not included.
@@ -601,5 +655,54 @@ mod tests {
         }
         assert_eq!(cases[2].0.body(), Some("no"));
         assert_eq!(cases[0].0.body(), None);
+    }
+
+    #[test]
+    fn labels_and_review_requests_in_a_row_are_joined() {
+        let item = |actor: &str, event: Event| TimelineItem {
+            at: "t".into(),
+            actor: Some(actor.into()),
+            event,
+        };
+        let label = |actor, label: &str| {
+            let label = label.to_owned();
+            item(actor, Event::Labeled { label })
+        };
+        let ask = |reviewer: Option<&str>| {
+            let reviewer = reviewer.map(str::to_owned);
+            item("ann", Event::ReviewRequested { reviewer })
+        };
+        let bug = || "bug".to_owned();
+        let timeline = [
+            label("ann", "bug"),
+            label("ann", "ui"),
+            label("ann", "bug"),
+            label("bob", "bug"),
+            item("bob", Event::Unlabeled { label: bug() }),
+            ask(Some("bob")),
+            ask(None),
+            ask(Some("cy")),
+            ask(Some("bob")),
+            item("ann", Event::Closed),
+            item("ann", Event::Closed),
+            ask(Some("cy")),
+            ask(Some("cy")),
+        ];
+        let rows: Vec<_> = rows(&timeline).collect();
+        let labels: Vec<_> = rows.iter().map(|row| row_labels(row)).collect();
+        assert_eq!(labels[0], Some((true, vec!["bug", "ui"])));
+        assert_eq!(labels[1], Some((true, vec!["bug"])));
+        assert_eq!(labels[2], Some((false, vec!["bug"])));
+        assert_eq!(labels[3..], [None, None, None, None]);
+        let said: Vec<_> = rows[3..].iter().map(|row| row_summary(row)).collect();
+        assert_eq!(
+            said,
+            [
+                "ann requested reviews from bob, someone and cy",
+                "ann closed it",
+                "ann closed it",
+                "ann requested a review from cy",
+            ]
+        );
     }
 }

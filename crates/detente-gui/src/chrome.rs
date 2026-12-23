@@ -166,6 +166,97 @@ pub fn chip(text: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
         .child(text.into())
 }
 
+/// What stands for an open or closed issue, and its color.
+pub fn issue_icon(open: bool, cx: &App) -> (IconName, Hsla) {
+    match open {
+        true => (IconName::CircleDot, cx.theme().success),
+        false => (IconName::CircleCheck, cx.theme().info),
+    }
+}
+
+/// The login of `name`, a login with the user's name after it.
+pub fn login(name: &str) -> &str {
+    name.split(' ').next().unwrap_or(name)
+}
+
+/// Label color `hex` (RGB, without `#`), or the muted color when it is not one.
+pub fn label_color(hex: &str, cx: &App) -> Hsla {
+    u32::from_str_radix(hex, 16)
+        .ok()
+        .filter(|_| hex.len() == 6)
+        .map_or(cx.theme().muted_foreground, |c| gpui::rgb(c).into())
+}
+
+/// A label of a pull request or an issue, in its color `hex`.
+pub fn label(name: impl Into<SharedString>, hex: &str, cx: &App) -> gpui::Div {
+    let color = label_color(hex, cx);
+    h_flex()
+        .flex_none()
+        .gap_1()
+        .px(px(6.))
+        .rounded_md()
+        .text_xs()
+        .text_color(cx.theme().foreground)
+        .border_1()
+        .border_color(color)
+        .bg(color.opacity(0.2))
+        .child(name.into())
+}
+
+/// The state of a pull request or an issue, as its page says it.
+pub fn state(icon: IconName, name: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
+    h_flex()
+        .flex_none()
+        .gap_1()
+        .px(px(6.))
+        .py(px(1.))
+        .rounded_full()
+        .bg(color.opacity(0.15))
+        .text_color(color)
+        .text_xs()
+        .child(Icon::from(icon).xsmall())
+        .child(name.into())
+}
+
+/// The title of a pull request or an issue, with what is between backticks as code.
+pub fn title(text: &str, cx: &App) -> gpui::StyledText {
+    let (text, code) = code_spans(text);
+    let style = HighlightStyle {
+        background_color: Some(cx.theme().muted_foreground.opacity(0.15)),
+        ..Default::default()
+    };
+    gpui::StyledText::new(text).with_highlights(code.into_iter().map(|at| (at, style)))
+}
+
+/// The title `text` without the backticks [`title`] leaves out.
+pub fn plain_title(text: &str) -> String {
+    code_spans(text).0
+}
+
+/// `text` without the backticks around code, and where the code is in it. One without its pair
+/// stays.
+fn code_spans(text: &str) -> (String, Vec<Range<usize>>) {
+    let (mut shown, mut code) = (String::with_capacity(text.len()), Vec::new());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('`') {
+        shown.push_str(before);
+        rest = match after.split_once('`') {
+            Some((inside, after)) if !inside.trim().is_empty() => {
+                let start = shown.len();
+                shown.push_str(inside);
+                code.push(start..shown.len());
+                after
+            }
+            _ => {
+                shown.push('`');
+                after
+            }
+        };
+    }
+    shown.push_str(rest);
+    (shown, code)
+}
+
 /// How many reviewers approve, with a check, and how many ask for changes, with a cross. `None`
 /// when no one does either.
 pub fn review_counts(reviews: Reviews, cx: &App) -> Option<impl IntoElement + use<>> {
@@ -513,6 +604,29 @@ pub(crate) fn fill_over(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_in_a_title_loses_its_backticks() {
+        let spans = |text: &str| {
+            let (shown, code) = code_spans(text);
+            let code: Vec<String> = code.into_iter().map(|at| shown[at].to_owned()).collect();
+            (shown, code)
+        };
+        let code = |code: &[&str]| code.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        for (text, shown, inside) in [
+            ("plain", "plain", &[][..]),
+            (
+                "Speed up `gh é` and `b`",
+                "Speed up gh é and b",
+                &["gh é", "b"],
+            ),
+            ("`a`", "a", &["a"]),
+            ("an odd ` one", "an odd ` one", &[]),
+            ("none in `` here", "none in `` here", &[]),
+        ] {
+            assert_eq!(spans(text), (shown.to_owned(), code(inside)), "{text}");
+        }
+    }
 
     #[test]
     fn links_go_to_the_web_relative_to_their_page() {

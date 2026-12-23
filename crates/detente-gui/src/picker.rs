@@ -39,6 +39,23 @@ pub(crate) fn pill(
         .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip).build(window, cx))
 }
 
+/// A [`pill`] of a label, in its color `hex`.
+pub(crate) fn label_pill(
+    id: impl Into<ElementId>,
+    name: &str,
+    hex: &str,
+    icon: IconName,
+    tip: &'static str,
+    cx: &App,
+) -> Stateful<Div> {
+    let color = crate::chrome::label_color(hex, cx);
+    pill(id, name, icon, tip, cx)
+        .rounded_md()
+        .border_1()
+        .border_color(color)
+        .bg(color.opacity(0.2))
+}
+
 /// What is being added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pick {

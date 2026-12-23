@@ -32,11 +32,6 @@ impl PeopleChange {
     }
 }
 
-/// The login of `name`, a login with the user's name after it.
-fn login(name: &str) -> &str {
-    name.split(' ').next().unwrap_or(name)
-}
-
 /// Whether `pull` has the found `(id, name)` already, so it is not offered: the author is never
 /// offered as a reviewer, and one who reviewed can be asked again.
 fn applied(pull: &PullRequest, of: Pick, id: &str, name: &str) -> bool {
@@ -44,7 +39,7 @@ fn applied(pull: &PullRequest, of: Pick, id: &str, name: &str) -> bool {
         Pick::Label => (pull.labels.iter()).any(|label| label.id == id || label.name == name),
         Pick::Assignee => pull.assignees.iter().any(|a| a.id == id),
         Pick::Reviewer => {
-            let author = pull.author.as_deref().map(login);
+            let author = pull.author.as_deref().map(crate::chrome::login);
             let requested = |r: &detente_core::github::Reviewer| {
                 r.state.is_none() && r.user_id.as_deref() == Some(id)
             };

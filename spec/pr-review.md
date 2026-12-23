@@ -37,7 +37,9 @@ stands: a chip when it conflicts, its comment count, its place in a stack, how m
 green check in a circle) and ask for changes (a red cross in one) by each reviewer's latest review
 that does either (`detente_core::github::Reviews`), the combined state of its checks (a check, a
 cross, or a clock while they run, `checks_state`; left out when it has none or the token may not
-read them), and the lines it adds and deletes. A search result adds its labels as chips. How long
+read them), and the lines it adds and deletes. A search result adds its labels, in their colors.
+The author is only the login here, to leave the labels room. What is between backticks in a title
+shows as code, here, in the header, and on an issue (`chrome::title`). How long
 ago it was last updated is at the right of its title (`3d`; the minute in the tooltip). The
 recently viewed show from the disk at once, their icon muted, then as GitHub has them now, merged
 and closed ones too, read in one request after the lists (`Client::viewed`); one GitHub does not
@@ -439,7 +441,8 @@ in every pull request and after a restart (`layout::toggle_fold`). Checks are li
 with an icon for their
 state; states and thread states are chips; reviewers, thread authors, comments, and reviews
 lead with the author's avatar, and other timeline events with an icon for their kind, and when
-it was on the right: `3d ago` within a month, else its day, with the minute in the tooltip
+it was on the right. Labels one account added or removed one after the other are in one row, in
+their colors, and so are the reviews it requested (`github::rows`). When is written `3d ago` within a month, else its day, with the minute in the tooltip
 (`chrome::ago`, as on comments, issues, runs, and the commit graph). A user shows as `login (Display
 Name)` wherever GitHub gives a name different from the login (`timeline::handle`). The header's
 Threads button (`DiffView::show_threads`) opens a panel of only the threads, grouped by file under

@@ -284,7 +284,7 @@ impl DiffView {
                     .truncate()
                     .when(shown, |d| d.font_semibold())
                     .when(done, |d| d.text_color(muted))
-                    .child(layer.title.to_owned()),
+                    .child(crate::chrome::title(layer.title, cx)),
             )
             .children(layer.unfit.map(|word| crate::chrome::chip(word, warning)))
             .when(layer.draft, |d| {

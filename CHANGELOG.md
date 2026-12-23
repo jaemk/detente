@@ -53,6 +53,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   click one to go to it.
 - Comments, the timeline, and the commit graph say how long ago (`3d ago`), with the exact time in a
   tooltip, and the graph has its authors' badges.
+- Labels show in their colors in the lists and on issues, and what is between backticks in a title
+  shows as code.
+- The conversation puts labels added one after the other in one row, and so the reviews requested.
+- An issue's tab has its buttons beside its title, and its state has an icon.
 - The branch names in a pull request's header are cut short before what follows them is.
 - A GitHub Actions check in a pull request's conversation opens its run in the app, not the browser.
 
@@ -60,6 +64,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Merging a pull request that others are opened into no longer offers to delete its branch, which
   can close them.
+- A file whose diff is not shown said `+0 -0`. It says the lines the change adds and deletes.
 - An error in the Details card ran out of the card. It wraps, and offers to sign in.
 - A review requested of a bot names it, not "someone".
 - Help > Documentation and Key Bindings, and the links to the docs in the settings file, the skill,

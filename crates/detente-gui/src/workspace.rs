@@ -4636,7 +4636,11 @@ fn label(view: &View, cx: &gpui::App) -> String {
         View::Diff(view) => {
             let view = view.read(cx);
             if let Some(pull) = &view.pull {
-                return format!("#{} {}", pull.number, crate::truncate(&pull.title, 40));
+                return format!(
+                    "#{} {}",
+                    pull.number,
+                    crate::truncate(&crate::chrome::plain_title(&pull.title), 40)
+                );
             }
             if view.label.is_none()
                 && let Some(commit) = &view.commit
@@ -4648,7 +4652,7 @@ fn label(view: &View, cx: &gpui::App) -> String {
             format!("{} ({})", name(scope), view.revs())
         }
         View::Conflicts(view) => view.read(cx).label(),
-        View::Issue(view) => crate::truncate(&view.read(cx).title, 40),
+        View::Issue(view) => crate::truncate(&crate::chrome::plain_title(&view.read(cx).title), 40),
         View::Settings(_) => "Settings".to_owned(),
         View::Graph(view) => view.read(cx).title(),
         View::TestRun(view) => view.read(cx).title(),

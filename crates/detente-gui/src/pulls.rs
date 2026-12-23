@@ -1859,11 +1859,11 @@ impl Workspace {
                     .children(mark)
                     .child(div().flex_none().child(format!("#{number}")))
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .children(pull.author.clone()),
+                        div().flex_1().min_w_0().truncate().children(
+                            pull.author
+                                .as_deref()
+                                .map(|a| crate::chrome::login(a).to_owned()),
+                        ),
                     )
                     .when(pull.draft, |d| d.child(crate::chrome::chip("draft", muted)))
                     .child(marks(
@@ -2012,7 +2012,6 @@ pub(crate) fn request_row(
 
 /// What the second line of a searched pull request or issue shows, `name` first.
 fn item_details(mark: Option<AnyElement>, name: String, item: &Item, cx: &App) -> gpui::Div {
-    let muted = cx.theme().muted_foreground;
     h_flex()
         .flex_1()
         .min_w_0()
@@ -2025,12 +2024,14 @@ fn item_details(mark: Option<AnyElement>, name: String, item: &Item, cx: &App) -
                 .min_w_0()
                 .gap_2()
                 .overflow_hidden()
-                .children(item.author.clone().map(|a| div().flex_none().child(a)))
-                .children(
-                    item.labels
-                        .iter()
-                        .map(|l| crate::chrome::chip(l.clone(), muted)),
-                ),
+                .children(item.author.as_deref().map(|author| {
+                    let login = crate::chrome::login(author).to_owned();
+                    div().flex_none().child(login)
+                }))
+                .children(item.labels.iter().enumerate().map(|(i, name)| {
+                    let color = item.label_colors.get(i).map_or("", String::as_str);
+                    crate::chrome::label(name.clone(), color, cx)
+                })),
         )
         .child(marks(
             item.conflicts,
@@ -2079,8 +2080,7 @@ fn marks(
 fn item_icon(item: &Item, issue: bool, cx: &App) -> (IconName, gpui::Hsla) {
     let theme = cx.theme();
     match (issue, item.state.as_str(), item.draft) {
-        (true, "closed", _) => (IconName::CircleCheck, theme.info),
-        (true, _, _) => (IconName::CircleDot, theme.success),
+        (true, state, _) => crate::chrome::issue_icon(state != "closed", cx),
         (false, "merged", _) => (IconName::GitMerge, theme.info),
         (false, "closed", _) => (IconName::GitPullRequestClosed, theme.red),
         (false, _, true) => (IconName::GitPullRequestDraft, theme.muted_foreground),
@@ -2151,7 +2151,10 @@ fn entry(
                     h_flex()
                         .min_w_0()
                         .gap_2()
-                        .child(div().flex_1().min_w_0().truncate().child(title))
+                        .child(
+                            (div().flex_1().min_w_0().truncate())
+                                .child(crate::chrome::title(&title, cx)),
+                        )
                         .children(age),
                 )
                 .child(
