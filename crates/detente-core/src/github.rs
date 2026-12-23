@@ -25,7 +25,7 @@ mod timeline;
 pub use about::{About, Deleted, HIDE_REASONS, Hiding, Linked, Milestone, Subscription};
 pub use actions::{ActionRun, Gate, Job, RunPage, Runs};
 pub use installed::{Installed, Lacking};
-pub use new_pull::{HeadBranch, PullTarget, suggest};
+pub use new_pull::{HeadBranch, OpenBranch, PullTarget, suggest};
 pub use news::{News, Told, What};
 pub use references::link_references;
 pub use rules::Rules;

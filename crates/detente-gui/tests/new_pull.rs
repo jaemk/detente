@@ -1,17 +1,18 @@
 //! Opening a pull request from the branch checked out (REVIEW-9), in gpui's headless test
 //! platform.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command as Std;
 use std::sync::{Arc, Mutex};
 
 use detente_core::command::{Command, Outcome, Request, Target};
-use detente_core::github::Client;
+use detente_core::github::{Client, RestMethod};
 use detente_gui::diff::GitHub;
 use detente_gui::instance::Instance;
 use detente_gui::new_pull::{NewPullForm, SetNewPullBase};
 use detente_gui::pulls::Recent;
-use gpui::{App, Modifiers, TestAppContext, VisualTestContext};
+use detente_gui::workspace::Workspace;
+use gpui::{App, Entity, Modifiers, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -35,6 +36,56 @@ fn commit(dir: &Path, message: &str) {
     git(dir, &["commit", "-q", "--allow-empty", "-m", message]);
 }
 
+/// A repository in `dir` with a commit on `main`, whose pushes to GitHub go to a bare one: the
+/// bare one and the work tree.
+fn work_tree(dir: &Path) -> (PathBuf, PathBuf) {
+    let (bare, work) = (dir.join("bare"), dir.join("work"));
+    std::fs::create_dir_all(&work).unwrap();
+    let url = "https://github.com/o/n.git";
+    git(dir, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    git(&work, &["init", "-q", "-b", "main"]);
+    std::fs::write(work.join("a.rs"), "one\n").unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-qm", "start"]);
+    git(&work, &["remote", "add", "origin", url]);
+    let to = format!("url.{}.pushInsteadOf", bare.display());
+    git(&work, &["config", &to, url]);
+    git(&work, &["push", "-q", "origin", "main"]);
+    (bare, work)
+}
+
+/// A window on the work tree `work`.
+fn opened<'a>(
+    work: &Path,
+    cx: &'a mut TestAppContext,
+) -> (&'a mut VisualTestContext, Entity<Workspace>) {
+    let request = Request {
+        id: 1,
+        target: Target::Focused,
+        session: None,
+        named: false,
+        command: Command::Open {
+            repo: work.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    };
+    let running = cx
+        .update(|cx| cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await));
+    cx.foreground_executor().block_test(running).unwrap();
+    cx.run_until_parked();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    (vcx, w.workspace.clone())
+}
+
+/// The form of the only work tree with one.
+fn form<'a>(ws: &Entity<Workspace>, cx: &'a App) -> &'a NewPullForm {
+    ws.read(cx).new_pulls.values().next().unwrap()
+}
+
 /// What the faked GitHub was sent to open pull requests, and why it refuses to, if it does.
 #[derive(Default)]
 struct Fake {
@@ -48,23 +99,8 @@ struct Fake {
 fn a_pull_request_is_opened_from_the_branch_checked_out(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();
-    let (bare, work) = (dir.path().join("bare"), dir.path().join("work"));
-    std::fs::create_dir_all(&work).unwrap();
+    let (bare, work) = work_tree(dir.path());
     let d = work.as_path();
-    let url = "https://github.com/o/n.git";
-    git(
-        dir.path(),
-        &["init", "-q", "--bare", bare.to_str().unwrap()],
-    );
-    git(d, &["init", "-q", "-b", "main"]);
-    std::fs::write(d.join("a.rs"), "one\n").unwrap();
-    git(d, &["add", "."]);
-    git(d, &["commit", "-qm", "start"]);
-    git(d, &["remote", "add", "origin", url]);
-    // Pushes go to the bare repository.
-    let to = format!("url.{}.pushInsteadOf", bare.display());
-    git(d, &["config", &to, url]);
-    git(d, &["push", "-q", "origin", "main"]);
     git(d, &["switch", "-q", "-c", "next"]);
     commit(d, "on next");
     git(d, &["push", "-q", "origin", "next"]);
@@ -119,33 +155,7 @@ fn a_pull_request_is_opened_from_the_branch_checked_out(cx: &mut TestAppContext)
         })));
     });
 
-    let request = Request {
-        id: 1,
-        target: Target::Focused,
-        session: None,
-        named: false,
-        command: Command::Open {
-            repo: d.to_path_buf(),
-            path: "a.rs".into(),
-            rev: None,
-            lines: None,
-            pane: None,
-        },
-    };
-    let running = cx
-        .update(|cx| cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await));
-    cx.foreground_executor().block_test(running).unwrap();
-    cx.run_until_parked();
-    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
-    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
-    let ws = w.workspace.clone();
-
-    fn form<'a>(
-        ws: &gpui::Entity<detente_gui::workspace::Workspace>,
-        cx: &'a App,
-    ) -> &'a NewPullForm {
-        ws.read(cx).new_pulls.values().next().unwrap()
-    }
+    let (vcx, ws) = opened(d, cx);
     // The base, the subjects of the commits, the title, the description, and the error shown.
     let shown = |vcx: &mut VisualTestContext| {
         vcx.run_until_parked();
@@ -390,4 +400,119 @@ fn a_pull_request_is_opened_from_the_branch_checked_out(cx: &mut TestAppContext)
         (pull.number, pull.title.clone(), pull.draft)
     });
     assert_eq!(pull, (12, "Fix the thing".into(), true));
+}
+
+#[gpui::test]
+fn a_pull_request_is_stacked_on_the_one_it_is_opened_into(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let (_bare, work) = work_tree(dir.path());
+    let d = work.as_path();
+    // `low` and `linked` have pull requests, `linked` one in a stack; `fix` is on top of `low`.
+    git(d, &["switch", "-q", "-c", "linked"]);
+    commit(d, "linked");
+    git(d, &["push", "-q", "origin", "linked"]);
+    git(d, &["switch", "-q", "-c", "low", "main"]);
+    commit(d, "low");
+    git(d, &["push", "-q", "origin", "low"]);
+    git(d, &["switch", "-q", "-c", "fix"]);
+    commit(d, "fix it");
+
+    // The numbers linked as a stack, and the branches opened into.
+    let linked = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let bases = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let (link, base) = (linked.clone(), bases.clone());
+    cx.update(|cx| {
+        cx.set_global(Recent(None));
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let base = base.clone();
+            let link = link.clone();
+            let client = Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap_or_default();
+                let low = json!({"number": 7, "title": "Lower the `floor`", "headRefName": "low",
+                    "baseRefName": "main", "state": "OPEN", "isCrossRepository": false,
+                    "stackEntry": null});
+                if query.contains("createPullRequest(") {
+                    base.lock().unwrap().push(body["variables"]["base"].clone());
+                    let pull = json!({"number": 12, "id": "PR_12"});
+                    return Ok(json!({"data": {"createPullRequest": {"pullRequest": pull}}}));
+                }
+                if query.contains("pullRequestTemplates") {
+                    let linked = json!({"number": 8, "title": "Linked", "headRefName": "linked",
+                        "isCrossRepository": false,
+                        "stackEntry": {"position": 2, "stack": {"number": 1, "size": 2}}});
+                    return Ok(json!({"data": {"viewer": {"login": "me"}, "repository": {
+                        "id": "R_1", "defaultBranchRef": {"name": "main"},
+                        "pullRequestTemplates": [], "pullRequests": {"nodes": []},
+                        "others": {"nodes": [low, linked]}}}}));
+                }
+                if query.contains("fragment stacked") {
+                    let down = match body["variables"]["down"].as_str() {
+                        Some("low") => vec![low],
+                        _ => Vec::new(),
+                    };
+                    return Ok(json!({"data": {"repository": {
+                        "defaultBranchRef": {"name": "main"},
+                        "pullRequest": {"stackEntry": null},
+                        "down": {"nodes": down}, "up0": {"nodes": []}}}}));
+                }
+                Err("not faked".into())
+            }));
+            Ok(client.with_rest(Box::new(move |method, path| match method {
+                RestMethod::Post(Some(body)) if path.ends_with("/stacks") => {
+                    link.lock().unwrap().push(body);
+                    Ok(b"{}".to_vec())
+                }
+                _ => Err("not faked".into()),
+            })))
+        })));
+    });
+    let (vcx, ws) = opened(d, cx);
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        let bounds = vcx.debug_bounds(selector).expect(selector);
+        vcx.simulate_click(bounds.center(), Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let stacks = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let form = form(&ws, cx);
+            (
+                form.base.clone(),
+                form.under().map(|p| p.number),
+                form.stacks(),
+            )
+        })
+    };
+
+    // One click opens it into the branch it is on top of.
+    vcx.dispatch_action(detente_gui::NewPull);
+    vcx.run_until_parked();
+    assert_eq!(stacks(vcx), ("main".into(), None, false));
+    assert_eq!(vcx.debug_bounds("new-pull-stack"), None);
+    click(vcx, "new-pull-near");
+    assert_eq!(
+        stacks(vcx),
+        ("low".into(), Some(7), false),
+        "left to the user"
+    );
+    assert_eq!(vcx.debug_bounds("new-pull-near"), None);
+    // One opened into a stack's top joins it, unless the user says otherwise.
+    let into = |vcx: &mut VisualTestContext, name: &str| {
+        vcx.dispatch_action(SetNewPullBase { name: name.into() });
+        vcx.run_until_parked();
+    };
+    into(vcx, "linked");
+    assert_eq!(stacks(vcx), ("linked".into(), Some(8), true));
+    click(vcx, "new-pull-stack");
+    assert!(!stacks(vcx).2);
+    into(vcx, "low");
+    assert!(!stacks(vcx).2);
+    click(vcx, "new-pull-stack");
+    assert!(stacks(vcx).2);
+
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.create_pull(window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(*bases.lock().unwrap(), ["low"]);
+    assert_eq!(*linked.lock().unwrap(), [json!({"pull_requests": [7, 12]})]);
+    assert_eq!(vcx.update(|_, cx| ws.read(cx).notice.clone()), None);
 }

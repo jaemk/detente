@@ -32,6 +32,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the way. `get_pull_request` gives agents the stack.
 - Comments, reviewers, and issues show the pictures of their accounts on github.com. They are kept
   for a week, and `[github] avatars = false` (Settings > GitHub) shows letters in their place.
+- A new pull request from a branch on top of another one's can be opened into it with a click, and
+  Stack it on #N links them as a stack on GitHub.
 - Descriptions and comments show their pictures: attachments, files on GitHub, and the badges of
   workflows and Dependabot. A click opens the original. Those on other hosts show their text.
 - The welcome page lists the pull requests that wait for your review, of any repository on

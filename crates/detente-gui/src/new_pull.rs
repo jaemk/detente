@@ -4,7 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use detente_core::git::{Commit, Repo};
-use detente_core::github::{self, Client, HeadBranch, PullRequest, PullState, PullTarget};
+use detente_core::github::{
+    self, Client, HeadBranch, OpenBranch, PullRequest, PullState, PullTarget,
+};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
@@ -91,6 +93,10 @@ pub struct NewPullForm {
     pub base: String,
     /// Whether the user chose `base`: a read keeps it then.
     chosen: bool,
+    /// The nearest open pull request the branch is on top of, when it is not opened into it.
+    pub near: Option<OpenBranch>,
+    /// Whether the user wants it stacked on the one it is opened into; `None` before they say.
+    stack: Option<bool>,
     /// The commits it would have, newest first.
     pub commits: Vec<Commit>,
     pub title: Entity<InputState>,
@@ -129,6 +135,7 @@ struct Read {
     head: HeadBranch,
     target: Result<PullTarget, String>,
     base: String,
+    near: Option<OpenBranch>,
     commits: Result<Vec<Commit>, String>,
 }
 
@@ -148,6 +155,27 @@ impl NewPullForm {
         };
         typed(&title, &self.suggested.0, &self.drafted.0)
             || typed(&body, &self.suggested.1, &self.drafted.1)
+    }
+
+    /// The open pull request whose branch it is opened into.
+    pub fn under(&self) -> Option<&OpenBranch> {
+        let pulls = &self.target.as_ref()?.pulls;
+        pulls.iter().find(|pull| pull.branch == self.base)
+    }
+
+    /// Whether GitHub can link it with the one it is opened into as a stack.
+    fn stackable(&self) -> bool {
+        let own = |head: &HeadBranch| head.push_repository.same(&head.repository);
+        self.head.as_ref().is_some_and(own)
+            && self.target.as_ref().is_some_and(|target| target.stacks)
+            && self.under().is_some_and(OpenBranch::is_top)
+    }
+
+    /// Whether it is stacked on the one it is opened into once it is opened: as the user says,
+    /// else when that one is in a stack already.
+    pub fn stacks(&self) -> bool {
+        let linked = self.under().is_some_and(|under| under.place.is_some());
+        self.stackable() && self.stack.unwrap_or(linked)
     }
 
     /// Why it cannot be opened yet, once the branch is read.
@@ -192,7 +220,13 @@ fn read(repo: &Repo, wanted: Option<String>, connect: &GitHub) -> Result<Read, S
         .or_else(|| head.bases.first().cloned())
         .ok_or_else(|| format!("no branch of {} is fetched: fetch it first", head.remote))?;
     let commits = repo.commits_over(&head, &base);
+    // A fork's pull request cannot be opened into the branch of another's.
+    let pulls = (target.as_ref().ok()).filter(|_| head.push_repository.same(&head.repository));
+    let near = pulls
+        .and_then(|target| repo.pull_under(&head, &base, &target.pulls))
+        .cloned();
     Ok(Read {
+        near,
         head,
         target,
         base,
@@ -320,6 +354,8 @@ impl Workspace {
                 target: None,
                 base: String::new(),
                 chosen: false,
+                near: None,
+                stack: None,
                 commits: Vec::new(),
                 title,
                 body,
@@ -374,6 +410,7 @@ impl Workspace {
                     Ok(read) => {
                         form.head = Some(read.head);
                         form.base = read.base;
+                        form.near = read.near;
                         (form.target, form.error) = match read.target {
                             Ok(target) => (Some(target), None),
                             Err(error) => (None, Some(error)),
@@ -458,7 +495,16 @@ impl Workspace {
         if let Some((_, form)) = self.new_pull_shown() {
             form.base = name.to_owned();
             form.chosen = true;
+            form.stack = None;
             self.read_new_pull(window, cx);
+        }
+    }
+
+    /// Stacks it on the pull request it is opened into, or not.
+    pub fn set_new_pull_stacked(&mut self, stack: bool, cx: &mut Context<Self>) {
+        if let Some((_, form)) = self.new_pull_shown() {
+            form.stack = Some(stack);
+            cx.notify();
         }
     }
 
@@ -565,6 +611,7 @@ impl Workspace {
         form.error = None;
         form.picking = None;
         let (base, draft) = (form.base.clone(), form.draft);
+        let under = form.under().filter(|_| form.stacks()).map(|p| p.number);
         let chosen = form.chosen_people.clone();
         let mut pull = PullRequest::unread(head.repository.clone(), 0);
         pull.title = title.clone();
@@ -583,7 +630,13 @@ impl Workspace {
                 sent.push_head(&at)?;
             }
             let (number, id) = client.create_pull(&target, &at, &base, &title, &body, draft)?;
-            Ok((number, chosen.add_to(&mut client, &id)))
+            let mut failed = chosen.add_to(&mut client, &id);
+            if let Some(under) = under
+                && let Err(error) = client.stack_opened(&at, &base, number)
+            {
+                failed.push(format!("it to a stack with #{under}: {error}"));
+            }
+            Ok((number, failed))
         });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -752,6 +805,53 @@ impl Workspace {
                                 this.choose_new_pull_base(window, cx)
                             })),
                     );
+            // What it stands on, or could.
+            let named = |pull: &OpenBranch| {
+                let title = crate::chrome::title(&pull.title, cx);
+                div().min_w_0().truncate().text_color(muted).child(title)
+            };
+            let line = || h_flex().min_w_0().gap_2().text_xs();
+            let stacked = match (form.under(), &form.near) {
+                (Some(under), _) if form.stackable() => {
+                    let stack = Checkbox::new("new-pull-stack")
+                        .label(format!("Stack it on #{}", under.number))
+                        .checked(form.stacks())
+                        .disabled(form.sending)
+                        .on_click(cx.listener(|this, stack: &bool, _, cx| {
+                            this.set_new_pull_stacked(*stack, cx)
+                        }));
+                    let stack = div()
+                        .flex_none()
+                        .debug_selector(|| "new-pull-stack".into())
+                        .child(stack);
+                    Some(line().child(stack).child(named(under)))
+                }
+                (Some(under), _) => {
+                    let text = format!("On top of #{}", under.number);
+                    Some(
+                        line()
+                            .child(div().flex_none().child(text))
+                            .child(named(under)),
+                    )
+                }
+                (None, Some(near)) => {
+                    let branch = near.branch.clone();
+                    let button = Button::new("new-pull-near")
+                        .outline()
+                        .xsmall()
+                        .label(format!("Open it into #{}", near.number))
+                        .tooltip(format!("Its commits are on top of {branch}'s"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.set_new_pull_base(&branch, window, cx)
+                        }));
+                    let button = div()
+                        .flex_none()
+                        .debug_selector(|| "new-pull-near".into())
+                        .child(button);
+                    Some(line().child(button).child(named(near)))
+                }
+                (None, None) => None,
+            };
             let count = form.commits.len();
             let commits = (count > 0).then(|| {
                 v_flex()
@@ -783,6 +883,7 @@ impl Workspace {
             let noted = |text: String| div().text_xs().text_color(warning).child(text);
             panel = panel
                 .child(branches)
+                .children(stacked.filter(|_| !form.loading))
                 .children(commits)
                 .when(!form.loading, |d| d.children(form.obstacle().map(noted)))
                 .when(head.uncommitted, |d| {

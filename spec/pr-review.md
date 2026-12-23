@@ -580,6 +580,12 @@ choosing another base, replaces them only while nothing else is typed. It says w
 not committed, when the branch has nothing the base lacks or is the base, and when a pull
 request is open from the branch, with a button showing that one.
 
+When the branch is on top of another open pull request's, as last fetched, a button opens it into
+that one's (`Repo::pull_under`, the nearest). Opened into one's branch, the form names that one, and
+Stack it on #N links the two on GitHub once it is opened, or adds it to the stack of that one
+(`Client::stack_opened`). It is checked at first when that one is in a stack, and left out where
+GitHub cannot link them: from a fork, below others of a stack, or on a server without stacks.
+
 The form also lists reviewers, assignees, and labels, each with a button that lists what to add
 (`Workspace::pick_for_new_pull`), the author not offered as a reviewer and teams not offered.
 They are added once the pull request is opened (`new_pull::Chosen`); one that cannot be added is

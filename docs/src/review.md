@@ -23,6 +23,8 @@ A pull request in a stack (GitHub's, or opened into another open one's branch) s
 
 The conversation has a Stack card with each of them: its state, reviews, checks, and size. Link on GitHub makes them a stack on GitHub, and Unlink takes it apart. Merging one in a stack on GitHub merges those below it too, and Actions says which, and what is in the way.
 
+To add to a stack, commit on a branch made from another pull request's and open New Pull Request. It offers to open into that branch, and Stack it on #N links the two.
+
 A pull request opened again shows the file and line you left it at. When commits were pushed since, the header has "3 files changed since you were here", which limits the diff to them.
 
 `detente PATH` opens a repository on its uncommitted changes (or its README) and lists its pull requests when it has a GitHub remote.

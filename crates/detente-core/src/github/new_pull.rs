@@ -3,7 +3,7 @@
 
 use serde_json::json;
 
-use super::{Client, Repository, named_repository};
+use super::{Client, PullRequest, PullState, Repository, StackPlace, named_repository};
 use crate::git::{Commit, Repo};
 
 /// How many commits of a branch are read.
@@ -40,6 +40,23 @@ impl HeadBranch {
     }
 }
 
+/// An open pull request from a branch of the repository itself, which others can be opened into.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenBranch {
+    pub number: u64,
+    pub title: String,
+    pub branch: String,
+    /// Its place in a stack on GitHub.
+    pub place: Option<StackPlace>,
+}
+
+impl OpenBranch {
+    /// Whether a stack on GitHub takes another on top of it: it is in none, or at the top of its.
+    pub fn is_top(&self) -> bool {
+        self.place.is_none_or(|place| place.position == place.size)
+    }
+}
+
 /// What GitHub says of the repository a pull request is opened on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullTarget {
@@ -52,6 +69,10 @@ pub struct PullTarget {
     pub template: Option<String>,
     /// The viewer's login, the pull request's author to be.
     pub viewer: Option<String>,
+    /// The open pull requests from the repository's own branches, the last changed ones.
+    pub pulls: Vec<OpenBranch>,
+    /// Whether the host links pull requests as a stack.
+    pub stacks: bool,
 }
 
 /// The title and description suggested for a pull request of `commits` (newest first): a
@@ -135,6 +156,36 @@ impl Repo {
             .collect()
     }
 
+    /// The one of `pulls` that `head` is on top of, the nearest: `head` has all commits of its
+    /// branch as last fetched, some that `base` does not have, and more of its own.
+    pub fn pull_under<'a>(
+        &self,
+        head: &HeadBranch,
+        base: &str,
+        pulls: &'a [OpenBranch],
+    ) -> Option<&'a OpenBranch> {
+        let prefix = format!("refs/remotes/{}/", head.remote);
+        let out = self.git(&[
+            "for-each-ref",
+            "--format=%(refname)",
+            &format!("--merged={}", head.oid),
+            &format!("--no-merged={prefix}{base}"),
+            &prefix,
+        ]);
+        let out = String::from_utf8_lossy(&out.ok()?).into_owned();
+        let under: Vec<&str> = (out.lines())
+            .filter_map(|name| name.strip_prefix(&prefix))
+            .collect();
+        (pulls.iter())
+            .filter(|pull| pull.branch != head.branch && under.contains(&pull.branch.as_str()))
+            .filter_map(|pull| {
+                let over = self.commits_over(head, &pull.branch).ok()?.len();
+                (over > 0).then_some((over, pull))
+            })
+            .min_by_key(|(over, _)| *over)
+            .map(|(_, pull)| pull)
+    }
+
     /// The commits of `head` that its repository's branch `base` does not have as last
     /// fetched, newest first, less merges.
     pub fn commits_over(&self, head: &HeadBranch, base: &str) -> Result<Vec<Commit>, String> {
@@ -190,17 +241,23 @@ impl Client {
     /// What GitHub says of `head`'s repository: its default branch and template, and the pull
     /// request open from the branch already.
     pub fn pull_target(&mut self, head: &HeadBranch) -> Result<PullTarget, String> {
-        let query = "query($owner: String!, $name: String!, $branch: String!) { \
-             viewer { login } \
-             repository(owner: $owner, name: $name) { id defaultBranchRef { name } \
-             pullRequestTemplates { body } \
-             pullRequests(headRefName: $branch, states: OPEN, first: 20) { \
-               nodes { number headRepositoryOwner { login } } } } }";
+        let query = format!(
+            "query($owner: String!, $name: String!, $branch: String!) {{ \
+             viewer {{ login }} \
+             repository(owner: $owner, name: $name) {{ id defaultBranchRef {{ name }} \
+             pullRequestTemplates {{ body }} \
+             pullRequests(headRefName: $branch, states: OPEN, first: 20) {{ \
+               nodes {{ number headRepositoryOwner {{ login }} }} }} \
+             others: pullRequests(states: OPEN, first: 100, \
+               orderBy: {{field: UPDATED_AT, direction: DESC}}) {{ \
+               nodes {{ number title headRefName isCrossRepository {} }} }} }} }}",
+            self.place_fields()
+        );
         let repository = &head.repository;
         self.owns(repository)?;
         let variables = json!({ "owner": repository.owner, "name": repository.name,
             "branch": head.branch });
-        let data = self.graphql(query, variables)?;
+        let data = self.graphql(&query, variables)?;
         let node = &data["repository"];
         let nodes = |list: &serde_json::Value| list.as_array().cloned().unwrap_or_default();
         Ok(PullTarget {
@@ -219,6 +276,18 @@ impl Client {
                 .find(|body| !body.trim().is_empty())
                 .map(str::to_owned),
             viewer: data["viewer"]["login"].as_str().map(str::to_owned),
+            pulls: (nodes(&node["others"]["nodes"]).iter())
+                .filter(|pull| pull["isCrossRepository"].as_bool() == Some(false))
+                .filter_map(|pull| {
+                    Some(OpenBranch {
+                        number: pull["number"].as_u64()?,
+                        title: pull["title"].as_str()?.to_owned(),
+                        branch: pull["headRefName"].as_str()?.to_owned(),
+                        place: StackPlace::read(pull),
+                    })
+                })
+                .collect(),
+            stacks: self.has_stacks(),
         })
     }
 
@@ -245,6 +314,24 @@ impl Client {
             (Some(number), Some(id)) => Ok((number, id.to_owned())),
             _ => Err("GitHub did not say what it opened".into()),
         }
+    }
+
+    /// Links pull request `number`, just opened of `head` into `base`, with those it stands on as
+    /// a stack on GitHub, or adds it to theirs.
+    pub fn stack_opened(
+        &mut self,
+        head: &HeadBranch,
+        base: &str,
+        number: u64,
+    ) -> Result<(), String> {
+        let mut pull = PullRequest::unread(head.repository.clone(), number);
+        pull.state = PullState::Open;
+        pull.base_ref = base.to_owned();
+        pull.head_ref = head.branch.clone();
+        pull.head_repository = Some(head.push_repository.to_string());
+        let joining = (self.stack(&pull)?.joining(&pull))
+            .ok_or("they are no single line of open pull requests")?;
+        self.link_stack(&head.repository, &joining)
     }
 }
 
@@ -355,6 +442,50 @@ mod tests {
     }
 
     #[test]
+    fn the_nearest_pull_request_a_branch_is_on_top_of_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = work_tree(dir.path(), "origin", "https://github.com/o/n.git");
+        let work = repo.root().to_path_buf();
+        let fetched = |branch: &str, at: &str| {
+            let name = format!("refs/remotes/origin/{branch}");
+            git(&work, &["update-ref", &name, at]);
+        };
+        // `fix` is two commits over `main`: `low` has none of them, `mid` one, `fix` all. `side`
+        // has one that `fix` lacks.
+        fetched("low", "main");
+        fetched("mid", "fix~1");
+        fetched("fix", "fix");
+        git(&work, &["switch", "-q", "-c", "side", "fix~1"]);
+        commit(&work, "aside");
+        fetched("side", "side");
+        git(&work, &["switch", "-q", "fix"]);
+        let head = repo.head_branch().unwrap();
+        let pulls = |branches: &[&str]| -> Vec<OpenBranch> {
+            (branches.iter().zip(1..))
+                .map(|(branch, number)| OpenBranch {
+                    number,
+                    title: "t".into(),
+                    branch: (*branch).into(),
+                    place: None,
+                })
+                .collect()
+        };
+        let under = |branches: &[&str], head: &HeadBranch| {
+            let pulls = pulls(branches);
+            repo.pull_under(head, "main", &pulls)
+                .map(|p| p.branch.clone())
+        };
+        let all = ["low", "fix", "side", "gone", "mid"];
+        assert_eq!(under(&all, &head), Some("mid".into()));
+        assert_eq!(under(&["low", "fix", "side", "gone"], &head), None);
+
+        commit(&work, "more");
+        fetched("top", "fix~1");
+        let head = repo.head_branch().unwrap();
+        assert_eq!(under(&["mid", "top"], &head), Some("top".into()));
+    }
+
+    #[test]
     fn a_fork_s_branch_is_named_with_its_owner() {
         let dir = tempfile::tempdir().unwrap();
         let repo = work_tree(dir.path(), "origin", "https://github.com/me/n.git");
@@ -412,6 +543,14 @@ mod tests {
                 false => json!({"data": {"viewer": {"login": "me"}, "repository": {"id": "R_1",
                     "defaultBranchRef": {"name": "dev"},
                     "pullRequestTemplates": [{"body": ""}, {"body": "## What"}],
+                    "others": {"nodes": [
+                        {"number": 7, "title": "Seven", "headRefName": "seven",
+                         "isCrossRepository": false, "stackEntry": null},
+                        {"number": 8, "title": "Eight", "headRefName": "eight",
+                         "isCrossRepository": false,
+                         "stackEntry": {"position": 2, "stack": {"number": 1, "size": 3}}},
+                        {"number": 9, "title": "Nine", "headRefName": "nine",
+                         "isCrossRepository": true}]},
                     "pullRequests": {"nodes": [
                         {"number": 3, "headRepositoryOwner": {"login": "someone"}},
                         {"number": 4, "headRepositoryOwner": null},
@@ -427,9 +566,29 @@ mod tests {
                 open: Some(5),
                 template: Some("## What".into()),
                 viewer: Some("me".into()),
+                pulls: vec![
+                    OpenBranch {
+                        number: 7,
+                        title: "Seven".into(),
+                        branch: "seven".into(),
+                        place: None,
+                    },
+                    OpenBranch {
+                        number: 8,
+                        title: "Eight".into(),
+                        branch: "eight".into(),
+                        place: Some(StackPlace {
+                            stack: 1,
+                            position: 2,
+                            size: 3,
+                        }),
+                    },
+                ],
+                stacks: true,
             },
             "the one open from the fork's branch"
         );
+        assert!(target.pulls[0].is_top() && !target.pulls[1].is_top());
         let number = client.create_pull(&target, &head, "dev", "Fix", "Text", true);
         assert_eq!(number, Ok((12, "PR_12".into())));
         let sent = sent.lock().unwrap();
