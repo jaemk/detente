@@ -938,20 +938,25 @@ impl DiffView {
         let picking = |of: Pick| self.pr.picking.as_ref().is_some_and(|p| p.of == of);
         let description_folded = is_folded(Section::Description) && !editing;
         let description = (editing || !pull.body.trim().is_empty()).then(|| {
-            let card = card(v_flex()).id("pull-body").gap_1().child(fold_heading(
-                Section::Description,
-                description_folded,
-                cx,
-            ));
+            let card = card(v_flex())
+                .id("pull-body")
+                .debug_selector(|| "pull-body".into())
+                .gap_1()
+                .child(fold_heading(Section::Description, description_folded, cx));
             if description_folded {
                 return card;
             }
             if !editing {
-                return card.child(crate::markdown::github(
-                    ("pull-description", pull.number as usize),
-                    &pull.body,
-                    &pull.url,
-                ));
+                let id = ("pull-description", pull.number as usize);
+                let (body, page) = (&pull.body, &pull.url);
+                if !pull.can_edit {
+                    return card.child(crate::markdown::github(id, body, page));
+                }
+                let view = cx.weak_entity();
+                let tick = move |nth, ticked, _: &mut Window, cx: &mut App| {
+                    let _ = view.update(cx, |view, cx| view.tick_task(nth, ticked, cx));
+                };
+                return card.child(crate::markdown::with_tasks(id, body, page, tick));
             }
             let description = &self.pr.pull_description;
             let description = crate::comments::markdown_box("description", description, &*pull.url)

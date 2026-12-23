@@ -1,5 +1,6 @@
 //! A pull request's title, description, and base changed on GitHub (REVIEW-1).
 
+use detente_core::github::{Described, Task};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::{Disableable, Sizable};
 use gpui::{App, Context, InteractiveElement, SharedString, Window};
@@ -53,6 +54,43 @@ impl DiffView {
             return false;
         };
         self.pull_written(cx) != (pull.title.trim().to_owned(), pull.body.trim().to_owned())
+    }
+
+    /// Ticks the `nth` task of the description ([`Task`]), or takes its tick off. It shows at
+    /// once, and is put back with an error when GitHub refuses.
+    pub fn tick_task(&mut self, nth: usize, ticked: bool, cx: &mut Context<Self>) {
+        let Some(pull) = self.pull.as_mut().filter(|pull| pull.can_edit) else {
+            return;
+        };
+        let task = Task::new(&pull.body, nth);
+        let Some((task, body)) = task.and_then(|t| Some((t.clone(), t.tick(&pull.body, ticked)?)))
+        else {
+            return;
+        };
+        pull.body = body;
+        let id = pull.id.clone();
+        self.pr.sync_error = None;
+        cx.notify();
+        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
+        let undone = task.clone();
+        let sent = crate::busy::spawn("Saving to GitHub...", cx, async move {
+            (connect.client()?).tick(Described::Pull, &id, &task, ticked)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = sent.await;
+            drop(writing);
+            let Err(error) = result else { return };
+            let _ = this.update(cx, |this, cx| {
+                if let Some(pull) = this.pull.as_mut()
+                    && let Some(body) = undone.tick(&pull.body, !ticked)
+                {
+                    pull.body = body;
+                }
+                this.pr.sync_error = Some(format!("could not change the task: {error}"));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Sends the title and description boxes' text, as the user. Once GitHub has it, the pull
