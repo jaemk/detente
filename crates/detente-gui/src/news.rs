@@ -178,6 +178,7 @@ pub(crate) fn clicked(about: About, cx: &mut App) {
         let link = Link::Pull {
             repository: Some(about.repository),
             number: about.number,
+            comment: None,
         };
         if let Err(error) = crate::links::open(link, about.thread, cx).await {
             log::error!("{error}");

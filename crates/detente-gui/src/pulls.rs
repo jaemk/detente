@@ -2232,7 +2232,7 @@ fn entry(
 /// that shows the row whole.
 fn reveal_row(reveal: Rc<Cell<bool>>, scroll: ScrollHandle) -> impl IntoElement {
     gpui::canvas(
-        move |row, window, _| {
+        move |row, window, cx| {
             if !reveal.replace(false) {
                 return;
             }
@@ -2248,7 +2248,8 @@ fn reveal_row(reveal: Rc<Cell<bool>>, scroll: ScrollHandle) -> impl IntoElement 
                 return;
             }
             scroll.set_offset(offset);
-            window.refresh();
+            // Asked for while drawing, it would not be drawn again.
+            window.defer(cx, |window, _| window.refresh());
         },
         |_, _, _, _| {},
     )

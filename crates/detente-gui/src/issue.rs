@@ -12,7 +12,8 @@ use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, WeakEntity, Window, div, prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, ScrollHandle, WeakEntity, Window, div,
+    prelude::*, px,
 };
 
 use std::path::{Path, PathBuf};
@@ -74,9 +75,27 @@ pub struct ShownIssue {
     pub about: Option<Entity<crate::about_card::AboutCard>>,
     /// A comment's node id and why it was not changed, shown under it.
     pub comment_error: Option<(String, String)>,
+    /// The comment to go to once it is read, as a link names it.
+    wanted: Option<String>,
+    /// The comment a link led to.
+    led_to: Option<comments::LedTo>,
+    /// Where its tab is scrolled to.
+    scroll: ScrollHandle,
 }
 
 impl ShownIssue {
+    /// Goes to the comment wanted when it was read. Returns whether it was.
+    fn go_to_wanted(&mut self) -> bool {
+        let comments = self.issue.as_ref().map_or(&[][..], |i| &i.comments[..]);
+        let wanted = self.wanted.as_deref();
+        let found = wanted.and_then(|wanted| comments::LedTo::find(comments, wanted));
+        if found.is_none() {
+            return false;
+        }
+        (self.led_to, self.wanted) = (found, None);
+        true
+    }
+
     /// The badge of `name`, an account on the issue's host.
     fn badge(&self, name: &str) -> crate::avatars::Badge {
         let badge = crate::avatars::badge(name);
@@ -189,14 +208,16 @@ impl Render for IssueTab {
         let key = (self.root.clone(), self.number);
         let panel = (self.workspace).update(cx, |workspace, cx| {
             let shown = workspace.issue_tabs.get(&key)?;
-            Some(workspace.issue_panel(shown, cx))
+            Some((workspace.issue_panel(shown, cx), shown.scroll.clone()))
         });
+        let (panel, scroll) = panel.ok().flatten().unzip();
         div()
             .id("issue-tab")
             .size_full()
             .overflow_y_scroll()
+            .when_some(scroll.as_ref(), |d, scroll| d.track_scroll(scroll))
             .track_focus(&self.focus)
-            .child(div().max_w(px(760.)).p_3().children(panel.ok().flatten()))
+            .child(div().max_w(px(760.)).p_3().children(panel))
     }
 }
 
@@ -366,6 +387,9 @@ impl Workspace {
             hiding: None,
             about: None,
             comment_error: None,
+            wanted: None,
+            led_to: None,
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -489,6 +513,25 @@ impl Workspace {
         }
     }
 
+    /// Goes to `comment` (as a link names it) of issue `number` in its tab, once it is read when it
+    /// is not among those shown.
+    pub(crate) fn go_to_issue_comment(
+        &mut self,
+        root: &Path,
+        number: u64,
+        comment: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(shown) = self.shown_issue(root, number) else {
+            return;
+        };
+        shown.wanted = Some(comment.to_owned());
+        if !shown.go_to_wanted() && !shown.loading {
+            self.read_issue_at(root, number, cx);
+        }
+        cx.notify();
+    }
+
     /// Keeps what is written in a tab that is gone, and drops what it showed.
     fn release_issue_tab(&mut self, key: &(PathBuf, u64), serial: u64, cx: &mut Context<Self>) {
         let is = |shown: &ShownIssue| shown.tab.as_ref().is_some_and(|(s, _)| *s == serial);
@@ -606,6 +649,11 @@ impl Workspace {
                             crate::complete::shown_issue(&issue, cx);
                             shown.issue = Some(issue);
                             shown.repo_labels = labels;
+                            if !shown.go_to_wanted() && shown.wanted.take().is_some() {
+                                let why = "the comment the link is to was deleted, or is not \
+                                           among those read";
+                                shown.error = Some(why.into());
+                            }
                             this.set_row_comments(&root, number, comments);
                             this.read_about_issue(&root, number, repository, cx);
                         }
@@ -1427,6 +1475,7 @@ impl Workspace {
             let author = issue.author.clone().unwrap_or("someone".into());
             let about = self.issue_assignees(shown, issue, cx);
             // Who wrote it and when, over what they wrote.
+            let (led_to, scroll) = (shown.led_to.as_ref(), &shown.scroll);
             let card = |who: String, did: Option<&'static str>, at: &str, text: AnyElement| {
                 v_flex()
                     .gap_1()
@@ -1607,7 +1656,8 @@ impl Workspace {
                             cx,
                         ))
                         .children(error.map(|e| div().text_xs().text_color(danger).child(e)));
-                    Some(card(who, None, &item.at, shown.into_any_element()))
+                    let card = card(who, None, &item.at, shown.into_any_element());
+                    Some(comments::LedTo::mark(led_to, item, card, scroll, cx))
                 }))
                 .children(
                     (shown.comment_error.as_ref())

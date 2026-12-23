@@ -928,6 +928,12 @@ branch's name can have `/` in it, so each split of it and the path is tried agai
 here (`Repo::place_of`); the branch checked out is the work tree, and a revision not here shows
 the work tree's file and says so. A commit that is not here is fetched by its SHA.
 
+A link to a pull request or an issue may name a comment as GitHub's do (`#issuecomment-N`,
+`#pullrequestreview-N`, `#discussion_rN`, or `/files#rN`; `Link::comment`). Once it is read, which it
+is again when it is not among those shown, one on lines shows its thread in the diff, and another is
+marked in the conversation or the issue's tab and held at the top until the user scrolls
+(`comments::LedTo`). One that is not there is said to be gone.
+
 `Workspace::follow_link` opens it in the window from the first folder with a remote of the
 repository: the one shown, those opened lately, then the clone (REVIEW-11). With none the notice
 bar offers to clone it or to open its page; nothing is cloned without that click. For one clicked in

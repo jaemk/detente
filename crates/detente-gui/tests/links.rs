@@ -203,6 +203,141 @@ fn a_page_a_text_links_to_opens_here_or_in_the_browser(cx: &mut TestAppContext) 
     assert_eq!(notice(&ws, cx), "");
 }
 
+/// The bounds of the comment a link led to, when it is marked and in the window.
+fn led_to(cx: &mut VisualTestContext) -> Option<gpui::Bounds<gpui::Pixels>> {
+    let height = cx.update(|window, _| window.viewport_size().height);
+    let at = cx.debug_bounds("comment-led-to")?;
+    (at.top() >= gpui::px(0.) && at.top() < height).then_some(at)
+}
+
+#[gpui::test]
+fn a_link_to_a_comment_brings_it_up(cx: &mut TestAppContext) {
+    let (dir, clones) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let one = dir.path().join("one");
+    make(&one, "o/one");
+    let rev = |rev: &str| {
+        let out = Std::new("git")
+            .args(["rev-parse", rev])
+            .current_dir(&one)
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let base = rev("HEAD");
+    git(&one, &["commit", "-qam", "two"]);
+    let head = rev("HEAD");
+    let (ws, cx) = open(
+        cx,
+        &[&one],
+        clones.path(),
+        "detente://open?repo=o/one&path=a.rs",
+    );
+    // How many comments GitHub has on pull request 7 and on issue 8.
+    let count = Arc::new(std::sync::Mutex::new(40));
+    let has = count.clone();
+    cx.update(|_, cx| {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let (has, base, head) = (has.clone(), base.clone(), head.clone());
+            Ok(Client::new(Box::new(move |body: Value| {
+                let number = body["variables"]["number"].as_u64();
+                let (kind, page) = match number {
+                    Some(7) => ("PullRequest", "pull/7"),
+                    _ => ("Issue", "issues/8"),
+                };
+                let end = json!({"hasNextPage": false});
+                let comment = |n: &u64| {
+                    json!({"__typename": "IssueComment", "id": format!("C_{n}"),
+                        "body": format!("Comment {n}"), "createdAt": "2026-12-01T00:00:00Z",
+                        "url": format!("https://github.com/o/one/{page}#issuecomment-{n}"),
+                        "author": {"login": "bo"}})
+                };
+                let comments: Vec<_> = (1..=*has.lock().unwrap()).collect();
+                let comments: Vec<_> = comments.iter().map(comment).collect();
+                let on_line = json!({"id": "R_1", "body": "Why?", "author": {"login": "bo"},
+                    "createdAt": "2026-12-01T00:00:00Z",
+                    "url": "https://github.com/o/one/pull/7#discussion_r5"});
+                let query = body["query"].as_str().unwrap_or_default();
+                if query.contains("{ __typename }") {
+                    let found = json!({"issueOrPullRequest": {"__typename": kind}});
+                    Ok(json!({"data": {"repository": found}}))
+                } else if query.contains("pullRequest(number") {
+                    Ok(json!({"data": {"repository": {"pullRequest": {
+                        "id": "PR_7", "number": 7, "title": "Fix", "body": "Why",
+                        "url": "https://github.com/o/one/pull/7", "state": "OPEN",
+                        "isDraft": false, "author": {"login": "ann"}, "baseRefName": "main",
+                        "headRefName": "fix", "baseRefOid": base, "headRefOid": head,
+                        "additions": 1, "deletions": 1, "files": {"pageInfo": end, "nodes": []},
+                        "reviewThreads": {"pageInfo": end, "nodes": [{"id": "T_1",
+                            "isResolved": true, "isOutdated": false, "path": "a.rs", "line": 1,
+                            "originalLine": 1, "startLine": null, "diffSide": "RIGHT",
+                            "startDiffSide": null, "subjectType": "LINE",
+                            "comments": {"pageInfo": end, "nodes": [on_line]}}]},
+                        "timelineItems": {"pageInfo": end, "nodes": comments},
+                    }}}}))
+                } else if query.contains("issue(number") {
+                    Ok(
+                        json!({"data": {"repository": {"issue": {"id": "I_8", "number": 8,
+                        "title": "Crash", "body": "It does.", "state": "OPEN",
+                        "url": "https://github.com/o/one/issues/8",
+                        "createdAt": "2026-12-01T00:00:00Z", "author": {"login": "ann"},
+                        "comments": {"pageInfo": end, "nodes": comments}}}}}),
+                    )
+                } else {
+                    Err("not read".into())
+                }
+            })))
+        })))
+    });
+    let to = |page: &str, n: u64| format!("https://github.com/o/one/{page}#issuecomment-{n}");
+    for page in ["pull/7", "issues/8"] {
+        *count.lock().unwrap() = 40;
+        follow(&ws, cx, &to(page, 20));
+        let first = led_to(cx).expect("the comment is in view").top();
+        // Another is brought to the same place, and marked in its stead.
+        follow(&ws, cx, &to(page, 10));
+        assert_eq!(led_to(cx).unwrap().top(), first, "{page}");
+        // It is let go once the user scrolls.
+        let position = led_to(cx).unwrap().center();
+        cx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(60.))),
+            ..Default::default()
+        });
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(led_to(cx).unwrap().top(), first + gpui::px(60.), "{page}");
+        // One written since is read.
+        *count.lock().unwrap() = 41;
+        follow(&ws, cx, &to(page, 41));
+        assert!(led_to(cx).is_some(), "{page}");
+    }
+    // One that is gone is said to be.
+    let issue = |cx: &mut VisualTestContext| {
+        let find = |ws: &Workspace| {
+            let shown = ws.issue_tabs.values().next().unwrap();
+            shown.error.clone().unwrap_or_default()
+        };
+        cx.update(|_, cx| find(ws.read(cx)))
+    };
+    assert_eq!(issue(cx), "");
+    follow(&ws, cx, &to("issues/8", 99));
+    assert!(issue(cx).contains("was deleted"));
+    follow(&ws, cx, &to("pull/7", 99));
+    let pull = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| ws.read(cx).active_view().unwrap().diff().unwrap().clone())
+    };
+    let diff = pull(cx);
+    let notice = cx.update(|_, cx| diff.read(cx).notice.clone().unwrap_or_default());
+    assert!(notice.contains("could not show the comment"), "{notice}");
+
+    // One on a line shows its thread in the diff, resolved as it is.
+    follow(&ws, cx, "https://github.com/o/one/pull/7/files#r5");
+    cx.update(|_, cx| {
+        let expanded = &diff.read(cx).pr.expanded;
+        assert!(expanded.contains("T_1"), "{expanded:?}");
+    });
+}
+
 #[gpui::test]
 fn the_palette_opens_a_link_copied_or_pasted(cx: &mut TestAppContext) {
     let (dir, clones) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

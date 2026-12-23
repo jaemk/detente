@@ -11,8 +11,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Descriptions, comments, and Markdown files show GitHub's alerts (`> [!NOTE]`), and a `<details>`
   shows its summary until it is clicked. Descriptions and comments also show `:tada:` as its emoji,
   link commit hashes and `owner/name#12`, and show an address on GitHub by its name.
-- For You has an Inbox: your unread GitHub notifications, to open or mark done. Created lists your
-  own open pull requests in every repository.
+- For You has an Inbox: your unread GitHub notifications, to open at their latest comment or mark
+  done. Created lists your own open pull requests in every repository.
 - Clicking the box of a task in the description of a pull request or an issue you may edit ticks it on
   GitHub.
 - The commit graph has a search box (`ctrl-f`, `cmd-f` on macOS): words of the message,
@@ -26,6 +26,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `detente open` takes links as `detente` does.
 - Tabs of files with one name in different repositories show which repository each is of.
 - A run that failed before any job started says so.
+- A link to a comment or a review of a pull request or an issue (`#issuecomment-N`,
+  `#discussion_rN`, `#pullrequestreview-N`) opens in the app at that comment, marked: in text, with
+  `detente open`, and as `detente://pr/OWNER/NAME/N#issuecomment-N`. These opened in the browser, or
+  without the comment.
 - The Runs tab lists the runs of one workflow, or of the checked out branch.
 - A pull request's header shows its base branch whole, and a file's header its name, before the head
   branch and the directories. Rows of the lists show their whole title on hover.
@@ -33,6 +37,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A row of the pull request, issue, or run list stepped to with the keys could stay out of view until
+  something else was drawn.
 - The background of code in descriptions and comments covered only the lower half of the text in some
   fonts, such as DejaVu Sans Mono.
 

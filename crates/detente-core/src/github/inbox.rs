@@ -150,6 +150,14 @@ fn notice(row: &Value, host: &str) -> Option<Notice> {
         }
         _ => (Subject::Other, at),
     };
+    // Who is asked for a review starts at its beginning.
+    let last = match (subject, row["reason"].as_str()) {
+        (_, Some("review_requested")) => None,
+        (Subject::Pull | Subject::Issue, _) => about["latest_comment_url"].as_str(),
+        _ => None,
+    };
+    let comment = last.and_then(comment_of).unwrap_or_default();
+    let url = format!("{url}{comment}");
     Some(Notice {
         id: row["id"].as_str()?.to_owned(),
         number: number.filter(|_| matches!(subject, Subject::Pull | Subject::Issue)),
@@ -162,6 +170,18 @@ fn notice(row: &Value, host: &str) -> Option<Notice> {
         state: String::new(),
         draft: false,
     })
+}
+
+/// The place in its page of the comment at `url` of the REST API
+/// (`.../issues/comments/1`). `None` for another address, as that of an issue without comments.
+fn comment_of(url: &str) -> Option<String> {
+    let (rest, id) = url.rsplit_once('/')?;
+    let id: u64 = id.parse().ok()?;
+    match rest {
+        _ if rest.ends_with("/issues/comments") => Some(format!("#issuecomment-{id}")),
+        _ if rest.ends_with("/pulls/comments") => Some(format!("#discussion_r{id}")),
+        _ => None,
+    }
 }
 
 /// GitHub's name of a reason, in words.
@@ -252,6 +272,58 @@ mod tests {
         assert_eq!(notices[0].reason, "asks for your review");
         let path = "/notifications?per_page=50".to_owned();
         assert_eq!(*sent.lock().unwrap(), [(RestMethod::Get, path)]);
+    }
+
+    #[test]
+    fn one_leads_to_its_latest_comment() {
+        let url = |kind: &str, on: &str, last: Value, reason: &str| {
+            let mut row = row("1", kind, api(on));
+            row["subject"]["latest_comment_url"] = last;
+            row["reason"] = json!(reason);
+            notice(&row, "github.com").unwrap().url
+        };
+        let at = |rest: &str| format!("https://github.com/o/n{rest}");
+        let comment = || api("issues/comments/5");
+        for (kind, on, last, reason, to) in [
+            (
+                "PullRequest",
+                "pulls/7",
+                comment(),
+                "author",
+                "/pull/7#issuecomment-5",
+            ),
+            (
+                "Issue",
+                "issues/8",
+                comment(),
+                "mention",
+                "/issues/8#issuecomment-5",
+            ),
+            (
+                "PullRequest",
+                "pulls/7",
+                api("pulls/comments/6"),
+                "comment",
+                "/pull/7#discussion_r6",
+            ),
+            (
+                "PullRequest",
+                "pulls/7",
+                comment(),
+                "review_requested",
+                "/pull/7",
+            ),
+            ("Issue", "issues/8", api("issues/8"), "mention", "/issues/8"),
+            (
+                "Release",
+                "releases/5",
+                api("releases/5"),
+                "subscribed",
+                "/releases",
+            ),
+        ] {
+            assert_eq!(url(kind, on, last, reason), at(to));
+        }
     }
 
     #[test]

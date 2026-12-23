@@ -292,10 +292,18 @@ impl Workspace {
                     None => (PullRequest::unread(repository, number), None),
                 };
                 let id = self.start_pull(repo, pull, base, window, cx)?;
-                if let (Some(thread), Some(diff)) = (thread, self.diff(id).cloned()) {
-                    diff.update(cx, |diff, cx| {
-                        diff.go_once_read(GoTo::Thread(thread), window, cx)
-                    });
+                let comment = link.comment().map(str::to_owned);
+                // One on lines shows in the diff.
+                if (comment.as_ref()).is_some_and(|comment| !comment.starts_with("discussion")) {
+                    self.show_side_tab(crate::workspace::SideTab::Conversation, cx);
+                }
+                let comment = comment.map(|comment| GoTo::Comment {
+                    comment,
+                    read: false,
+                });
+                let to = thread.map(GoTo::Thread).or(comment);
+                if let (Some(to), Some(diff)) = (to, self.diff(id).cloned()) {
+                    diff.update(cx, |diff, cx| diff.go_once_read(to, window, cx));
                 }
                 Ok(id)
             }
@@ -306,7 +314,11 @@ impl Workspace {
             }
             Found::Issue(repo, number) => {
                 record_recent(repo.root(), cx);
-                self.reopen_issue_tab(&repo, number, window, cx)
+                let view = self.reopen_issue_tab(&repo, number, window, cx)?;
+                if let Some(comment) = link.comment() {
+                    self.go_to_issue_comment(repo.root(), number, comment, cx);
+                }
+                Ok(view)
             }
             Found::Run(repo, repository, id) => {
                 record_recent(repo.root(), cx);
