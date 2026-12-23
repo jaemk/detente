@@ -5,8 +5,9 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use detente_core::avatars::{Avatar, Avatars, Format};
+use detente_core::avatars::Avatars;
 use detente_core::github::GITHUB;
+use detente_core::pictures::{Format, Picture};
 use gpui::{
     App, AppContext, Global, Image, ImageFormat, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, Styled, StyledImage, Window, div, img, px,
@@ -104,12 +105,13 @@ fn read_next(cx: &mut App) {
     .detach();
 }
 
-fn image(avatar: Avatar) -> Image {
+fn image(avatar: Picture) -> Image {
     let format = match avatar.format {
         Format::Png => ImageFormat::Png,
         Format::Jpeg => ImageFormat::Jpeg,
         Format::Gif => ImageFormat::Gif,
         Format::Webp => ImageFormat::Webp,
+        Format::Svg => ImageFormat::Svg,
     };
     Image::from_bytes(format, avatar.bytes)
 }

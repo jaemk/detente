@@ -4,56 +4,14 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use crate::pictures::Picture;
+
 /// The largest picture read, in bytes.
 const LIMIT: u64 = 256 << 10;
 /// How long a kept picture is shown before it is asked for again.
 const FRESH: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// How many pictures are kept.
 const KEPT: usize = 500;
-
-/// What a picture is encoded as.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Format {
-    Png,
-    Jpeg,
-    Gif,
-    Webp,
-}
-
-/// A picture, encoded.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Avatar {
-    pub format: Format,
-    pub bytes: Vec<u8>,
-}
-
-impl Avatar {
-    /// The picture in `bytes`, by how they start; `None` when they are not one.
-    fn new(bytes: Vec<u8>) -> Option<Avatar> {
-        let format = match bytes.as_slice() {
-            [0x89, b'P', b'N', b'G', ..] => Format::Png,
-            [0xff, 0xd8, 0xff, ..] => Format::Jpeg,
-            [b'G', b'I', b'F', b'8', ..] => Format::Gif,
-            [
-                b'R',
-                b'I',
-                b'F',
-                b'F',
-                _,
-                _,
-                _,
-                _,
-                b'W',
-                b'E',
-                b'B',
-                b'P',
-                ..,
-            ] => Format::Webp,
-            _ => return None,
-        };
-        Some(Avatar { format, bytes })
-    }
-}
 
 /// The login in `name`, `LOGIN` or `LOGIN (NAME)`, in lower case; `None` when it is not one,
 /// e.g. a git author's name or a bot's `NAME[bot]`.
@@ -94,7 +52,7 @@ impl Avatars {
     /// The picture of `login`, as [`login`] gives it: the kept one, asked for again after a
     /// week. `Ok(None)` when the account has none. A kept one is given when a new one cannot
     /// be read.
-    pub fn read(&self, login: &str) -> Result<Option<Avatar>, String> {
+    pub fn read(&self, login: &str) -> Result<Option<Picture>, String> {
         let file = self.dir.as_ref().map(|dir| dir.join(login));
         // An empty file is of an account without a picture.
         let kept = file.as_ref().and_then(|file| {
@@ -104,11 +62,11 @@ impl Avatars {
         if let Some((age, bytes)) = &kept
             && *age < FRESH
         {
-            return Ok(Avatar::new(bytes.clone()));
+            return Ok(Picture::new(bytes.clone()));
         }
         match (self.fetch)(login) {
             Ok(fetched) => {
-                let avatar = fetched.and_then(Avatar::new);
+                let avatar = fetched.and_then(Picture::new);
                 if let Some(dir) = &self.dir {
                     let bytes = avatar.as_ref().map_or(&[][..], |a| &a.bytes);
                     // Not kept, it is asked for again at the next start.
@@ -117,7 +75,7 @@ impl Avatars {
                 Ok(avatar)
             }
             Err(e) => match kept {
-                Some((_, bytes)) => Ok(Avatar::new(bytes)),
+                Some((_, bytes)) => Ok(Picture::new(bytes)),
                 None => Err(e),
             },
         }
@@ -200,17 +158,6 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_is_known_by_how_it_starts() {
-        let format = |bytes: &[u8]| Avatar::new(bytes.to_vec()).map(|a| a.format);
-        assert_eq!(format(PNG), Some(Format::Png));
-        assert_eq!(format(&[0xff, 0xd8, 0xff, 0xe0]), Some(Format::Jpeg));
-        assert_eq!(format(b"GIF89a"), Some(Format::Gif));
-        assert_eq!(format(b"RIFF1234WEBPVP8 "), Some(Format::Webp));
-        assert_eq!(format(b"<html>"), None);
-        assert_eq!(format(b""), None);
-    }
-
-    #[test]
     fn a_picture_is_asked_for_once_a_week() {
         let dir = tempfile::tempdir().unwrap();
         let kept = dir.path().join("avatars");
@@ -221,7 +168,10 @@ mod tests {
             Ok((login == "ann").then(|| PNG.to_vec()))
         });
         let ann = avatars.read("ann").unwrap().unwrap();
-        assert_eq!((ann.format, ann.bytes.as_slice()), (Format::Png, PNG));
+        assert_eq!(
+            (ann.format, ann.bytes.as_slice()),
+            (crate::pictures::Format::Png, PNG)
+        );
         assert_eq!(avatars.read("ann").unwrap(), Some(ann));
         assert_eq!(asked.load(Ordering::SeqCst), 1);
         // That an account has none is kept too.

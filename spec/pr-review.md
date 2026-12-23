@@ -95,8 +95,19 @@ An avatar is the picture of the account on github.com, asked for without a token
 week in `avatars` beside the recently viewed's file, at most 500 (`detente_core::avatars`). It is a
 letter in a color of the name while it is read, when the account has none, for a team or a git author,
 and for an account on another host, whose name is not sent to github.com
-(`crates/detente-gui/src/avatars.rs`, `crates/detente-gui/tests/avatars.rs`). `[github] avatars =
+(`crates/detente-gui/src/avatars.rs`, `crates/detente-gui/tests/pulls.rs`). `[github] avatars =
 false` (WORKSP-12) shows letters only.
+
+Descriptions and comments show their pictures, attached or linked, as Markdown or `<img>`. Only those
+GitHub serves are read: attachments, files in a repository or on `*.githubusercontent.com`, and the
+badges of workflows and Dependabot, the only ones taken as SVG. Any other host would learn who
+reads the comment, so its pictures show their text. They are read as they are first drawn, 4 at a
+time off the UI thread, up to 10 MB each, and one that fails is asked for again after 5 minutes. An
+attachment that answers 404 (of a private repository) is asked for again with the token, which only
+github.com is sent (`detente_core::pictures`). One is scaled down to 1600 by 6400 pixels, an
+animated one shows its first frame, and past 192 MB decoded those off the screen are dropped. A
+click opens the original in the browser (`detente_core::github::references`,
+`crates/detente-gui/src/web_pictures.rs`, `crates/detente-gui/tests/pulls.rs`).
 
 Others can be chosen meanwhile, each read in its own tab, and a tab that finishes
 does not come forward; one whose tab is open comes forward and is read again

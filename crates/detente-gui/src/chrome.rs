@@ -392,7 +392,8 @@ pub fn github_markdown(
     page: &str,
 ) -> gpui::component::text::TextView {
     let linked = detente_core::github::link_references(markdown, page);
-    let view = gpui::component::text::TextView::markdown(id, linked);
+    let view = gpui::component::text::TextView::markdown(id, linked)
+        .image_source(crate::web_pictures::source);
     web_links(view, Some(page.to_owned()))
 }
 

@@ -55,6 +55,8 @@ ropey = "=2.0.0-beta.1"
 # The version gpui-component's editor uses, for its definition provider types.
 lsp-types = "0.97.0"
 anyhow = "1"
+# The version gpui draws with.
+image = { version = "0.25", default-features = false }
 # Hands socket requests to the app's thread; already in gpui's tree.
 async-channel = "2.5.0"
 # Lays color overrides over gpui-component's theme files (WORKSP-11).

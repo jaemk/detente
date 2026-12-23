@@ -1276,6 +1276,57 @@ fn accounts_on_github_com_show_their_pictures(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_description_shows_the_pictures_on_github(cx: &mut TestAppContext) {
+    use detente_core::pictures::Picture;
+
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let show = |cx: &mut TestAppContext, number: u64| {
+        let mut pull = pull(&base_tip, &head, "Fix");
+        pull.number = number;
+        pull.body = "![before](https://github.com/user-attachments/assets/a-1)\n\n\
+                     <img width=\"8\" src=\"https://github.com/user-attachments/assets/a-2\">\n\n\
+                     ![again](https://github.com/user-attachments/assets/a-1)\n\n\
+                     ![gone](https://github.com/user-attachments/assets/a-3)\n\n\
+                     ![elsewhere](https://evil.example/a.png)"
+            .into();
+        let repo = d.to_path_buf();
+        let command = Command::OpenPr {
+            repo,
+            pull: Box::new(pull),
+            base: fork.clone(),
+            pane: None,
+        };
+        run(cx, command).unwrap();
+        let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+        VisualTestContext::from_window(w.handle, cx).run_until_parked();
+    };
+    // Nothing reads them.
+    show(cx, 1);
+    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let record = asked.clone();
+    cx.update(|cx| {
+        let read = move |url: &str| {
+            let name = url.rsplit('/').next().unwrap().to_owned();
+            record.lock().unwrap().push(name.clone());
+            (name != "a-3")
+                .then(|| Picture::new(PNG.to_vec()).unwrap())
+                .ok_or_else(|| "GitHub answered 404".into())
+        };
+        detente_gui::web_pictures::init(read, cx);
+    });
+    // Each once, also when it could not be read.
+    for number in [2, 3] {
+        show(cx, number);
+        let mut asked = asked.lock().unwrap().clone();
+        asked.sort();
+        assert_eq!(asked, ["a-1", "a-2", "a-3"]);
+    }
+}
+
+#[gpui::test]
 fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     // GitHub refuses a rebase merge (the branch moved) and takes the other changes; reading the

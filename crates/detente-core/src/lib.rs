@@ -44,6 +44,7 @@ pub mod operation;
 pub mod outbox;
 pub mod palette;
 pub mod patch;
+pub mod pictures;
 pub mod rebase;
 pub mod recent;
 pub mod remotes;

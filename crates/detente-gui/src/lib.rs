@@ -70,6 +70,7 @@ pub mod tree;
 pub mod unsent;
 pub mod update;
 pub mod vim;
+pub mod web_pictures;
 pub mod workspace;
 
 use gpui::component::input::{GoToDefinition, ShowHover};
@@ -1741,6 +1742,8 @@ pub fn serve() -> anyhow::Result<()> {
         crash_log();
         cx.set_global(diff::PullCopies(detente_core::saved::path()));
         requests::init(cx);
+        let pictures = detente_core::pictures::Pictures::default();
+        web_pictures::init(move |url| pictures.read(url), cx);
         avatars::init(
             detente_core::avatars::Avatars::new(detente_core::avatars::dir()),
             cx,
@@ -1871,6 +1874,8 @@ pub fn run(path: Option<&Path>) {
         crash_log();
         cx.set_global(diff::PullCopies(detente_core::saved::path()));
         requests::init(cx);
+        let pictures = detente_core::pictures::Pictures::default();
+        web_pictures::init(move |url| pictures.read(url), cx);
         avatars::init(
             detente_core::avatars::Avatars::new(detente_core::avatars::dir()),
             cx,
