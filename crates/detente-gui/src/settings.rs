@@ -1,6 +1,6 @@
 //! The app's settings (WORKSP-12), read from the settings file and read again when it changes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
@@ -105,7 +105,11 @@ fn apply_keys(cx: &mut App) {
     };
     let mut bindings = Vec::new();
     let mut errors = Vec::new();
+    let known = contexts(&defaults);
     for (context, keys) in &keys {
+        if let Err(error) = check_context(context, &known) {
+            errors.push(format!("keys.{context}: {error}"));
+        }
         for (keystrokes, action) in keys {
             let typed = detente_core::settings::with_leader(keystrokes, &leader);
             match binding(context, &typed, action, cx) {
@@ -125,9 +129,64 @@ fn apply_keys(cx: &mut App) {
     }
 }
 
+/// The names in the key context `context`, e.g. `Code` and `Input` of `Code > Input`.
+fn names(context: &str) -> impl Iterator<Item = &str> {
+    context
+        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+        .filter(|name| !name.is_empty())
+}
+
+/// The names of the key contexts, those that `defaults` and the app's own bindings are in.
+fn contexts(defaults: &[KeyBinding]) -> HashSet<String> {
+    // Those without a default binding first.
+    let own = [
+        "global",
+        "Settings",
+        crate::vim::PENDING_CONTEXT,
+        crate::vim::SEARCH_CONTEXT,
+    ];
+    let mut known: HashSet<String> = own.map(str::to_owned).into();
+    for binding in defaults {
+        if let Some(context) = binding.predicate() {
+            known.extend(names(&context.to_string()).map(str::to_owned));
+        }
+    }
+    known
+}
+
+/// Whether the names in `context` are among those `known`: a binding in another never applies.
+fn check_context(context: &str, known: &HashSet<String>) -> Result<(), String> {
+    // One that compares, e.g. `mode == full`, has values in it too.
+    match names(context).find(|name| !known.contains(*name)) {
+        Some(name) if !context.contains('=') => Err(format!("there is no key context `{name}`")),
+        _ => Ok(()),
+    }
+}
+
+/// [`check_context`] of `context`, with the bindings in place.
+pub(crate) fn is_context(context: &str, cx: &App) -> Result<(), String> {
+    let state = cx.try_global::<AppSettings>();
+    let known = match state.and_then(|state| state.keys.as_ref()) {
+        Some((defaults, _)) => contexts(defaults),
+        None => contexts(
+            &cx.key_bindings()
+                .borrow()
+                .bindings()
+                .cloned()
+                .collect::<Vec<_>>(),
+        ),
+    };
+    check_context(context, &known)
+}
+
 /// The binding of `keystrokes` to the action named `action` (in the `detente` namespace
 /// unless it names one; none when empty) in key context `context` (any when `global`).
-fn binding(context: &str, keystrokes: &str, action: &str, cx: &App) -> Result<KeyBinding, String> {
+pub(crate) fn binding(
+    context: &str,
+    keystrokes: &str,
+    action: &str,
+    cx: &App,
+) -> Result<KeyBinding, String> {
     let action: Box<dyn Action> = match action {
         "" => Box::new(NoAction),
         name if name.contains("::") => cx.build_action(name, None).map_err(|e| e.to_string())?,

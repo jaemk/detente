@@ -224,6 +224,7 @@ impl SettingsView {
             });
         }
         self.sync_colors(window, cx);
+        self.sync_keys(cx);
         cx.notify();
     }
 

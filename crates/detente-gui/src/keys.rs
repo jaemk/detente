@@ -1,7 +1,7 @@
 //! The default key bindings as a reference: the docs' key page (`docs/src/keys.md`, which a
 //! test keeps current) and `detente config keys` (WORKSP-12).
 
-use gpui::{KeyBinding, OperatingSystem};
+use gpui::{App, KeyBinding, OperatingSystem};
 
 /// One default binding.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +13,78 @@ pub struct Row {
     pub keys: String,
     /// The action's name, without the `detente::` namespace.
     pub action: String,
+}
+
+/// A binding of the keys, as the settings tab lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Bound {
+    /// The context it is in, as [`Row::context`].
+    pub context: String,
+    /// As the settings file or the default writes them: empty for an action without any.
+    pub keys: String,
+    /// As [`Row::action`]: empty when the file removes what the keys do.
+    pub action: String,
+    /// Whether it is the settings file's.
+    pub own: bool,
+}
+
+/// The settings file's bindings, then the defaults it leaves, then the actions without keys.
+pub(crate) fn bound(cx: &App) -> Vec<Bound> {
+    let os = cx.platform_info().os;
+    let settings = crate::settings::settings(cx);
+    let of = |binding: &KeyBinding| {
+        let context = binding.predicate().map(|context| context.to_string());
+        (
+            context.unwrap_or_else(|| "global".to_owned()),
+            keys_of(binding, os),
+        )
+    };
+    let mut rows = Vec::new();
+    let mut changed = Vec::new();
+    for (context, bindings) in &settings.keys {
+        for (keys, action) in bindings {
+            let typed = detente_core::settings::with_leader(keys, &settings.leader);
+            let binding = crate::settings::binding(context, &typed, action, cx);
+            changed.extend(binding.ok().as_ref().map(of));
+            rows.push(Bound {
+                context: context.clone(),
+                keys: keys.clone(),
+                action: action.clone(),
+                own: true,
+            });
+        }
+    }
+    for binding in crate::key_bindings_for(os == OperatingSystem::Mac) {
+        let at = of(&binding);
+        if changed.contains(&at) {
+            continue;
+        }
+        let (context, keys) = at;
+        let name = binding.action().name();
+        rows.push(Bound {
+            context,
+            keys,
+            action: name.strip_prefix("detente::").unwrap_or(name).to_owned(),
+            own: false,
+        });
+    }
+    let has: std::collections::HashSet<String> = rows.iter().map(|r| r.action.clone()).collect();
+    let mut without: Vec<Bound> = (cx.all_action_names().iter())
+        .filter(|name| name.starts_with("detente::") || name.starts_with("vim::"))
+        // One that acts on something it is given has no keys.
+        .filter(|name| cx.build_action(name, None).is_ok())
+        .map(|name| name.strip_prefix("detente::").unwrap_or(name))
+        .filter(|name| !has.contains(*name))
+        .map(|name| Bound {
+            context: crate::WORKSPACE_CONTEXT.to_owned(),
+            keys: String::new(),
+            action: name.to_owned(),
+            own: false,
+        })
+        .collect();
+    without.sort_by(|a, b| a.action.cmp(&b.action));
+    rows.extend(without);
+    rows
 }
 
 fn keys_of(binding: &KeyBinding, os: OperatingSystem) -> String {
