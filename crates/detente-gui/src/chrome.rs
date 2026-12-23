@@ -4,7 +4,7 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use detente_core::github::Reviews;
+use detente_core::github::{PullState, Reviews, StackPlace};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::native_menu::NativeMenu;
@@ -188,6 +188,37 @@ pub fn review_counts(reviews: Reviews, cx: &App) -> Option<impl IntoElement + us
                 }),
         )
     })
+}
+
+/// A pull request's icon and its color, by its state.
+pub fn pull_icon(state: PullState, draft: bool, cx: &App) -> (IconName, Hsla) {
+    let theme = cx.theme();
+    match (state, draft) {
+        (PullState::Open, true) => (IconName::GitPullRequestDraft, theme.muted_foreground),
+        (PullState::Open, false) => (IconName::GitPullRequest, theme.success),
+        (PullState::Merged, _) => (IconName::GitMerge, theme.info),
+        (PullState::Closed, _) => (IconName::GitPullRequestClosed, theme.red),
+    }
+}
+
+/// A listed pull request's place in its stack on GitHub, as `2/3`. `None` when it is in none.
+pub fn stack_mark(place: Option<StackPlace>, cx: &App) -> Option<impl IntoElement + use<>> {
+    let place = place?;
+    let (at, size) = (place.position, place.size);
+    let text = format!("{at} of {size} in stack {}", place.stack);
+    Some(
+        h_flex()
+            .id("stack-mark")
+            .debug_selector(|| "stack-mark".into())
+            .flex_none()
+            .gap_0p5()
+            .text_color(cx.theme().muted_foreground)
+            .child(Icon::from(IconName::Layers).xsmall())
+            .child(format!("{at}/{size}"))
+            .tooltip(move |window, cx| {
+                gpui::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+            }),
+    )
 }
 
 /// The icon of a listed pull request's combined check state: a check, a cross, or a clock while

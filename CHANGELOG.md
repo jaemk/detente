@@ -26,6 +26,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Actions reverts a merged pull request, restores its deleted branch, and adds an open one to its
   base's merge queue or takes it out.
 - Comments can be hidden, with a reason, and shown again. One hidden on GitHub is folded.
+- Stacks of pull requests on GitHub: a Stack card in the conversation lists them with their state,
+  reviews, checks, and size, links them on GitHub or takes the stack apart, and the lists mark a
+  pull request's place in one. Merging one merges those below it too, and Actions says what is in
+  the way. `get_pull_request` gives agents the stack.
 - Permissions the GitHub App was not given where it is installed are named in the settings tab, at a
   refused action, and by `detente auth status`, with where to accept them.
 - Where the GitHub App cannot be installed, a refusal and the sign-in panel offer `gh`'s token or the
@@ -33,10 +37,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The branch names in a pull request's header are cut short before what follows them is.
 - A GitHub Actions check in a pull request's conversation opens its run in the app, not the browser.
 
 ### Fixed
 
+- Merging a pull request that others are opened into no longer offers to delete its branch, which
+  can close them.
+- A review requested of a bot names it, not "someone".
 - Help > Documentation and Key Bindings, and the links to the docs in the settings file, the skill,
   and an error, led to pages that are not there.
 

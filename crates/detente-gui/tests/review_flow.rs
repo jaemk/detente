@@ -4,14 +4,15 @@
 use std::path::Path;
 use std::process::Command as Process;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use detente_core::command::{Command, Request, Target};
 use detente_core::diff::Row;
 use detente_core::github::{
-    Client, MergeMethod, MergeState, PullFile, PullRequest, Repository, ReviewComment,
+    Client, MergeMethod, MergeState, PullFile, PullRequest, Repository, RestMethod, ReviewComment,
     ReviewThread, Side, Viewed,
 };
-use detente_gui::diff::{DiffView, Finish, GitHub};
+use detente_gui::diff::{DiffView, Finish, GitHub, PullAction};
 use detente_gui::instance::{self, Instance};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -683,6 +684,261 @@ fn a_stack_is_named_listed_and_stepped_through(cx: &mut TestAppContext) {
     vcx.update(|_, cx| diff.update(cx, |d, cx| d.step_stack(-1, cx)));
     vcx.run_until_parked();
     assert_eq!(tabs(vcx).len(), 3, "one shown already is gone to");
+}
+
+/// GitHub with pull requests 11 (`one`), 12 (`fix`), and 13 (`three`), each opened into the one
+/// before it, in stack 5 or in none.
+#[derive(Default)]
+struct Stacks {
+    linked: Mutex<bool>,
+    /// What each of them is given beside the rest.
+    under: Mutex<Value>,
+    /// The answers to asking what came of a merge, the last one first.
+    merges: Mutex<Vec<Value>>,
+    asked: Mutex<Vec<(&'static str, String, Value)>>,
+}
+
+impl Stacks {
+    fn asked(&self) -> Vec<(&'static str, String, Value)> {
+        std::mem::take(&mut *self.asked.lock().unwrap())
+    }
+
+    fn node(&self, number: u64) -> Value {
+        let (head, base) = match number {
+            11 => ("one", "main"),
+            12 => ("fix", "one"),
+            _ => ("three", "fix"),
+        };
+        let mut node = json!({ "number": number, "title": format!("Part {number}"),
+            "author": { "login": "ann" }, "isDraft": false, "isCrossRepository": false,
+            "baseRefName": base, "headRefName": head, "state": "OPEN",
+            "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+            "additions": 3, "deletions": 1 });
+        if number == 11 {
+            let under = self.under.lock().unwrap();
+            for (name, value) in under.as_object().into_iter().flatten() {
+                node[name] = value.clone();
+            }
+        }
+        node
+    }
+
+    fn graphql(&self, variables: &Value) -> Value {
+        let mut read = json!({ "defaultBranchRef": { "name": "main" } });
+        if *self.linked.lock().unwrap() {
+            let entries: Vec<Value> = (1..=3)
+                .map(|at| json!({ "position": at, "pullRequest": self.node(at + 10) }))
+                .collect();
+            read["pullRequest"] = json!({ "stackEntry": { "position": 2,
+                "stack": { "number": 5, "size": 3, "entries": { "nodes": entries } } } });
+        }
+        if variables["down"] == "one" {
+            read["down"] = json!({ "nodes": [self.node(11)] });
+        }
+        if variables["up0"] == "fix" {
+            read["up0"] = json!({ "nodes": [self.node(13)] });
+        }
+        json!({ "data": { "repository": read } })
+    }
+
+    fn rest(&self, method: RestMethod, path: &str) -> Result<Vec<u8>, String> {
+        let path = path.trim_start_matches("/repos/o/n/").to_owned();
+        let (name, body) = match method {
+            RestMethod::Get => ("get", Value::Null),
+            RestMethod::Post(body) => ("post", body.unwrap_or_default()),
+            RestMethod::Put(body) => ("put", body),
+        };
+        if path.starts_with("actions/") {
+            return Ok(json!({ "workflow_runs": [] }).to_string().into_bytes());
+        }
+        let merge = path.contains("merge-async");
+        self.asked.lock().unwrap().push((name, path, body));
+        let answer = match merge {
+            true => self.merges.lock().unwrap().pop(),
+            false => Some(json!({})),
+        };
+        Ok(answer.ok_or("405: not mergeable")?.to_string().into_bytes())
+    }
+}
+
+/// Pull request 12 of [`Stacks`] shown with its actions, on a GitHub that has them linked.
+fn in_a_stack<'a>(
+    cx: &'a mut TestAppContext,
+    d: &Path,
+    linked: bool,
+) -> (Arc<Stacks>, Entity<DiffView>, &'a mut VisualTestContext) {
+    cx.update(detente_gui::init);
+    let stacks = Arc::new(Stacks {
+        linked: Mutex::new(linked),
+        ..Stacks::default()
+    });
+    let answers = stacks.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let (graphql, rest) = (answers.clone(), answers.clone());
+            let client = Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap();
+                if query.contains("defaultBranchRef") {
+                    return Ok(graphql.graphql(&body["variables"]));
+                }
+                if query.contains("mutation") {
+                    let sent = ("graphql", query.to_owned(), body["variables"].clone());
+                    graphql.asked.lock().unwrap().push(sent);
+                    return Ok(json!({ "data": {} }));
+                }
+                Err("not read".into())
+            }));
+            Ok(client.with_rest(Box::new(move |method, path| rest.rest(method, path))))
+        })));
+    });
+    let (mut pull, base) = repository(d);
+    pull.base_ref = "one".into();
+    pull.head_repository = Some("o/n".into());
+    pull.head_ref_id = Some("REF_fix".into());
+    pull.can_edit = true;
+    pull.merge_state = Some(MergeState::Clean);
+    let (diff, vcx) = open(cx, d, pull, base);
+    (stacks, diff, vcx)
+}
+
+fn click(vcx: &mut VisualTestContext, selector: &'static str) {
+    let bounds = (vcx.debug_bounds(selector)).unwrap_or_else(|| panic!("no {selector}"));
+    vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+}
+
+fn notice(vcx: &mut VisualTestContext, diff: &Entity<DiffView>) -> Option<String> {
+    vcx.update(|_, cx| diff.read(cx).notice.clone())
+}
+
+#[gpui::test]
+fn the_stack_s_card_shows_and_links_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (stacks, diff, vcx) = in_a_stack(cx, dir.path(), false);
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(true, window, cx)));
+    vcx.run_until_parked();
+
+    // The highest first, over the branch they are for.
+    let rows = ["stacked-13", "stacked-12", "stacked-11", "stack-base"];
+    let tops = rows.map(|row| vcx.debug_bounds(row).expect(row).top());
+    assert!(tops.is_sorted(), "{tops:?}");
+    assert!(vcx.debug_bounds("unstack").is_none(), "it is not linked");
+
+    *stacks.linked.lock().unwrap() = true;
+    click(vcx, "link-stack");
+    let linked = json!({ "pull_requests": [11, 12, 13] });
+    assert_eq!(stacks.asked(), [("post", "stacks".into(), linked)]);
+    let said = notice(vcx, &diff);
+    assert_eq!(
+        said.as_deref(),
+        Some("the pull requests were linked as a stack")
+    );
+    assert!(vcx.debug_bounds("link-stack").is_none(), "all are linked");
+
+    // Unlinking asks first.
+    click(vcx, "unstack");
+    assert_eq!(stacks.asked(), []);
+    *stacks.linked.lock().unwrap() = false;
+    click(vcx, "confirm-unstack");
+    let unstacked = ("post", "stacks/5/unstack".into(), Value::Null);
+    assert_eq!(stacks.asked(), [unstacked]);
+    assert!(vcx.debug_bounds("link-stack").is_some());
+
+    // Folded, only its heading is left.
+    click(vcx, "fold-Stack");
+    assert!(vcx.debug_bounds("stacked-13").is_none());
+    click(vcx, "fold-Stack");
+    click(vcx, "stacked-13");
+    let front = vcx.update(|_, cx| {
+        let ws = cx.global::<Instance>().windows[0].workspace.clone();
+        let ws = ws.read(cx);
+        let pulls = ws.tabs().filter_map(|t| t.view.diff());
+        let numbers = pulls.filter_map(|d| d.read(cx).pull.as_ref().map(|p| p.number));
+        numbers.collect::<Vec<_>>()
+    });
+    assert_eq!(front, [12, 13]);
+}
+
+#[gpui::test]
+fn one_in_a_stack_merges_with_those_below_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (stacks, diff, vcx) = in_a_stack(cx, dir.path(), true);
+    let head = vcx.update(|_, cx| diff.read(cx).pull.as_ref().unwrap().head_oid.clone());
+    let merge = |vcx: &mut VisualTestContext, method| {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| {
+                d.show_actions(true, cx);
+                d.ask_merge(Some(method), window, cx);
+                // Ticked before the ones standing on it were known.
+                d.pr.delete_branch = true;
+            })
+        });
+        vcx.run_until_parked();
+        for shown in ["stack-note", "branch-kept"] {
+            assert!(vcx.debug_bounds(shown).is_some(), "no {shown}");
+        }
+        assert!(vcx.debug_bounds("delete-branch").is_none());
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| {
+                d.pull_action(PullAction::Merge(method), window, cx)
+            })
+        })
+        .unwrap();
+        vcx.run_until_parked();
+    };
+    let body = json!({ "sha": head, "merge_action": "direct_merge", "merge_method": "squash" });
+    let put = ("put", "pulls/12/merge-async".to_owned(), body);
+    let pending = json!({ "status": "pending", "details": { "uuid": "u1" } });
+
+    // GitHub is asked again until it has merged them.
+    *stacks.merges.lock().unwrap() = vec![json!({ "status": "merged" }), pending.clone(), pending];
+    merge(vcx, MergeMethod::Squash);
+    assert_eq!(stacks.asked(), std::slice::from_ref(&put));
+    assert!(vcx.update(|_, cx| diff.read(cx).pr.acting));
+    let get = ("get", "pulls/12/merge-async/u1".to_owned(), Value::Null);
+    for _ in 0..2 {
+        vcx.executor().advance_clock(Duration::from_secs(2));
+        vcx.run_until_parked();
+        assert_eq!(stacks.asked(), std::slice::from_ref(&get));
+    }
+    let said = notice(vcx, &diff);
+    let done = "the pull request was squashed and merged with #11";
+    assert_eq!(said.as_deref(), Some(done), "{:?}", error(vcx, &diff));
+
+    // One queued is said to be, and one refused why.
+    *stacks.merges.lock().unwrap() = vec![json!({ "status": "enqueued" })];
+    merge(vcx, MergeMethod::Squash);
+    let said = notice(vcx, &diff);
+    let queued = "the pull request was added to the merge queue with #11";
+    assert_eq!(said.as_deref(), Some(queued));
+    *stacks.merges.lock().unwrap() =
+        vec![json!({ "status": "failed", "details": { "message": "#11 has conflicts" } })];
+    merge(vcx, MergeMethod::Squash);
+    assert_eq!(
+        error(vcx, &diff).as_deref(),
+        Some("could not merge: #11 has conflicts")
+    );
+}
+
+#[gpui::test]
+fn a_merge_that_takes_long_is_left_to_github(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (stacks, diff, vcx) = in_a_stack(cx, dir.path(), true);
+    let pending = json!({ "status": "pending", "details": { "uuid": "u1" } });
+    *stacks.merges.lock().unwrap() = vec![pending; 100];
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.pull_action(PullAction::Merge(MergeMethod::Merge), window, cx)
+        })
+    })
+    .unwrap();
+    for _ in 0..60 {
+        vcx.run_until_parked();
+        vcx.executor().advance_clock(Duration::from_secs(2));
+    }
+    vcx.run_until_parked();
+    assert!(!vcx.update(|_, cx| diff.read(cx).pr.acting));
+    assert_eq!(stacks.asked().len(), 46, "it is not asked for ever");
 }
 
 #[gpui::test]

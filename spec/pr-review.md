@@ -190,12 +190,26 @@ Each change is sent off the UI thread, then the pull request is read again and t
 what was done; when GitHub refuses, the error shows and the row stays open
 (`crates/detente-gui/tests/pulls.rs`).
 
-An open pull request stacked with others (opened into another open one's branch, or with others
-opened into its own) says its place in the header after its base, a stack's icon and `2 of 3`
-(`DiffView::stack_button`). It is read once the pull request shows and each time it is read again,
-a request for each step (`Client::stack`): down to the one opened into the default branch, and up
-through those opened into each branch; a fork's branch has none on it. Clicking it lists the stack
-in the palette, the highest first; choosing one shows it as one of the lists is.
+A pull request stacked with others says its place in the header after its base, a stack's icon and
+`2 of 3` (`DiffView::stack_button`). Those are the ones of its stack on GitHub, merged or not, and
+the open ones opened into its top's branch; where it is in none (or the host has none, as GitHub
+Enterprise Server), the open one whose branch it is opened into and those opened into its own.
+It is read once the pull request shows and each time it is read again (`Client::stack`), one
+request for a whole stack on GitHub, else one for each step: down to the one opened into the
+default branch, and up through those opened into each branch; a fork's branch has none on it.
+Clicking it lists the stack in the palette, the highest first; choosing one shows it as one of the
+lists is.
+The conversation's Stack card (`DiffView::stack_card`) has a row for each, the highest first, over
+the branch the lowest is opened into: its state, title, whether it conflicts or is behind, its
+reviews, checks, and lines. Clicking one shows it. For one the user may edit, Link on GitHub makes
+a single line of open ones a stack there, Add N to stack M puts those on top of a stack in it, and
+Unlink, which asks to confirm, takes those not merged yet out of it.
+Merging one in a stack on GitHub merges the open ones below it too, by the only way GitHub takes
+for one (`Client::merge_stacked`), asked every 2 seconds for up to 90 whether it is done; the
+actions say which those are and what is in the way of each. Its base is not merged into its branch,
+which leaves a stack GitHub does not merge: the actions lead to GitHub's page, which rebases it.
+The branch of one that others are opened into is not deleted after merging it, as that can
+close them. The rows of the lists of pull requests have the place in a stack on GitHub, as `2/3`.
 `PullAbove` and `PullBelow` go one up and one down (`crates/detente-gui/src/diff/stack.rs`,
 `crates/detente-gui/tests/review_flow.rs`).
 

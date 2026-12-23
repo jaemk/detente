@@ -1,11 +1,14 @@
 //! The open pull requests the shown one is stacked with (REVIEW-1): named in its header, listed,
 //! and stepped through.
 
-use detente_core::github::{PullRequest, PullState, Stack, Stacked};
+use detente_core::github::{
+    Client, Joining, MergeState, PullRequest, PullState, Repository, Reviews, Stack, Stacked,
+};
+use detente_core::recent::Section;
 use gpui::assets::IconName;
-use gpui::component::Sizable;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::{AppContext as _, Context, EventEmitter, InteractiveElement, IntoElement};
+use gpui::component::{ActiveTheme, Disableable, Icon, Sizable, StyledExt, h_flex, v_flex};
+use gpui::{AnyElement, Context, Div, EventEmitter, div, prelude::*, px};
 
 use super::{DiffView, GitHub};
 use crate::palette::Entry;
@@ -29,6 +32,50 @@ pub struct ListStack;
 
 impl EventEmitter<ListStack> for DiffView {}
 
+/// The numbers of `pulls`, as `#1, #2 and #3`. `None` when there are none.
+pub(super) fn numbers<'a>(pulls: impl Iterator<Item = &'a Stacked>) -> Option<String> {
+    let mut numbers: Vec<String> = pulls.map(|p| format!("#{}", p.number)).collect();
+    let last = numbers.pop()?;
+    Some(match numbers.is_empty() {
+        true => last,
+        false => format!("{} and {last}", numbers.join(", ")),
+    })
+}
+
+/// A row of the stack's card: a pull request, or the branch they are all for.
+struct Layer<'a> {
+    number: u64,
+    title: &'a str,
+    state: PullState,
+    draft: bool,
+    additions: u64,
+    deletions: u64,
+    checks: Option<&'a str>,
+    reviews: Reviews,
+    /// What keeps it from merging that its other marks do not say.
+    unfit: Option<&'static str>,
+}
+
+impl<'a> Layer<'a> {
+    fn of(p: &'a Stacked) -> Layer<'a> {
+        Layer {
+            number: p.number,
+            title: &p.title,
+            state: p.state,
+            draft: p.draft,
+            additions: p.additions,
+            deletions: p.deletions,
+            checks: p.checks_state.as_deref(),
+            reviews: p.reviews,
+            unfit: match p.merge_state {
+                Some(MergeState::Conflicts) => Some("conflicts"),
+                Some(MergeState::Behind) => Some("behind"),
+                _ => None,
+            },
+        }
+    }
+}
+
 /// The entries listing `stack`, the highest first, with `pull` among them.
 fn entries(pull: &PullRequest, stack: &Stack) -> Vec<Entry> {
     let entry = |number: u64, title: &str, base: &str| {
@@ -48,13 +95,13 @@ fn entries(pull: &PullRequest, stack: &Stack) -> Vec<Entry> {
 }
 
 impl DiffView {
-    /// Reads the stack of an open pull request, off the UI thread. Until it is read the one read
+    /// Reads the stack of the pull request, off the UI thread. Until it is read the one read
     /// before stays; a read that fails is only logged, as nothing else waits for it.
     pub(super) fn read_stack(&mut self, cx: &mut Context<Self>) {
         let Some(pull) = self.pull.as_ref() else {
             return;
         };
-        if pull.state != PullState::Open || pull.base_ref.is_empty() {
+        if pull.base_ref.is_empty() {
             self.pr.stack = Stack::default();
             return;
         }
@@ -111,21 +158,371 @@ impl DiffView {
         if stack.is_empty() {
             return None;
         }
-        let at = stack.below.len() + 1;
-        let all = at + stack.above.len();
+        let (at, all) = stack.at();
         let button = Button::new("stack")
             .debug_selector(|| "stack".into())
             .ghost()
             .xsmall()
             .icon(IconName::Layers)
             .label(format!("{at} of {all}"))
-            .tooltip(format!(
-                "{at} of {all} open pull requests in a stack: list them"
-            ))
+            .tooltip(format!("{at} of {all} pull requests in a stack: list them"))
             .on_click(cx.listener(|this, _, window, cx| {
                 window.focus(&this.focus, cx);
                 cx.emit(ListStack);
             }));
         Some(button)
     }
+
+    /// The stack in the conversation: each pull request, the highest first, over the branch the
+    /// lowest is opened into, with how they are linked on GitHub.
+    pub(super) fn stack_card(&self, pull: &PullRequest, cx: &Context<Self>) -> Option<Div> {
+        let stack = &self.pr.stack;
+        if stack.is_empty() {
+            return None;
+        }
+        let folded = crate::layout::folded(Section::Stack, cx);
+        let (at, all) = stack.at();
+        let place = match stack.place {
+            Some(place) => format!("{at} of {all}, stack {} on GitHub", place.stack),
+            None => format!("{at} of {all}"),
+        };
+        let muted = cx.theme().muted_foreground;
+        let heading = h_flex()
+            .gap_2()
+            .child(super::fold_heading(Section::Stack, folded, cx))
+            .child(div().flex_1().text_xs().text_color(muted).child(place));
+        if folded {
+            return Some(v_flex().child(heading));
+        }
+        let said = |what: &str| {
+            let of = pull.reviewers.iter();
+            of.filter(|r| r.state.as_deref() == Some(what)).count() as u64
+        };
+        let shown = Layer {
+            number: pull.number,
+            title: &pull.title,
+            state: pull.state,
+            draft: pull.draft,
+            additions: pull.additions,
+            deletions: pull.deletions,
+            checks: pull.checks_state.as_deref(),
+            reviews: Reviews {
+                approved: said("approved"),
+                changes_requested: said("changes_requested"),
+            },
+            unfit: None,
+        };
+        let layers: Vec<Layer> = (stack.above.iter().rev().map(Layer::of))
+            .chain([shown])
+            .chain(stack.below.iter().rev().map(Layer::of))
+            .collect();
+        let rows: Vec<AnyElement> = (layers.iter().enumerate())
+            .map(|(i, layer)| self.stack_row(layer, i == 0, layer.number == pull.number, cx))
+            .collect();
+        let base = (stack.below.first()).map_or(&pull.base_ref, |lowest| &lowest.base_ref);
+        let ground = h_flex()
+            .h(ROW)
+            .px_1()
+            .gap_2()
+            .child(rail(IconName::GitBranch, muted, (true, false), cx))
+            .child(
+                div()
+                    .debug_selector(|| "stack-base".into())
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(base.clone()),
+            );
+        Some(
+            v_flex()
+                .debug_selector(|| "stack-card".into())
+                .child(heading.children(self.stack_links(pull, cx)))
+                .children(rows)
+                .child(ground),
+        )
+    }
+
+    /// A pull request of the stack's card; a click shows it.
+    fn stack_row(&self, layer: &Layer, top: bool, shown: bool, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, success, red) = (theme.muted_foreground, theme.success, theme.red);
+        let (hover, active, warning) = (theme.list_hover, theme.list_active, theme.warning);
+        let (icon, color) = crate::chrome::pull_icon(layer.state, layer.draft, cx);
+        let number = layer.number;
+        let whole = format!("#{number} {}", layer.title);
+        let done = layer.state != PullState::Open;
+        h_flex()
+            .id(("stacked", number as usize))
+            .debug_selector(move || format!("stacked-{number}"))
+            .h(ROW)
+            .px_1()
+            .gap_2()
+            .rounded_md()
+            .text_sm()
+            .map(|d| match shown {
+                true => d.bg(active),
+                false => d
+                    .cursor_pointer()
+                    .hover(|d| d.bg(hover))
+                    .on_click(cx.listener(move |this, _, _, cx| this.show_stacked(number, cx))),
+            })
+            .tooltip(move |window, cx| {
+                gpui::component::tooltip::Tooltip::new(whole.clone()).build(window, cx)
+            })
+            .child(rail(icon, color, (!top, true), cx))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(muted)
+                    .child(format!("#{number}")),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(shown, |d| d.font_semibold())
+                    .when(done, |d| d.text_color(muted))
+                    .child(layer.title.to_owned()),
+            )
+            .children(layer.unfit.map(|word| crate::chrome::chip(word, warning)))
+            .when(layer.draft, |d| {
+                d.child(crate::chrome::chip("draft", muted))
+            })
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_2()
+                    .text_xs()
+                    .children(crate::chrome::review_counts(layer.reviews, cx))
+                    .children(crate::chrome::checks_mark(layer.checks, cx))
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_color(success)
+                                    .child(format!("+{}", layer.additions)),
+                            )
+                            .child(div().text_color(red).child(format!("-{}", layer.deletions))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// The buttons that link the stack on GitHub and take it apart there.
+    fn stack_links(&self, pull: &PullRequest, cx: &Context<Self>) -> Vec<AnyElement> {
+        let stack = &self.pr.stack;
+        let acting = self.pr.acting;
+        let mut buttons = Vec::new();
+        if let Some(joining) = stack.joining(pull).filter(|_| pull.can_edit) {
+            let (label, tip) = match &joining {
+                Joining::New(pulls) => (
+                    "Link on GitHub".to_owned(),
+                    format!(
+                        "Make these {} pull requests a stack there, to merge together",
+                        pulls.len()
+                    ),
+                ),
+                Joining::Add { stack, pulls } => (
+                    format!("Add {} to stack {stack}", pulls.len()),
+                    "Link the ones on top with the rest on GitHub".to_owned(),
+                ),
+            };
+            let button = Button::new("link-stack")
+                .debug_selector(|| "link-stack".into())
+                .xsmall()
+                .icon(IconName::Layers)
+                .label(label)
+                .tooltip(tip)
+                .loading(self.pending("link-stack"))
+                .disabled(acting)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let result = this.link_stack(cx);
+                    this.pressed("link-stack", result, cx);
+                }));
+            buttons.push(button.into_any_element());
+        }
+        let Some(place) = stack.place.filter(|_| pull.can_edit) else {
+            return buttons;
+        };
+        if !self.pr.unstacking {
+            let ask = Button::new("unstack")
+                .debug_selector(|| "unstack".into())
+                .ghost()
+                .xsmall()
+                .label("Unlink")
+                .tooltip(format!(
+                    "Take the pull requests not merged yet out of stack {}: they stay open",
+                    place.stack
+                ))
+                .disabled(acting)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.pr.unstacking = true;
+                    cx.notify();
+                }));
+            buttons.push(ask.into_any_element());
+            return buttons;
+        }
+        let confirm = Button::new("confirm-unstack")
+            .debug_selector(|| "confirm-unstack".into())
+            .danger()
+            .xsmall()
+            .label("Confirm: unlink")
+            .loading(self.pending("confirm-unstack"))
+            .disabled(acting)
+            .on_click(cx.listener(|this, _, _, cx| {
+                let result = this.unstack(cx);
+                this.pressed("confirm-unstack", result, cx);
+            }));
+        let keep = Button::new("keep-stack")
+            .ghost()
+            .xsmall()
+            .label("Not yet")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.pr.unstacking = false;
+                cx.notify();
+            }));
+        buttons.extend([confirm.into_any_element(), keep.into_any_element()]);
+        buttons
+    }
+
+    /// Links the stack's pull requests on GitHub, so that they merge together.
+    pub fn link_stack(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let pull = self.pull.as_ref().ok_or("not a pull request")?;
+        let joining = (self.pr.stack.joining(pull)).ok_or("there is nothing to link")?;
+        self.write_stack("linked as a stack", cx, move |client, repository| {
+            client.link_stack(repository, &joining)
+        })
+    }
+
+    /// Takes the pull requests not merged yet out of the stack on GitHub.
+    pub fn unstack(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let place = self.pr.stack.place.ok_or("it is in no stack on GitHub")?;
+        self.write_stack("taken out of their stack", cx, move |client, repository| {
+            client.unstack(repository, place.stack)
+        })
+    }
+
+    /// Has GitHub do `write` to the stack, off the UI thread, then reads it again: the pull
+    /// requests were `done`.
+    fn write_stack(
+        &mut self,
+        done: &'static str,
+        cx: &mut Context<Self>,
+        write: impl FnOnce(&mut Client, &Repository) -> Result<(), String> + Send + 'static,
+    ) -> Result<(), String> {
+        let pull = self.pull.as_ref().ok_or("not a pull request")?;
+        if self.pr.acting {
+            return Err("a change to the pull request is being sent".into());
+        }
+        let repository = pull.repository.clone();
+        self.pr.acting = true;
+        self.pr.sync_error = None;
+        cx.notify();
+        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
+        let sent = crate::busy::spawn("Sending to GitHub...", cx, async move {
+            write(&mut connect.client()?, &repository)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = sent.await;
+            drop(writing);
+            let _ = this.update(cx, |this, cx| {
+                this.pr.acting = false;
+                this.pr.unstacking = false;
+                match result {
+                    Ok(()) => {
+                        this.read_stack(cx);
+                        this.say_done(format!("the pull requests were {done}"), cx);
+                    }
+                    Err(error) => this.report(Err(error), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// What merging the pull request does to those below it, and which of them stand in its way.
+    pub(super) fn stack_note(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let stack = &self.pr.stack;
+        let below = stack.merges_with().count();
+        // What is held against them, each with those it is held against.
+        let mut held: Vec<(&str, Vec<&Stacked>)> = Vec::new();
+        for pull in stack.merges_with() {
+            let Some(why) = pull.blocked() else {
+                continue;
+            };
+            match held.iter_mut().find(|(said, _)| *said == why) {
+                Some((_, pulls)) => pulls.push(pull),
+                None => held.push((why, vec![pull])),
+            }
+        }
+        let text = match (numbers(stack.merges_with()), stack.below.last()) {
+            (Some(named), _) => {
+                let with = match below > 3 {
+                    true => format!("the {below}"),
+                    false => named,
+                };
+                let held: Vec<String> = (held.iter())
+                    .map(|(why, pulls)| {
+                        let numbers = numbers(pulls.iter().copied()).unwrap_or_default();
+                        format!("{why} ({numbers})")
+                    })
+                    .collect();
+                let held = match held.is_empty() {
+                    true => String::new(),
+                    false => format!(" In the way: {}.", held.join(", ")),
+                };
+                format!("It merges with {with} below it.{held}")
+            }
+            // Merged into the branch of one still open, it is not in the base of that one.
+            (None, Some(under)) if under.state == PullState::Open => format!(
+                "It is opened into {}, the branch of #{}: merged first, it goes in there, not into {}.",
+                under.head_ref,
+                under.number,
+                stack.below.first().map_or("", |lowest| &lowest.base_ref),
+            ),
+            _ => return None,
+        };
+        let theme = cx.theme();
+        let color = match held.is_empty() {
+            true => theme.muted_foreground,
+            false => theme.warning,
+        };
+        Some(
+            h_flex()
+                .debug_selector(|| "stack-note".into())
+                .items_start()
+                .gap_2()
+                .text_sm()
+                .text_color(color)
+                .child(Icon::from(IconName::Layers).small())
+                .child(div().flex_1().min_w_0().child(text)),
+        )
+    }
+}
+
+/// The height of a row of the stack's card.
+const ROW: gpui::Pixels = px(28.);
+
+/// The icon of a row of the stack's card, on the line that joins it to the row over and the row
+/// under it, when `joined` to them.
+fn rail(
+    icon: IconName,
+    color: gpui::Hsla,
+    joined: (bool, bool),
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let border = cx.theme().border;
+    let line = move |drawn: bool| div().flex_1().w(px(1.)).when(drawn, |d| d.bg(border));
+    v_flex()
+        .flex_none()
+        .h_full()
+        .items_center()
+        .child(line(joined.0))
+        .child(Icon::from(icon).small().text_color(color))
+        .child(line(joined.1))
 }

@@ -19,7 +19,9 @@ For You lists the pull requests of every repository that ask for your review, le
 
 `secondary-alt-n`, or Review > Next Review, opens the next pull request that asks for your review, of those For You lists while it shows, else of the listed repository. Once you submit a review, the header offers the next one and says how many are left.
 
-A pull request opened into another open one's branch, or with others opened into its own, says its place after its base in the header, e.g. `2 of 3`. Click it to list them and go to one. Review > Next in the Stack and Previous in the Stack go one up and one down. Each one's diff is only its own changes.
+A pull request in a stack (GitHub's, or opened into another open one's branch) says its place after its base in the header, e.g. `2 of 3`. Click it to list them and go to one. Review > Next in the Stack and Previous in the Stack go one up and one down. Each one's diff is only its own changes.
+
+The conversation has a Stack card with each of them: its state, reviews, checks, and size. Link on GitHub makes them a stack on GitHub, and Unlink takes it apart. Merging one in a stack on GitHub merges those below it too, and Actions says which, and what is in the way.
 
 A pull request opened again shows the file and line you left it at. When commits were pushed since, the header has "3 files changed since you were here", which limits the diff to them.
 

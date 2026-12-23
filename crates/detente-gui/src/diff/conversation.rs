@@ -958,6 +958,7 @@ impl DiffView {
                     .child(crate::chrome::send_hint(cx)),
             )
         });
+        let stack = self.stack_card(pull, cx).map(&card);
         let waiting = &self.pr.waiting_runs;
         let any_checks = pull.checks_state.is_some() || !pull.checks.is_empty();
         let checks = (any_checks || !waiting.is_empty()).then(|| {
@@ -1381,6 +1382,7 @@ impl DiffView {
                         .p_2()
                         .gap_3()
                         .children(description)
+                        .children(stack)
                         .children(checks)
                         .children(reviewers)
                         .children(assignees)
@@ -1425,6 +1427,7 @@ pub(crate) fn fold_heading(section: Section, folded: bool, cx: &App) -> gpui::St
     let theme = cx.theme();
     let title = match section {
         Section::Description => "Description",
+        Section::Stack => "Stack",
         Section::Checks => "Checks",
         Section::Reviewers => "Reviewers",
         Section::Assignees => "Assignees",

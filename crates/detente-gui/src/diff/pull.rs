@@ -146,6 +146,8 @@ pub struct PullViewState {
     pub closing: bool,
     /// Whether reverting it is asked about.
     pub reverting: bool,
+    /// Whether taking its stack on GitHub apart is asked about.
+    pub unstacking: bool,
     /// Whether a merge, close, reopen, or ready for review is being sent.
     pub acting: bool,
     /// The button that began what is being sent, which shows so ([`DiffView::pending`]).
@@ -279,6 +281,7 @@ impl PullViewState {
             picking: None,
             closing: false,
             reverting: false,
+            unstacking: false,
             acting: false,
             pressed: None,
             unpushed: None,
@@ -1624,11 +1627,12 @@ impl DiffView {
             (self.threads_button(pull, cx), self.comment_arrows(pull, cx));
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
-        let (state, color, state_icon) = match (pull.state, pull.draft) {
-            (PullState::Open, true) => ("draft", muted, IconName::GitPullRequestDraft),
-            (PullState::Open, false) => ("open", theme.success, IconName::GitPullRequest),
-            (PullState::Merged, _) => ("merged", theme.info, IconName::GitMerge),
-            (PullState::Closed, _) => ("closed", theme.red, IconName::GitPullRequestClosed),
+        let (state_icon, color) = crate::chrome::pull_icon(pull.state, pull.draft, cx);
+        let state = match (pull.state, pull.draft) {
+            (PullState::Open, true) => "draft",
+            (PullState::Open, false) => "open",
+            (PullState::Merged, _) => "merged",
+            (PullState::Closed, _) => "closed",
         };
         let author = pull.author.as_deref().unwrap_or("ghost");
         let (success, red, fg) = (theme.success, theme.red, theme.foreground);
@@ -1640,34 +1644,49 @@ impl DiffView {
             .overflow_hidden()
             .child(div().flex_none().text_color(fg).child(author.to_owned()))
             .when(!unread, |d| {
-                let head = checkout_branch(pull);
-                let selector = format!("head-{head}");
-                d.child(
+                // The branches give way to what follows them.
+                let branch = |name: String| {
+                    let (selector, whole) = (format!("head-{name}"), name.clone());
                     div()
-                        .flex_none()
+                        .id(SharedString::from(selector.clone()))
                         .debug_selector(move || selector)
-                        .child(crate::chrome::chip(head, muted)),
-                )
-                .child(Icon::from(IconName::ArrowRight).xsmall().text_color(muted))
-                .child(crate::chrome::chip(pull.base_ref.clone(), muted))
-                .children(stack)
-                .child(
-                    div()
-                        .flex_none()
-                        .child(format!("{} files", pull.files.len())),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(success)
-                        .child(format!("+{}", pull.additions)),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(red)
-                        .child(format!("-{}", pull.deletions)),
-                )
+                        .min_w(px(40.))
+                        .px(px(6.))
+                        .rounded_sm()
+                        .text_xs()
+                        .bg(muted.opacity(0.15))
+                        .truncate()
+                        .child(name)
+                        .tooltip(move |window, cx| {
+                            gpui::component::tooltip::Tooltip::new(whole.clone()).build(window, cx)
+                        })
+                };
+                d.child(branch(checkout_branch(pull)))
+                    .child(
+                        Icon::from(IconName::ArrowRight)
+                            .xsmall()
+                            .text_color(muted)
+                            .flex_none(),
+                    )
+                    .child(branch(pull.base_ref.clone()))
+                    .children(stack)
+                    .child(
+                        div()
+                            .flex_none()
+                            .child(format!("{} files", pull.files.len())),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(success)
+                            .child(format!("+{}", pull.additions)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(red)
+                            .child(format!("-{}", pull.deletions)),
+                    )
             });
         // While limited: what is shown and All changes; else Since my review, when there is a
         // review of an older head.

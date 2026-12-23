@@ -23,6 +23,7 @@ gpui::assets::icon_assets!(
         GitCommitHorizontal,
         GitBranch,
         GitGraph,
+        Layers,
         Cloud,
         ArrowUp,
         ArrowDown,
@@ -88,93 +89,50 @@ impl AssetSource for Assets {
 
 #[cfg(test)]
 mod tests {
-    use gpui::assets::IconName;
+    use std::collections::BTreeSet;
+    use std::path::Path;
 
     use super::*;
 
+    /// The icons the sources in `dir` name, as their files are (`ChevronDown`: `chevron-down`).
+    fn named(dir: &Path, icons: &mut BTreeSet<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                named(&path, icons);
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for rest in text.split("IconName::").skip(1) {
+                let name = rest.chars().take_while(char::is_ascii_alphanumeric);
+                let mut file = String::new();
+                for (i, c) in name.enumerate() {
+                    if i > 0 && !c.is_ascii_lowercase() {
+                        file.push('-');
+                    }
+                    file.push(c.to_ascii_lowercase());
+                }
+                icons.insert(file);
+            }
+        }
+    }
+
     #[test]
     fn every_icon_drawn_loads() {
-        let drawn = [
-            IconName::ChevronDown,
-            IconName::ChevronRight,
-            IconName::ChevronUp,
-            IconName::ChevronsDownUp,
-            IconName::ChevronsUpDown,
-            IconName::Circle,
-            IconName::CircleDot,
-            IconName::ListTree,
-            IconName::EyeOff,
-            IconName::Search,
-            IconName::CircleCheck,
-            IconName::Columns2,
-            IconName::GalleryVertical,
-            IconName::ArrowRight,
-            IconName::FileText,
-            IconName::GitMerge,
-            IconName::GitPullRequestClosed,
-            IconName::GitPullRequestDraft,
-            IconName::MessageSquare,
-            IconName::MessagesSquare,
-            IconName::Eraser,
-            IconName::ExternalLink,
-            IconName::File,
-            IconName::FileBraces,
-            IconName::FileCode,
-            IconName::FileCog,
-            IconName::FileImage,
-            IconName::FileLock,
-            IconName::FileTerminal,
-            IconName::FileText,
-            IconName::Folder,
-            IconName::FolderOpen,
-            IconName::GitCompare,
-            IconName::GitPullRequest,
-            IconName::PanelLeftClose,
-            IconName::PanelLeftOpen,
-            IconName::PanelRightClose,
-            IconName::PanelRightOpen,
-            IconName::RefreshCw,
-            IconName::Ban,
-            IconName::Check,
-            IconName::CheckCheck,
-            IconName::Pencil,
-            IconName::Reply,
-            IconName::MessageSquarePlus,
-            IconName::ChevronLeft,
-            IconName::Plus,
-            IconName::Clock,
-            IconName::CircleDashed,
-            IconName::CircleX,
-            IconName::Eye,
-            IconName::GitCommitHorizontal,
-            IconName::GitBranch,
-            IconName::GitGraph,
-            IconName::Cloud,
-            IconName::ArrowUp,
-            IconName::ArrowDown,
-            IconName::Tag,
-            IconName::UserMinus,
-            IconName::UserPlus,
-            IconName::MessageSquare,
-            IconName::ChevronsUpDown,
-            IconName::Play,
-            IconName::SkipForward,
-            IconName::TriangleAlert,
-            IconName::Undo2,
-            IconName::WandSparkles,
-            IconName::X,
-            IconName::Pilcrow,
-            IconName::ArrowUp,
-            IconName::Settings,
-            IconName::BookOpen,
-            IconName::Square,
-            IconName::SquareCheck,
-            IconName::SquareMinus,
-        ];
-        for icon in drawn {
-            let path = icon.path();
-            assert!(Assets.load(&path).unwrap().is_some(), "{path}");
-        }
+        let mut icons = BTreeSet::new();
+        named(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut icons,
+        );
+        // Not a name: the one this test looks for.
+        icons.remove("");
+        assert!(
+            icons.contains("layers") && icons.contains("undo-2"),
+            "{icons:?}"
+        );
+        let gone = |icon: &&String| Assets.load(&format!("icons/{icon}.svg")).unwrap().is_none();
+        let gone: Vec<_> = icons.iter().filter(gone).collect();
+        assert!(gone.is_empty(), "not embedded: {gone:?}");
         assert!(Assets.load(SMILE_PLUS).unwrap().is_some());
     }
 }

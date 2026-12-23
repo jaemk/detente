@@ -189,7 +189,7 @@ impl TimelineItem {
 pub(super) const OVERVIEW_FIELDS: &str = "
       labels(first: 100) { nodes { id name color } }
       assignees(first: 100) { nodes { id login } }
-      reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { id login name } ... on Team { name } } } }
+      reviewRequests(first: 100) { nodes { requestedReviewer { ... on Actor { login } ... on User { id name } ... on Team { name } } } }
       latestReviews(first: 100) { nodes { author { login ... on User { id name } } state } }
       latestOpinionatedReviews(first: 100) { nodes { author { login } state } }
       commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) {
@@ -224,9 +224,9 @@ pub(super) const TIMELINE_FIELDS: &str = "
             viewerCanUpdate viewerCanDelete isMinimized minimizedReason viewerCanMinimize
             reactionGroups { content viewerHasReacted reactors { totalCount } } }
           ... on ReviewRequestedEvent { createdAt actor { login ... on User { name } }
-            requestedReviewer { ... on User { login name } ... on Team { name } } }
+            requestedReviewer { ... on Actor { login } ... on User { name } ... on Team { name } } }
           ... on ReviewRequestRemovedEvent { createdAt actor { login ... on User { name } }
-            requestedReviewer { ... on User { login name } ... on Team { name } } }
+            requestedReviewer { ... on Actor { login } ... on User { name } ... on Team { name } } }
           ... on LabeledEvent { createdAt actor { login ... on User { name } } label { name } }
           ... on UnlabeledEvent { createdAt actor { login ... on User { name } } label { name } }
           ... on ClosedEvent { createdAt actor { login ... on User { name } } }

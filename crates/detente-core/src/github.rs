@@ -29,7 +29,7 @@ pub use new_pull::{HeadBranch, PullTarget, suggest};
 pub use news::{News, Told, What};
 pub use references::link_references;
 pub use rules::Rules;
-pub use stack::{Stack, Stacked};
+pub use stack::{Joining, Merging, Stack, StackPlace, Stacked};
 pub use timeline::{Check, Event, Label, Person, Reviewer, TimelineItem};
 
 /// The host of GitHub itself.
@@ -765,12 +765,12 @@ pub fn run_word(state: &str) -> String {
     }
 }
 
-/// The fields of a searched pull request [`read_item`] reads.
-fn pull_item_fields() -> String {
+/// The fields of a searched pull request [`read_item`] reads, with `place` those of its stack.
+fn pull_item_fields(place: &str) -> String {
     format!(
         "number title url isDraft state updatedAt \
          author {{ login ... on User {{ name }} }} labels(first: 5) {{ nodes {{ name }} }} \
-         comments {{ totalCount }} {} {CHECKS_STATE_FIELDS}",
+         comments {{ totalCount }} {} {CHECKS_STATE_FIELDS} {place}",
         Reviews::FIELDS
     )
 }
@@ -805,6 +805,7 @@ fn read_item(node: &Value) -> Result<Item, String> {
         url: node["url"].as_str().unwrap_or_default().to_owned(),
         reviews: Reviews::read(node),
         checks_state: timeline::checks(node).0,
+        stack: StackPlace::read(node),
     })
 }
 
@@ -838,6 +839,9 @@ pub struct PullSummary {
     /// As [`PullRequest::checks_state`]; `None` without checks and in the recently viewed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks_state: Option<String>,
+    /// Its place in a stack on GitHub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack: Option<StackPlace>,
 }
 
 impl PullSummary {
@@ -849,6 +853,7 @@ impl PullSummary {
             line.push_str(&format!(" ({author})"));
         }
         line.push_str(&standing(&self.reviews, self.checks_state.as_deref()));
+        line.push_str(&StackPlace::text(self.stack));
         if self.draft {
             line.push_str(" draft");
         }
@@ -994,6 +999,9 @@ pub struct Item {
     /// As [`PullRequest::checks_state`]; `None` without checks and on an issue.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks_state: Option<String>,
+    /// Its place in a stack on GitHub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack: Option<StackPlace>,
 }
 
 impl Item {
@@ -1012,6 +1020,7 @@ impl Item {
             line.push_str(&format!(" {} comments", self.comments));
         }
         line.push_str(&standing(&self.reviews, self.checks_state.as_deref()));
+        line.push_str(&StackPlace::text(self.stack));
         if self.state != "open" {
             line.push_str(&format!(" {}", self.state));
         }
@@ -1445,7 +1454,7 @@ pub fn keychain_token(host: &str) -> Result<Option<String>, Unkept> {
 pub fn installations(host: &str, token: &str) -> Result<Installed, String> {
     crate::ui_thread::waits("a request to GitHub");
     let url = format!("{}/user/installations?per_page=100", api_urls(host).1);
-    let mut response = rest_headers(agent().get(url), token)
+    let mut response = rest_headers(agent().get(&url), token, &url)
         .call()
         .map_err(|e| lost(&e))?;
     let status = response.status();
@@ -1499,6 +1508,7 @@ pub enum RestMethod {
     Get,
     /// With a JSON body, or none.
     Post(Option<Value>),
+    Put(Value),
 }
 
 /// Sends a REST request to a path of the API (`/repos/...`) and returns the body answered.
@@ -1781,13 +1791,26 @@ impl Limits {
     }
 }
 
-/// `request` with the headers of a REST request authenticated with `token`.
-fn rest_headers<B>(request: ureq::RequestBuilder<B>, token: &str) -> ureq::RequestBuilder<B> {
+/// The version of the REST API `path` is of. Stacks came with one that a GitHub Enterprise
+/// Server may not have, so the rest stays on the one before.
+fn api_version(path: &str) -> &'static str {
+    match path.contains("/stacks") || path.contains("/merge-async") {
+        true => "2026-03-10",
+        false => "2022-11-28",
+    }
+}
+
+/// `request`, to `path`, with the headers of a REST request authenticated with `token`.
+fn rest_headers<B>(
+    request: ureq::RequestBuilder<B>,
+    token: &str,
+    path: &str,
+) -> ureq::RequestBuilder<B> {
     request
         .header("Authorization", &format!("bearer {token}"))
         .header("User-Agent", concat!("detente/", env!("CARGO_PKG_VERSION")))
         .header("Accept", "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", "2022-11-28")
+        .header("X-GitHub-Api-Version", api_version(path))
 }
 
 /// A REST request. A redirect is followed without the token: a job's log is on another host.
@@ -1806,14 +1829,15 @@ fn send_rest(
     };
     let url = format!("{}{path}", api_urls(host).1);
     let sent = match method {
-        RestMethod::Get => rest_headers(agent.get(&url), token).call(),
+        RestMethod::Get => rest_headers(agent.get(&url), token, path).call(),
         RestMethod::Post(body) => {
-            let request = rest_headers(agent.post(&url), token);
+            let request = rest_headers(agent.post(&url), token, path);
             match body {
                 Some(body) => request.send_json(body),
                 None => request.send_empty(),
             }
         }
+        RestMethod::Put(body) => rest_headers(agent.put(&url), token, path).send_json(body),
     };
     let mut response = sent.map_err(|e| failed(lost(&e)))?;
     let status = response.status();
@@ -3022,8 +3046,9 @@ impl Client {
              requested: search(type: ISSUE, query: $requested, first: 50) {{ nodes {{ ...pull }} }} \
              mine: search(type: ISSUE, query: $mine, first: 50) {{ nodes {{ ...pull }} }} }} \
              fragment pull on PullRequest {{ number title url isDraft updatedAt \
-               author {{ login ... on User {{ name }} }} {} {CHECKS_STATE_FIELDS} }}",
-            Reviews::FIELDS
+               author {{ login ... on User {{ name }} }} {} {CHECKS_STATE_FIELDS} {} }}",
+            Reviews::FIELDS,
+            self.place_fields()
         );
         let search =
             |filter: &str| format!("repo:{repository} is:pr is:open {filter} sort:updated-desc");
@@ -3054,6 +3079,7 @@ impl Client {
                         url: node["url"].as_str().unwrap_or_default().to_owned(),
                         reviews: Reviews::read(node),
                         checks_state: timeline::checks(node).0,
+                        stack: StackPlace::read(node),
                     })
                 })
                 .collect()
@@ -3085,7 +3111,7 @@ impl Client {
              ... on Issue {{ number title url state updatedAt \
                author {{ login ... on User {{ name }} }} labels(first: 5) {{ nodes {{ name }} }} \
                comments {{ totalCount }} }} }} }} }}",
-            pull_item_fields()
+            pull_item_fields(self.place_fields())
         );
         let kind = match kind {
             Kind::Pulls => "is:pr",
@@ -3154,7 +3180,7 @@ impl Client {
             "query($q: String!, $limit: Int!) {{ \
              search(type: ISSUE, query: $q, first: $limit) {{ issueCount nodes {{ \
              ... on PullRequest {{ {} repository {{ name owner {{ login }} }} }} }} }} }}",
-            pull_item_fields()
+            pull_item_fields(self.place_fields())
         );
         let q = format!(
             "is:pr is:open {}:@me archived:false sort:updated-desc",
@@ -5715,6 +5741,7 @@ mod tests {
                     changes_requested: 1,
                 },
                 checks_state: Some("failure".into()),
+                stack: None,
             }]
         );
         assert_eq!(lists.mine.len(), 1);
@@ -5814,6 +5841,7 @@ mod tests {
                 url: "u7".into(),
                 reviews: Reviews::default(),
                 checks_state: None,
+                stack: None,
             }
         );
         assert_eq!(found[1].line(), "#6 Add checks running merged");
