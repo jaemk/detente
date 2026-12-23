@@ -1881,7 +1881,7 @@ const UNSEEN: &str = "Could not resolve to a Repository with the name '";
 /// What to use where the GitHub App cannot be installed, e.g. in an organization that does not
 /// allow it.
 pub const OTHER_TOKENS: &str =
-    "https://jaemk.github.io/detente/github-token.html#where-the-app-cannot-be-installed";
+    "https://jaemk.github.io/detente/guide/github-token.html#where-the-app-cannot-be-installed";
 
 /// `error` as GitHub gave it, with what it means when it is the refusal of a GitHub App's
 /// token: the app is not installed on the repository, and where it is installed. A private
@@ -5986,7 +5986,7 @@ mod tests {
             refused,
             "the GitHub App is not installed on this repository, or may not do this there: \
              install the GitHub App at https://github.com/apps/detente-app/installations/new, or \
-             use another token (see https://jaemk.github.io/detente/github-token.html\
+             use another token (see https://jaemk.github.io/detente/guide/github-token.html\
              #where-the-app-cannot-be-installed)"
         );
         let unseen = "Could not resolve to a Repository with the name 'o/secret'.";
@@ -5994,7 +5994,7 @@ mod tests {
             explained(unseen, GITHUB),
             "there is no repository o/secret, or it is private and the token may not read it: \
              install the GitHub App at https://github.com/apps/detente-app/installations/new, or \
-             use another token (see https://jaemk.github.io/detente/github-token.html\
+             use another token (see https://jaemk.github.io/detente/guide/github-token.html\
              #where-the-app-cannot-be-installed)"
         );
         assert_eq!(explained("Bad credentials", GITHUB), "Bad credentials");

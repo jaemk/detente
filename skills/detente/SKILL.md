@@ -36,8 +36,9 @@ detente agent --session S await_answer '{"question": 1, "timeout_seconds": 0}'
 ## Setup
 
 - Check it is installed with `detente --version`. If it is not, tell the user and stop; it
-  installs with `brew tap jaemk/detente https://github.com/jaemk/detente && brew install
-  detente`, or `cargo install detente`. Do not install it without asking.
+  installs with `curl -fsSL https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh |
+  sh`, `cargo install detente`, or `brew`: see
+  https://jaemk.github.io/detente/guide/install.html. Do not install it without asking.
 - Pass `--session NAME` on every call, with one name for the whole task (e.g.
   `--session review-auth`). Calls with the same name share one window. Without it the name is
   `DETENTE_SESSION`, else the repository's directory name, which other agents in the same
@@ -47,13 +48,12 @@ detente agent --session S await_answer '{"question": 1, "timeout_seconds": 0}'
   Do not retry it or work around the sandbox. Tell the user, quoting the error: they allow the
   socket in the sandbox settings, as https://jaemk.github.io/detente/guide/agents.html#in-a-sandbox
   describes.
-- `detente agent tools` lists the tools, and `detente agent tools TOOL` prints a tool's
-  description and the JSON schema of its arguments. Read it before using a tool not shown here.
-
 - If GitHub refuses a call for want of a token or a permission, `detente auth status` says whose
   token is used, where the GitHub App is not installed, and which permissions it was not given.
   Tell the user, with the link it or the error gives. Do not sign in, change the token, or do the
   same with `gh` instead unless they ask.
+- `detente agent tools` lists the tools, and `detente agent tools TOOL` prints a tool's
+  description and the JSON schema of its arguments. Read it before using a tool not shown here.
 
 Paths are absolute or relative to the working directory, and `PATH:LINE` and `PATH:START-END`
 also give lines. Lines are 1-based and inclusive: `start_line` and `end_line`.
@@ -115,6 +115,8 @@ bar the user can follow. Do not repeat the call.
 
 - `get_selection`: the file, lines, and text the user selected.
 - `get_visible`, `get_layout`: what each pane shows.
+- `list_highlights`: the lines marked in the window. Those with owner `user` the user marked to
+  point at them.
 - `get_messages`: notes the user sent from the window, with their selections. Read them when the
   user says they sent you something, or when `detente wait message` ends. To hear of them as they
   are sent, run it in the background when there is nothing else to do, with the window id that
@@ -130,6 +132,8 @@ bar the user can follow. Do not repeat the call.
   with the user's unsaved edits.
 - `list_issues`, `get_issue`, `get_checks` (`pull`): issues and a pull request's checks on
   GitHub.
+- `list_pull_requests`: those that ask for the user's review, and their own. With `query` or
+  `state` it searches all of the repository's.
 - `get_check_log` (`pull`, `check`, `lines`): a GitHub Actions check's log around its first error
   and its end. Read it before guessing why a check failed.
 - `get_pull_request` (`number` or `url`): a pull request's description, files, checks, review
@@ -189,6 +193,7 @@ The pending result repeats this in its `next` field.
   `dismissed` one they marked not an issue, and `comment` their note to you about it.
   `tour_findings` walks the user through the open ones. `sent` marks those the user asked you to
   fix.
+- `update_finding`: `{"finding": 1, "severity": "low"}` changes a finding; the user's triage stays.
 - `remove_findings`: `{"ids": [1, 2]}` takes fixed or withdrawn findings off the list.
 - The panel's "Ask the agent to fix N" sends a `get_messages` note starting "Fix these
   findings", naming the ticked ones and the user's notes. Fix those, not the others.

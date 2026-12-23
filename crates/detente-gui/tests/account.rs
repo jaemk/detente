@@ -18,7 +18,7 @@ use gpui::{App, Entity, Modifiers, TestAppContext, VisualTestContext};
 const NOT_INSTALLED: &str = "the GitHub App is not installed on this repository, or may not do \
                              this there: install the GitHub App at \
                              https://github.com/apps/detente-app/installations/new, or use another \
-                             token (see https://jaemk.github.io/detente/github-token.html\
+                             token (see https://jaemk.github.io/detente/guide/github-token.html\
                              #where-the-app-cannot-be-installed)";
 
 /// The keychain and `gh`.
