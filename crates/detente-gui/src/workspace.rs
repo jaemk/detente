@@ -2313,7 +2313,7 @@ impl Workspace {
         let (pane, index) = match found {
             Some(at) => at,
             None => {
-                let view = View::Settings(cx.new(SettingsView::new));
+                let view = View::Settings(cx.new(|cx| SettingsView::new(window, cx)));
                 match self.add_tab(self.focused, view) {
                     Ok((pane, index, _)) => (pane, index),
                     Err(error) => return self.tell(error, cx),
@@ -5227,14 +5227,7 @@ impl Render for Workspace {
                         Err(error) => {
                             this.tell(format!("could not change the setting: {error}"), cx)
                         }
-                        Ok(())
-                            if matches!(
-                                set.choice,
-                                detente_core::settings::Choice::TokenSource(_)
-                            ) =>
-                        {
-                            this.signed_in(window, cx)
-                        }
+                        Ok(()) if set.choice.is_of_token() => this.signed_in(window, cx),
                         Ok(()) => {}
                     }
                 }),

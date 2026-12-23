@@ -6,6 +6,18 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The settings tab edits what was only in the file: the leader key, what Start Agent Here runs and
+  in which terminal, test commands (for all repositories and for one), where clones go and whether
+  ssh is tried first, the phone site, the token's environment variable, GitHub Enterprise hosts,
+  the display server, and the socket.
+
+### Changed
+
+- A setting chosen in the app is written on its commented line in a file detente started, not
+  after it.
+
 ### Fixed
 
 - What was discarded can be put back whatever `diff.*` settings git has (`noprefix`, `external`,

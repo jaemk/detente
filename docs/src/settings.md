@@ -2,7 +2,7 @@
 
 Settings live in `$XDG_CONFIG_HOME/detente/config.toml`, or `~/.config/detente/config.toml` without it. `DETENTE_CONFIG` names another file. `detente config edit` opens it in your editor, and in the app detente > Open Settings File (`secondary-,`) opens it in the system's editor for `.toml` files; either starts a new file with every option commented out. `detente config path` prints where it is. The file is read at start and again within a second of changing, so edits apply without a restart.
 
-detente > Settings shows the settings in a tab: the theme, colors, and fonts with their lists, switches for the on and off ones, and where the GitHub token comes from. A change there is written to the file, which keeps your comments. `display`, `socket`, and language server commands are edited in the file.
+detente > Settings shows the settings in a tab: the theme, colors, and fonts with their lists, switches for the on and off ones, boxes for the texts, where the GitHub token comes from, and lists of GitHub Enterprise hosts and of repositories with a test command of their own. A change there is written to the file, which keeps your comments: a text with `enter`, or once you go to another box. One that cannot be written says why under its box. Colors, key bindings, and language server commands and settings are edited in the file.
 
 A missing file is the defaults. A file that does not parse, or has a key it does not know, is logged and the settings in effect stay.
 
@@ -58,7 +58,8 @@ token_env = "GITHUB_TOKEN"
 read_ahead = true    # false: pull requests asking for your review, and your own you opened before, are read only when opened
 
 [github.hosts."ghe.example.com"]  # a GitHub Enterprise host; see "GitHub token"
-token = "auto"
+token = "auto"       # or "gh", "env" (which needs token_env), "keychain"
+token_env = "GHE_TOKEN"
 
 [lsp]
 enabled = true       # false: no language servers; definitions are searched for by name
@@ -100,6 +101,8 @@ View > Theme... chooses the system's theme, light, or dark, and View > Syntax Co
 | Dark | Light |
 | --- | --- |
 | `catppuccin-mocha`, `dracula`, `gruvbox-dark`, `monokai`, `nord`, `one-dark`, `solarized-dark`, `tokyo-night` | `catppuccin-latte`, `github-light`, `gruvbox-light`, `one-light`, `solarized-light` |
+
+The token kinds under `.syntax` are `attribute`, `boolean`, `comment`, `comment.doc`, `constant`, `constructor`, `embedded`, `emphasis`, `emphasis.strong`, `enum`, `function`, `hint`, `keyword`, `label`, `link_text`, `link_uri`, `number`, `operator`, `predictive`, `preproc`, `primary`, `property`, `punctuation`, `punctuation.bracket`, `punctuation.delimiter`, `punctuation.list_marker`, `punctuation.special`, `string`, `string.escape`, `string.regex`, `string.special`, `string.special.symbol`, `tag`, `tag.doctype`, `text.code.span`, `text.literal`, `title`, `type`, `variable`, `variable.special`, and `variant`. One with a dot is quoted: `"comment.doc" = "#6c7086"`.
 
 `default` (or no `syntax_scheme`) keeps the theme's own. Any scheme works in either theme, but each is made for its background; set `background` too to match it.
 

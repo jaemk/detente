@@ -719,6 +719,8 @@ pub enum Flag {
     LanguageServers,
     /// [`Update::check`].
     CheckForUpdates,
+    /// [`Clones::ssh`].
+    CloneSsh,
 }
 
 impl Flag {
@@ -737,6 +739,7 @@ impl Flag {
             Flag::ReadAhead => (&["github"], "read_ahead"),
             Flag::LanguageServers => (&["lsp"], "enabled"),
             Flag::CheckForUpdates => (&["update"], "check"),
+            Flag::CloneSsh => (&["clone"], "ssh"),
         }
     }
 
@@ -755,7 +758,91 @@ impl Flag {
             Flag::ReadAhead => settings.github.read_ahead,
             Flag::LanguageServers => settings.lsp.enabled,
             Flag::CheckForUpdates => settings.update.check,
+            Flag::CloneSsh => settings.clone.ssh,
         }
+    }
+}
+
+/// A setting that is a text, typed in the app's settings tab (WORKSP-12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Text {
+    /// [`Settings::leader`].
+    Leader,
+    /// [`Settings::socket`].
+    Socket,
+    /// [`Web::url`].
+    WebUrl,
+    /// [`Clones::dir`].
+    CloneDir,
+    /// [`Agent::command`].
+    AgentCommand,
+    /// [`Agent::terminal`].
+    AgentTerminal,
+    /// [`Tests::command`].
+    TestsCommand,
+    /// [`GitHub::token_env`].
+    TokenEnv,
+}
+
+impl Text {
+    /// The table and key of the settings file holding it.
+    fn place(self) -> (&'static [&'static str], &'static str) {
+        match self {
+            Text::Leader => (&[], "leader"),
+            Text::Socket => (&[], "socket"),
+            Text::WebUrl => (&["web"], "url"),
+            Text::CloneDir => (&["clone"], "dir"),
+            Text::AgentCommand => (&["agent"], "command"),
+            Text::AgentTerminal => (&["agent"], "terminal"),
+            Text::TestsCommand => (&["tests"], "command"),
+            Text::TokenEnv => (&["github"], "token_env"),
+        }
+    }
+
+    /// The text in `settings`.
+    pub fn get(self, settings: &Settings) -> &str {
+        match self {
+            Text::Leader => &settings.leader,
+            Text::Socket => &settings.socket,
+            Text::WebUrl => &settings.web.url,
+            Text::CloneDir => &settings.clone.dir,
+            Text::AgentCommand => &settings.agent.command,
+            Text::AgentTerminal => &settings.agent.terminal,
+            Text::TestsCommand => &settings.tests.command,
+            Text::TokenEnv => &settings.github.token_env,
+        }
+    }
+
+    /// Whether `text` can be it. The file is not refused for these, as what they are for says
+    /// so when it is used; typed, that is said at once.
+    fn check(self, text: &str) -> Result<(), String> {
+        match self {
+            Text::WebUrl if !text.is_empty() => {
+                let host = (text.strip_prefix("https://")).or_else(|| text.strip_prefix("http://"));
+                match host.is_some_and(|host| !host.is_empty()) {
+                    true => Ok(()),
+                    false => Err("an address starts with https://, or is empty for none".into()),
+                }
+            }
+            Text::CloneDir => {
+                let (dir, ssh) = (text.to_owned(), false);
+                Clones { dir, ssh }.folder().map(drop)
+            }
+            Text::AgentCommand | Text::Leader if text.is_empty() => {
+                Err("it cannot be empty".into())
+            }
+            Text::TokenEnv => check_variable(text),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Whether `name` can be an environment variable's.
+fn check_variable(name: &str) -> Result<(), String> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    match !name.is_empty() && name.chars().all(plain) {
+        true => Ok(()),
+        false => Err(format!("`{name}` is not an environment variable's name")),
     }
 }
 
@@ -781,16 +868,55 @@ pub enum Choice {
     Flag(Flag, bool),
     /// [`GitHub::token`].
     TokenSource(TokenSource),
+    /// [`Settings::display`].
+    Display(DisplayChoice),
+    Text(Text, String),
+    /// [`Tests::repositories`]: a repository's name and its command, `None` to take it out.
+    RepositoryTests(String, Option<String>),
+    /// [`GitHub::hosts`]: a host's name, and where its token is from, `None` to take it out.
+    Host(String, Option<Host>),
 }
 
-/// `text` with the sample's commented line of the top-level `key` in effect, so it is written
-/// there and not above the file's first comment. `None` without one, or when the key is set
-/// already.
-fn commented_line(text: &str, key: &str) -> Option<String> {
+impl Choice {
+    /// Whether another token may be found once it is made.
+    pub fn is_of_token(&self) -> bool {
+        matches!(
+            self,
+            Choice::TokenSource(_) | Choice::Text(Text::TokenEnv, _) | Choice::Host(..)
+        )
+    }
+}
+
+impl TokenSource {
+    /// Its name in the settings file.
+    fn name(self) -> &'static str {
+        match self {
+            TokenSource::Auto => "auto",
+            TokenSource::Gh => "gh",
+            TokenSource::Env => "env",
+            TokenSource::Keychain => "keychain",
+        }
+    }
+}
+
+/// `text` with the sample's commented line of `key` in `table` in effect, so it is written
+/// there, and not after the sample's or above the file's first comment. `None` without one, or
+/// when the key is set already.
+fn commented_line(text: &str, table: &[&str], key: &str) -> Option<String> {
+    let header = format!("[{}]", table.join("."));
     let commented = format!("# {key} = ");
-    let line = text.lines().find(|line| line.starts_with(&commented))?;
-    let set = text.replacen(line, line.strip_prefix("# ")?, 1);
-    Settings::parse(&set).is_ok().then_some(set)
+    let mut inside = table.is_empty();
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        if line.starts_with('[') {
+            inside = !table.is_empty() && line.starts_with(&header);
+        } else if inside && line.starts_with(&commented) {
+            let set = format!("{}{}", &text[..at], &text[at + "# ".len()..]);
+            return Settings::parse(&set).is_ok().then_some(set);
+        }
+        at += line.len();
+    }
+    None
 }
 
 /// The table of `file` at `path`, e.g. `[colors.dark]`, made when there is none.
@@ -826,75 +952,118 @@ pub fn write_choice(path: &Path, choice: &Choice) -> Result<(), String> {
     let mut text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let unread = |e: String| format!("the settings cannot be read: {e}");
     Settings::parse(&text).map_err(unread)?;
-    let top = match choice {
-        Choice::Theme(_) => Some("theme"),
-        Choice::Flag(flag, _) => Some(flag.place())
-            .filter(|(table, _)| table.is_empty())
-            .map(|(_, key)| key),
-        _ => None,
-    };
-    if let Some(set) = top.and_then(|key| commented_line(&text, key)) {
-        text = set;
-    }
-    let mut file: toml_edit::DocumentMut = text
-        .parse()
-        .map_err(|e: toml_edit::TomlError| unread(e.to_string()))?;
     let font: &[&str] = &["font"];
-    let (table, key, mut value): (&[&str], _, toml_edit::Value) = match choice {
+    let hosts: &[&str] = &["github", "hosts"];
+    // Taken out when there is no value.
+    let (table, key, value): (&[&str], &str, Option<toml_edit::Item>) = match choice {
         Choice::Theme(theme) => {
             let name = match theme {
                 ThemeChoice::System => "system",
                 ThemeChoice::Light => "light",
                 ThemeChoice::Dark => "dark",
             };
-            (&[], "theme", name.into())
+            (&[], "theme", Some(toml_edit::value(name)))
         }
         Choice::SyntaxScheme { dark, name } => {
             let theme: &[&str] = match dark {
                 true => &["colors", "dark"],
                 false => &["colors", "light"],
             };
-            (theme, "syntax_scheme", name.into())
+            (theme, "syntax_scheme", Some(toml_edit::value(name)))
         }
-        Choice::Family(family) => (font, "family", family.into()),
-        Choice::Size(size) => (font, "size", i64::from(*size).into()),
-        Choice::CodeFamily(family) => (font, "code_family", family.into()),
-        Choice::CodeSize(size) => (font, "code_size", i64::from(*size).into()),
+        Choice::Family(family) => (font, "family", Some(toml_edit::value(family))),
+        Choice::Size(size) => (font, "size", Some(toml_edit::value(i64::from(*size)))),
+        Choice::CodeFamily(family) => (font, "code_family", Some(toml_edit::value(family))),
+        Choice::CodeSize(size) => (font, "code_size", Some(toml_edit::value(i64::from(*size)))),
         Choice::DontAsk(program) => {
             let mut programs = Settings::parse(&text).map_err(unread)?.lsp.dont_ask;
             if !programs.contains(program) {
                 programs.push(program.clone());
             }
             let programs = toml_edit::Array::from_iter(programs);
-            (&["lsp"], "dont_ask", programs.into())
+            (&["lsp"], "dont_ask", Some(toml_edit::value(programs)))
         }
         Choice::Flag(flag, on) => {
             let (table, key) = flag.place();
-            (table, key, (*on).into())
+            (table, key, Some(toml_edit::value(*on)))
         }
         Choice::TokenSource(source) => {
-            let name = match source {
-                TokenSource::Auto => "auto",
-                TokenSource::Gh => "gh",
-                TokenSource::Env => "env",
-                TokenSource::Keychain => "keychain",
+            (&["github"], "token", Some(toml_edit::value(source.name())))
+        }
+        Choice::Display(display) => {
+            let name = match display {
+                DisplayChoice::Auto => "auto",
+                DisplayChoice::Wayland => "wayland",
+                DisplayChoice::X11 => "x11",
             };
-            (&["github"], "token", name.into())
+            (&[], "display", Some(toml_edit::value(name)))
+        }
+        Choice::Text(setting, text) => {
+            setting.check(text)?;
+            let (table, key) = setting.place();
+            (table, key, Some(toml_edit::value(text)))
+        }
+        Choice::RepositoryTests(name, command) => {
+            if name.trim().is_empty() || command.as_ref().is_some_and(|c| c.trim().is_empty()) {
+                return Err("a repository needs a name and a command".into());
+            }
+            let command = command.as_ref().map(toml_edit::value);
+            (&["tests", "repositories"], name, command)
+        }
+        Choice::Host(name, None) => (hosts, name, None),
+        Choice::Host(name, Some(host)) => {
+            if let Some(variable) = &host.token_env {
+                check_variable(variable)?;
+            }
+            // What it has stays, with its comments.
+            let mut file: toml_edit::DocumentMut = text.parse().map_err(of_toml)?;
+            let table = table_at(&mut file, &["github", "hosts", name])?;
+            put(table, "token", Some(toml_edit::value(host.token.name())));
+            put(
+                table,
+                "token_env",
+                host.token_env.as_ref().map(toml_edit::value),
+            );
+            return write_checked(path, &file);
         }
     };
-    let table = table_at(&mut file, table)?;
-    // Changed in place, so the comments over the key and after its value stay.
+    if let Some(set) = value
+        .as_ref()
+        .and_then(|_| commented_line(&text, table, key))
+    {
+        text = set;
+    }
+    let mut file: toml_edit::DocumentMut = text.parse().map_err(of_toml)?;
+    put(table_at(&mut file, table)?, key, value);
+    write_checked(path, &file)
+}
+
+fn of_toml(error: toml_edit::TomlError) -> String {
+    format!("the settings cannot be read: {error}")
+}
+
+/// Sets `key` of `table`, or takes it out without a `value`. Changed in place, so the comments
+/// over the key and after its value stay.
+fn put(table: &mut dyn toml_edit::TableLike, key: &str, value: Option<toml_edit::Item>) {
+    let Some(mut value) = value else {
+        table.remove(key);
+        return;
+    };
     match table.get_mut(key) {
         Some(item) => {
-            if let Some(old) = item.as_value() {
-                *value.decor_mut() = old.decor().clone();
+            if let (Some(old), Some(new)) = (item.as_value(), value.as_value_mut()) {
+                *new.decor_mut() = old.decor().clone();
             }
-            *item = toml_edit::Item::Value(value);
+            *item = value;
         }
         None => {
-            table.insert(key, toml_edit::Item::Value(value));
+            table.insert(key, value);
         }
     }
+}
+
+/// Writes `file` to `path` when it reads as settings.
+fn write_checked(path: &Path, file: &toml_edit::DocumentMut) -> Result<(), String> {
     let text = file.to_string();
     Settings::parse(&text)?;
     std::fs::write(path, text).map_err(|e| e.to_string())
@@ -908,14 +1077,15 @@ mod tests {
     fn a_chosen_font_is_written_and_the_rest_of_the_file_stays() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("new").join("config.toml");
-        // No file yet: the sample, with the choice in its table.
+        // No file yet: the sample, with the choice on its line.
         write_choice(&path, &Choice::CodeFamily("Fira \"Code\"".into())).unwrap();
         let font = Settings::load(&path).unwrap().font;
         assert_eq!(font.code_family, "Fira \"Code\"");
         let text = std::fs::read_to_string(&path).unwrap();
-        for line in SAMPLE.lines() {
-            assert!(text.lines().any(|l| l == line), "{line}");
-        }
+        let line = "# code_family = \"\"     #";
+        let chosen = "code_family = 'Fira \"Code\"'     #";
+        assert!(SAMPLE.contains(line));
+        assert_eq!(text, SAMPLE.replace(line, chosen));
 
         let before =
             "# mine\nvim = true\n\n[font]\n# for the laptop\ncode_size = 12 # small\n\n[diff]\n";
@@ -996,6 +1166,104 @@ mod tests {
     }
 
     #[test]
+    fn typed_texts_are_written_in_their_places() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let texts = [
+            (Text::Leader, "space"),
+            (Text::Socket, "~/.detente/s.sock"),
+            (Text::WebUrl, "https://example.com"),
+            (Text::CloneDir, "/srv/src"),
+            (Text::AgentCommand, "claude --resume"),
+            (Text::AgentTerminal, "kitty"),
+            (Text::TestsCommand, "make \"test\""),
+            (Text::TokenEnv, "GH_PAT"),
+        ];
+        // In a new file, each on the sample's line, whose comment stays.
+        for (setting, text) in texts {
+            write_choice(&path, &Choice::Text(setting, text.into())).unwrap();
+        }
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(written.lines().count(), SAMPLE.lines().count());
+        let line = "socket = \"~/.detente/s.sock\"           # the app's socket";
+        assert!(written.contains(line), "{written}");
+        let settings = Settings::load(&path).unwrap();
+        for (setting, text) in texts {
+            assert_eq!(setting.get(&settings), text);
+        }
+        write_choice(&path, &Choice::Display(DisplayChoice::X11)).unwrap();
+        assert_eq!(Settings::load(&path).unwrap().display, DisplayChoice::X11);
+
+        // What cannot be one is said, and not written.
+        let was = std::fs::read_to_string(&path).unwrap();
+        for (setting, text) in [
+            (Text::Socket, "relative"),
+            (Text::WebUrl, "example.com"),
+            (Text::WebUrl, "https://"),
+            (Text::CloneDir, "src"),
+            (Text::CloneDir, ""),
+            (Text::AgentCommand, ""),
+            (Text::Leader, ""),
+            (Text::TokenEnv, "$GH_PAT"),
+        ] {
+            let choice = Choice::Text(setting, text.into());
+            assert!(write_choice(&path, &choice).is_err(), "{choice:?}");
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), was);
+        write_choice(&path, &Choice::Text(Text::WebUrl, String::new())).unwrap();
+        assert_eq!(Settings::load(&path).unwrap().web.url, "");
+    }
+
+    #[test]
+    fn repositories_and_hosts_are_added_changed_and_taken_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let read = || std::fs::read_to_string(&path).unwrap();
+        std::fs::write(
+            &path,
+            "# mine\n[tests.repositories]\n# all\n\"o/n\" = \"make\" # ok\n",
+        )
+        .unwrap();
+        let tests = |name: &str, command: Option<&str>| {
+            Choice::RepositoryTests(name.into(), command.map(Into::into))
+        };
+        write_choice(&path, &tests("o/n", Some("make test"))).unwrap();
+        write_choice(&path, &tests("site", Some("npm test"))).unwrap();
+        assert_eq!(
+            read(),
+            "# mine\n[tests.repositories]\n# all\n\"o/n\" = \"make test\" # ok\nsite = \"npm test\"\n"
+        );
+        write_choice(&path, &tests("o/n", None)).unwrap();
+        assert_eq!(
+            read(),
+            "# mine\n[tests.repositories]\nsite = \"npm test\"\n"
+        );
+        assert!(write_choice(&path, &tests(" ", Some("make"))).is_err());
+        assert!(write_choice(&path, &tests("o/n", Some(" "))).is_err());
+
+        let host = |token, token_env: Option<&str>| {
+            let token_env = token_env.map(Into::into);
+            Choice::Host("ghe.example.com".into(), Some(Host { token, token_env }))
+        };
+        std::fs::write(&path, "vim = true\n").unwrap();
+        write_choice(&path, &host(TokenSource::Auto, None)).unwrap();
+        // Both at once, as the one needs the other.
+        assert!(write_choice(&path, &host(TokenSource::Env, None)).is_err());
+        write_choice(&path, &host(TokenSource::Env, Some("GHE"))).unwrap();
+        assert_eq!(
+            read(),
+            "vim = true\n\n[github.hosts.\"ghe.example.com\"]\ntoken = \"env\"\ntoken_env = \"GHE\"\n"
+        );
+        write_choice(&path, &host(TokenSource::Gh, None)).unwrap();
+        assert!(!read().contains("token_env"));
+        assert!(write_choice(&path, &host(TokenSource::Env, Some("a b"))).is_err());
+        write_choice(&path, &Choice::Host("ghe.example.com".into(), None)).unwrap();
+        assert!(Settings::load(&path).unwrap().github.hosts.is_empty());
+        let github = Choice::Host("github.com".into(), Some(Host::default()));
+        assert!(write_choice(&path, &github).is_err());
+    }
+
+    #[test]
     fn a_switched_flag_and_a_token_source_are_written_in_their_places() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
@@ -1011,6 +1279,8 @@ mod tests {
             Flag::SideBySide,
             Flag::ReadAhead,
             Flag::LanguageServers,
+            Flag::CheckForUpdates,
+            Flag::CloneSsh,
         ];
         // In a file started from the sample, and in one without the tables.
         for before in [SAMPLE, "# mine\n"] {
@@ -1186,6 +1456,39 @@ mod tests {
         }
         for kind in SYNTAX_KINDS {
             assert!(SAMPLE.contains(kind), "`{kind}` is not in the sample");
+        }
+    }
+
+    #[test]
+    fn the_docs_page_names_every_setting() {
+        fn keys(value: &serde_json::Value, all: &mut Vec<String>) {
+            for (key, value) in value.as_object().into_iter().flatten() {
+                all.push(key.clone());
+                keys(value, all);
+            }
+        }
+        let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/src/settings.md");
+        let page = std::fs::read_to_string(page).unwrap();
+        let example = page.split("```toml\n").nth(1).unwrap();
+        let example = example.split("```").next().unwrap();
+        Settings::parse(example).unwrap();
+        let mut all = Vec::new();
+        keys(
+            &serde_json::to_value(Settings::default()).unwrap(),
+            &mut all,
+        );
+        keys(&serde_json::to_value(Host::default()).unwrap(), &mut all);
+        let words: Vec<&str> = example
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .collect();
+        for key in all {
+            assert!(words.contains(&key.as_str()), "`{key}` is not in the docs");
+        }
+        for kind in SYNTAX_KINDS {
+            assert!(
+                page.contains(&format!("`{kind}`")),
+                "`{kind}` is not in the docs"
+            );
         }
     }
 

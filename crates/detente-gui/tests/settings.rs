@@ -655,3 +655,114 @@ fn the_settings_tab_switches_the_file_s_settings(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("settings").is_some());
     assert!(vcx.debug_bounds("settings-vim").is_none());
 }
+
+#[gpui::test]
+fn texts_are_typed_in_the_settings_tab_and_written_to_the_file(cx: &mut TestAppContext) {
+    use detente_gui::instance::Instance;
+    use gpui::VisualTestContext;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let path = dir.path().join("config.toml");
+    write(&path, "[clone]\ndir = \"/src\" # mine\n", 1);
+    cx.update(|cx| settings::load(path.clone(), cx));
+    let open = Command::Open {
+        repo: dir.path().to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, Target::Focused, open).unwrap();
+    let handle = cx.update(|cx| cx.global::<Instance>().windows[0].handle);
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(3000.)));
+    vcx.dispatch_action(detente_gui::ShowSettings);
+    vcx.run_until_parked();
+
+    let click = |vcx: &mut VisualTestContext, id: &'static str| {
+        let bounds = vcx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
+        vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let put = |vcx: &mut VisualTestContext, id: &'static str, text: &str| {
+        click(vcx, id);
+        vcx.simulate_keystrokes("secondary-a backspace");
+        vcx.simulate_input(text);
+        vcx.run_until_parked();
+    };
+    let enter = |vcx: &mut VisualTestContext| {
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+    };
+    let refused = |vcx: &mut VisualTestContext| vcx.debug_bounds("settings-refused").is_some();
+    let read = || std::fs::read_to_string(&path).unwrap();
+
+    // Written with enter, over what was there.
+    put(vcx, "settings-clonedir", "/srv");
+    assert_eq!(
+        read(),
+        "[clone]\ndir = \"/src\" # mine\n",
+        "not while typing"
+    );
+    enter(vcx);
+    assert_eq!(read(), "[clone]\ndir = \"/srv\" # mine\n");
+    // One that cannot be is said, and kept out of the file until it is put right.
+    put(vcx, "settings-clonedir", "srv");
+    enter(vcx);
+    assert!(refused(vcx));
+    assert_eq!(read(), "[clone]\ndir = \"/srv\" # mine\n");
+    click(vcx, "settings-clonedir-default");
+    assert!(!refused(vcx));
+    assert_eq!(read(), "[clone]\ndir = \"~/src\" # mine\n");
+    assert!(vcx.debug_bounds("settings-clonedir-default").is_none());
+    put(vcx, "settings-leader", "ctl-k");
+    enter(vcx);
+    assert!(refused(vcx));
+    put(vcx, "settings-leader", "space");
+    // Going elsewhere writes it too.
+    click(vcx, "settings-agentcommand");
+    assert!(!refused(vcx));
+    vcx.update(|_, cx| assert_eq!(settings::settings(cx).leader, "space"));
+
+    // A repository's own command is added, changed, and taken out.
+    put(vcx, "settings-new-repository", "o/n");
+    click(vcx, "settings-add-tests");
+    assert!(refused(vcx), "no command");
+    put(vcx, "settings-new-command", "make");
+    enter(vcx);
+    assert!(!refused(vcx));
+    let tests = |vcx: &mut VisualTestContext| {
+        let tests = vcx.update(|_, cx| settings::settings(cx).tests);
+        tests.repositories.into_iter().collect::<Vec<_>>()
+    };
+    assert_eq!(tests(vcx), [("o/n".into(), "make".into())]);
+    put(vcx, "settings-tests-o/n", "make test");
+    enter(vcx);
+    assert_eq!(tests(vcx), [("o/n".into(), "make test".into())]);
+    click(vcx, "settings-tests-o/n-remove");
+    assert_eq!(tests(vcx), []);
+    assert!(vcx.debug_bounds("settings-tests-o/n").is_none());
+
+    // A host's token is from a variable once that is named.
+    put(vcx, "settings-new-host", "ghe.example.com");
+    enter(vcx);
+    click(vcx, "settings-host-ghe.example.com-env");
+    assert!(refused(vcx));
+    put(vcx, "settings-variable-ghe.example.com", "GHE");
+    enter(vcx);
+    click(vcx, "settings-host-ghe.example.com-env");
+    assert!(!refused(vcx));
+    let host = vcx.update(|_, cx| settings::settings(cx).github.hosts["ghe.example.com"].clone());
+    let env = detente_core::settings::TokenSource::Env;
+    assert_eq!((host.token, host.token_env.as_deref()), (env, Some("GHE")));
+
+    // What is written in the file shows, but not over what is being typed.
+    put(vcx, "settings-weburl", "https://a.example");
+    let file = |url: &str| format!("[web]\nurl = \"{url}\"\n[agent]\nterminal = \"kitty\"\n");
+    write(&path, &file("https://b.example"), 2);
+    vcx.update(|_, cx| settings::reload(cx));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("settings-agentterminal-default").is_some());
+    enter(vcx);
+    assert_eq!(read(), file("https://a.example"));
+}

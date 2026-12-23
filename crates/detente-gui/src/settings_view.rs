@@ -1,26 +1,49 @@
 //! The settings tab (WORKSP-12): what the settings file chooses, as controls. It reads the
 //! settings on each draw, and a change is written to the file, which stays the source.
 
-use detente_core::settings::{Choice, Flag, Settings, ThemeChoice, TokenSource};
+mod fields;
+
+use detente_core::settings::{
+    Choice, DisplayChoice, Flag, Settings, Text, ThemeChoice, TokenSource,
+};
 use gpui::component::button::Button;
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex, v_flex};
 use gpui::prelude::*;
-use gpui::{Action, AnyElement, Context, FocusHandle, SharedString, Window, div, px};
+use gpui::{Action, AnyElement, Context, ElementId, FocusHandle, SharedString, Window, div, px};
 
 use crate::appearance::SetSetting;
 use crate::settings::AppSettings;
 
 pub struct SettingsView {
     pub(crate) focus: FocusHandle,
+    fields: Vec<fields::Field>,
+    adding: fields::Adding,
 }
 
+/// How wide the names of the settings are, with the space after them.
+const LABEL: f32 = 200.;
+
+const TOKEN_SOURCES: [(TokenSource, &str); 4] = [
+    (TokenSource::Auto, "Auto"),
+    (TokenSource::Gh, "gh"),
+    (TokenSource::Env, "Environment"),
+    (TokenSource::Keychain, "Keychain"),
+];
+
 impl SettingsView {
-    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::account::ensure(cx);
-        SettingsView {
+        cx.observe_global_in::<AppSettings>(window, Self::sync)
+            .detach();
+        let adding = fields::Adding::new(window, cx);
+        let mut view = SettingsView {
             focus: cx.focus_handle(),
-        }
+            fields: Vec::new(),
+            adding,
+        };
+        view.sync(window, cx);
+        view
     }
 }
 
@@ -43,6 +66,34 @@ fn flag(settings: &Settings, flag: Flag, id: &'static str, label: &'static str) 
     row(id, switch)
 }
 
+/// One of a row of buttons of which one is `chosen`.
+fn source_button(id: impl Into<ElementId>, label: &'static str, chosen: bool) -> Button {
+    (Button::new(id).small().outline())
+        .label(label)
+        .selected(chosen)
+}
+
+/// A row of `name` and the buttons `options`: each what it writes, its name for tests, its
+/// label, and whether it is in effect.
+fn options<const N: usize>(
+    name: &'static str,
+    options: [(Choice, String, &'static str, bool); N],
+) -> AnyElement {
+    let buttons = options.map(|(choice, id, label, chosen)| {
+        source_button(SharedString::from(id.clone()), label, chosen)
+            .debug_selector(move || id)
+            .on_click(move |_, window, cx| {
+                let choice = choice.clone();
+                window.dispatch_action(Box::new(SetSetting { choice }), cx);
+            })
+    });
+    h_flex()
+        .gap_1()
+        .child(div().w(px(LABEL - 4.)).child(name))
+        .children(buttons)
+        .into_any_element()
+}
+
 /// A row of `name`, what is chosen, and a button opening the list to choose from.
 fn chosen(
     name: &'static str,
@@ -52,8 +103,8 @@ fn chosen(
 ) -> AnyElement {
     h_flex()
         .gap_2()
-        .child(div().w(px(140.)).child(name))
-        .child(div().w(px(320.)).truncate().child(value))
+        .child(div().w(px(LABEL - 8.)).child(name))
+        .child(div().w(px(360.)).truncate().child(value))
         .child(
             Button::new(id)
                 .small()
@@ -177,8 +228,26 @@ impl Render for SettingsView {
                 "settings-restore",
                 "Show a repository's tabs again when it is opened",
             ),
+            self.text(
+                Text::Leader,
+                "Leader key",
+                "What <leader> stands for in key bindings, e.g. space.",
+                cx,
+            ),
         ];
         let agents = vec![
+            self.text(
+                Text::AgentCommand,
+                "Start Agent Here runs",
+                "By your shell in the repository.",
+                cx,
+            ),
+            self.text(
+                Text::AgentTerminal,
+                "In the terminal",
+                "E.g. kitty, or iTerm on macOS. Empty: the system's.",
+                cx,
+            ),
             flag(
                 &settings,
                 Flag::Raise,
@@ -217,23 +286,9 @@ impl Render for SettingsView {
             "Open diffs side by side",
         )];
         let token = settings.github.token;
-        let sources = [
-            (TokenSource::Auto, "settings-token-auto", "Auto"),
-            (TokenSource::Gh, "settings-token-gh", "gh"),
-            (TokenSource::Env, "settings-token-env", "Environment"),
-            (TokenSource::Keychain, "settings-token-keychain", "Keychain"),
-        ]
-        .map(|(source, id, label)| {
-            let button = Button::new(id)
-                .small()
-                .outline()
-                .label(label)
-                .selected(token == source)
-                .on_click(move |_, window, cx| {
-                    let choice = Choice::TokenSource(source);
-                    window.dispatch_action(Box::new(SetSetting { choice }), cx);
-                });
-            div().debug_selector(|| id.to_owned()).child(button)
+        let sources = TOKEN_SOURCES.map(|(source, label)| {
+            let id = format!("settings-token-{source:?}").to_lowercase();
+            (Choice::TokenSource(source), id, label, token == source)
         });
         let mut github: Vec<AnyElement> = crate::account::row(cx).into_iter().collect();
         github.extend([
@@ -243,42 +298,96 @@ impl Render for SettingsView {
                 "settings-read-ahead",
                 "Read the pull requests asking for your review before you open them",
             ),
-            h_flex()
-                .gap_1()
-                .child(div().w(px(140.)).child("Token from"))
-                .children(sources)
-                .into_any_element(),
+            options("Token from", sources),
+            self.text(
+                Text::TokenEnv,
+                "Environment variable",
+                "What the token is read from, when it is from the environment.",
+                cx,
+            ),
         ]);
-        let servers = vec![
+        github.extend(self.hosts(&settings, cx));
+        let cloning = vec![
+            self.text(
+                Text::CloneDir,
+                "Clones go in",
+                "Each as OWNER/NAME in this folder.",
+                cx,
+            ),
             flag(
                 &settings,
-                Flag::LanguageServers,
-                "settings-lsp",
-                "Start language servers",
+                Flag::CloneSsh,
+                "settings-clone-ssh",
+                "Try ssh before https",
             ),
-            note("Each language's command and settings are edited in the file.".into())
-                .into_any_element(),
         ];
+        let mut tests = vec![self.text(
+            Text::TestsCommand,
+            "Run Tests runs",
+            "By your shell at the repository's root. Empty: by its files, e.g. cargo test.",
+            cx,
+        )];
+        tests.push(note("Repositories with a command of their own:".into()).into_any_element());
+        tests.extend(self.repositories(cx));
+        let phone = vec![self.text(
+            Text::WebUrl,
+            "Site",
+            "Where Copy Phone Link leads. Empty: no phone links.",
+            cx,
+        )];
+        let servers = vec![flag(
+            &settings,
+            Flag::LanguageServers,
+            "settings-lsp",
+            "Start language servers",
+        )];
         let updates = vec![flag(
             &settings,
             Flag::CheckForUpdates,
             "settings-update",
             "Look for a newer release once a day",
         )];
-        let display = format!("{:?}", settings.display).to_lowercase();
-        let socket = or_default(&settings.socket, "the default");
+        let display = [
+            (DisplayChoice::Auto, "Auto"),
+            (DisplayChoice::Wayland, "Wayland"),
+            (DisplayChoice::X11, "X11"),
+        ]
+        .map(|(display, label)| {
+            let id = format!("settings-display-{display:?}").to_lowercase();
+            let chosen = settings.display == display;
+            (Choice::Display(display), id, label, chosen)
+        });
+        let mut starting: Vec<AnyElement> = Vec::new();
+        if cfg!(target_os = "linux") {
+            starting.push(options("Display server", display));
+        }
+        starting.push(self.text(
+            Text::Socket,
+            "Socket",
+            "What commands and agents reach the app through, e.g. ~/.detente/detente.sock. \
+             Empty: the default place.",
+            cx,
+        ));
+        starting.push(note("Read when the app starts.".into()).into_any_element());
         let in_file = vec![
-            note(format!("display: {display}").into()).into_any_element(),
-            note(format!("socket: {socket}").into()).into_any_element(),
-            note("Read when the app starts.".into()).into_any_element(),
+            note(
+                "Colors, key bindings, and each language server's command and settings are \
+                 edited in the file."
+                    .into(),
+            )
+            .into_any_element(),
         ];
         page.child(section("Appearance", appearance))
             .child(section("Editing", editing))
             .child(section("Agents", agents))
             .child(section("Diffs", diffs))
             .child(section("GitHub", github))
+            .child(section("Tests", tests))
+            .child(section("Cloning", cloning))
+            .child(section("Phone", phone))
             .child(section("Language servers", servers))
             .child(section("Updates", updates))
+            .child(section("Starting", starting))
             .child(section("In the file", in_file))
     }
 }
