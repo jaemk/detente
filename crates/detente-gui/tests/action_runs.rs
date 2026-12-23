@@ -67,7 +67,9 @@ impl Hub {
                     None => json!({}),
                 }
             }
-            RestMethod::Put(_) => return Err(format!("405: {path}")),
+            RestMethod::Put(_) | RestMethod::Patch | RestMethod::Delete => {
+                return Err(format!("405: {path}"));
+            }
             RestMethod::Get => {
                 self.read.lock().unwrap().push(path.clone());
                 let ended = self.state.lock().unwrap().1.is_some();

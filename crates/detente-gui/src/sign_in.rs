@@ -308,7 +308,12 @@ impl Workspace {
         self.notice.take_if(|notice| of_token(notice));
         let failed = |list: &crate::pulls::PullList| {
             let search = list.search.as_ref().and_then(|s| s.error.as_deref());
-            let errors = [list.error.as_deref(), list.for_you.error.as_deref(), search];
+            let errors = [
+                list.error.as_deref(),
+                list.for_you.error.as_deref(),
+                list.inbox.error.as_deref(),
+                search,
+            ];
             errors.into_iter().flatten().any(of_token)
         };
         if !self.pull_list.as_ref().is_some_and(failed) || self.refresh_list(window, cx).is_err() {

@@ -14,6 +14,7 @@ use crate::settings::TokenSource;
 mod about;
 mod actions;
 mod details;
+mod inbox;
 mod installed;
 mod new_pull;
 mod news;
@@ -26,6 +27,7 @@ mod timeline;
 pub use about::{About, Deleted, HIDE_REASONS, Hiding, Linked, Milestone, Subscription};
 pub use actions::{ActionRun, Gate, Job, RunPage, Runs};
 pub use details::{DETAILS, Details, fold_details};
+pub use inbox::{Notice, Subject};
 pub use installed::{Installed, Lacking};
 pub use new_pull::{HeadBranch, OpenBranch, PullTarget, suggest};
 pub use news::{News, Told, What};
@@ -1012,6 +1014,8 @@ pub enum Concern {
     /// It asks for their review.
     #[default]
     Review,
+    /// They opened it.
+    Opened,
     /// It is assigned to them.
     Assigned,
     /// It or a comment on it mentions them.
@@ -1022,6 +1026,7 @@ impl Concern {
     fn qualifier(self) -> &'static str {
         match self {
             Concern::Review => "review-requested",
+            Concern::Opened => "author",
             Concern::Assigned => "assignee",
             Concern::Mentioned => "mentions",
         }
@@ -1031,6 +1036,7 @@ impl Concern {
     pub fn page(self) -> &'static str {
         match self {
             Concern::Review => "https://github.com/pulls/review-requested",
+            Concern::Opened => "https://github.com/pulls",
             Concern::Assigned => "https://github.com/pulls/assigned",
             Concern::Mentioned => "https://github.com/pulls/mentioned",
         }
@@ -1577,6 +1583,9 @@ pub enum RestMethod {
     /// With a JSON body, or none.
     Post(Option<Value>),
     Put(Value),
+    /// Without a body.
+    Patch,
+    Delete,
 }
 
 /// Sends a REST request to a path of the API (`/repos/...`) and returns the body answered.
@@ -1906,6 +1915,8 @@ fn send_rest(
             }
         }
         RestMethod::Put(body) => rest_headers(agent.put(&url), token, path).send_json(body),
+        RestMethod::Patch => rest_headers(agent.patch(&url), token, path).send_empty(),
+        RestMethod::Delete => rest_headers(agent.delete(&url), token, path).call(),
     };
     let mut response = sent.map_err(|e| failed(lost(&e)))?;
     let status = response.status();

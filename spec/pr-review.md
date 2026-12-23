@@ -65,9 +65,13 @@ again in the diff's place; one of the threads and timeline leaves the diff. One 
 until it is read, its diff too when its commits are still in the repository. A For You tab lists
 the open pull requests of every repository that ask for the viewer's review, without those of
 archived repositories (`Client::concerning`, the 50 updated last, with how many there are), or with its Assigned and
-Mentioned those assigned to the viewer or mentioning them (NextReview then goes by the listed
-repository's requests),
-each row naming its repository. It is read again with the lists and stays when another work tree
+Mentioned those assigned to the viewer or mentioning them, or with Created the viewer's own
+(NextReview then goes by the listed repository's requests),
+each row naming its repository. Its Inbox lists the viewer's unread notifications, the 50 updated
+last (`Client::notices`, `crates/detente-gui/src/pulls/inbox.rs`): a click opens what one is about,
+in the browser when the app has no tab for it, and marks it read on GitHub, and its Done button
+takes it out (back, with why, when GitHub refuses). GitHub gives them to a classic token only (the
+`gh` CLI's too), and with another the tab says so. The tab is read again with the lists and stays when another work tree
 is listed. Opening one shows it from the listed work tree, else from a folder shown lately, whose
 remote is its repository, or its clone (`Workspace::open_request`); with none, the tab says so
 and offers to clone it (REVIEW-11) or its page in the browser

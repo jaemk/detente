@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::github::{
-    Client, CloseReason, Event, Item, Open, PullSummary, Reviews, StackPlace,
+    Client, CloseReason, Event, Item, Open, PullSummary, RestMethod, Reviews, StackPlace,
 };
 use detente_gui::diff::{DiffView, GitHub};
 use detente_gui::instance::Instance;
@@ -2326,6 +2326,7 @@ fn review_requests_of_every_repository_open_from_a_known_folder(cx: &mut TestApp
 
     // Those assigned to the viewer, or mentioning them, list there too.
     for (button, qualifier) in [
+        ("concern-opened", "author"),
         ("concern-assigned", "assignee"),
         ("concern-mentioned", "mentions"),
         ("concern-review", "review-requested"),
@@ -2421,6 +2422,115 @@ fn review_requests_of_every_repository_open_from_a_known_folder(cx: &mut TestApp
     });
     assert_eq!(listed.as_deref(), Some("them/tool"));
     assert_eq!(searched.lock().unwrap().len(), before + 1, "read again");
+}
+
+#[gpui::test]
+fn the_inbox_lists_notifications_and_takes_them_out(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    let url = "https://github.com/o/n.git";
+    git(d, &["remote", "add", "origin", url]);
+    let row = |id: &str, kind: &str, rest: &str| {
+        json!({"id": id, "reason": "subscribed", "updated_at": "2026-01-02T00:00:00Z",
+            "unread": true, "repository": {"name": "n", "owner": {"login": "o"}},
+            "subject": {"title": format!("About {rest}"), "type": kind,
+                "url": format!("https://api.github.com/repos/o/n/{rest}")}})
+    };
+    let rows = json!([
+        row("1", "Release", "releases/5"),
+        row("2", "Issue", "issues/8"),
+        row("3", "Issue", "issues/9"),
+    ]);
+    let told = Arc::new(Mutex::new(Vec::<(RestMethod, String)>::new()));
+    let refuses = Arc::new(Mutex::new(false));
+    let (record, refused) = (told.clone(), refuses.clone());
+    cx.update(|cx| {
+        cx.set_global(Recent(None));
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let (rows, record, refused) = (rows.clone(), record.clone(), refused.clone());
+            let client = Client::new(Box::new(|_: Value| Err("offline".into())));
+            Ok(client.with_rest(Box::new(move |method, path| {
+                if method == RestMethod::Get {
+                    return match path.starts_with("/notifications") {
+                        true => Ok(rows.to_string().into_bytes()),
+                        false => Err(format!("404: {path}")),
+                    };
+                }
+                record.lock().unwrap().push((method, path.to_owned()));
+                match *refused.lock().unwrap() {
+                    true => Err("no connection".into()),
+                    false => Ok(Vec::new()),
+                }
+            })))
+        })));
+    });
+    let command = Command::Open {
+        repo: d.to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, command).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let click = |vcx: &mut VisualTestContext, name: &'static str| {
+        let bounds = vcx.debug_bounds(name).expect(name);
+        vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let ids = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            let ids: Vec<_> = list.inbox.notices.iter().map(|n| n.id.clone()).collect();
+            (ids, list.rows().len(), list.inbox.error.clone())
+        })
+    };
+    click(vcx, "tab-for-you");
+    click(vcx, "show-inbox");
+    let all = || vec!["1".to_owned(), "2".into(), "3".into()];
+    assert_eq!(ids(vcx), (all(), 3, None));
+
+    // What the app has no tab for opens in the browser, and is read.
+    assert!(vcx.debug_bounds("unread-0").is_some());
+    click(vcx, "notice-0");
+    let page = "https://github.com/o/n/releases";
+    assert_eq!(vcx.opened_url().as_deref(), Some(page));
+    assert!(vcx.debug_bounds("unread-0").is_none(), "read");
+    assert!(vcx.debug_bounds("unread-1").is_some());
+    let thread = |id: &str| format!("/notifications/threads/{id}");
+    let sent = |told: &Mutex<Vec<_>>| std::mem::take(&mut *told.lock().unwrap());
+    assert_eq!(sent(&told), [(RestMethod::Patch, thread("1"))]);
+
+    // Done takes one out, and does not open it.
+    click(vcx, "finish-notice-1");
+    assert_eq!(ids(vcx), (vec!["1".into(), "3".into()], 2, None));
+    assert_eq!(sent(&told), [(RestMethod::Delete, thread("2"))]);
+
+    // One GitHub keeps is back, with why.
+    *refuses.lock().unwrap() = true;
+    click(vcx, "finish-notice-1");
+    let error = Some("no connection".to_owned());
+    assert_eq!(ids(vcx), (vec!["1".into(), "3".into()], 2, error));
+
+    // Listing again reads them again, and the pull requests are a click away.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_list(window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert_eq!(ids(vcx), (all(), 3, None));
+    click(vcx, "concern-review");
+    let shown = vcx.update(|_, cx| ws.read(cx).pull_list.as_ref().unwrap().inbox.shown);
+    assert!(!shown);
+    assert_eq!(ids(vcx).1, 0);
 }
 
 #[gpui::test]

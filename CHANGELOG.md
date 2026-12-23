@@ -11,6 +11,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Descriptions, comments, and Markdown files show GitHub's alerts (`> [!NOTE]`), and a `<details>`
   shows its summary until it is clicked. Descriptions and comments also show `:tada:` as its emoji,
   link commit hashes and `owner/name#12`, and show an address on GitHub by its name.
+- For You has an Inbox: your unread GitHub notifications, to open or mark done. Created lists your
+  own open pull requests in every repository.
 
 ### Changed
 
