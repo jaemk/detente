@@ -2649,7 +2649,13 @@ fn side(side: Side) -> &'static str {
 const MUTATIONS: usize = 25;
 
 /// Fields a pull request is read without when the token may not read them, or a field in them.
-const UNREADABLE: &[&str] = &["requestedReviewer", "checkSuite", "baseRef"];
+const UNREADABLE: &[&str] = &[
+    "requestedReviewer",
+    "checkSuite",
+    "baseRef",
+    "assignee",
+    "source",
+];
 
 /// Fields pull requests are listed without when the token may not read them.
 const UNLISTED: &[&str] = &["statusCheckRollup"];
@@ -2719,13 +2725,8 @@ fn threads_list() -> String {
     )
 }
 
-/// The fields of what is said on a pull request: the first page of its threads and timeline.
-fn talk_fields() -> String {
-    format!("{} {}", threads_list(), timeline::TIMELINE_FIELDS)
-}
-
 /// The overview, the viewer's pending review, and the first page of each list (`$after` null),
-/// `talk` ([`talk_fields`]) with them unless it is empty.
+/// `talk` ([`Client::talk_fields`]) with them unless it is empty.
 fn pull_query(talk: &str) -> String {
     let (overview, rules) = (timeline::OVERVIEW_FIELDS, rules::FIELDS);
     format!(
@@ -2894,7 +2895,7 @@ impl Client {
             "number": number,
         });
         let Some(more) = &self.more else {
-            let (mut pull, node) = self.read_overview(repository, &of_pull, &talk_fields())?;
+            let (mut pull, node) = self.read_overview(repository, &of_pull, &self.talk_fields())?;
             self.read_files_and_checks(&mut pull, &of_pull, &node)?;
             let talk = self.read_talk(&of_pull, &node, &pull.head_oid)?;
             (pull.threads, pull.timeline) = talk;
@@ -2906,7 +2907,7 @@ impl Client {
             let talk = scope.spawn(move || {
                 let mut variables = of_talk.clone();
                 variables["after"] = Value::Null;
-                let query = later_query(&talk_fields());
+                let query = later_query(&other.talk_fields());
                 let data = other.graphql_skipping(&query, variables, UNREADABLE)?;
                 let node = &data["repository"]["pullRequest"];
                 let head = node["headRefOid"].as_str().unwrap_or_default().to_owned();
@@ -2997,6 +2998,11 @@ impl Client {
         Ok(())
     }
 
+    /// The fields of what is said on a pull request: the first page of its threads and timeline.
+    fn talk_fields(&self) -> String {
+        format!("{} {}", threads_list(), timeline::fields(self.has_stacks()))
+    }
+
     /// The review threads and timeline of the pull request at `head`, whose first pages `node`
     /// has.
     fn read_talk(
@@ -3022,7 +3028,7 @@ impl Client {
             later(
                 &node["timelineItems"],
                 "/repository/pullRequest/timelineItems",
-                timeline::TIMELINE_FIELDS,
+                &timeline::fields(self.has_stacks()),
             ),
         ];
         let [more_threads, more_events] = self.later_pages(lists, head)?;

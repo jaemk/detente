@@ -125,6 +125,51 @@ pub enum Event {
     ReviewDismissed {
         message: Option<String>,
     },
+    Assigned {
+        assignee: Option<String>,
+    },
+    Unassigned {
+        assignee: Option<String>,
+    },
+    /// It is opened into another branch, by hand or as its base was merged and deleted.
+    BaseChanged {
+        from: String,
+        to: String,
+    },
+    /// Put in stack number `stack` of the repository, or taken out of it.
+    Stacked {
+        stack: Option<u64>,
+    },
+    Unstacked {
+        stack: Option<u64>,
+    },
+    AutoMergeEnabled,
+    AutoMergeDisabled {
+        reason: Option<String>,
+    },
+    Queued,
+    /// Taken out of the merge queue without being merged, e.g. for `failed checks`.
+    Dequeued {
+        reason: Option<String>,
+    },
+    Milestoned {
+        milestone: String,
+    },
+    Demilestoned {
+        milestone: String,
+    },
+    BranchDeleted {
+        branch: String,
+    },
+    BranchRestored,
+    /// An issue or pull request names it.
+    Mentioned {
+        /// `owner/name`, where it is another repository than the pull request's.
+        repository: Option<String>,
+        number: u64,
+        title: String,
+        url: String,
+    },
 }
 
 /// The first 7 characters of commit id `oid`.
@@ -133,7 +178,7 @@ fn short(oid: &str) -> &str {
 }
 
 /// `timeline` in rows: labels one account added (or removed) one after the other are in one, and
-/// so are the reviews it requested.
+/// so are the reviews it requested, and the people it assigned.
 pub fn rows(timeline: &[TimelineItem]) -> impl Iterator<Item = &[TimelineItem]> {
     timeline.chunk_by(|a, b| {
         a.actor == b.actor
@@ -142,6 +187,7 @@ pub fn rows(timeline: &[TimelineItem]) -> impl Iterator<Item = &[TimelineItem]> 
                 (Event::Labeled { .. }, Event::Labeled { .. })
                     | (Event::Unlabeled { .. }, Event::Unlabeled { .. })
                     | (Event::ReviewRequested { .. }, Event::ReviewRequested { .. })
+                    | (Event::Assigned { .. }, Event::Assigned { .. })
             )
     })
 }
@@ -163,24 +209,28 @@ pub fn row_labels(row: &[TimelineItem]) -> Option<(bool, Vec<&str>)> {
 }
 
 /// What happened in `row`, one of [`rows`], in a line: as [`TimelineItem::summary`], or "ann
-/// requested reviews from bob and cy".
+/// requested reviews from bob and cy" or "ann assigned bob and cy".
 pub fn row_summary(row: &[TimelineItem]) -> String {
-    let mut asked: Vec<&str> = Vec::new();
+    let mut people: Vec<&str> = Vec::new();
+    let mut did = "requested reviews from";
     for item in row {
-        if let Event::ReviewRequested { reviewer } = &item.event {
-            let name = reviewer.as_deref().unwrap_or("someone");
-            if !asked.contains(&name) {
-                asked.push(name);
+        let person = match &item.event {
+            Event::ReviewRequested { reviewer } => reviewer,
+            Event::Assigned { assignee } => {
+                did = "assigned";
+                assignee
             }
+            _ => continue,
+        };
+        let name = person.as_deref().unwrap_or("someone");
+        if !people.contains(&name) {
+            people.push(name);
         }
     }
-    match (row, &asked[..]) {
+    match (row, &people[..]) {
         ([first, ..], [names @ .., last]) if !names.is_empty() => {
             let who = first.actor.as_deref().unwrap_or("ghost");
-            format!(
-                "{who} requested reviews from {} and {last}",
-                names.join(", ")
-            )
+            format!("{who} {did} {} and {last}", names.join(", "))
         }
         _ => row.first().map_or_else(String::new, TimelineItem::summary),
     }
@@ -193,6 +243,11 @@ impl TimelineItem {
         let who = self.actor.as_deref().unwrap_or("ghost");
         let someone = |r: &Option<String>| r.clone().unwrap_or("someone".into());
         let oid = |o: &Option<String>| o.as_deref().map_or("?", short).to_owned();
+        let stack = |n: &Option<u64>| n.map_or("a stack".to_owned(), |n| format!("stack {n}"));
+        let because = |why: &Option<String>| {
+            let why = why.as_deref().filter(|why| !why.is_empty());
+            why.map_or(String::new(), |why| format!(": {why}"))
+        };
         match &self.event {
             Event::Commit { oid, headline } => format!("{who} committed {} {headline}", short(oid)),
             Event::ForcePushed { before, after } => {
@@ -225,6 +280,42 @@ impl TimelineItem {
                 }
                 _ => format!("{who} dismissed a review"),
             },
+            Event::Assigned { assignee } if *assignee == self.actor => {
+                format!("{who} assigned themselves")
+            }
+            Event::Assigned { assignee } => format!("{who} assigned {}", someone(assignee)),
+            Event::Unassigned { assignee } if *assignee == self.actor => {
+                format!("{who} unassigned themselves")
+            }
+            Event::Unassigned { assignee } => format!("{who} unassigned {}", someone(assignee)),
+            Event::BaseChanged { from, to } => {
+                format!("{who} changed the base from {from} to {to}")
+            }
+            Event::Stacked { stack: n } => format!("{who} added it to {}", stack(n)),
+            Event::Unstacked { stack: n } => format!("{who} took it out of {}", stack(n)),
+            Event::AutoMergeEnabled => format!("{who} turned on auto-merge"),
+            Event::AutoMergeDisabled { reason } => {
+                format!("{who} turned off auto-merge{}", because(reason))
+            }
+            Event::Queued => format!("{who} added it to the merge queue"),
+            Event::Dequeued { reason } => {
+                format!("{who} took it out of the merge queue{}", because(reason))
+            }
+            Event::Milestoned { milestone } => format!("{who} added it to milestone {milestone}"),
+            Event::Demilestoned { milestone } => {
+                format!("{who} took it out of milestone {milestone}")
+            }
+            Event::BranchDeleted { branch } => format!("{who} deleted the branch {branch}"),
+            Event::BranchRestored => format!("{who} restored the branch"),
+            Event::Mentioned {
+                repository,
+                number,
+                title,
+                ..
+            } => {
+                let place = repository.as_deref().unwrap_or_default();
+                format!("{who} mentioned it in {place}#{number} {title}")
+            }
         }
     }
 
@@ -259,13 +350,30 @@ pub(super) const CHECK_FIELDS: &str = "__typename
             checkSuite { workflowRun { databaseId event workflow { name } } } }
           ... on StatusContext { context state targetUrl }";
 
-/// A page of timeline items, after cursor `$after`.
-pub(super) const TIMELINE_FIELDS: &str = "
+/// The events of being put in and taken out of a stack: their types, and their fields.
+const STACK_EVENTS: [&str; 2] = [
+    "ADDED_TO_STACK_EVENT, REMOVED_FROM_STACK_EVENT, ",
+    "... on AddedToStackEvent { createdAt actor { login ... on User { name } } stackNumber }
+          ... on RemovedFromStackEvent { createdAt actor { login ... on User { name } } stackNumber }",
+];
+
+/// A page of timeline items, after cursor `$after`, with the stack events where the host has
+/// `stacks`.
+pub(super) fn fields(stacks: bool) -> String {
+    let [types, read] = if stacks { STACK_EVENTS } else { [""; 2] };
+    (TIMELINE_FIELDS.replacen("STACK_TYPES", types, 1)).replacen("STACK_FIELDS", read, 1)
+}
+
+const TIMELINE_FIELDS: &str = "
       timelineItems(first: 100, after: $after, itemTypes: [PULL_REQUEST_COMMIT,
         HEAD_REF_FORCE_PUSHED_EVENT, PULL_REQUEST_REVIEW, ISSUE_COMMENT, REVIEW_REQUESTED_EVENT,
         REVIEW_REQUEST_REMOVED_EVENT, LABELED_EVENT, UNLABELED_EVENT, CLOSED_EVENT,
         REOPENED_EVENT, MERGED_EVENT, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT,
-        RENAMED_TITLE_EVENT, REVIEW_DISMISSED_EVENT]) {
+        RENAMED_TITLE_EVENT, REVIEW_DISMISSED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT,
+        BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, STACK_TYPES
+        AUTO_MERGE_ENABLED_EVENT, AUTO_MERGE_DISABLED_EVENT, ADDED_TO_MERGE_QUEUE_EVENT,
+        REMOVED_FROM_MERGE_QUEUE_EVENT, MILESTONED_EVENT, DEMILESTONED_EVENT,
+        HEAD_REF_DELETED_EVENT, HEAD_REF_RESTORED_EVENT, CROSS_REFERENCED_EVENT]) {
         pageInfo { hasNextPage endCursor }
         nodes {
           __typename
@@ -290,6 +398,25 @@ pub(super) const TIMELINE_FIELDS: &str = "
           ... on ConvertToDraftEvent { createdAt actor { login ... on User { name } } }
           ... on RenamedTitleEvent { createdAt actor { login ... on User { name } } previousTitle currentTitle }
           ... on ReviewDismissedEvent { createdAt actor { login ... on User { name } } dismissalMessage }
+          ... on AssignedEvent { createdAt actor { login ... on User { name } }
+            assignee { ... on Actor { login } ... on User { name } } }
+          ... on UnassignedEvent { createdAt actor { login ... on User { name } }
+            assignee { ... on Actor { login } ... on User { name } } }
+          ... on BaseRefChangedEvent { createdAt actor { login ... on User { name } } previousRefName currentRefName }
+          ... on AutomaticBaseChangeSucceededEvent { createdAt actor { login ... on User { name } } oldBase newBase }
+          STACK_FIELDS
+          ... on AutoMergeEnabledEvent { createdAt actor { login ... on User { name } } }
+          ... on AutoMergeDisabledEvent { createdAt actor { login ... on User { name } } reason }
+          ... on AddedToMergeQueueEvent { createdAt actor { login ... on User { name } } }
+          ... on RemovedFromMergeQueueEvent { createdAt actor { login ... on User { name } } reason }
+          ... on MilestonedEvent { createdAt actor { login ... on User { name } } milestoneTitle }
+          ... on DemilestonedEvent { createdAt actor { login ... on User { name } } milestoneTitle }
+          ... on HeadRefDeletedEvent { createdAt actor { login ... on User { name } } headRefName }
+          ... on HeadRefRestoredEvent { createdAt actor { login ... on User { name } } }
+          ... on CrossReferencedEvent { createdAt actor { __typename login ... on User { name } }
+            isCrossRepository source {
+              ... on Issue { number title url repository { nameWithOwner } }
+              ... on PullRequest { number title url repository { nameWithOwner } } } }
         }
       }";
 
@@ -458,6 +585,18 @@ pub(super) fn items(timeline: &Value) -> Result<Vec<TimelineItem>, String> {
             items.push(item);
         }
     }
+    // GitHub closes what it merges, which the merge says.
+    let merged = |i: Option<usize>| {
+        let item = i.and_then(|i| items.get(i));
+        item.is_some_and(|item| matches!(item.event, Event::Merged { .. }))
+    };
+    let said: Vec<bool> = (items.iter().enumerate())
+        .map(|(i, item)| {
+            item.event == Event::Closed && (merged(i.checked_sub(1)) || merged(Some(i + 1)))
+        })
+        .collect();
+    let mut said = said.into_iter();
+    items.retain(|_| !said.next().unwrap_or(false));
     Ok(items)
 }
 
@@ -545,6 +684,84 @@ pub(super) fn item(node: &Value) -> Result<Option<TimelineItem>, String> {
         "ReviewDismissedEvent" => {
             let message = node["dismissalMessage"].as_str().map(str::to_owned);
             (at()?, actor, Event::ReviewDismissed { message })
+        }
+        "AssignedEvent" | "UnassignedEvent" => {
+            let assignee = handle(&node["assignee"]);
+            let event = if kind == "AssignedEvent" {
+                Event::Assigned { assignee }
+            } else {
+                Event::Unassigned { assignee }
+            };
+            (at()?, actor, event)
+        }
+        "BaseRefChangedEvent" => {
+            let event = Event::BaseChanged {
+                from: text(node, "previousRefName")?,
+                to: text(node, "currentRefName")?,
+            };
+            (at()?, actor, event)
+        }
+        "AutomaticBaseChangeSucceededEvent" => {
+            let event = Event::BaseChanged {
+                from: text(node, "oldBase")?,
+                to: text(node, "newBase")?,
+            };
+            (at()?, actor, event)
+        }
+        "AddedToStackEvent" | "RemovedFromStackEvent" => {
+            let stack = node["stackNumber"].as_u64();
+            let event = if kind == "AddedToStackEvent" {
+                Event::Stacked { stack }
+            } else {
+                Event::Unstacked { stack }
+            };
+            (at()?, actor, event)
+        }
+        "AutoMergeEnabledEvent" => (at()?, actor, Event::AutoMergeEnabled),
+        "AutoMergeDisabledEvent" => {
+            let reason = node["reason"].as_str().map(str::to_owned);
+            (at()?, actor, Event::AutoMergeDisabled { reason })
+        }
+        "AddedToMergeQueueEvent" => (at()?, actor, Event::Queued),
+        "RemovedFromMergeQueueEvent" => {
+            let reason = lower(&node["reason"]).map(|why| why.replace('_', " "));
+            // The merge is an event of its own.
+            if reason.as_deref() == Some("merged") {
+                return Ok(None);
+            }
+            (at()?, actor, Event::Dequeued { reason })
+        }
+        "MilestonedEvent" | "DemilestonedEvent" => {
+            let milestone = text(node, "milestoneTitle")?;
+            let event = if kind == "MilestonedEvent" {
+                Event::Milestoned { milestone }
+            } else {
+                Event::Demilestoned { milestone }
+            };
+            (at()?, actor, event)
+        }
+        "HeadRefDeletedEvent" => {
+            let branch = text(node, "headRefName")?;
+            (at()?, actor, Event::BranchDeleted { branch })
+        }
+        "HeadRefRestoredEvent" => (at()?, actor, Event::BranchRestored),
+        "CrossReferencedEvent" => {
+            let source = &node["source"];
+            let elsewhere = node["isCrossRepository"] == true;
+            // Bots that update dependencies name a release's pull requests in many repositories.
+            let noise = elsewhere && node["actor"]["__typename"] == "Bot";
+            // One the token may not read has no number.
+            let Some(number) = source["number"].as_u64().filter(|_| !noise) else {
+                return Ok(None);
+            };
+            let repository = source["repository"]["nameWithOwner"].as_str();
+            let event = Event::Mentioned {
+                repository: repository.filter(|_| elsewhere).map(str::to_owned),
+                number,
+                title: text(source, "title")?,
+                url: text(source, "url")?,
+            };
+            (at()?, actor, event)
         }
         _ => return Ok(None),
     };
@@ -649,6 +866,14 @@ mod tests {
                 ),
                 "ann dismissed a review",
             ),
+            (
+                item(None, Event::Dequeued { reason: None }),
+                "ghost took it out of the merge queue",
+            ),
+            (
+                item(Some("ann"), Event::Stacked { stack: None }),
+                "ann added it to a stack",
+            ),
         ];
         for (item, summary) in &cases {
             assert_eq!(item.summary(), *summary);
@@ -672,6 +897,10 @@ mod tests {
             let reviewer = reviewer.map(str::to_owned);
             item("ann", Event::ReviewRequested { reviewer })
         };
+        let assign = |assignee: &str| {
+            let assignee = Some(assignee.to_owned());
+            item("ann", Event::Assigned { assignee })
+        };
         let bug = || "bug".to_owned();
         let timeline = [
             label("ann", "bug"),
@@ -687,13 +916,15 @@ mod tests {
             item("ann", Event::Closed),
             ask(Some("cy")),
             ask(Some("cy")),
+            assign("bob"),
+            assign("cy"),
         ];
         let rows: Vec<_> = rows(&timeline).collect();
         let labels: Vec<_> = rows.iter().map(|row| row_labels(row)).collect();
         assert_eq!(labels[0], Some((true, vec!["bug", "ui"])));
         assert_eq!(labels[1], Some((true, vec!["bug"])));
         assert_eq!(labels[2], Some((false, vec!["bug"])));
-        assert_eq!(labels[3..], [None, None, None, None]);
+        assert_eq!(labels[3..], [None, None, None, None, None]);
         let said: Vec<_> = rows[3..].iter().map(|row| row_summary(row)).collect();
         assert_eq!(
             said,
@@ -702,7 +933,161 @@ mod tests {
                 "ann closed it",
                 "ann closed it",
                 "ann requested a review from cy",
+                "ann assigned bob and cy",
             ]
         );
+    }
+
+    #[test]
+    fn what_happens_around_a_pull_request_is_said() {
+        let said = |kind: &str, fields: Value| {
+            let mut node = json!({"__typename": kind, "createdAt": "2026-12-01T00:00:00Z",
+                "actor": {"__typename": "User", "login": "ann", "name": null}});
+            let fields = fields.as_object().unwrap().clone();
+            node.as_object_mut().unwrap().extend(fields);
+            item(&node).unwrap().map(|item| item.summary())
+        };
+        let source = json!({"number": 8, "title": "Next", "url": "u",
+            "repository": {"nameWithOwner": "o/other"}});
+        let bot = json!({"__typename": "Bot", "login": "updates"});
+        let cases = [
+            (
+                "AssignedEvent",
+                json!({"assignee": {"login": "ann", "name": null}}),
+                Some("ann assigned themselves"),
+            ),
+            (
+                "UnassignedEvent",
+                json!({"assignee": {"login": "bob", "name": "Bob"}}),
+                Some("ann unassigned bob (Bob)"),
+            ),
+            (
+                "BaseRefChangedEvent",
+                json!({"previousRefName": "a", "currentRefName": "main"}),
+                Some("ann changed the base from a to main"),
+            ),
+            (
+                "AutomaticBaseChangeSucceededEvent",
+                json!({"oldBase": "b", "newBase": "main"}),
+                Some("ann changed the base from b to main"),
+            ),
+            (
+                "AddedToStackEvent",
+                json!({"stackNumber": 9}),
+                Some("ann added it to stack 9"),
+            ),
+            (
+                "RemovedFromStackEvent",
+                json!({"stackNumber": 9}),
+                Some("ann took it out of stack 9"),
+            ),
+            (
+                "AutoMergeEnabledEvent",
+                json!({}),
+                Some("ann turned on auto-merge"),
+            ),
+            (
+                "AutoMergeDisabledEvent",
+                json!({"reason": "Manually disabled by user"}),
+                Some("ann turned off auto-merge: Manually disabled by user"),
+            ),
+            (
+                "AddedToMergeQueueEvent",
+                json!({}),
+                Some("ann added it to the merge queue"),
+            ),
+            (
+                "RemovedFromMergeQueueEvent",
+                json!({"reason": "failed_checks"}),
+                Some("ann took it out of the merge queue: failed checks"),
+            ),
+            (
+                "RemovedFromMergeQueueEvent",
+                json!({"reason": "merged"}),
+                None,
+            ),
+            (
+                "MilestonedEvent",
+                json!({"milestoneTitle": "1.0"}),
+                Some("ann added it to milestone 1.0"),
+            ),
+            (
+                "DemilestonedEvent",
+                json!({"milestoneTitle": "1.0"}),
+                Some("ann took it out of milestone 1.0"),
+            ),
+            (
+                "HeadRefDeletedEvent",
+                json!({"headRefName": "fix"}),
+                Some("ann deleted the branch fix"),
+            ),
+            (
+                "HeadRefRestoredEvent",
+                json!({}),
+                Some("ann restored the branch"),
+            ),
+            (
+                "CrossReferencedEvent",
+                json!({"isCrossRepository": false, "source": source}),
+                Some("ann mentioned it in #8 Next"),
+            ),
+            (
+                "CrossReferencedEvent",
+                json!({"isCrossRepository": true, "source": source}),
+                Some("ann mentioned it in o/other#8 Next"),
+            ),
+            (
+                "CrossReferencedEvent",
+                json!({"isCrossRepository": false, "source": source, "actor": bot}),
+                Some("updates mentioned it in #8 Next"),
+            ),
+            (
+                "CrossReferencedEvent",
+                json!({"isCrossRepository": true, "source": source, "actor": bot}),
+                None,
+            ),
+            (
+                "CrossReferencedEvent",
+                json!({"isCrossRepository": true, "source": {}}),
+                None,
+            ),
+        ];
+        for (kind, fields, summary) in cases {
+            assert_eq!(said(kind, fields).as_deref(), summary, "{kind}");
+        }
+    }
+
+    #[test]
+    fn closing_by_merging_is_said_once() {
+        let node = |kind: &str| json!({"__typename": kind, "createdAt": "t", "actor": null});
+        let kinds = [
+            "ClosedEvent",
+            "ReopenedEvent",
+            "MergedEvent",
+            "ClosedEvent",
+            "HeadRefRestoredEvent",
+        ];
+        let nodes: Vec<Value> = kinds.into_iter().map(node).collect();
+        let items = items(&json!({ "nodes": nodes })).unwrap();
+        let events: Vec<Event> = items.into_iter().map(|item| item.event).collect();
+        let merged = Event::Merged { commit: None };
+        let left = [
+            Event::Closed,
+            Event::Reopened,
+            merged,
+            Event::BranchRestored,
+        ];
+        assert_eq!(events, left);
+    }
+
+    #[test]
+    fn stack_events_are_asked_for_where_the_host_has_stacks() {
+        let (with, without) = (fields(true), fields(false));
+        for query in [&with, &without] {
+            assert!(query.contains("CROSS_REFERENCED_EVENT"));
+            assert!(!query.contains("STACK_TYPES") && !query.contains("STACK_FIELDS"));
+        }
+        assert!(with.contains("ADDED_TO_STACK_EVENT") && with.contains("on AddedToStackEvent"));
+        assert!(!without.contains("STACK") && !without.contains("Stack"));
     }
 }

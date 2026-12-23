@@ -260,8 +260,12 @@ then read again. Teams are not offered, and a review request cannot be withdrawn
 Built: the state and branches in the pull request's header (REVIEW-1). The
 labels, reviewers (latest review state, or requested), the head commit's checks, and every page
 of the timeline (commits, force-pushes, submitted reviews, comments, review requests, labels,
-closing, reopening, merging, draft changes, renames, and dismissals) are read with the pull
-request (`detente_core::github::TimelineItem`, with a one-line `summary`). The header shows
+closing, reopening, merging, draft changes, renames, dismissals, assignments, base changes,
+stacks, auto-merge, the merge queue, milestones, the branch's deletion, and mentions) are read with
+the pull request (`detente_core::github::TimelineItem`, with a one-line `summary`). Stack events are
+asked for only of a host that has stacks (`timeline::fields`), closing and leaving the merge queue
+by merging are not said beside the merge, and a bot's mention in another repository is left out.
+The header shows
 the state as a chip with its icon, then a chip for who approved and one for who requested
 changes (an icon and up to 2 reviewers' avatars and logins, the rest counted and named in the
 tooltip; an approval or request for changes stands when its reviewer only comments after it,
@@ -442,7 +446,8 @@ with an icon for their
 state; states and thread states are chips; reviewers, thread authors, comments, and reviews
 lead with the author's avatar, and other timeline events with an icon for their kind, and when
 it was on the right. Labels one account added or removed one after the other are in one row, in
-their colors, and so are the reviews it requested (`github::rows`). When is written `3d ago` within a month, else its day, with the minute in the tooltip
+their colors, and so are the reviews it requested and the people it assigned (`github::rows`). A
+click on a mention opens the issue or pull request here (`links::FollowLink`). When is written `3d ago` within a month, else its day, with the minute in the tooltip
 (`chrome::ago`, as on comments, issues, runs, and the commit graph). A user shows as `login (Display
 Name)` wherever GitHub gives a name different from the login (`timeline::handle`). The header's
 Threads button (`DiffView::show_threads`) opens a panel of only the threads, grouped by file under
