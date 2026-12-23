@@ -31,12 +31,13 @@ impl Workspace {
         self.filter_runs(cx, |runs| runs.which = which);
     }
 
-    /// Lists only the runs of `workflow`, or of all of them again when it is the one listed.
-    pub fn set_runs_workflow(&mut self, workflow: Workflow, cx: &mut Context<Self>) {
+    /// Lists only the runs of `workflow`, or those of all workflows.
+    pub fn set_runs_workflow(&mut self, workflow: Option<Workflow>, cx: &mut Context<Self>) {
         self.filter_runs(cx, |runs| {
             runs.picking = false;
-            runs.workflow = (runs.workflow.as_ref() != Some(&workflow)).then_some(workflow);
+            runs.workflow = workflow;
         });
+        cx.notify();
     }
 
     /// Lists only the runs of the checked out branch, or those of all branches again.
@@ -194,11 +195,13 @@ impl Workspace {
                         .child(run_word(&run.state)),
                 )
                 // One on a schedule, or started by hand, is titled as its workflow.
-                .child(part(match run.title == run.workflow {
-                    true => format!("#{}", run.number),
-                    false => format!("{} #{}", run.workflow, run.number),
-                }))
-                .children(run.branch.clone().map(part));
+                .child(part(
+                    match runs.workflow.is_some() || run.title == run.workflow {
+                        true => format!("#{}", run.number),
+                        false => format!("{} #{}", run.workflow, run.number),
+                    },
+                ))
+                .children(run.branch.clone().filter(|_| !runs.here).map(part));
             entry(
                 ("run", id as usize),
                 check_icon(&run.state),
@@ -241,6 +244,17 @@ impl Workspace {
             .min_w_0()
             .gap_1()
             .child(
+                Button::new("runs-here")
+                    .ghost()
+                    .xsmall()
+                    .flex_none()
+                    .label("This branch")
+                    .debug_selector(|| "runs-here".into())
+                    .selected(runs.here)
+                    .tooltip("List the runs of the checked out branch")
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_runs_here(cx))),
+            )
+            .child(
                 Button::new("runs-workflow")
                     .ghost()
                     .xsmall()
@@ -253,17 +267,6 @@ impl Workspace {
                     .selected(runs.picking || runs.workflow.is_some())
                     .tooltip("List the runs of one workflow")
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_workflows(cx))),
-            )
-            .child(
-                Button::new("runs-here")
-                    .ghost()
-                    .xsmall()
-                    .flex_none()
-                    .label("This branch")
-                    .debug_selector(|| "runs-here".into())
-                    .selected(runs.here)
-                    .tooltip("List the runs of the checked out branch")
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_runs_here(cx))),
             );
         let picker = runs.picking.then(|| match &runs.workflows {
             None => muted_text("reading workflows...".into(), muted).into_any_element(),
@@ -274,6 +277,14 @@ impl Workspace {
             Some(Ok(workflows)) => h_flex()
                 .flex_wrap()
                 .gap_1()
+                .children(runs.workflow.is_some().then(|| {
+                    Button::new("runs-of-all")
+                        .outline()
+                        .xsmall()
+                        .label("All workflows")
+                        .debug_selector(|| "runs-of-all".into())
+                        .on_click(cx.listener(|this, _, _, cx| this.set_runs_workflow(None, cx)))
+                }))
                 .children(workflows.iter().map(|workflow| {
                     let (id, chosen) = (workflow.id, workflow.clone());
                     Button::new(("runs-of", id as usize))
@@ -283,7 +294,7 @@ impl Workspace {
                         .debug_selector(move || format!("runs-of-{id}"))
                         .selected(runs.workflow.as_ref() == Some(workflow))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.set_runs_workflow(chosen.clone(), cx)
+                            this.set_runs_workflow(Some(chosen.clone()), cx)
                         }))
                 }))
                 .into_any_element(),

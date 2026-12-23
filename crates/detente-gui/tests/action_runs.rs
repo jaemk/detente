@@ -381,9 +381,14 @@ fn runs_are_listed_by_workflow_and_checked_out_branch(cx: &mut TestAppContext) {
     );
     click(vcx, "runs-all");
 
-    // The workflow chosen is let go by choosing it again.
+    // Choosing the workflow listed only hides them.
+    hub.read.lock().unwrap().clear();
     click(vcx, "runs-workflow");
     click(vcx, "runs-of-3");
+    assert!(hub.read.lock().unwrap().is_empty());
+    assert!(vcx.debug_bounds("runs-of-3").is_none());
+    click(vcx, "runs-workflow");
+    click(vcx, "runs-of-all");
     assert_eq!(last(), "runs?per_page=50&branch=main");
 
     // Without a branch there is nothing to list by.
