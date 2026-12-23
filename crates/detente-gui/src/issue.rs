@@ -76,6 +76,15 @@ pub struct ShownIssue {
 }
 
 impl ShownIssue {
+    /// The badge of `name`, an account on the issue's host.
+    fn badge(&self, name: &str) -> crate::avatars::Badge {
+        let badge = crate::avatars::badge(name);
+        match &self.repository {
+            Some(repository) => badge.on(&repository.host),
+            None => badge,
+        }
+    }
+
     /// What is open on its comments.
     fn open_comments(&self) -> Open<'_> {
         Open {
@@ -1370,7 +1379,7 @@ impl Workspace {
             let author = issue.author.clone().unwrap_or("someone".into());
             let about = self.issue_assignees(shown, issue, cx);
             // Who wrote it and when, over what they wrote.
-            let card = |who: String, did: Option<&'static str>, at: &str, shown: AnyElement| {
+            let card = |who: String, did: Option<&'static str>, at: &str, text: AnyElement| {
                 v_flex()
                     .gap_1()
                     .p_2()
@@ -1382,7 +1391,7 @@ impl Workspace {
                         h_flex()
                             .gap_2()
                             .text_xs()
-                            .child(crate::chrome::avatar(&who))
+                            .child(shown.badge(&who))
                             .child(
                                 div()
                                     .min_w_0()
@@ -1400,7 +1409,7 @@ impl Workspace {
                                     .child(crate::chrome::ago(at)),
                             ),
                     )
-                    .child(div().pl(px(26.)).child(shown))
+                    .child(div().pl(px(26.)).child(text))
             };
             let markdown = |id: (&'static str, usize), text: String| {
                 crate::chrome::github_markdown(id, &text, &issue.url).into_any_element()
@@ -1639,7 +1648,7 @@ impl Workspace {
             let Some(id) = id.cloned() else {
                 return h_flex()
                     .gap_1()
-                    .child(crate::chrome::avatar(name))
+                    .child(shown.badge(name))
                     .child(div().text_color(fg).child(name.clone()))
                     .into_any_element();
             };

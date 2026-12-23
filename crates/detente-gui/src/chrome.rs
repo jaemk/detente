@@ -301,29 +301,6 @@ pub fn checks_mark(state: Option<&str>, cx: &App) -> Option<impl IntoElement + u
     )
 }
 
-/// A round badge with the first letter of `name`, in a color that name always gets.
-pub fn avatar(name: &str) -> impl IntoElement + use<> {
-    let hue = name.bytes().fold(0u32, |hash, b| {
-        hash.wrapping_mul(31).wrapping_add(u32::from(b))
-    }) % 360;
-    let initial: String = name
-        .chars()
-        .next()
-        .map_or_else(|| "?".into(), |c| c.to_uppercase().collect());
-    div()
-        .flex_none()
-        .size(px(18.))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_xs()
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .bg(gpui::hsla(hue as f32 / 360., 0.45, 0.45, 1.))
-        .text_color(gpui::white())
-        .child(initial)
-}
-
 /// A panel named `title` to show with [`over_window`], which has the keys while `focus` does.
 pub(crate) fn panel(
     id: &'static str,

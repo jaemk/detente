@@ -1198,6 +1198,83 @@ fn comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
     assert_eq!(vars, json!({"id": "IC_1"}));
 }
 
+/// A transparent PNG one pixel wide and high.
+const PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+    0x42, 0x60, 0x82,
+];
+
+#[gpui::test]
+fn accounts_on_github_com_show_their_pictures(cx: &mut TestAppContext) {
+    use detente_core::avatars::Avatars;
+
+    cx.update(detente_gui::init);
+    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let record = asked.clone();
+    cx.update(|cx| {
+        let source = Avatars::with(None, move |login| {
+            record.lock().unwrap().push(login.to_owned());
+            Ok((login != "cy").then(|| PNG.to_vec()))
+        });
+        detente_gui::avatars::init(source, cx);
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let reviewer = |name: &str, state: Option<&str>, id: Option<&str>| Reviewer {
+        name: name.into(),
+        state: state.map(str::to_owned),
+        user_id: id.map(str::to_owned),
+    };
+    let mut show = |host: &str, number: u64, pictures: bool| {
+        let mut pull = pull(&base_tip, &head, "Fix");
+        pull.repository.host = host.into();
+        pull.number = number;
+        pull.reviewers = vec![
+            reviewer("Bob (Bob B)", Some("approved"), Some("U_bob")),
+            reviewer("cy", None, Some("U_cy")),
+            // A team.
+            reviewer("core", None, None),
+        ];
+        cx.update(|cx| {
+            let mut settings = detente_gui::settings::settings(cx);
+            settings.github.avatars = pictures;
+            detente_gui::settings::set(settings, cx);
+        });
+        run(
+            cx,
+            Command::OpenPr {
+                repo: d.to_path_buf(),
+                pull: Box::new(pull),
+                base: fork.clone(),
+                pane: None,
+            },
+        )
+        .unwrap();
+        let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+        let mut vcx = VisualTestContext::from_window(w.handle, cx);
+        vcx.run_until_parked();
+        let shown = ["picture-bob", "picture-cy", "picture-core"]
+            .map(|picture| vcx.debug_bounds(picture).is_some());
+        let mut asked = std::mem::take(&mut *asked.lock().unwrap());
+        asked.sort();
+        (shown, asked)
+    };
+
+    let (none, no_one) = ([false; 3], Vec::<String>::new());
+    assert_eq!(show("ghe.example.com", 1, true), (none, no_one.clone()));
+    assert_eq!(show("github.com", 2, false), (none, no_one.clone()));
+    let (shown, asked) = show("github.com", 3, true);
+    assert_eq!(shown, [true, false, false]);
+    assert!(asked.contains(&"bob".into()) && asked.contains(&"cy".into()));
+    assert!(!asked.contains(&"core".into()), "{asked:?}");
+    // Each is asked for once.
+    assert_eq!(show("github.com", 4, true), (shown, no_one));
+}
+
 #[gpui::test]
 fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);

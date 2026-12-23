@@ -366,7 +366,7 @@ impl GraphView {
                     .gap_1()
                     .text_xs()
                     .text_color(muted)
-                    .child(crate::chrome::avatar(&commit.author))
+                    .child(crate::avatars::badge(&commit.author))
                     .child(div().min_w_0().truncate().child(commit.author.clone())),
             )
             .child(

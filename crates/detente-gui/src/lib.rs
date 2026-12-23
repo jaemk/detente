@@ -16,6 +16,7 @@ pub mod account;
 pub mod activity;
 pub mod appearance;
 pub mod assets;
+pub mod avatars;
 pub mod bookmarks;
 pub mod branches;
 pub mod busy;
@@ -1738,6 +1739,10 @@ pub fn serve() -> anyhow::Result<()> {
         bookmarks::init(cx);
         crash_log();
         cx.set_global(diff::PullCopies(detente_core::saved::path()));
+        avatars::init(
+            detente_core::avatars::Avatars::new(detente_core::avatars::dir()),
+            cx,
+        );
         if let Some(file) = detente_core::recent::window_path() {
             instance::continue_window_ids(file, cx);
         }
@@ -1863,6 +1868,10 @@ pub fn run(path: Option<&Path>) {
         bookmarks::init(cx);
         crash_log();
         cx.set_global(diff::PullCopies(detente_core::saved::path()));
+        avatars::init(
+            detente_core::avatars::Avatars::new(detente_core::avatars::dir()),
+            cx,
+        );
         if let Some(file) = detente_core::recent::window_path() {
             instance::continue_window_ids(file, cx);
         }
