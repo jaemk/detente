@@ -7,6 +7,11 @@
   <meta name="description" content="A native code review window for working beside a coding agent: IDE navigation, diffs, GitHub pull requests, and merge conflicts, all of it driven by agents over MCP." />
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="styles.css" />
+  <noscript><style>
+    .tabs, button.copy { display: none; }
+    .panel[hidden] { display: block; margin-top: 16px; }
+  </style></noscript>
+  <script src="app.js" defer></script>
 </head>
 <body>
   <header class="nav">
@@ -15,6 +20,7 @@
       <span>detente</span>
     </a>
     <nav>
+      <a href="#install">Install</a>
       <a href="guide/">Docs</a>
       <a href="guide/quickstart.html">Quickstart</a>
       <a href="guide/agents.html">Agents</a>
@@ -36,6 +42,80 @@
       </div>
       <img class="shot" src="screenshot.png" width="1400" height="860"
            alt="A pull request's diff with a review thread under its line, the file tree, and the activity panel" />
+    </section>
+
+    <section class="install" id="install">
+      <h2>Install</h2>
+      <div class="tabs" role="tablist" aria-label="Install method">
+        <button class="tab" type="button" role="tab" id="tab-curl" aria-controls="panel-curl" aria-selected="true">curl</button>
+        <button class="tab" type="button" role="tab" id="tab-brew" aria-controls="panel-brew" aria-selected="false" tabindex="-1">brew</button>
+        <button class="tab" type="button" role="tab" id="tab-app" aria-controls="panel-app" aria-selected="false" tabindex="-1">Mac app</button>
+        <button class="tab" type="button" role="tab" id="tab-cargo" aria-controls="panel-cargo" aria-selected="false" tabindex="-1">cargo</button>
+        <button class="tab" type="button" role="tab" id="tab-github" aria-controls="panel-github" aria-selected="false" tabindex="-1">GitHub</button>
+      </div>
+
+      <div class="panel" role="tabpanel" id="panel-curl" aria-labelledby="tab-curl">
+        <div class="cmd">
+          <code><span class="prompt">$</span> curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh | sh</code>
+          <button class="copy" type="button" aria-label="Copy the install script command" data-copy="curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh | sh">Copy</button>
+        </div>
+        <p class="note">macOS and Linux. Checks the download's checksum and puts <code>detente</code> in
+           <code>~/.local/bin</code>. On Linux see the <a href="guide/install.html#linux-libraries">libraries it needs</a>.</p>
+      </div>
+
+      <div class="panel" role="tabpanel" id="panel-brew" aria-labelledby="tab-brew" hidden>
+        <div class="cmd">
+          <code><span class="prompt">$</span> brew tap jaemk/detente https://github.com/jaemk/detente
+<span class="prompt">$</span> brew trust jaemk/detente
+<span class="prompt">$</span> brew install detente</code>
+          <button class="copy" type="button" aria-label="Copy the Homebrew commands" data-copy="brew tap jaemk/detente https://github.com/jaemk/detente
+brew trust jaemk/detente
+brew install detente">Copy</button>
+        </div>
+        <p class="note">macOS and Linux, with the man pages and shell completions.</p>
+      </div>
+
+      <div class="panel" role="tabpanel" id="panel-app" aria-labelledby="tab-app" hidden>
+        <div class="cmd">
+          <code><span class="prompt">$</span> brew tap jaemk/detente https://github.com/jaemk/detente
+<span class="prompt">$</span> brew trust jaemk/detente
+<span class="prompt">$</span> brew install --cask detente</code>
+          <button class="copy" type="button" aria-label="Copy the Homebrew commands for the Mac app" data-copy="brew tap jaemk/detente https://github.com/jaemk/detente
+brew trust jaemk/detente
+brew install --cask detente">Copy</button>
+        </div>
+        <p class="note">Detente.app, with <code>detente</code> on the PATH.</p>
+      </div>
+
+      <div class="panel" role="tabpanel" id="panel-cargo" aria-labelledby="tab-cargo" hidden>
+        <div class="cmd">
+          <code><span class="prompt">$</span> cargo install --locked detente</code>
+          <button class="copy" type="button" aria-label="Copy the cargo command" data-copy="cargo install --locked detente">Copy</button>
+        </div>
+        <p class="note">Needs Rust 1.100 or later, and on Linux some
+           <a href="guide/install.html#cargo">development packages</a>.</p>
+      </div>
+
+      <div class="panel" role="tabpanel" id="panel-github" aria-labelledby="tab-github" hidden>
+        <div class="cmd">
+          <code>github.com/jaemk/detente/releases</code>
+          <a class="copy" href="https://github.com/jaemk/detente/releases/latest">Open</a>
+        </div>
+        <p class="note">Binaries for macOS and Linux (arm64 and x86_64), and a universal Detente.app.</p>
+      </div>
+
+      <h3 id="agents">Connect your agent</h3>
+      <div class="cmd">
+        <code><span class="prompt">$</span> claude mcp add detente -- detente mcp</code>
+        <button class="copy" type="button" aria-label="Copy the Claude Code command" data-copy="claude mcp add detente -- detente mcp">Copy</button>
+      </div>
+      <p class="note">For Claude Code; <a href="guide/agents.html">other agents</a> take the same MCP server.</p>
+      <div class="cmd">
+        <code><span class="prompt">$</span> mind meld jaemk/detente</code>
+        <button class="copy" type="button" aria-label="Copy the agent skill command" data-copy="mind meld jaemk/detente">Copy</button>
+      </div>
+      <p class="note">Or, without MCP, the <code>detente</code> skill. Needs
+         <a href="https://jaemk.github.io/mind/guide/install.html">mind</a>.</p>
     </section>
 
     <section class="features">
@@ -73,16 +153,6 @@
            you step through the rest, then continue the merge or rebase.</p>
         <a href="guide/conflicts.html">Merge conflicts</a>
       </article>
-    </section>
-
-    <section class="install" id="install">
-      <h2>Install</h2>
-      <pre><code>brew tap jaemk/detente https://github.com/jaemk/detente
-brew trust jaemk/detente
-brew install detente          # or, on macOS, brew install --cask detente
-
-cargo install detente</code></pre>
-      <p>Then, for Claude Code: <code>claude mcp add detente -- detente mcp</code></p>
     </section>
   </main>
 

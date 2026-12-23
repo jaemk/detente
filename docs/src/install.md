@@ -1,5 +1,19 @@
 # Install
 
+## Install script
+
+On macOS and Linux:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh | sh
+```
+
+It downloads the latest release's binary, checks its checksum, and puts it in `~/.local/bin`. `DETENTE_INSTALL_DIR` chooses another directory and `DETENTE_VERSION` another release:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh | DETENTE_INSTALL_DIR=~/bin DETENTE_VERSION=0.13.0 sh
+```
+
 ## Homebrew
 
 On macOS and Linux, with this repository as a tap:
@@ -7,8 +21,15 @@ On macOS and Linux, with this repository as a tap:
 ```sh
 brew tap jaemk/detente https://github.com/jaemk/detente
 brew trust jaemk/detente
-brew install detente          # the binary
-brew install --cask detente   # or, on macOS, Detente.app with `detente` on the PATH
+brew install detente
+```
+
+Or, on macOS, `Detente.app` with `detente` on the PATH:
+
+```sh
+brew tap jaemk/detente https://github.com/jaemk/detente
+brew trust jaemk/detente
+brew install --cask detente
 ```
 
 Both install the man pages (`man detente`) and the bash, zsh, and fish completions.
@@ -18,12 +39,26 @@ Both install the man pages (`man detente`) and the bash, zsh, and fish completio
 Needs Rust 1.100 or later.
 
 ```sh
-cargo install detente
+cargo install --locked detente
+```
+
+On Linux it also needs development packages, on Debian and Ubuntu:
+
+```sh
+sudo apt install libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev libfreetype-dev libvulkan-dev
 ```
 
 ## GitHub releases
 
 Binaries for macOS and Linux (arm64 and x86_64) and a universal `Detente.app` are attached to each [release](https://github.com/jaemk/detente/releases).
+
+## Linux libraries
+
+The Linux binaries need glibc 2.39 or later (e.g. Ubuntu 24.04, Debian 13), a Vulkan driver, and the X11 keyboard libraries. On Debian and Ubuntu:
+
+```sh
+sudo apt install libxcb1 libxkbcommon0 libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers
+```
 
 ## Linux applications menu
 

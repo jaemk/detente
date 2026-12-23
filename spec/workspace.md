@@ -898,6 +898,9 @@ installed (`detente_core::update::Install`, told by where the executable is):
   beside it, checked against the SHA-256 GitHub lists, unpacked, and run with `--version`; only
   one that runs and is that version is renamed into place. A failure leaves the old one.
 
+`scripts/install.sh`, which the docs give as the one-line install, puts the latest release's binary
+in `~/.local/bin` with the same checks (`xtask/tests/install_sh.rs`).
+
 Then Restart quits, asking about unsaved work as Quit does, and starts the new version on the
 repositories the windows are on, with their tabs (WORKSP-1). Later leaves it for the next start.
 

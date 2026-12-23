@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Page not found - detente</title>
+  <link rel="icon" href="/detente/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/detente/styles.css" />
+  <script>
+    // detente 0.14.0 and earlier link to the guide's pages without `guide/`.
+    var page = location.pathname.match(/^\/detente\/([a-z-]+\.html)$/);
+    if (page) location.replace("/detente/guide/" + page[1] + location.hash);
+  </script>
+</head>
+<body>
+  <main class="hero">
+    <h1>Page not found</h1>
+    <div class="actions">
+      <a class="button primary" href="/detente/guide/">Docs</a>
+      <a class="button" href="/detente/">detente</a>
+    </div>
+  </main>
+</body>
+</html>
