@@ -1,6 +1,7 @@
 //! The texts of the settings tab: each is written to the file with enter, or once another place
 //! has the focus.
 
+use detente_core::lsp::{LANGUAGES, Language};
 use detente_core::settings::{Choice, Host, Settings, Text, TokenSource};
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::input::{Input, InputEvent, InputState};
@@ -19,6 +20,8 @@ pub(super) enum What {
     Tests(String),
     /// The environment variable of a GitHub Enterprise host's token, by the host's name.
     Variable(String),
+    /// The command of a language's server.
+    Server(&'static Language),
 }
 
 const TEXTS: [Text; 8] = [
@@ -40,6 +43,7 @@ impl What {
         (TEXTS.into_iter().map(What::Text))
             .chain(repositories.map(What::Tests))
             .chain(hosts.map(What::Variable))
+            .chain(LANGUAGES.iter().map(What::Server))
             .collect()
     }
 
@@ -52,7 +56,16 @@ impl What {
             What::Variable(host) => (settings.github.hosts.get(host))
                 .and_then(|host| host.token_env.clone())
                 .unwrap_or_default(),
+            What::Server(language) => match settings.lsp.servers.get(language.name) {
+                Some(command) => words(command.iter().map(String::as_str)),
+                None => What::default_of(language),
+            },
         }
+    }
+
+    /// The command of `language`'s server when the settings have none.
+    pub(super) fn default_of(language: &Language) -> String {
+        words(language.command.iter().copied())
     }
 
     /// What writes `typed`.
@@ -69,17 +82,29 @@ impl What {
                 let token_env = Some(typed).filter(|typed| !typed.is_empty());
                 Choice::Host(name.clone(), Some(Host { token, token_env }))
             }
+            What::Server(language) => {
+                let command = shlex::split(&typed).ok_or("a quote or \\ in it is not finished")?;
+                let own = command != language.command;
+                Choice::Server(language.name.to_owned(), own.then_some(command))
+            }
         })
     }
 
     /// Its name for tests.
-    fn id(&self) -> String {
+    pub(super) fn id(&self) -> String {
         match self {
             What::Text(text) => format!("settings-{text:?}").to_lowercase(),
             What::Tests(name) => format!("settings-tests-{name}"),
             What::Variable(host) => format!("settings-variable-{host}"),
+            What::Server(language) => format!("settings-server-{}", language.name),
         }
     }
+}
+
+/// `command` as it is typed, its words quoted where they need to be.
+fn words<'a>(command: impl Iterator<Item = &'a str> + Clone) -> String {
+    // Only a nul cannot be quoted, and no program takes one.
+    shlex::try_join(command.clone()).unwrap_or_else(|_| command.collect::<Vec<_>>().join(" "))
 }
 
 fn is_key(typed: &str, cx: &App) -> bool {
@@ -89,12 +114,12 @@ fn is_key(typed: &str, cx: &App) -> bool {
 
 /// A [`What`] being typed.
 pub(super) struct Field {
-    what: What,
-    input: Entity<InputState>,
+    pub(super) what: What,
+    pub(super) input: Entity<InputState>,
     /// The file's text when the box was last given it.
     known: String,
     /// Why what is typed was not written.
-    error: Option<String>,
+    pub(super) error: Option<String>,
 }
 
 /// The boxes of what is added, and why the last was not.
@@ -172,7 +197,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn field(&mut self, what: &What) -> Option<&mut Field> {
+    pub(super) fn field(&mut self, what: &What) -> Option<&mut Field> {
         self.fields.iter_mut().find(|field| field.what == *what)
     }
 
@@ -197,7 +222,11 @@ impl SettingsView {
     }
 
     /// Writes `choice` to the file.
-    fn make(choice: Choice, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+    pub(super) fn make(
+        choice: Choice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         crate::settings::choose(&choice, cx)?;
         if choice.is_of_token() {
             // The window reads again what it could not with the last token.
@@ -263,7 +292,11 @@ impl SettingsView {
     }
 
     /// `row` with `error` under it.
-    fn with_error(row: impl IntoElement, error: Option<&String>, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn with_error(
+        row: impl IntoElement,
+        error: Option<&String>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let danger = cx.theme().danger;
         let error = error.map(|error| {
             div()
@@ -277,13 +310,39 @@ impl SettingsView {
     }
 
     /// `name`, as wide as those of the other settings.
-    fn label(name: impl Into<SharedString>) -> gpui::Div {
+    pub(super) fn label(name: impl Into<SharedString>) -> gpui::Div {
         div().w(px(LABEL - 8.)).truncate().child(name.into())
     }
 
     /// `input`'s box, `width` wide, named `id` for tests.
-    fn boxed(input: &Entity<InputState>, id: String, width: f32) -> impl IntoElement + use<> {
+    pub(super) fn boxed(
+        input: &Entity<InputState>,
+        id: String,
+        width: f32,
+    ) -> impl IntoElement + use<> {
         (div().w(px(width)).debug_selector(move || id)).child(Input::new(input).small())
+    }
+
+    /// The button that puts `default` back in `field`, when it has something else.
+    pub(super) fn reset(field: &Field, default: String, cx: &mut Context<Self>) -> Option<Button> {
+        if field.known == default {
+            return None;
+        }
+        let what = field.what.clone();
+        let id = format!("{}-default", what.id());
+        let selector = id.clone();
+        let button = Button::new(SharedString::from(id))
+            .ghost()
+            .small()
+            .label("Default")
+            .debug_selector(move || selector)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if let Some(input) = this.field(&what).map(|field| field.input.clone()) {
+                    input.update(cx, |input, cx| input.set_value(default.clone(), window, cx));
+                }
+                this.save(&what, window, cx);
+            }));
+        Some(button)
     }
 
     /// The row of the setting `text`: `label`, its box, and what it is under it.
@@ -299,24 +358,8 @@ impl SettingsView {
             return div().into_any_element();
         };
         let default = text.get(&Settings::default()).to_owned();
-        let id = what.id();
-        let input = Self::boxed(&field.input, id.clone(), 360.);
-        let reset = (field.known != default).then(|| {
-            let id = format!("{id}-default");
-            let selector = id.clone();
-            Button::new(SharedString::from(id))
-                .ghost()
-                .small()
-                .label("Default")
-                .debug_selector(move || selector)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    let to = default.clone();
-                    if let Some(input) = this.field(&what).map(|field| field.input.clone()) {
-                        input.update(cx, |input, cx| input.set_value(to.clone(), window, cx));
-                    }
-                    this.choose_at(&what, Choice::Text(text, to), window, cx);
-                }))
-        });
+        let input = Self::boxed(&field.input, what.id(), 360.);
+        let reset = Self::reset(field, default, cx);
         let muted = cx.theme().muted_foreground;
         let about = div().pl(px(LABEL)).text_sm().text_color(muted).child(about);
         let row = h_flex()

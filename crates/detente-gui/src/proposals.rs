@@ -914,7 +914,11 @@ impl Workspace {
                     .gap_2()
                     .p_3()
                     .child(div().text_sm().text_color(muted).child("Edit the patch"))
-                    .child(Textarea::new(&editor).font_family("monospace").text_xs())
+                    .child(
+                        Textarea::new(&editor)
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_xs(),
+                    )
                     .children(
                         p.error
                             .clone()

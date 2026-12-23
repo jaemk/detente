@@ -1776,6 +1776,7 @@ dependencies = [
  "ropey",
  "rustix",
  "serde_json",
+ "shlex",
  "tempfile",
 ]
 

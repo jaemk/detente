@@ -656,14 +656,20 @@ fn the_settings_tab_switches_the_file_s_settings(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("settings-vim").is_none());
 }
 
-#[gpui::test]
-fn texts_are_typed_in_the_settings_tab_and_written_to_the_file(cx: &mut TestAppContext) {
+/// The settings tab of a window on a repository, with the settings file `text` at the path.
+fn settings_tab<'a>(
+    text: &str,
+    cx: &'a mut TestAppContext,
+) -> (
+    tempfile::TempDir,
+    std::path::PathBuf,
+    &'a mut gpui::VisualTestContext,
+) {
     use detente_gui::instance::Instance;
-    use gpui::VisualTestContext;
     cx.update(detente_gui::init);
     let dir = repo();
     let path = dir.path().join("config.toml");
-    write(&path, "[clone]\ndir = \"/src\" # mine\n", 1);
+    write(&path, text, 1);
     cx.update(|cx| settings::load(path.clone(), cx));
     let open = Command::Open {
         repo: dir.path().to_path_buf(),
@@ -674,28 +680,103 @@ fn texts_are_typed_in_the_settings_tab_and_written_to_the_file(cx: &mut TestAppC
     };
     run(cx, Target::Focused, open).unwrap();
     let handle = cx.update(|cx| cx.global::<Instance>().windows[0].handle);
-    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
-    vcx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(3000.)));
+    let vcx = gpui::VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(4000.)));
     vcx.dispatch_action(detente_gui::ShowSettings);
     vcx.run_until_parked();
+    (dir, path, vcx)
+}
 
-    let click = |vcx: &mut VisualTestContext, id: &'static str| {
-        let bounds = vcx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
-        vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
-        vcx.run_until_parked();
-    };
-    let put = |vcx: &mut VisualTestContext, id: &'static str, text: &str| {
-        click(vcx, id);
-        vcx.simulate_keystrokes("secondary-a backspace");
-        vcx.simulate_input(text);
-        vcx.run_until_parked();
-    };
-    let enter = |vcx: &mut VisualTestContext| {
-        vcx.simulate_keystrokes("enter");
-        vcx.run_until_parked();
-    };
-    let refused = |vcx: &mut VisualTestContext| vcx.debug_bounds("settings-refused").is_some();
+fn click(vcx: &mut gpui::VisualTestContext, id: &'static str) {
+    let bounds = vcx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
+    vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+}
+
+/// Types `text` over what the box `id` has.
+fn put(vcx: &mut gpui::VisualTestContext, id: &'static str, text: &str) {
+    click(vcx, id);
+    vcx.simulate_keystrokes("secondary-a backspace");
+    vcx.simulate_input(text);
+    vcx.run_until_parked();
+}
+
+fn press(vcx: &mut gpui::VisualTestContext, keys: &str) {
+    vcx.simulate_keystrokes(keys);
+    vcx.run_until_parked();
+}
+
+/// Whether the tab says why something was not written.
+fn refused(vcx: &mut gpui::VisualTestContext) -> bool {
+    vcx.debug_bounds("settings-refused").is_some()
+}
+
+#[gpui::test]
+fn a_language_servers_command_and_settings_are_edited_in_the_settings_tab(cx: &mut TestAppContext) {
+    let text = "[lsp]\ndont_ask = [\"gopls\"]\n\n# mine\n[lsp.settings.rust]\n# why\na.b = 1\n";
+    let (_dir, path, vcx) = settings_tab(text, cx);
     let read = || std::fs::read_to_string(&path).unwrap();
+    let lsp = |vcx: &mut gpui::VisualTestContext| vcx.update(|_, cx| settings::settings(cx).lsp);
+
+    // A command is typed as in a shell; none starts no server.
+    put(vcx, "settings-server-rust", "ra 'a b");
+    press(vcx, "enter");
+    assert!(refused(vcx));
+    put(vcx, "settings-server-rust", "ra 'a b' --x");
+    press(vcx, "enter");
+    assert!(!refused(vcx));
+    assert_eq!(lsp(vcx).servers["rust"], ["ra", "a b", "--x"]);
+    put(vcx, "settings-server-go", "");
+    press(vcx, "enter");
+    assert_eq!(lsp(vcx).servers["go"], [""; 0]);
+    // The default, by its button or typed, is not written.
+    click(vcx, "settings-server-rust-default");
+    put(vcx, "settings-server-go", "gopls");
+    press(vcx, "enter");
+    assert!(lsp(vcx).servers.is_empty());
+    assert!(vcx.debug_bounds("settings-server-rust-default").is_none());
+
+    click(vcx, "settings-ask-gopls");
+    assert!(lsp(vcx).dont_ask.is_empty());
+    assert!(vcx.debug_bounds("settings-ask-gopls").is_none());
+
+    // What a server is configured with is the file's text.
+    click(vcx, "settings-server-rust-settings");
+    // The end of the text, with keys that are the same on every platform.
+    press(vcx, "secondary-a right");
+    vcx.simulate_input("c =");
+    press(vcx, "secondary-enter");
+    assert!(refused(vcx));
+    vcx.simulate_input(" 2");
+    press(vcx, "secondary-enter");
+    assert!(vcx.debug_bounds("settings-server-rust-text").is_none());
+    assert!(
+        read().contains("\n# mine\n[lsp.settings.rust]\n# why\na.b = 1\nc = 2\n"),
+        "{}",
+        read()
+    );
+    // Not over settings the file was given since.
+    click(vcx, "settings-server-rust-settings");
+    let other = "[lsp.settings.rust]\nd = 3\n";
+    write(&path, other, 2);
+    vcx.simulate_input("e = 4\n");
+    click(vcx, "settings-server-rust-save");
+    assert!(refused(vcx));
+    assert_eq!(read(), other);
+    click(vcx, "settings-server-rust-cancel");
+    click(vcx, "settings-server-rust-settings");
+    press(vcx, "secondary-a backspace");
+    click(vcx, "settings-server-rust-save");
+    assert!(!refused(vcx));
+    assert!(lsp(vcx).settings.is_empty());
+}
+
+#[gpui::test]
+fn texts_are_typed_in_the_settings_tab_and_written_to_the_file(cx: &mut TestAppContext) {
+    use gpui::VisualTestContext;
+    let (_dir, path, vcx) = settings_tab("[clone]\ndir = \"/src\" # mine\n", cx);
+    let read = || std::fs::read_to_string(&path).unwrap();
+    let enter = |vcx: &mut VisualTestContext| press(vcx, "enter");
 
     // Written with enter, over what was there.
     put(vcx, "settings-clonedir", "/srv");

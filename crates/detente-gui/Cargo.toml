@@ -59,6 +59,7 @@ anyhow = "1"
 async-channel = "2.5.0"
 # Lays color overrides over gpui-component's theme files (WORKSP-11).
 serde_json = "1.0.154"
+shlex = "2.0.1"
 # Shows GitHub's times as local dates; already in gpui's tree.
 jiff = "1.1.1"
 
