@@ -27,7 +27,7 @@ crop() { # crop SHOT NAME [DIR]
 
 crop open-annotate code
 crop diff-lib diff
-crop pull-overview pull
+crop pull-docs pull
 crop docs-question question
 crop tour-step1 tour
 crop docs-findings findings
@@ -37,4 +37,4 @@ crop docs-vim vim
 crop docs-conflicts conflicts
 crop docs-wand conflicts-wand
 crop settings-dark dark
-crop pull-overview screenshot docs/landing
+crop pull-docs screenshot docs/landing

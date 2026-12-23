@@ -360,6 +360,10 @@ scenario_pull() {
     ".views[0].base == \"$fork\" and .views[0].rev == \"$head\""
   reaches "the conversation is beside it" '.side.section == "conversation" and (.side.hidden | not)'
   shot overview "header: 'open #7 Fix f3 and f20, add new', with an 'open' chip, a green chip with a check, an avatar, and 'ann', and a red one with a cross, an avatar, and 'reviewer', then a red 'conflicts' chip with a warning sign before the number, then under it 'someone', chips 'fix' -> 'main', '2 files +5 -2', and on the right icon buttons (threads '2/3' with up and down arrows, conversation '5' shown as selected, refresh, GitHub) and a filled Review; the diff starts right under the header; the side panel on the right has tabs Conversation (selected) and Activity, and the conversation leads with a Description card (bold and a list) above Checks; NOTES.md not listed; over the file list '1 / 2 viewed' and a bar a bit over half filled; lib.rs (src) with a yellow comment icon and 2, +2 -2, and a green check, new.rs (src) +3 with a dot for changed since viewed; Viewed with a green check at the right of the diff's heading; on the ruler right of the rows a yellow dot by the first change and a grey one by the second; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
+  # The docs' picture is without the Details card's error, as nothing reaches GitHub here.
+  gui click 1194 520
+  shot docs "as overview, with the Details card folded to its heading, no red text in it, and the Timeline's first events under Threads"
+  gui click 1194 520
   gui click 775 440
   sleep 0.5
   shot thread "clicking the thread put the cursor on the added line 'x * 3' (status 'line 12 added', the number green; row outlined), and the thread is outlined and filled: a 'line 12' heading, each comment under an avatar, bold name, and muted date (2026-11-30, 2026-12-01), a rule between them, and Reply and Resolve with icons"
