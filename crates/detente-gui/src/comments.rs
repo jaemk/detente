@@ -10,9 +10,92 @@ use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, IntoElement, RenderOnce, Window, div,
-    prelude::*,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, IntoElement, Pixels, RenderOnce,
+    ScrollHandle, Window, div, prelude::*, px,
 };
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// The comment a link led to: it is marked, and brought up, where it stays until the user scrolls.
+#[derive(Clone)]
+pub(crate) struct LedTo {
+    /// Its node id.
+    id: String,
+    held: Rc<Cell<Held>>,
+}
+
+impl LedTo {
+    /// The one of `items` that `comment` names ([`detente_core::links::Link::comment`]).
+    pub fn find(items: &[TimelineItem], comment: &str) -> Option<LedTo> {
+        let mut said = items.iter().filter_map(TimelineItem::said);
+        let (id, _) = said.find(|(_, url)| detente_core::links::is_of_comment(url, comment))?;
+        Some(LedTo {
+            id: id.to_owned(),
+            held: Rc::new(Cell::new(Held::Wanted)),
+        })
+    }
+
+    /// `card`, marked when it shows the comment `item`, and held at the top of what `scroll`
+    /// scrolls.
+    pub fn mark<E: Styled + ParentElement>(
+        to: Option<&LedTo>,
+        item: &TimelineItem,
+        card: E,
+        scroll: &ScrollHandle,
+        cx: &App,
+    ) -> E {
+        let is = |to: &&LedTo| item.said().is_some_and(|(id, _)| id == to.id);
+        let Some(to) = to.filter(is) else {
+            return card;
+        };
+        let (held, scroll) = (to.held.clone(), scroll.clone());
+        let bring_up = gpui::canvas(
+            move |card, window, cx| {
+                let (mut offset, end) = (scroll.offset(), -scroll.max_offset().y);
+                match held.get() {
+                    Held::Let => return,
+                    // At the end of what got shorter, it was not the user who scrolled.
+                    Held::At(at) if at != offset.y && !(offset.y <= end && at < end) => {
+                        return held.set(Held::Let);
+                    }
+                    Held::Wanted | Held::At(_) => {}
+                }
+                // The bounds scrolled in are this frame's: they are set before what they hold.
+                let top = offset.y + scroll.bounds().top() + px(8.) - card.top();
+                let top = top.max(end).min(px(0.));
+                held.set(Held::At(top));
+                if top != offset.y {
+                    offset.y = top;
+                    scroll.set_offset(offset);
+                    // Asked for while drawing, it would not be drawn again.
+                    window.defer(cx, |window, _| window.refresh());
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .size_full();
+        card.relative().border_color(cx.theme().ring).child(
+            div()
+                .debug_selector(|| "comment-led-to".into())
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .child(bring_up),
+        )
+    }
+}
+
+/// Whether a comment is kept at the top while what is above it is read and changes its height.
+#[derive(Clone, Copy, PartialEq)]
+enum Held {
+    /// It was not drawn yet.
+    Wanted,
+    /// It is, by scrolling to this offset.
+    At(Pixels),
+    /// The user scrolled since.
+    Let,
+}
 
 /// A comment found by node id.
 pub(crate) struct Found<'a> {

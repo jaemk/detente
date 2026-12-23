@@ -103,6 +103,8 @@ pub struct PullViewState {
     /// The box a comment on the whole pull request is typed in.
     pub(super) comment: Entity<TextareaState>,
     pub(super) timeline_scroll: ScrollHandle,
+    /// The comment of the timeline a link led to.
+    pub(super) led_to: Option<crate::comments::LedTo>,
     /// Whether the file list leaves out files marked viewed.
     pub unviewed_only: bool,
     /// The pull request's full range, while the diff is limited to part of it (REVIEW-7).
@@ -249,6 +251,7 @@ impl PullViewState {
                     .placeholder("Comment on the pull request")
             }),
             timeline_scroll: ScrollHandle::new(),
+            led_to: None,
             unviewed_only: false,
             full_range: None,
             range_start: None,

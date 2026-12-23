@@ -68,7 +68,7 @@ archived repositories (`Client::concerning`, the 50 updated last, with how many 
 Mentioned those assigned to the viewer or mentioning them, or with Created the viewer's own
 (NextReview then goes by the listed repository's requests),
 each row naming its repository. Its Inbox lists the viewer's unread notifications, the 50 updated
-last (`Client::notices`, `crates/detente-gui/src/pulls/inbox.rs`): a click opens what one is about,
+last (`Client::notices`, `crates/detente-gui/src/pulls/inbox.rs`): a click opens what one is about, at its latest comment unless a review is asked for,
 in the browser when the app has no tab for it, and marks it read on GitHub, and its Done button
 takes it out (back, with why, when GitHub refuses). GitHub gives them to a classic token only (the
 `gh` CLI's too), and with another the tab says so. The tab is read again with the lists and stays when another work tree
@@ -302,9 +302,9 @@ request is read again; agents have no tool for it. In descriptions, comments, an
 of the repository, `OWNER/NAME#N` to another's, `@name` to the user, and a whole commit hash to the
 commit, an address of one of these on the same host is shown by its name, and `:name:` is its
 emoji, as on GitHub, leaving code, links, other URLs, and HTML alone (`github::link_references`).
-A click on a link to a pull request, an issue, an Actions run, a commit, or a file opens it here
+A click on a link to a pull request, an issue, a comment on one, an Actions run, a commit, or a file opens it here
 when a folder known has its repository (WORKSP-17), GitHub being asked which of the first two N is;
-with secondary held or the middle button, and for any other page or a place in a conversation, it
+with secondary held or the middle button, and for any other page, it
 opens in the browser (`crates/detente-gui/src/markdown.rs`). GitHub's alerts (`> [!NOTE]`) have
 their title, icon, and color, in Markdown files and agents' text too, and a `<details>` shows its
 summary until it is clicked (`github::fold_details`), which holds until the app closes; one in a

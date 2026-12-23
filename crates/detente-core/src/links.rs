@@ -17,6 +17,9 @@ pub enum Link {
         /// `None`: of the repository in front (`#12`).
         repository: Option<Repository>,
         number: u64,
+        /// The comment or review it is to, as GitHub's addresses name it: `issuecomment-1`,
+        /// `pullrequestreview-1`, or `discussion_r1`.
+        comment: Option<String>,
     },
     File {
         repository: Repository,
@@ -28,6 +31,8 @@ pub enum Link {
     Issue {
         repository: Repository,
         number: u64,
+        /// As a pull request's.
+        comment: Option<String>,
     },
     /// A run of a GitHub Actions workflow.
     Run {
@@ -62,6 +67,7 @@ pub fn is_url(arg: &str) -> bool {
 ///   `detente://commit/OWNER/NAME/SHA`, the same way
 /// - `detente://open?repo=OWNER/NAME&path=PATH&line=N` (`N-M` for lines, `rev=REV` for a
 ///   revision; without `path`, the repository)
+/// - one of a pull request or an issue with a comment's place after it (`#issuecomment-1`)
 /// - a GitHub URL of a pull request, an issue, an Actions run or a job of one, a commit, a file
 ///   (`/blob/REV/PATH#L1-L9`), or a repository
 /// - what [`github::parse_pull`] takes, e.g. `OWNER/NAME#N`
@@ -73,20 +79,44 @@ pub fn parse(text: &str) -> Option<Link> {
     }
 }
 
+/// The comment that `anchor`, the part of a page's address after `#`, is of. In a pull request's
+/// files a comment is `r1` in place of `discussion_r1`.
+fn comment_at(anchor: &str) -> Option<String> {
+    let of = |kind: &str| {
+        (anchor.strip_prefix(kind))
+            .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+    };
+    if let Some(id) = of("discussion_r").or_else(|| of("r")) {
+        return Some(format!("discussion_r{id}"));
+    }
+    (["issuecomment-", "pullrequestreview-"].into_iter())
+        .any(|kind| of(kind).is_some())
+        .then(|| anchor.to_owned())
+}
+
+/// Whether `url` is the page of `comment` ([`Link::comment`]).
+pub fn is_of_comment(url: &str, comment: &str) -> bool {
+    let anchor = url.split_once('#').map(|(_, anchor)| anchor);
+    anchor.and_then(comment_at).as_deref() == Some(comment)
+}
+
 fn own(rest: &str) -> Option<Link> {
     let (what, query) = rest.split_once('?').unwrap_or((rest, ""));
     let (what, path) = what.split_once('/').unwrap_or((what, ""));
     match what {
         "pr" => {
+            let (path, anchor) = path.split_once('#').unwrap_or((path, ""));
             let (repository, number) = path.trim_end_matches('/').rsplit_once('/')?;
             Some(Link::Pull {
                 repository: Some(parse_repository(repository)?),
                 number: number.parse().ok().filter(|n| *n > 0)?,
+                comment: comment_at(anchor),
             })
         }
         "issue" | "run" | "commit" => {
+            let (path, anchor) = path.split_once('#').unwrap_or((path, ""));
             let (repository, which) = path.trim_end_matches('/').rsplit_once('/')?;
-            numbered(what, parse_repository(repository)?, which)
+            numbered(what, parse_repository(repository)?, which, anchor)
         }
         "open" => {
             let value = |name: &str| {
@@ -110,12 +140,17 @@ fn own(rest: &str) -> Option<Link> {
     }
 }
 
-/// The link to `which` issue, run, or commit, as `what` says, of `repository`.
-fn numbered(what: &str, repository: Repository, which: &str) -> Option<Link> {
+/// The link to `which` issue, run, or commit, as `what` says, of `repository`, at `anchor` of its
+/// page.
+fn numbered(what: &str, repository: Repository, which: &str, anchor: &str) -> Option<Link> {
     let number = || which.parse().ok().filter(|n| *n > 0);
     let sha = || (4..=64).contains(&which.len()) && which.bytes().all(|b| b.is_ascii_hexdigit());
     match what {
-        "issue" => number().map(|number| Link::Issue { repository, number }),
+        "issue" => number().map(|number| Link::Issue {
+            repository,
+            number,
+            comment: comment_at(anchor),
+        }),
         "run" => number().map(|id| Link::Run { repository, id }),
         "commit" => sha().then(|| Link::Commit {
             repository,
@@ -126,25 +161,26 @@ fn numbered(what: &str, repository: Repository, which: &str) -> Option<Link> {
 }
 
 fn github(text: &str) -> Option<Link> {
+    let (url, anchor) = text.split_once('#').unwrap_or((text, ""));
     if let Some(pull) = github::parse_pull(text) {
         let known = |r: &Repository| parse_repository(&r.to_string()).is_some();
         return (pull.repository.as_ref().is_none_or(known)).then_some(Link::Pull {
             repository: pull.repository,
             number: pull.number,
+            comment: comment_at(anchor),
         });
     }
     let repository = parse_repository(text).filter(|_| is_url(text))?;
-    let (url, anchor) = text.split_once('#').unwrap_or((text, ""));
     let url = url.split('?').next().unwrap_or(url).trim_end_matches('/');
     // `https:`, ``, HOST, OWNER, NAME, then what of it.
     let parts: Vec<String> = url.split('/').skip(5).map(unescape).collect();
     let named: Vec<&str> = parts.iter().map(String::as_str).collect();
     match named[..] {
         [] => Some(Link::Repository(repository)),
-        ["issues", number] => numbered("issue", repository, number),
+        ["issues", number] => numbered("issue", repository, number, anchor),
         // With `/job/ID` or `/attempts/N` after it.
-        ["actions", "runs", id, ..] => numbered("run", repository, id),
-        ["commit", sha] => numbered("commit", repository, sha),
+        ["actions", "runs", id, ..] => numbered("run", repository, id, anchor),
+        ["commit", sha] => numbered("commit", repository, sha, anchor),
         ["blob", ..] => {
             let parts = &parts[1..];
             let places: Vec<_> = (1..parts.len().min(BRANCH_PARTS + 1))
@@ -208,12 +244,25 @@ impl Link {
         }
     }
 
+    /// The comment of a pull request or an issue that it is to.
+    pub fn comment(&self) -> Option<&str> {
+        match self {
+            Link::Pull { comment, .. } | Link::Issue { comment, .. } => comment.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// What names its comment at the end of an address.
+    fn anchor(&self) -> String {
+        (self.comment()).map_or(String::new(), |comment| format!("#{comment}"))
+    }
+
     /// Its page on GitHub.
     pub fn page(&self) -> Option<String> {
         let url = self.repository()?.url();
         Some(match self {
-            Link::Pull { number, .. } => format!("{url}/pull/{number}"),
-            Link::Issue { number, .. } => format!("{url}/issues/{number}"),
+            Link::Pull { number, .. } => format!("{url}/pull/{number}{}", self.anchor()),
+            Link::Issue { number, .. } => format!("{url}/issues/{number}{}", self.anchor()),
             Link::Run { id, .. } => format!("{url}/actions/runs/{id}"),
             Link::Commit { sha, .. } => format!("{url}/commit/{sha}"),
             Link::Repository(_) => url,
@@ -235,8 +284,12 @@ impl Link {
     pub fn own(&self) -> Option<String> {
         let repository = self.repository()?;
         Some(match self {
-            Link::Pull { number, .. } => format!("{SCHEME}pr/{repository}/{number}"),
-            Link::Issue { number, .. } => format!("{SCHEME}issue/{repository}/{number}"),
+            Link::Pull { number, .. } => {
+                format!("{SCHEME}pr/{repository}/{number}{}", self.anchor())
+            }
+            Link::Issue { number, .. } => {
+                format!("{SCHEME}issue/{repository}/{number}{}", self.anchor())
+            }
             Link::Run { id, .. } => format!("{SCHEME}run/{repository}/{id}"),
             Link::Commit { sha, .. } => format!("{SCHEME}commit/{repository}/{sha}"),
             Link::Repository(_) => format!("{SCHEME}open?repo={repository}"),
@@ -271,9 +324,12 @@ impl Link {
             Link::Pull {
                 repository: Some(repository),
                 number,
+                ..
             } => format!("{repository}#{number}"),
             Link::Pull { number, .. } => format!("#{number}"),
-            Link::Issue { repository, number } => format!("issue {repository}#{number}"),
+            Link::Issue {
+                repository, number, ..
+            } => format!("issue {repository}#{number}"),
             Link::Run { repository, id } => format!("run {id} of {repository}"),
             Link::Commit { repository, sha } => {
                 format!("{} in {repository}", &sha[..sha.len().min(7)])
@@ -290,10 +346,15 @@ impl Link {
 }
 
 /// Whether the app shows all that the page `url` does: a pull request, an issue, an Actions run,
-/// a commit, or a file, and not a place in a conversation or a page within one of these.
+/// a comment on one of the first two, a commit, or a file, and not a page within one of these.
 pub fn shown_here(url: &str) -> bool {
+    let link = parse(url);
+    let url = match link.as_ref().and_then(Link::comment) {
+        Some(_) => url.split('#').next().unwrap_or(url),
+        None => url,
+    };
     let whole = !url.contains(['#', '?']);
-    match parse(url) {
+    match link {
         Some(Link::Pull { number, .. }) => {
             whole
                 && ["", "/files", "/changes", "/checks"].iter().any(|tab| {
@@ -375,6 +436,7 @@ mod tests {
         Some(Link::Pull {
             repository: name.map(|name| parse_repository(name).unwrap()),
             number,
+            comment: None,
         })
     }
 
@@ -395,7 +457,10 @@ mod tests {
             "/pull/12",
             "/pull/12/files",
             "/pull/12/",
+            "/pull/12#issuecomment-1",
+            "/pull/12/files#r5",
             "/issues/3",
+            "/issues/3#issuecomment-1",
             "/actions/runs/5",
             "/commit/0123abcd",
             "/blob/main/src/a.rs#L3",
@@ -404,10 +469,10 @@ mod tests {
         }
         for path in [
             "",
-            "/pull/12#issuecomment-1",
+            "/pull/12#event-1",
             "/pull/12/files#diff-1",
+            "/pull/12/commits/0123abcd#r5",
             "/pull/12/commits/0123abcd",
-            "/issues/3#issuecomment-1",
             "/issues?q=x",
             "/releases",
         ] {
@@ -488,6 +553,7 @@ mod tests {
             Link::Issue {
                 repository: repository(),
                 number: 3,
+                comment: None,
             },
             Link::Run {
                 repository: repository(),
@@ -500,7 +566,7 @@ mod tests {
         );
         for (link, to) in [
             ("detente://issue/o/n/3", &issue),
-            ("https://github.com/o/n/issues/3#issuecomment-1", &issue),
+            ("https://github.com/o/n/issues/3#top", &issue),
             ("detente://run/o/n/987", &run),
             ("https://github.com/o/n/actions/runs/987", &run),
             ("https://github.com/o/n/actions/runs/987/job/65?pr=1", &run),
@@ -513,6 +579,34 @@ mod tests {
             assert_eq!(parse(&link.own().unwrap()).as_ref(), Some(&link));
             assert_eq!(parse(&link.page().unwrap()).as_ref(), Some(&link));
         }
+    }
+
+    #[test]
+    fn links_to_comments_keep_which() {
+        for (link, comment) in [
+            ("/pull/3#issuecomment-1", "issuecomment-1"),
+            ("/pull/3#pullrequestreview-2", "pullrequestreview-2"),
+            ("/pull/3#discussion_r4", "discussion_r4"),
+            ("/pull/3/files#r4", "discussion_r4"),
+            ("/pull/3/changes?w=1#r4", "discussion_r4"),
+            ("/issues/3#issuecomment-5", "issuecomment-5"),
+        ] {
+            let link = parse(&format!("https://github.com/o/n{link}")).unwrap();
+            assert_eq!(link.comment(), Some(comment));
+            assert_eq!(parse(&link.own().unwrap()).as_ref(), Some(&link));
+            let page = link.page().unwrap();
+            assert_eq!(parse(&page).as_ref(), Some(&link));
+            assert!(is_of_comment(&page, comment));
+            assert!(!is_of_comment(&page, "issuecomment-9"));
+        }
+        for anchor in ["", "issuecomment-", "issuecomment-1x", "r", "event-1"] {
+            let link = parse(&format!("https://github.com/o/n/pull/3#{anchor}")).unwrap();
+            assert_eq!(link.comment(), None, "{anchor}");
+        }
+        assert!(!is_of_comment(
+            "https://github.com/o/n/pull/3",
+            "issuecomment-1"
+        ));
     }
 
     #[test]
@@ -532,7 +626,7 @@ mod tests {
             (
                 "/pull/12#issuecomment-1",
                 Some("pr/o/n/12#issuecomment-1"),
-                Some("pr/o/n/12".into()),
+                Some("pr/o/n/12#issuecomment-1".into()),
             ),
             ("/pulls", Some("pr/o/n"), None),
             ("/issues/3", Some("issue/o/n/3"), Some("issue/o/n/3".into())),

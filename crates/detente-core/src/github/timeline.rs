@@ -319,6 +319,14 @@ impl TimelineItem {
         }
     }
 
+    /// The node id of a review or comment, and the address of its page.
+    pub fn said(&self) -> Option<(&str, &str)> {
+        match &self.event {
+            Event::Review { id, url, .. } | Event::Comment { id, url, .. } => Some((id, url)),
+            _ => None,
+        }
+    }
+
     /// The Markdown body of a review or comment, when it has one.
     pub fn body(&self) -> Option<&str> {
         match &self.event {

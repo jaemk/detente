@@ -168,8 +168,8 @@ Drag the tree's right edge to resize it. Its hide button (or `secondary-b`, or V
 
 ## Links
 
-File > Open Link... (`secondary-k secondary-l`) opens a link to a pull request, an issue, a [GitHub Actions run](review.md#github-actions-runs), a commit, a file, or a repository: GitHub's, `OWNER/NAME#N`, or `#N` for the repository shown. One on the clipboard is typed already. The command palette takes them too.
+File > Open Link... (`secondary-k secondary-l`) opens a link to a pull request, an issue, a [GitHub Actions run](review.md#github-actions-runs), a commit, a file, or a repository: GitHub's, `OWNER/NAME#N`, or `#N` for the repository shown. A link to a comment or a review (`#issuecomment-N`, `#pullrequestreview-N`, `#discussion_rN`) opens at it. One on the clipboard is typed already. The command palette takes them too.
 
-`detente://` links open in the app from a browser or another program, on Linux after `detente install-desktop` ([install](install.md#linux-applications-menu)): `detente://pr/OWNER/NAME/N`, `detente://issue/OWNER/NAME/N`, `detente://run/OWNER/NAME/ID`, `detente://commit/OWNER/NAME/SHA`, and `detente://open?repo=OWNER/NAME&path=PATH&line=N`.
+`detente://` links open in the app from a browser or another program, on Linux after `detente install-desktop` ([install](install.md#linux-applications-menu)): `detente://pr/OWNER/NAME/N`, `detente://issue/OWNER/NAME/N`, `detente://run/OWNER/NAME/ID`, `detente://commit/OWNER/NAME/SHA`, and `detente://open?repo=OWNER/NAME&path=PATH&line=N`. The first two take a comment's place after them, as GitHub's do.
 
 A link opens from the folder that has its repository, of those opened lately and the clones in `~/src`. With none, the window offers to clone it. A file at a revision that is not fetched shows as it is in the work tree, and says so.

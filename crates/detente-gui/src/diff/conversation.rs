@@ -108,6 +108,13 @@ fn lead(event: &Event, badge: crate::avatars::Badge, color: Hsla) -> AnyElement 
 pub(crate) enum GoTo {
     /// The review thread with this node id.
     Thread(String),
+    /// A comment or review, by what names it in a link
+    /// ([`Link::comment`](detente_core::links::Link::comment)).
+    Comment {
+        comment: String,
+        /// Whether the pull request was read for it.
+        read: bool,
+    },
     /// A changed file.
     File(PathBuf),
 }
@@ -304,6 +311,37 @@ impl DiffView {
                     return;
                 };
                 ("thread", self.go_to_thread(index, window, cx))
+            }
+            Some(GoTo::Comment { comment, read }) => {
+                let pull = self.pull.as_ref();
+                let thread = pull.and_then(|pull| {
+                    (pull.threads.iter()).position(|thread| {
+                        let mut comments = thread.comments.iter();
+                        comments.any(|c| detente_core::links::is_of_comment(&c.url, &comment))
+                    })
+                });
+                let led_to =
+                    pull.and_then(|pull| crate::comments::LedTo::find(&pull.timeline, &comment));
+                let went = if let Some(index) = thread {
+                    self.go_to_thread(index, window, cx)
+                } else if led_to.is_some() {
+                    self.pr.led_to = led_to;
+                    self.show_conversation(true, window, cx);
+                    Ok(())
+                } else if !read || self.pr.refreshing || self.pr.partial {
+                    // It may be newer than what is shown.
+                    self.pr.go_to = Some(GoTo::Comment {
+                        comment,
+                        read: true,
+                    });
+                    match self.pr.refreshing || self.pr.partial {
+                        true => Ok(()),
+                        false => self.refresh_pull(window, cx),
+                    }
+                } else {
+                    Err("it was deleted, or is not among those read".into())
+                };
+                ("comment", went)
             }
             Some(GoTo::File(path)) => ("file", self.go_to_file(&path, window, cx)),
         };
@@ -1332,6 +1370,10 @@ impl DiffView {
                         .rounded_md()
                         .border_color(border)
                         .bg(sidebar)
+                })
+                .map(|d| {
+                    let scroll = &self.pr.timeline_scroll;
+                    crate::comments::LedTo::mark(self.pr.led_to.as_ref(), item, d, scroll, cx)
                 })
                 .child(
                     h_flex()
