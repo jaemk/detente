@@ -13,12 +13,15 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   link commit hashes and `owner/name#12`, and show an address on GitHub by its name.
 - For You has an Inbox: your unread GitHub notifications, to open or mark done. Created lists your
   own open pull requests in every repository.
+- The commit graph has a search box (`ctrl-f`, `cmd-f` on macOS): words of the message,
+  `author:NAME`, `path:src/`, or a hash. Escape goes back to the graph, at the commit selected.
 
 ### Changed
 
 - Links in descriptions, comments, and Markdown files to pull requests, issues, Actions runs,
   commits, and files open in the app when a folder has their repository. Holding ctrl (cmd on macOS)
   opens them in the browser.
+- The commit graph dims merges, and shows code in subjects without its backticks.
 
 ### Fixed
 

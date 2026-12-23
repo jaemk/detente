@@ -15,23 +15,29 @@ use detente_core::operation::Operation;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::checkbox::Checkbox;
+use gpui::component::input::{Input, InputEvent, InputState, Search, SelectAll};
 use gpui::component::native_menu::NativeMenu;
 use gpui::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, Hsla, MouseButton, MouseDownEvent, PathBuilder,
-    ScrollStrategy, UniformListScrollHandle, Window, div, point, prelude::*, px, uniform_list,
+    ScrollStrategy, Task, UniformListScrollHandle, Window, div, point, prelude::*, px,
+    uniform_list,
 };
 
 pub use rebase::{Planning, Rebased};
 
 use crate::branches::{Choice, GitChoice};
 use crate::workspace::{View, Workspace};
-use crate::{Confirm, GRAPH_CONTEXT, SelectNext, SelectPrevious};
+use crate::{Cancel, Confirm, GRAPH_CONTEXT, SearchCommits, SelectNext, SelectPrevious};
 
 /// How many commits are read at first, and how many more each time the end is reached.
 const PAGE: usize = 500;
 /// How often the repository is looked at for commits made and branches moved.
 const EVERY: Duration = Duration::from_secs(2);
+/// How long after a key in the search box git is asked.
+const SEARCH_DELAY: Duration = Duration::from_millis(250);
+/// The most commits read to show one that a search found where it is in the graph.
+const FAR: usize = 20 * PAGE;
 /// A row's height, a lane's width, and the most lanes drawn: what is further right is cut off.
 const ROW: f32 = 24.;
 const LANE: f32 = 14.;
@@ -46,6 +52,13 @@ pub struct GraphView {
     lanes: Vec<Lanes>,
     /// Those of them in what is checked out, when its commit is one.
     in_branch: Option<HashSet<String>>,
+    /// The box to search the commits, which lists those found in place of the graph.
+    pub search: Entity<InputState>,
+    /// What was asked for last in it, trimmed.
+    searched: String,
+    /// Whether to go to the selected commit once the graph is read.
+    reveal: bool,
+    typing: Task<()>,
     /// The commits being edited to rebase, shown in place of the graph.
     pub planning: Option<Planning>,
     /// How many commits are asked for, and whether there are more.
@@ -64,7 +77,17 @@ pub struct GraphView {
 }
 
 impl GraphView {
-    pub(crate) fn new(repo: Repo, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(repo: Repo, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Search messages and hashes, author:name, path:src/")
+        });
+        cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.search_soon(cx);
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(EVERY).await;
@@ -86,6 +109,10 @@ impl GraphView {
             commits: Vec::new(),
             lanes: Vec::new(),
             in_branch: None,
+            search,
+            searched: String::new(),
+            reveal: false,
+            typing: Task::ready(()),
             planning: None,
             count: PAGE,
             more: false,
@@ -136,28 +163,47 @@ impl GraphView {
         }
         self.reading = true;
         let (repo, all, count) = (self.repo.clone(), self.all, self.count);
+        let searched = self.searched.clone();
         let reading = cx.background_spawn(async move {
             // Before the commits: one made meanwhile is found by the next look.
             let state = repo.graph_state().map_err(|e| e.to_string())?;
             // One more than listed says whether there are older ones.
-            let mut commits = repo.graph(all, count + 1).map_err(|e| e.to_string())?;
+            let commits = match searched.is_empty() {
+                true => repo.graph(all, count + 1),
+                false => repo.search_commits(&searched, all, count + 1),
+            };
+            let mut commits = commits.map_err(|e| e.to_string())?;
             let more = commits.len() > count;
             commits.truncate(count);
-            let lanes = lanes(&commits);
-            let in_branch = in_branch(&commits);
-            Ok::<_, String>((state, commits, lanes, in_branch, more))
+            // Those found are not each other's parents, so nothing joins them, and which are in
+            // the branch is not known.
+            let (lanes, in_branch) = match searched.is_empty() {
+                true => (lanes(&commits), in_branch(&commits)),
+                false => (vec![Lanes::default(); commits.len()], None),
+            };
+            Ok::<_, String>((state, commits, lanes, in_branch, more, searched))
         });
         cx.spawn(async move |this, cx| {
             let read = reading.await;
             let _ = this.update(cx, |this, cx| {
                 this.reading = false;
                 match read {
-                    Ok((state, commits, lanes, in_branch, more)) => {
+                    // Another search was typed meanwhile, and is read next.
+                    Ok((.., searched)) if searched != this.searched => {}
+                    Ok((state, commits, lanes, in_branch, more, _)) => {
                         this.state = Some(state);
                         this.in_branch = in_branch;
                         (this.commits, this.lanes, this.more) = (commits, lanes, more);
                         this.error = None;
-                        if this.selected_row().is_none() {
+                        if let Some(at) = this.selected_row() {
+                            if std::mem::take(&mut this.reveal) {
+                                this.scroll.scroll_to_item(at, ScrollStrategy::Center);
+                            }
+                        } else if this.reveal && this.more && this.count < FAR {
+                            this.count *= 2;
+                            this.again = true;
+                        } else {
+                            this.reveal = false;
                             this.selected = this.commits.first().map(|c| c.hash.clone());
                         }
                     }
@@ -171,6 +217,36 @@ impl GraphView {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Asks for what the search box says once it is not typed in for a moment.
+    fn search_soon(&mut self, cx: &mut Context<Self>) {
+        self.typing = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SEARCH_DELAY).await;
+            let _ = this.update(cx, |this, cx| {
+                let text = this.search.read(cx).value().trim().to_owned();
+                if text == this.searched {
+                    return;
+                }
+                // The graph is back at the commit selected among those found.
+                this.reveal = text.is_empty();
+                this.searched = text;
+                this.count = PAGE;
+                this.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                this.read(cx);
+            });
+        });
+    }
+
+    /// Escape: empties the search box, and gives the keys back to the rows.
+    fn leave_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |search, cx| {
+            if !search.value().is_empty() {
+                search.set_value("", window, cx);
+            }
+        });
+        self.search_soon(cx);
+        window.focus(&self.focus, cx);
     }
 
     fn selected_row(&self) -> Option<usize> {
@@ -190,6 +266,12 @@ impl GraphView {
         self.selected = Some(self.commits[at].hash.clone());
         self.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
         cx.notify();
+    }
+
+    fn go_to_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search
+            .update(cx, |search, cx| search.focus(window, cx));
+        window.dispatch_action(Box::new(SelectAll), cx);
     }
 
     fn show_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -316,6 +398,7 @@ impl GraphView {
 
     fn row(&self, at: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (commit, lanes) = (self.commits.get(at)?, self.lanes.get(at)?);
+        let merge = commit.parents.len() > 1;
         let theme = cx.theme();
         let (muted, active, hover) = (theme.muted_foreground, theme.list_active, theme.list_hover);
         let label = |label: &Label| {
@@ -357,7 +440,8 @@ impl GraphView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child(commit.subject.clone()),
+                    .when(merge, |d| d.text_color(muted))
+                    .child(crate::chrome::title(&commit.subject, cx)),
             )
             .child(
                 h_flex()
@@ -481,8 +565,13 @@ impl Render for GraphView {
             let theme = cx.theme();
             (theme.muted_foreground, theme.danger, theme.border)
         };
+        let found = !self.searched.is_empty();
         let shown = match self.commits.len() {
             0 if self.reading => "reading...".to_owned(),
+            0 if found => "no commit found".into(),
+            1 if found => "1 commit found".into(),
+            n if found && self.more => format!("the newest {n} found"),
+            n if found => format!("{n} commits found"),
             0 => "no commits yet".into(),
             1 => "1 commit".into(),
             n if self.more => format!("the newest {n} commits"),
@@ -508,7 +597,22 @@ impl Render for GraphView {
                         this.read(cx);
                     })),
             )
-            .child(div().flex_1().text_color(muted).child(shown))
+            .child(
+                div().w(px(420.)).min_w(px(120.)).child(
+                    Input::new(&self.search)
+                        .small()
+                        .cleanable(true)
+                        .prefix(Icon::from(IconName::Search).xsmall().text_color(muted)),
+                ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(muted)
+                    .child(shown),
+            )
             .child(
                 Button::new("graph-fetch")
                     .ghost()
@@ -546,6 +650,12 @@ impl Render for GraphView {
                 }
                 this.show_selected(window, cx);
             }))
+            .on_action(
+                cx.listener(|this, _: &SearchCommits, window, cx| this.go_to_search(window, cx)),
+            )
+            // Edit > Find in File.
+            .on_action(cx.listener(|this, _: &Search, window, cx| this.go_to_search(window, cx)))
+            .on_action(cx.listener(|this, _: &Cancel, window, cx| this.leave_search(window, cx)))
             .child(header)
             .children(
                 (self.error.clone())
@@ -574,7 +684,7 @@ impl Workspace {
         let (pane, index, graph) = match found {
             Some(at) => at,
             None => {
-                let graph = cx.new(|cx| GraphView::new(repo, cx));
+                let graph = cx.new(|cx| GraphView::new(repo, window, cx));
                 cx.subscribe_in(&graph, window, |this, graph, done: &Rebased, window, cx| {
                     let repo = graph.read(cx).repo().clone();
                     this.started(done.0.clone(), repo, window, cx)

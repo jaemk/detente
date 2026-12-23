@@ -112,6 +112,8 @@ Git > Stash Changes... sets the work tree's changes aside, untracked files too. 
 
 `secondary-alt-g` (Git > Commit Graph) opens a tab with the repository's commits, newest first, joined to their parents by lines, with the branches and tags at each. Untick All branches for only the commits of what is checked out. Up and down select a commit, and enter or a click shows what it changed.
 
+`secondary-f` searches the whole history: words of the message, `author:NAME`, `path:src/` for commits that changed a file there, or the start of a hash. Escape goes back to the graph, at the commit selected.
+
 Right-click a commit to copy its hash, switch to a branch there, check it out, make a branch at it, merge it, rebase onto it, cherry-pick it, or revert it. Git > Merge Branch... and Git > Rebase onto Branch... choose from a list of branches instead. What stops for conflicts opens the [conflicts](conflicts.md), with Continue and Abort.
 
 ### Interactive rebase

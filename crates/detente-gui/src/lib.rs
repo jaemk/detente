@@ -450,6 +450,8 @@ actions!(
         FindInDiff,
         /// Find text in the shown file across the conflict view's columns.
         FindInConflicts,
+        /// Search the commit graph's commits (GITOPS-8).
+        SearchCommits,
         /// Go to the next match of a diff's find, wrapping.
         FindNext,
         /// Go to the previous match of a diff's find, wrapping.
@@ -906,6 +908,12 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("up", SelectPrevious, Some(GRAPH_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(GRAPH_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(GRAPH_CONTEXT)),
+        KeyBinding::new("escape", Cancel, Some(GRAPH_CONTEXT)),
+        KeyBinding::new(
+            secondary("cmd-f", "ctrl-f"),
+            SearchCommits,
+            Some(GRAPH_CONTEXT),
+        ),
         KeyBinding::new("up", SelectPrevious, Some(TEST_RUN_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(TEST_RUN_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(TEST_RUN_CONTEXT)),

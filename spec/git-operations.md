@@ -188,7 +188,14 @@ it (`HEAD`, branches, remotes' branches, tags; the branch checked out in bold), 
 date, and hash. All branches, ticked at first, lists every branch's and tag's commits, else only
 those of `HEAD`. 500 are read, and 500 more as the end is reached. At most 16 lanes are drawn. The
 graph is read again when a ref or `HEAD` moved, looked for every 2 seconds while the tab is in
-front.
+front. Merges are dimmed, and code in a subject shows as in a pull request's title.
+
+SearchCommits (secondary-f there, or Edit > Find in File) goes to a search box, which lists the
+commits found (`Repo::search_commits`) in place of the graph, with no lanes: words in the message,
+each in it whatever the case, `author:NAME`, and `path:PART` of a file it changed, with double quotes
+around what has spaces. A hash's start alone finds its commit, also one of no branch listed. The
+whole history is searched, 500 listed at first. Escape empties the box, and the graph is back at the
+commit selected among those found, read 10000 deep for it at most.
 
 Up and down select a commit; enter, or a click, shows what it changed. Its right-click menu copies
 the hash, switches to a branch there, checks the commit out, makes a branch at it, and starts the
