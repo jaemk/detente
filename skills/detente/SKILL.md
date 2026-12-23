@@ -50,6 +50,11 @@ detente agent --session S await_answer '{"question": 1, "timeout_seconds": 0}'
 - `detente agent tools` lists the tools, and `detente agent tools TOOL` prints a tool's
   description and the JSON schema of its arguments. Read it before using a tool not shown here.
 
+- If GitHub refuses a call for want of a token or a permission, `detente auth status` says whose
+  token is used, where the GitHub App is not installed, and which permissions it was not given.
+  Tell the user, with the link it or the error gives. Do not sign in, change the token, or do the
+  same with `gh` instead unless they ask.
+
 Paths are absolute or relative to the working directory, and `PATH:LINE` and `PATH:START-END`
 also give lines. Lines are 1-based and inclusive: `start_line` and `end_line`.
 
