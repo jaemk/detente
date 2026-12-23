@@ -23,6 +23,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   without keys, and changes, adds, and removes them, with the keys pressed or typed.
 - `t` in a diff goes to the box that filters its files (`FilterFiles`). In it the arrows step through
   the files, enter goes back to the diff, and escape takes the filter off.
+- `enter` answers yes to whether to discard changes, and `alt-shift-backspace` puts back what was
+  discarded last, then what was before it (`PutBackDiscarded`). Only the last discard could be put
+  back, and both only with the mouse.
 
 ### Changed
 
@@ -32,6 +35,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A new file in a directory that took the place of a tracked file can be put back once discarded,
+  and discarding a file that took the place of a tracked directory no longer brings that directory's
+  files back too.
+- Why a discard was refused is no longer shown over the next question.
+- When the shown file of a work tree diff is not changed any more, the file listed after it is shown,
+  not the first one.
 - Key bindings work after the box being typed in goes away, e.g. with its row in the settings tab: the
   keys went nowhere until the next click.
 - Focus File Tree and Reveal in File Tree over a diff show the repository's files. The changed files

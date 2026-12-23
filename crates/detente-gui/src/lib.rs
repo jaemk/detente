@@ -207,7 +207,7 @@ actions!(
         SelectPrevious,
         /// Highlight the next item of a picker or list.
         SelectNext,
-        /// Take the highlighted item of a picker or list.
+        /// Take the highlighted item of a picker or list, or answer yes to a question.
         Confirm,
         /// Close a picker, or leave a list.
         Cancel,
@@ -303,6 +303,9 @@ actions!(
         DiscardLines,
         /// Ask to put the shown file of a work tree diff back as `HEAD` has it (GITOPS-1).
         DiscardFile,
+        /// Put back what was discarded last in a work tree diff, then what was before it
+        /// (GITOPS-1).
+        PutBackDiscarded,
         /// Go to the box the message of a commit is written in (GITOPS-2).
         WriteCommit,
         /// Fetch from the remote of the shown repository's branch (GITOPS-3).
@@ -930,6 +933,13 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("alt-i", ToggleStaged, d),
         KeyBinding::new("alt-shift-i", ToggleFileStaged, d),
         KeyBinding::new("alt-backspace", DiscardLines, d),
+        KeyBinding::new(
+            "alt-shift-backspace",
+            PutBackDiscarded,
+            Some(DIFF_ROWS_CONTEXT),
+        ),
+        // The answer to whether to discard.
+        KeyBinding::new("enter", Confirm, Some(DIFF_ROWS_CONTEXT)),
         KeyBinding::new("alt-m", WriteCommit, d),
         KeyBinding::new("f5", RefreshPull, d),
         KeyBinding::new(secondary("cmd-r", "ctrl-r"), RefreshPull, d),
@@ -1385,6 +1395,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Stage or Unstage File", ToggleFileStaged),
                 MenuItem::action("Discard Lines...", DiscardLines),
                 MenuItem::action("Discard File...", DiscardFile),
+                MenuItem::action("Put Back Discarded", PutBackDiscarded),
                 MenuItem::action("Write Commit Message", WriteCommit),
                 MenuItem::separator(),
                 MenuItem::action("Fetch", FetchBranch),

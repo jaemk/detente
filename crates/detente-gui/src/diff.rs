@@ -1494,11 +1494,16 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) {
         let shown = self.path().to_path_buf();
-        let selected = files.iter().position(|f| f.path == shown).unwrap_or(0);
         let (old, new) = self.cursor_lines();
         // The shown file's place in the new list, until the chosen one shows; none when it is
         // no longer listed, so nothing done meanwhile goes to the file now at its old place.
+        let place = |file: &Changed| files.iter().position(|f| f.path == file.path);
         let listed = files.iter().position(|f| f.path == shown);
+        // Else the file listed after it, or the last before it.
+        let (before, after) = self.files.split_at(self.selected.min(self.files.len()));
+        let selected = (listed.or_else(|| after.iter().find_map(place)))
+            .or_else(|| before.iter().rev().find_map(place))
+            .unwrap_or(0);
         self.reloading = Some((shown, old, new));
         self.ahead = None;
         self.files = files;
@@ -4464,6 +4469,20 @@ impl Render for DiffView {
                     let result = this.ask_discard_file(this.selected, cx);
                     this.report(result, cx);
                 }))
+                .when(self.staging.asking.is_some(), |d| {
+                    d.on_action(cx.listener(|this, _: &crate::Confirm, window, cx| {
+                        let result = this.discard(window, cx);
+                        this.report(result, cx);
+                    }))
+                })
+                .when(!self.staging.discarded.is_empty(), |d| {
+                    d.on_action(
+                        cx.listener(|this, _: &crate::PutBackDiscarded, window, cx| {
+                            let result = this.undo_discard(window, cx);
+                            this.report(result, cx);
+                        }),
+                    )
+                })
                 .on_action(cx.listener(
                     |this, _: &crate::WriteCommit, window, cx| this.focus_commit(window, cx),
                 ))
