@@ -1,6 +1,6 @@
 //! The Runs tab of the list panel (REVIEW-14): the listed repository's GitHub Actions runs.
 
-use detente_core::github::{ActionRun, Runs, run_word};
+use detente_core::github::{ActionRun, RunFilter, Runs, Workflow, run_word};
 
 use super::*;
 use crate::diff::{check_icon, state_color};
@@ -9,6 +9,15 @@ use crate::diff::{check_icon, state_color};
 #[derive(Default)]
 pub struct RunList {
     pub which: Runs,
+    /// The workflow whose runs alone are listed.
+    pub workflow: Option<Workflow>,
+    /// Whether only the runs of the checked out branch are listed.
+    pub here: bool,
+    /// Whether the workflows to choose from are shown.
+    picking: bool,
+    /// The repository's workflows once read, or why they were not.
+    workflows: Option<Result<Vec<Workflow>, String>>,
+    workflows_id: u64,
     pub runs: Vec<ActionRun>,
     pub loading: bool,
     /// Why they could not be read.
@@ -19,15 +28,70 @@ pub struct RunList {
 impl Workspace {
     /// Lists the runs that are `which` in the Runs tab.
     pub fn set_runs(&mut self, which: Runs, cx: &mut Context<Self>) {
-        let Some(list) = self.pull_list.as_mut().filter(|l| l.runs.which != which) else {
+        self.filter_runs(cx, |runs| runs.which = which);
+    }
+
+    /// Lists only the runs of `workflow`, or those of all workflows.
+    pub fn set_runs_workflow(&mut self, workflow: Option<Workflow>, cx: &mut Context<Self>) {
+        self.filter_runs(cx, |runs| {
+            runs.picking = false;
+            runs.workflow = workflow;
+        });
+        cx.notify();
+    }
+
+    /// Lists only the runs of the checked out branch, or those of all branches again.
+    pub fn toggle_runs_here(&mut self, cx: &mut Context<Self>) {
+        self.filter_runs(cx, |runs| runs.here = !runs.here);
+    }
+
+    /// Reads the runs again if `change` changes which are listed.
+    fn filter_runs(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut RunList)) {
+        let Some(list) = self.pull_list.as_mut() else {
             return;
         };
-        list.runs = RunList {
-            which,
-            ..RunList::default()
-        };
+        let runs = &mut list.runs;
+        let before = (runs.which, runs.workflow.clone(), runs.here);
+        change(runs);
+        if before == (runs.which, runs.workflow.clone(), runs.here) {
+            return;
+        }
+        runs.runs.clear();
+        runs.error = None;
         list.cursor = None;
         self.read_runs(false, cx);
+    }
+
+    /// Shows the repository's workflows to choose one from, or hides them.
+    pub fn toggle_workflows(&mut self, cx: &mut Context<Self>) {
+        let Some(list) = self.pull_list.as_mut() else {
+            return;
+        };
+        list.runs.picking = !list.runs.picking;
+        cx.notify();
+        // Workflows that could not be read are tried again.
+        if !list.runs.picking || matches!(list.runs.workflows, Some(Ok(_))) {
+            return;
+        }
+        let (repo, id) = (list.repo.clone(), next_read());
+        (list.runs.workflows, list.runs.workflows_id) = (None, id);
+        let connect = cx.default_global::<GitHub>().clone();
+        let read = crate::busy::read("Reading the workflows...", cx, async move {
+            let (_, repository) = repo.github()?;
+            connect.0(&repository.host)?.workflows(&repository)
+        });
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            let _ = this.update(cx, |this, cx| {
+                let list = this.pull_list.as_mut();
+                // Another repository's list since then reads its own.
+                if let Some(list) = list.filter(|l| l.runs.workflows_id == id) {
+                    list.runs.workflows = Some(read);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Reads the runs off the UI thread. A `quiet` read shows nothing of itself, and one that
@@ -46,10 +110,18 @@ impl Workspace {
             cx.notify();
         }
         let connect = cx.default_global::<GitHub>().clone();
-        let (repo, which) = (list.repo.clone(), list.runs.which);
+        let (repo, here) = (list.repo.clone(), list.runs.here);
+        let mut filter = RunFilter {
+            which: list.runs.which,
+            workflow: list.runs.workflow.as_ref().map(|workflow| workflow.id),
+            branch: None,
+        };
         let read = crate::busy::read_when(!quiet, "Reading the runs...", cx, async move {
             let (_, repository) = repo.github()?;
-            connect.0(&repository.host)?.action_runs(&repository, which)
+            if here {
+                filter.branch = Some(repo.checked_out()?);
+            }
+            connect.0(&repository.host)?.action_runs(&repository, &filter)
         });
         cx.spawn(async move |this, cx| {
             let read = read.await;
@@ -123,11 +195,13 @@ impl Workspace {
                         .child(run_word(&run.state)),
                 )
                 // One on a schedule, or started by hand, is titled as its workflow.
-                .child(part(match run.title == run.workflow {
-                    true => format!("#{}", run.number),
-                    false => format!("{} #{}", run.workflow, run.number),
-                }))
-                .children(run.branch.clone().map(part));
+                .child(part(
+                    match runs.workflow.is_some() || run.title == run.workflow {
+                        true => format!("#{}", run.number),
+                        false => format!("{} #{}", run.workflow, run.number),
+                    },
+                ))
+                .children(run.branch.clone().filter(|_| !runs.here).map(part));
             entry(
                 ("run", id as usize),
                 check_icon(&run.state),
@@ -165,7 +239,69 @@ impl Workspace {
                 .debug_selector(move || id.into())
                 .on_click(cx.listener(move |this, _, _, cx| this.set_runs(which, cx)))
         });
+        let muted_text = |text: String, color| div().text_xs().text_color(color).child(text);
+        let filters = h_flex()
+            .min_w_0()
+            .gap_1()
+            .child(
+                Button::new("runs-here")
+                    .ghost()
+                    .xsmall()
+                    .flex_none()
+                    .label("This branch")
+                    .debug_selector(|| "runs-here".into())
+                    .selected(runs.here)
+                    .tooltip("List the runs of the checked out branch")
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_runs_here(cx))),
+            )
+            .child(
+                Button::new("runs-workflow")
+                    .ghost()
+                    .xsmall()
+                    .min_w_0()
+                    .label(match &runs.workflow {
+                        Some(workflow) => workflow.name.clone(),
+                        None => "Workflow".into(),
+                    })
+                    .debug_selector(|| "runs-workflow".into())
+                    .selected(runs.picking || runs.workflow.is_some())
+                    .tooltip("List the runs of one workflow")
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_workflows(cx))),
+            );
+        let picker = runs.picking.then(|| match &runs.workflows {
+            None => muted_text("reading workflows...".into(), muted).into_any_element(),
+            Some(Err(error)) => muted_text(error.clone(), cx.theme().danger).into_any_element(),
+            Some(Ok(workflows)) if workflows.is_empty() => {
+                muted_text("the repository has no workflows".into(), muted).into_any_element()
+            }
+            Some(Ok(workflows)) => h_flex()
+                .flex_wrap()
+                .gap_1()
+                .children(runs.workflow.is_some().then(|| {
+                    Button::new("runs-of-all")
+                        .outline()
+                        .xsmall()
+                        .label("All workflows")
+                        .debug_selector(|| "runs-of-all".into())
+                        .on_click(cx.listener(|this, _, _, cx| this.set_runs_workflow(None, cx)))
+                }))
+                .children(workflows.iter().map(|workflow| {
+                    let (id, chosen) = (workflow.id, workflow.clone());
+                    Button::new(("runs-of", id as usize))
+                        .outline()
+                        .xsmall()
+                        .label(workflow.name.clone())
+                        .debug_selector(move || format!("runs-of-{id}"))
+                        .selected(runs.workflow.as_ref() == Some(workflow))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_runs_workflow(Some(chosen.clone()), cx)
+                        }))
+                }))
+                .into_any_element(),
+        });
+        let narrowed = runs.workflow.is_some() || runs.here;
         let none = match runs.which {
+            _ if narrowed => "No run matches",
             Runs::All => "No workflow has run here",
             Runs::Waiting => "No run waits for approval",
             Runs::Going => "No run is going",
@@ -176,6 +312,8 @@ impl Workspace {
         v_flex()
             .gap_2()
             .child(h_flex().flex_wrap().gap_1().children(choices))
+            .child(filters)
+            .children(picker)
             .children((runs.error.as_ref()).map(|error| {
                 let page = (list.repository.as_ref()).map(|r| format!("{}/actions", r.url()));
                 crate::sign_in::error_line("runs-sign-in", error, page, cx)

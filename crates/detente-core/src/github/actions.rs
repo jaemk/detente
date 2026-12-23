@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Client, NOT_INSTALLED, Repository, RestMethod};
+use super::{Client, NOT_INSTALLED, Repository, RestMethod, percent_encoded};
 
 /// A run of a workflow.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +140,23 @@ impl Runs {
     }
 }
 
+/// What the runs of a repository are listed by.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunFilter {
+    pub which: Runs,
+    /// Only those of this workflow ([`Workflow::id`]).
+    pub workflow: Option<u64>,
+    /// Only those of this branch.
+    pub branch: Option<String>,
+}
+
+/// A workflow of a repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Workflow {
+    pub id: u64,
+    pub name: String,
+}
+
 /// How many runs are listed.
 const LISTED: usize = 50;
 /// How many jobs are read at once, the most GitHub gives, and in how many pages at most.
@@ -263,15 +280,38 @@ impl Client {
         Ok(RunPage { run, jobs, gates })
     }
 
-    /// The runs of `repository` that are `which`, the newest first, as many as are listed.
+    /// The workflows of `repository` that are not disabled, by name, the first 100 of them.
+    pub fn workflows(&mut self, repository: &Repository) -> Result<Vec<Workflow>, String> {
+        let read = self.read_actions(repository, "workflows?per_page=100")?;
+        let workflows = read["workflows"].as_array().into_iter().flatten();
+        let mut workflows: Vec<_> = workflows
+            .filter(|node| node["state"] == "active")
+            .filter_map(|node| {
+                Some(Workflow {
+                    id: node["id"].as_u64()?,
+                    name: some_text(&node["name"])?,
+                })
+            })
+            .collect();
+        workflows.sort_by_cached_key(|workflow| workflow.name.to_lowercase());
+        Ok(workflows)
+    }
+
+    /// The runs of `repository` that `filter` lets through, the newest first, as many as are
+    /// listed.
     pub fn action_runs(
         &mut self,
         repository: &Repository,
-        which: Runs,
+        filter: &RunFilter,
     ) -> Result<Vec<ActionRun>, String> {
+        let branch = match &filter.branch {
+            Some(branch) => format!("&branch={}", percent_encoded(branch.as_bytes())),
+            None => String::new(),
+        };
         let mut runs = Vec::new();
-        for status in which.statuses() {
-            runs.extend(self.runs_of(repository, status)?);
+        for status in filter.which.statuses() {
+            let query = format!("{status}{branch}");
+            runs.extend(self.runs_of(repository, filter.workflow, &query)?);
         }
         runs.sort_by(|a: &ActionRun, b| b.started_at.cmp(&a.started_at).then(b.id.cmp(&a.id)));
         runs.dedup_by_key(|run| run.id);
@@ -286,13 +326,19 @@ impl Client {
         repository: &Repository,
         head: &str,
     ) -> Result<Vec<ActionRun>, String> {
-        let mut runs = self.runs_of(repository, &format!("&head_sha={head}"))?;
+        let mut runs = self.runs_of(repository, None, &format!("&head_sha={head}"))?;
         runs.retain(ActionRun::waits);
         Ok(runs)
     }
 
-    fn runs_of(&mut self, repository: &Repository, query: &str) -> Result<Vec<ActionRun>, String> {
-        let read = self.read_actions(repository, &format!("runs?per_page={LISTED}{query}"))?;
+    fn runs_of(
+        &mut self,
+        repository: &Repository,
+        workflow: Option<u64>,
+        query: &str,
+    ) -> Result<Vec<ActionRun>, String> {
+        let of = workflow.map_or(String::new(), |id| format!("workflows/{id}/"));
+        let read = self.read_actions(repository, &format!("{of}runs?per_page={LISTED}{query}"))?;
         let runs = read["workflow_runs"].as_array().into_iter().flatten();
         Ok(runs.filter_map(read_run).collect())
     }
@@ -450,11 +496,17 @@ mod tests {
         });
         let repository = Repository::new("o", "r");
         let ids = |runs: Vec<ActionRun>| runs.iter().map(|r| r.id).collect::<Vec<_>>();
-        let waiting = client.action_runs(&repository, Runs::Waiting).unwrap();
+        let waiting = RunFilter {
+            which: Runs::Waiting,
+            ..RunFilter::default()
+        };
+        let waiting = client.action_runs(&repository, &waiting).unwrap();
         assert!(waiting[0].waits_to_start() && waiting[1].waits_to_deploy());
         assert_eq!(ids(waiting), [4, 1]);
         assert_eq!(
-            ids(client.action_runs(&repository, Runs::All).unwrap()),
+            ids(client
+                .action_runs(&repository, &RunFilter::default())
+                .unwrap()),
             [8, 7, 6]
         );
         assert_eq!(
@@ -463,6 +515,35 @@ mod tests {
         );
         let last = sent.lock().unwrap().last().unwrap().1.clone();
         assert_eq!(last, "/repos/o/r/actions/runs?per_page=50&head_sha=abc");
+    }
+
+    #[test]
+    fn runs_are_listed_by_workflow_and_branch() {
+        let (mut client, sent) = client(|path| {
+            Ok(match path.contains("/workflows?") {
+                true => json!({"workflows": [
+                    {"id": 3, "name": "release", "state": "active"},
+                    {"id": 2, "name": "old", "state": "disabled_manually"},
+                    {"id": 1, "name": "CI", "state": "active"}]}),
+                false => json!({"workflow_runs": [node(8, "completed", Some("failure"))]}),
+            })
+        });
+        let repository = Repository::new("o", "r");
+        let workflows = client.workflows(&repository).unwrap();
+        let names: Vec<_> = workflows.iter().map(|w| (w.id, w.name.as_str())).collect();
+        assert_eq!(names, [(1, "CI"), (3, "release")]);
+        let filter = RunFilter {
+            which: Runs::Failed,
+            workflow: Some(3),
+            branch: Some("fix/a&b".into()),
+        };
+        assert_eq!(client.action_runs(&repository, &filter).unwrap().len(), 1);
+        let last = sent.lock().unwrap().last().unwrap().1.clone();
+        let of = "/repos/o/r/actions/workflows/3/runs";
+        assert_eq!(
+            last,
+            format!("{of}?per_page=50&status=failure&branch=fix/a%26b")
+        );
     }
 
     #[test]

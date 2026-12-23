@@ -94,6 +94,13 @@ impl Hub {
                          "steps": [{"name": "compile", "status": "completed",
                                     "conclusion": "failure"}]},
                         {"id": 2, "name": "publish", "status": "waiting"}]}),
+                    "workflows?per_page=100" => json!({"workflows": [
+                        {"id": 3, "name": "release", "state": "active"},
+                        {"id": 4, "name": "nightly", "state": "active"}]}),
+                    path if path.starts_with("workflows/3/runs?") => {
+                        json!({ "workflow_runs": [self.run()] })
+                    }
+                    path if path.starts_with("workflows/4/runs?") => json!({"workflow_runs": []}),
                     path if path.contains("status=failure") => json!({"workflow_runs": []}),
                     path if path.starts_with("runs?") => json!({ "workflow_runs": [self.run()] }),
                     _ => return Err(format!("404: {path}")),
@@ -346,6 +353,52 @@ fn runs_are_listed_and_open_in_one_tab_which_reopens(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("run-9").is_some());
     click(vcx, "runs-failed");
     assert!(vcx.debug_bounds("run-9").is_none());
+}
+
+#[gpui::test]
+fn runs_are_listed_by_workflow_and_checked_out_branch(cx: &mut TestAppContext) {
+    let (dir, hub, _ws, vcx) = open(cx);
+    vcx.dispatch_action(detente_gui::ListRuns);
+    vcx.run_until_parked();
+    let last = || hub.read.lock().unwrap().last().unwrap().clone();
+    click(vcx, "runs-workflow");
+    click(vcx, "runs-of-4");
+    assert_eq!(last(), "workflows/4/runs?per_page=50");
+    assert!(vcx.debug_bounds("run-9").is_none());
+    // Choosing one hides them.
+    assert!(vcx.debug_bounds("runs-of-3").is_none());
+
+    click(vcx, "runs-workflow");
+    click(vcx, "runs-of-3");
+    assert!(vcx.debug_bounds("run-9").is_some());
+    click(vcx, "runs-here");
+    assert_eq!(last(), "workflows/3/runs?per_page=50&branch=main");
+    // What else is listed by stays.
+    click(vcx, "runs-failed");
+    assert_eq!(
+        last(),
+        "workflows/3/runs?per_page=50&status=failure&branch=main"
+    );
+    click(vcx, "runs-all");
+
+    // Choosing the workflow listed only hides them.
+    hub.read.lock().unwrap().clear();
+    click(vcx, "runs-workflow");
+    click(vcx, "runs-of-3");
+    assert!(hub.read.lock().unwrap().is_empty());
+    assert!(vcx.debug_bounds("runs-of-3").is_none());
+    click(vcx, "runs-workflow");
+    click(vcx, "runs-of-all");
+    assert_eq!(last(), "runs?per_page=50&branch=main");
+
+    // Without a branch there is nothing to list by.
+    git(dir.path(), &["checkout", "-q", "--detach"]);
+    hub.read.lock().unwrap().clear();
+    click(vcx, "refresh-pulls");
+    assert!(hub.read.lock().unwrap().is_empty());
+    assert!(vcx.debug_bounds("runs-here").is_some());
+    click(vcx, "runs-here");
+    assert!(vcx.debug_bounds("run-9").is_some());
 }
 
 #[gpui::test]

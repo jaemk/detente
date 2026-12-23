@@ -1512,6 +1512,7 @@ impl Workspace {
                     })
                     .child(
                         Button::new("refresh-pulls")
+                            .debug_selector(|| "refresh-pulls".into())
                             .ghost()
                             .xsmall()
                             .icon(IconName::RefreshCw)
@@ -2161,6 +2162,7 @@ fn entry(
     let theme = cx.theme();
     let (hover, active, muted) = (theme.list_hover, theme.list_active, theme.muted_foreground);
     let ring = theme.ring;
+    let whole = crate::chrome::plain_title(&title);
     let age = crate::chrome::since(updated, jiff::Timestamp::now()).map(|age| {
         let when = format!("Updated {}", crate::chrome::moment(updated));
         div()
@@ -2206,8 +2208,12 @@ fn entry(
                         .min_w_0()
                         .gap_2()
                         .child(
-                            (div().flex_1().min_w_0().truncate())
-                                .child(crate::chrome::title(&title, cx)),
+                            (div().id("title").flex_1().min_w_0().truncate())
+                                .child(crate::chrome::title(&title, cx))
+                                .tooltip(move |window, cx| {
+                                    gpui::component::tooltip::Tooltip::new(whole.clone())
+                                        .build(window, cx)
+                                }),
                         )
                         .children(age),
                 )

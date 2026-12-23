@@ -26,7 +26,7 @@ mod tasks;
 mod timeline;
 
 pub use about::{About, Deleted, HIDE_REASONS, Hiding, Linked, Milestone, Subscription};
-pub use actions::{ActionRun, Gate, Job, RunPage, Runs};
+pub use actions::{ActionRun, Gate, Job, RunFilter, RunPage, Runs, Workflow};
 pub use details::{DETAILS, Details, fold_details};
 pub use inbox::{Notice, Subject};
 pub use installed::{Installed, Lacking};
