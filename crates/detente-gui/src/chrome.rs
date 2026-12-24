@@ -11,9 +11,57 @@ use gpui::component::native_menu::NativeMenu;
 use gpui::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, ClickEvent, HighlightStyle, Hsla, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    App, AvailableSpace, ClickEvent, HighlightStyle, Hsla, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, px,
 };
+
+/// Between the parts of a breadcrumb.
+const CRUMB_GAP: Pixels = px(4.);
+
+/// One part of a breadcrumb: clicked, it shows `to` in the file tree.
+fn crumb(at: usize, name: String, to: PathBuf, dir: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(("crumb", at))
+        .cursor_pointer()
+        .hover(|d| d.underline())
+        .child(name)
+        .on_click(move |_, window, cx| {
+            let reveal = crate::RevealPath {
+                path: to.clone(),
+                dir,
+            };
+            window.dispatch_action(Box::new(reveal), cx);
+        })
+}
+
+/// `part`, a directory of a breadcrumb, and the chevron after it.
+fn crumb_dir(part: impl IntoElement, muted: gpui::Hsla) -> gpui::Div {
+    h_flex().flex_none().gap(CRUMB_GAP).child(part).child(
+        Icon::from(IconName::ChevronRight)
+            .flex_none()
+            .xsmall()
+            .text_color(muted.opacity(0.6)),
+    )
+}
+
+/// How many of the parts of `widths`, from the last on, fit in `room` with a gap between each,
+/// and with `cut` before them when not all do.
+fn crumbs_that_fit(widths: &[Pixels], cut: Pixels, room: Pixels) -> usize {
+    // Widths are rounded to the display's pixels.
+    let room = room + px(1.);
+    let all = widths.iter().fold(px(0.), |all, width| all + *width);
+    if all + CRUMB_GAP * widths.len().saturating_sub(1) as f32 <= room {
+        return widths.len();
+    }
+    let mut taken = cut;
+    (widths.iter().rev())
+        .take_while(|width| {
+            taken += CRUMB_GAP + **width;
+            taken <= room
+        })
+        .count()
+}
 
 /// `path` (from the repository at `root`) as its directories, muted, each followed by a
 /// chevron, then its file name. Without room for all, the directories go first, from the root on.
@@ -22,51 +70,55 @@ use gpui::{
 pub fn breadcrumb(root: &Path, path: &Path, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let (muted, fg) = (theme.muted_foreground, theme.foreground);
-    let parts: Vec<String> = path
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    let last = parts.len().saturating_sub(1);
-    let (absolute, relative) = (root.join(path), path.to_path_buf());
-    let name = move |at: usize, part: String| {
-        let to: PathBuf = path.components().take(at + 1).collect();
-        let dir = at != last;
-        div()
-            .id(("crumb", at))
-            .cursor_pointer()
-            .hover(|d| d.underline())
-            .child(part)
-            .on_click(move |_, window, cx| {
-                let reveal = crate::RevealPath {
-                    path: to.clone(),
-                    dir,
-                };
-                window.dispatch_action(Box::new(reveal), cx);
-            })
-    };
-    let mut parts: Vec<_> = (parts.into_iter().enumerate())
-        .map(|(at, part)| name(at, part))
-        .collect();
+    let mut parts: Vec<(String, PathBuf)> = Vec::new();
+    for part in path.components() {
+        let to = parts.last().map_or(PathBuf::new(), |(_, to)| to.clone());
+        let name = part.as_os_str().to_string_lossy().into_owned();
+        parts.push((name, to.join(part)));
+    }
     let file = parts.pop();
-    let dirs = parts.into_iter().map(|part| {
-        h_flex().flex_none().gap_1().child(part.flex_none()).child(
-            Icon::from(IconName::ChevronRight)
-                .xsmall()
-                .text_color(muted.opacity(0.6)),
-        )
+    let (absolute, relative) = (root.join(path), path.to_path_buf());
+    // As wide as all of them when there is room; what is drawn is over it, once the width is known.
+    let names = parts.iter().map(|(name, _)| crumb_dir(name.clone(), muted));
+    let whole = h_flex().invisible().gap(CRUMB_GAP).children(names);
+    let at_file = parts.len();
+    let shown = gpui::container_query(move |size, window, cx| {
+        let space = gpui::size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+        let mut width = |name: String| {
+            let mut part = crumb_dir(name, muted).into_any_element();
+            part.layout_as_root(space, window, cx).width
+        };
+        let widths: Vec<Pixels> = parts.iter().map(|(name, _)| width(name.clone())).collect();
+        let fit = crumbs_that_fit(&widths, width("\u{2026}".into()), size.width);
+        let cut = parts.len() - fit;
+        // What is left of the room shows the end of those cut.
+        let rest: Vec<&str> = parts[..cut].iter().map(|(name, _)| name.as_str()).collect();
+        let rest = (cut > 0).then(|| {
+            let rest = div().min_w_0().truncate_path().child(rest.join("/"));
+            crumb_dir(rest, muted).flex_shrink(1.).min_w_0()
+        });
+        let dirs = (parts.into_iter().enumerate().skip(cut)).map(|(at, (name, to))| {
+            let part = crumb(at, name, to, true).debug_selector(move || format!("crumb-{at}"));
+            crumb_dir(part, muted)
+        });
+        h_flex()
+            .gap(CRUMB_GAP)
+            .size_full()
+            .children(rest)
+            .children(dirs)
     });
-    let mut dirs = h_flex()
+    let mut dirs = div()
+        .relative()
         .min_w_0()
-        .gap_1()
         .overflow_hidden()
-        .justify_end()
         .text_color(muted)
-        .children(dirs);
+        .child(whole)
+        .child(shown.absolute().top_0().left_0());
     dirs.style().flex_shrink = Some(1000.);
     h_flex()
         .id("breadcrumb")
         .min_w_0()
-        .gap_1()
+        .gap(CRUMB_GAP)
         .overflow_hidden()
         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
             let text = |path: &Path| crate::CopyText {
@@ -84,9 +136,10 @@ pub fn breadcrumb(root: &Path, path: &Path, cx: &App) -> impl IntoElement + use<
                 .show(event.position, window, cx);
             cx.stop_propagation();
         })
-        .child(dirs)
-        .children(file.map(|file| {
-            (file.debug_selector(|| "breadcrumb-file".into()))
+        .when(at_file > 0, |d| d.child(dirs))
+        .children(file.map(|(name, to)| {
+            crumb(at_file, name, to, false)
+                .debug_selector(|| "breadcrumb-file".into())
                 .min_w_0()
                 .truncate()
                 .text_color(fg)
@@ -600,6 +653,18 @@ pub(crate) fn fill_over(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_directories_with_room_are_shown() {
+        let widths = [30., 20., 40.].map(px);
+        let fit = |room: f32| crumbs_that_fit(&widths, px(10.), px(room));
+        // All of them: 90 and two gaps of 4.
+        assert_eq!((fit(98.), fit(200.)), (3, 3));
+        // The ellipsis, a gap, and the last: 54. With the one before it: 78.
+        assert_eq!((fit(90.), fit(78.), fit(70.), fit(54.)), (2, 2, 1, 1));
+        assert_eq!((fit(40.), fit(0.)), (0, 0));
+        assert_eq!(crumbs_that_fit(&[], px(10.), px(0.)), 0);
+    }
 
     #[test]
     fn code_in_a_title_loses_its_backticks() {

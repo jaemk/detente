@@ -1223,10 +1223,10 @@ impl DiffView {
                 .child(Icon::new(icon).xsmall().text_color(color))
                 .child(text)
         });
-        let heading = h_flex()
-            .items_start()
-            .gap_2()
-            .child(
+        // Beside the first row, whichever that is.
+        let cancel = div().absolute().top_0().right_3().child(cancel);
+        let heading = open.then(|| {
+            h_flex().pr_8().child(
                 h_flex()
                     .debug_selector(|| "standing".into())
                     .flex_1()
@@ -1238,11 +1238,17 @@ impl DiffView {
                     .text_color(fg)
                     .children(stands),
             )
-            .child(cancel);
+        });
         // The line above says as much of these.
         let said = [MergeState::Conflicts, MergeState::Unknown].map(Some);
         let note = merge_note(pull).filter(|_| !said.contains(&pull.merge_state));
         let note = note.map(|(_, why)| {
+            let why = match pull.merge_state {
+                Some(MergeState::Unstable) => {
+                    "It can be merged now: the checks left are not required.".to_owned()
+                }
+                _ => why,
+            };
             div()
                 .debug_selector(|| "merge-note".into())
                 .text_sm()
@@ -1280,7 +1286,8 @@ impl DiffView {
                 .px_3()
                 .pb_2()
                 .max_w(px(900.))
-                .child(heading)
+                .relative()
+                .children(heading)
                 .children(note)
                 .children(auto)
                 .children(queue_note)
@@ -1291,6 +1298,7 @@ impl DiffView {
                 .children(row("Merge", merging, muted))
                 .children(row("Pull request", changing, muted))
                 .children(row("Local", working, muted))
+                .child(cancel)
                 .into_any_element(),
         )
     }

@@ -491,10 +491,11 @@ impl DiffView {
             h_flex()
                 .debug_selector(|| "stack-note".into())
                 .items_start()
-                .gap_2()
+                .gap_1()
                 .text_sm()
                 .text_color(color)
-                .child(Icon::from(IconName::Layers).small())
+                // As tall as a line of the text.
+                .child(h_flex().h_5().child(Icon::from(IconName::Layers).xsmall()))
                 .child(div().flex_1().min_w_0().child(text)),
         )
     }

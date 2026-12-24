@@ -350,11 +350,17 @@ fn the_directories_above_a_file_give_way_to_its_name(cx: &mut TestAppContext) {
     let mut file = |width: f32| {
         vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
         vcx.run_until_parked();
-        vcx.debug_bounds("breadcrumb-file").unwrap()
+        let dirs = ["crumb-0", "crumb-11"].map(|dir| vcx.debug_bounds(dir));
+        (vcx.debug_bounds("breadcrumb-file").unwrap(), dirs)
     };
-    let (wide, narrow) = (file(3000.), file(800.));
+    let (wide, [first, last]) = file(3000.);
+    assert!(first.is_some() && last.is_some());
+    let (narrow, [first, last]) = file(800.);
     assert_eq!(wide.size, narrow.size);
     assert!(narrow.right() < gpui::px(800.), "{narrow:?}");
+    // Those with no room are left out whole, from the root on.
+    assert_eq!(first, None);
+    assert!(last.is_some_and(|last| last.right() < narrow.left()));
 }
 
 #[gpui::test]

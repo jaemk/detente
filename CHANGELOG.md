@@ -41,6 +41,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Threads panel gives a thread's line under its file's name in place of the path again.
 - The command palette lists titles with words that start with what is typed before those that hold it
   within a word: `set` lists Show Settings before Reset Zoom.
+- The path over a file is cut within a directory's name only at an ellipsis, not mid-letter.
+- A pull request whose checks left are not required says that it can be merged now.
 - The commit graph dims merges, and shows code in subjects without its backticks.
 
 ### Fixed
