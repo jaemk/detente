@@ -4193,6 +4193,51 @@ fn a_tree_row_s_menu_opens_a_file_beside(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_tree_row_s_menu_lists_the_commits_of_a_file_and_a_folder(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::create_dir(d.join("a dir")).unwrap();
+    std::fs::write(d.join("a dir/c.rs"), "c\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "add c"]);
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    let history = |vcx: &mut VisualTestContext, path: &str, dir: bool| {
+        let path = path.into();
+        vcx.dispatch_action(detente_gui::PathHistory { path, dir });
+        vcx.run_until_parked();
+        (vcx.executor()).advance_clock(std::time::Duration::from_secs(1));
+        vcx.run_until_parked();
+    };
+    // Not the file shown: the one asked for.
+    history(vcx, "b.rs", false);
+    let listed = vcx.update(|_, cx| {
+        let palette = ws.read(cx).palette.as_ref().expect("the palette");
+        let entries = palette.entries.iter();
+        entries.map(|e| e.title.clone()).collect::<Vec<_>>()
+    });
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert!(!listed[0].ends_with("add c"), "{listed:?}");
+    vcx.simulate_keystrokes("escape");
+
+    history(vcx, "a dir", true);
+    let (search, found) = vcx.update(|_, cx| {
+        let graph = match ws.read(cx).active_view() {
+            Some(View::Graph(graph)) => graph.read(cx),
+            _ => panic!("not the graph"),
+        };
+        let found = graph.commits.iter().map(|c| c.subject.clone());
+        (graph.search.read(cx).value(), found.collect::<Vec<_>>())
+    });
+    assert_eq!(search.as_ref(), "path:\"a dir/\"");
+    assert_eq!(found, ["add c"]);
+}
+
+#[gpui::test]
 fn enter_on_a_button_of_the_tree_opens_no_file(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

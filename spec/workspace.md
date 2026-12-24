@@ -152,6 +152,11 @@ the shown file or stops, until another file is shown (`code::wraps`). With the s
 `wrap_lines` off none is wrapped until it is asked to be (tests in
 `crates/detente-gui/tests/code.rs`).
 
+The editor indents as the shown file is indented (`vim::indent_unit`: a tab, or 2 to 8 spaces, by
+most of its lines; its language's usual one when nothing is indented). Tab stops are `tab_width`
+columns apart (4) in files, diffs, conflicts, and search results; what is drawn as text shows a tab
+as the spaces to the next stop (`detente_gui::tab_stops`).
+
 ## WORKSP-4 Highlights and annotations
 
 A view shows highlights (line or character ranges with a style: focus, info, warning, error,
@@ -699,6 +704,7 @@ notify = { agent = true, checks = true, reviews = true }  # desktop notification
 vim = false       # true: code views are modal, with vim's keys
 relative_line_numbers = false  # true: lines are numbered from the cursor's (WORKSP-3)
 wrap_lines = true # false: code views scroll long lines sideways (WORKSP-3)
+tab_width = 4     # columns between the tab stops of code, 1 to 16 (WORKSP-3)
 restore_tabs = true  # false: opening a repository does not bring back its tabs (WORKSP-1)
 display = "auto"  # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
 socket = ""       # the app's socket, read at start; "": the default place (ARCH-6)

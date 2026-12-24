@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use super::{ConflictView, Side, Word};
+use crate::tab_stops;
 
 /// The byte ranges of the identifiers in `text`.
 pub fn identifiers(text: &str) -> Vec<Range<usize>> {
@@ -52,6 +53,8 @@ pub(super) struct Cell {
     pub side: Side,
     pub region: usize,
     pub text: String,
+    /// How wide its tabs show.
+    pub tab_width: usize,
     pub styles: Vec<(Range<usize>, HighlightStyle)>,
     pub bg: Option<Hsla>,
     pub gutter: Option<Gutter>,
@@ -137,7 +140,16 @@ impl Cell {
             None => Vec::new(),
         };
         let words: Vec<Option<Word>> = ranges.iter().map(|r| word(r.clone(), &text)).collect();
-        let styled = StyledText::new(text.clone()).with_highlights(styles);
+        // Columns are of the line itself, and are drawn where its tabs, as spaces, put them.
+        let width = self.tab_width;
+        let shown = |r: Range<usize>| {
+            tab_stops::shown(&text, r.start, width)..tab_stops::shown(&text, r.end, width)
+        };
+        let ranges = ranges.into_iter().map(shown).collect();
+        let styles: Vec<_> = (styles.into_iter())
+            .map(|(r, style)| (shown(r), style))
+            .collect();
+        let styled = StyledText::new(tab_stops::expand(&text, width)).with_highlights(styles);
         let layout = styled.layout().clone();
         let id = gpui::ElementId::Name(format!("{side:?}-{region}-{n}").into());
         let clicked = view.clone();
@@ -153,7 +165,7 @@ impl Cell {
         let view = view.clone();
         let menu = move |event: &MouseDownEvent, window: &mut gpui::Window, cx: &mut gpui::App| {
             let at = layout.index_for_position(event.position).ok();
-            let named = at.and_then(|at| word_at(&text, at));
+            let named = at.and_then(|at| word_at(&text, tab_stops::source(&text, at, width)));
             let word = named.and_then(|(columns, _)| word(columns, &text));
             let _ = view.update(cx, |view, cx| {
                 view.open_menu(region, word, event.position, window, cx);

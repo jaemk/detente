@@ -2781,3 +2781,37 @@ fn a_title_with_room_has_no_tooltip(cx: &mut TestAppContext) {
     let short = cut(100.).expect("cut short");
     assert!(short.size.width <= gpui::px(100.) && short.size.height > gpui::px(0.));
 }
+
+/// A file's name as wide as the window.
+struct FileName;
+
+impl gpui::Render for FileName {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        let name = detente_gui::chrome::file_name("refreshable_log_test.go", cx);
+        gpui::div().flex().w_full().child(name)
+    }
+}
+
+#[gpui::test]
+fn a_file_name_cut_short_shows_whole_on_hover(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let (_, vcx) = cx.add_window_view(|_, _| FileName);
+    let mut cut = |width: f32| {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(100.)));
+        vcx.run_until_parked();
+        (
+            vcx.debug_bounds("title-cut"),
+            vcx.debug_bounds("file-extension"),
+        )
+    };
+    assert_eq!(cut(1000.).0, None);
+    let (line, extension) = cut(100.);
+    let (line, extension) = (line.expect("cut short"), extension.expect("its extension"));
+    assert!(line.size.width <= gpui::px(100.) && line.size.height > gpui::px(0.));
+    assert!(extension.right() <= line.right() && extension.size.width > gpui::px(0.));
+}

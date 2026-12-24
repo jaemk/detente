@@ -369,6 +369,8 @@ pub struct Settings {
     /// Whether code views wrap long lines, but those of large files (WORKSP-3). When not, they
     /// scroll sideways.
     pub wrap_lines: bool,
+    /// How many columns apart tab stops are in code (WORKSP-3), from 1 to 16.
+    pub tab_width: u8,
     /// Whether opening a repository shows again the tabs its window had (WORKSP-1).
     pub restore_tabs: bool,
     /// The display server to connect to on Linux, read when the app starts.
@@ -403,6 +405,12 @@ pub struct Settings {
     pub keys: BTreeMap<String, BTreeMap<String, String>>,
 }
 
+/// The `tab_width` of settings that do not give one.
+pub const TAB_WIDTH: u8 = 4;
+
+/// The widths `tab_width` takes.
+const TAB_WIDTHS: std::ops::RangeInclusive<u8> = 1..=16;
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -413,6 +421,7 @@ impl Default for Settings {
             vim: false,
             relative_line_numbers: false,
             wrap_lines: true,
+            tab_width: TAB_WIDTH,
             restore_tabs: true,
             display: DisplayChoice::Auto,
             socket: String::new(),
@@ -691,6 +700,14 @@ impl Settings {
         settings.lsp.check()?;
         settings.font.check()?;
         settings.github.check()?;
+        if !TAB_WIDTHS.contains(&settings.tab_width) {
+            return Err(format!(
+                "tab_width: {} is not from {} to {}",
+                settings.tab_width,
+                TAB_WIDTHS.start(),
+                TAB_WIDTHS.end()
+            ));
+        }
         socket_path(&settings.socket, Path::new("/"))?;
         Ok(settings)
     }
@@ -975,6 +992,8 @@ pub enum Choice {
     CodeFamily(String),
     /// [`Font::code_size`].
     CodeSize(u16),
+    /// [`Settings::tab_width`].
+    TabWidth(u8),
     /// A program added to [`Lsp::dont_ask`].
     DontAsk(String),
     /// A program taken out of [`Lsp::dont_ask`].
@@ -1114,6 +1133,7 @@ pub fn write_choice(path: &Path, choice: &Choice) -> Result<(), String> {
         Choice::Size(size) => (font, "size", Some(toml_edit::value(i64::from(*size)))),
         Choice::CodeFamily(family) => (font, "code_family", Some(toml_edit::value(family))),
         Choice::CodeSize(size) => (font, "code_size", Some(toml_edit::value(i64::from(*size)))),
+        Choice::TabWidth(width) => (&[], "tab_width", Some(toml_edit::value(i64::from(*width)))),
         Choice::DontAsk(program) | Choice::AskAgain(program) => {
             let mut programs = Settings::parse(&text).map_err(unread)?.lsp.dont_ask;
             if matches!(choice, Choice::AskAgain(_)) {
@@ -1340,6 +1360,23 @@ fn replace(path: &Path, text: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tab_width_is_kept_to_what_can_be_shown() {
+        assert_eq!(Settings::parse("").unwrap().tab_width, 4);
+        assert_eq!(Settings::parse("tab_width = 8").unwrap().tab_width, 8);
+        for width in ["0", "17"] {
+            assert_eq!(
+                Settings::parse(&format!("tab_width = {width}")),
+                Err(format!("tab_width: {width} is not from 1 to 16"))
+            );
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "vim = true\n").unwrap();
+        write_choice(&path, &Choice::TabWidth(2)).unwrap();
+        assert_eq!(Settings::load(&path).unwrap().tab_width, 2);
+    }
 
     #[test]
     fn a_chosen_font_is_written_and_the_rest_of_the_file_stays() {

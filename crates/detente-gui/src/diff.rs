@@ -36,7 +36,7 @@ use crate::lsp::Ask;
 use crate::{
     ClearSelection, CopyRows, ExtendDown, ExtendUp, LineDown, LineUp, MarkViewedAndNext,
     NewComment, NextChange, NextFile, PageDown, PageUp, PreviousChange, PreviousFile, RefreshPull,
-    ToggleViewed,
+    ToggleViewed, tab_stops,
 };
 
 mod about;
@@ -543,6 +543,8 @@ pub struct DiffView {
     pub kind: crate::chrome::FileKind,
     /// Whether the shown file's diff was computed, or was found to fold.
     loaded: bool,
+    /// How wide tabs show: the `tab_width` setting when last drawn.
+    tab_width: usize,
     /// Set while every file shows in one scroll ([`all`]); the shown file is the one the cursor
     /// is in.
     all: Option<all::AllFiles>,
@@ -559,25 +561,6 @@ struct Press {
     /// Whether it was left of the line's text, on its numbers: whole rows are selected from
     /// there, not text.
     gutter: bool,
-}
-
-/// Where byte `at` of `line` is in the line as shown, with each tab as 4 spaces.
-fn shown_offset(line: &str, at: usize) -> usize {
-    let before = line.get(..at).unwrap_or(line);
-    before.len() + 3 * before.matches('\t').count()
-}
-
-/// The byte of `line` shown at byte `shown` of the line with each tab as 4 spaces: the start of
-/// the character there, or the line's end when past it.
-pub fn source_offset(line: &str, shown: usize) -> usize {
-    let mut seen = 0;
-    for (at, c) in line.char_indices() {
-        seen += if c == '\t' { 4 } else { c.len_utf8() };
-        if seen > shown {
-            return at;
-        }
-    }
-    line.len()
 }
 
 /// A row of the file list: full width, indented `depth` levels, rounded, filled under the mouse.
@@ -979,6 +962,7 @@ impl DiffView {
             landing: None,
             kind: Default::default(),
             loaded: false,
+            tab_width: crate::settings::tab_width(cx),
             all: None,
             staging: StagingState::new(window, cx),
         };
@@ -1992,7 +1976,7 @@ impl DiffView {
                 } else {
                     text.len()
                 };
-                let shown = shown_offset(text, start)..shown_offset(text, end);
+                let shown = self.shown_offset(text, start)..self.shown_offset(text, end);
                 (!shown.is_empty()).then_some((shown, m.style))
             })
             .collect()
@@ -3189,6 +3173,11 @@ impl DiffView {
         self.anchor.is_some() && self.columns.is_none()
     }
 
+    /// Where byte `at` of `line` is in the line as shown, its tabs as spaces.
+    fn shown_offset(&self, line: &str, at: usize) -> usize {
+        tab_stops::shown(line, at, self.tab_width)
+    }
+
     /// The byte of row `row`'s line drawn at `position`, given its text's layout: the line's
     /// end when past it.
     fn column_at(&self, row: usize, layout: &TextLayout, position: Point<Pixels>) -> usize {
@@ -3198,7 +3187,7 @@ impl DiffView {
             .spans
             .get(row)
             .map(|span| &self.diff.text[span.clone()]);
-        source_offset(line.unwrap_or_default(), shown)
+        tab_stops::source(line.unwrap_or_default(), shown, self.tab_width)
     }
 
     /// Notes where the mouse button went down, for a drag from there to select text, or whole
@@ -3512,7 +3501,8 @@ impl DiffView {
         let span = self.diff.spans[row].clone();
         let line = &self.diff.text[span.clone()];
         // Highlights are of the text as it is: their ranges move past each tab's spaces.
-        let shown = |r: &Range<usize>| shown_offset(line, r.start)..shown_offset(line, r.end);
+        let shown =
+            |r: &Range<usize>| self.shown_offset(line, r.start)..self.shown_offset(line, r.end);
         let styles: Vec<_> = if !span.is_empty() {
             let syntax = self
                 .highlighter
@@ -3563,7 +3553,7 @@ impl DiffView {
         let theme = cx.theme();
         let span = self.diff.spans[row].clone();
         let line = &self.diff.text[span.clone()];
-        let mut text = line.replace('\t', "    ");
+        let mut text = tab_stops::expand(line, self.tab_width);
         if text.is_empty() {
             // An empty line still takes a line's height.
             text.push(' ');
@@ -3573,8 +3563,8 @@ impl DiffView {
         // its one space.
         let chosen = self.selected_columns(row).map(|columns| {
             let past = self.text_ends().is_some_and(|(_, end)| row < end.0);
-            let end = shown_offset(line, columns.end);
-            shown_offset(line, columns.start)..end.max(usize::from(line.is_empty() && past))
+            let end = self.shown_offset(line, columns.end);
+            self.shown_offset(line, columns.start)..end.max(usize::from(line.is_empty() && past))
         });
         // The caret is drawn under the character it is before.
         let caret = self
@@ -3582,9 +3572,8 @@ impl DiffView {
             .filter(|_| row == self.cursor && chosen.is_none())
             .and_then(|(line, at)| {
                 let next = line[at..].chars().next()?;
-                let width = if next == '\t' { 4 } else { next.len_utf8() };
-                let shown = shown_offset(line, at);
-                Some(shown..shown + width)
+                let after = at + next.len_utf8();
+                Some(self.shown_offset(line, at)..self.shown_offset(line, after))
             });
         // The language server's diagnostics are underlined, on the new version's side.
         let problems: Vec<_> = self
@@ -3592,8 +3581,8 @@ impl DiffView {
             .iter()
             .filter(|p| p.row == row && id != "left-text")
             .filter_map(|p| {
-                let start = shown_offset(line, p.columns.start).min(text.len());
-                let end = shown_offset(line, p.columns.end).min(text.len());
+                let start = self.shown_offset(line, p.columns.start).min(text.len());
+                let end = self.shown_offset(line, p.columns.end).min(text.len());
                 // An empty range underlines the character after it, or the one before at the end.
                 let range = match (start < end, text.len()) {
                     (true, _) => start..end,
@@ -3633,7 +3622,7 @@ impl DiffView {
         let ranges = crate::conflicts::identifiers(&text);
         // Where each starts in the line itself: the shown text has tabs as spaces.
         let starts: Vec<usize> = (ranges.iter())
-            .map(|r| source_offset(line, r.start))
+            .map(|r| tab_stops::source(line, r.start, self.tab_width))
             .collect();
         let names: Vec<String> = ranges.iter().map(|r| text[r.clone()].to_owned()).collect();
         let view = cx.entity().downgrade();
@@ -3911,6 +3900,7 @@ impl Render for DiffView {
         if !self.sending && !self.pr.acting {
             self.pr.pressed = None;
         }
+        self.tab_width = crate::settings::tab_width(cx);
         self.follow_top(window, cx);
         self.sync_all(cx);
         let theme = cx.theme();

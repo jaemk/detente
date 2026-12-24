@@ -13,6 +13,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ones the settings file changes, shows only those with Changed, and puts one back with Default.
 - Settings `wrap_lines` (whether files open with long lines wrapped) and `diff.all_files` (whether diffs
   open with every file in one scroll).
+- Setting `tab_width` (4): the columns between the tab stops of code, in files, diffs, and conflicts.
+- The file tree's right-click menu lists the commits that changed a file or, in the commit graph, a
+  folder.
 - `detente config check` exits 1 with what is wrong in the settings file.
 
 ### Changed
@@ -27,9 +30,17 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The settings tab lists its sections beside them, says what each setting does, and has the theme and font
   sizes as buttons in place of lists.
 - The side panel's tab with the pull requests, issues, and runs is named GitHub.
+- Tabs in diffs go to the next tab stop, as in files. Each was shown as 4 spaces.
+- A long name in the file tree keeps its extension in view, and shows whole on hover.
 
 ### Fixed
 
+- Tab, enter after an opening brace, and Indent in a file indented with tabs or by 4 spaces type that.
+  They typed 2 spaces in every file.
+- A file's indentation is what most of its lines have, for these, vim's `>` and `=`, and formatting. A
+  comment or one line aligned otherwise no longer decides it.
+- Long lines in the results of a search or of references no longer push the preview beside them out.
+- Conflicts show tabs with their width.
 - A change made in the settings tab replaces the settings file in one step, so a full disk or a crash
   cannot leave half of it. A settings file that is a link stays one.
 

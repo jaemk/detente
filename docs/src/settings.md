@@ -19,6 +19,7 @@ follow_agent = true  # false: the agent's moves wait while you are using the win
 vim = false          # true: code views are modal, with vim's keys
 relative_line_numbers = false  # true: lines are numbered from the cursor's
 wrap_lines = true    # false: long lines of code scroll sideways
+tab_width = 4        # columns between the tab stops of code, 1 to 16
 restore_tabs = true  # false: a repository opens on its changes, not the tabs it had
 display = "auto"     # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
 socket = ""          # the app's socket, e.g. "~/.detente/detente.sock"; "": the default place

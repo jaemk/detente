@@ -1084,7 +1084,7 @@ impl Client {
     ) -> Result<Vec<lsp_types::TextEdit>, String> {
         self.supports("documentFormattingProvider")?;
         self.sync(path, text)?;
-        let unit = crate::vim::indent_unit(text);
+        let unit = crate::vim::indent_unit(path, text);
         let spaces = unit.starts_with(' ');
         let params = json!({
             "textDocument": {"uri": file_uri(&self.root.join(path))},

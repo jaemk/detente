@@ -1863,12 +1863,14 @@ impl ConflictView {
             false => gutter(Side::Result, &result),
         };
         let view = cx.entity().downgrade();
+        let tab_width = crate::settings::tab_width(cx);
         let cell = |side: Side, text: &str, styles, bg: Option<Hsla>, gutter| {
             let styles = self.mark_words(i, side, text, show, styles, theme);
             Cell {
                 side,
                 region: i,
                 text: display(text, show),
+                tab_width,
                 styles,
                 bg,
                 gutter,

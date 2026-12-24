@@ -298,7 +298,9 @@ elsewhere it says that no file is shown), newest first and following renames
 (`Repo::file_log`: `git log --follow`, at most 200), each as its short hash and subject with its
 date, author, and the file's path then when it differed. Choosing one shows a diff tab of what
 it changed in the file: from its first parent, or from the empty tree for a first commit
-(`Repo::parent_or_empty`), scoped to the file (`crates/detente-gui/tests/workspace.rs`).
+(`Repo::parent_or_empty`), scoped to the file (`crates/detente-gui/tests/workspace.rs`). The file
+tree's menu lists a file's the same way, and a folder's in the commit graph, searched for
+`path:FOLDER/` (`PathHistory`).
 
 Go > History... (`ShowHistory`) lists in the palette the commits of the shown repository's checked
 out branch, newest first (`Repo::history`: `git log`, 200 at a time), each as its short hash and
