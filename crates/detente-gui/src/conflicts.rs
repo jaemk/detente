@@ -34,6 +34,7 @@ pub use display::{COLLAPSE_LINES, Show, display, display_numbers, display_styles
 pub use find::{FindState, Match};
 pub use navigate::{ShowDefinitions, Word};
 
+use crate::chrome::PathText;
 use crate::{
     AbortOperation, AcceptBase, AcceptOurs, AcceptOursThenTheirs, AcceptTheirs,
     AcceptTheirsThenOurs, ApplyEdit, CancelEdit, ContinueOperation, DiscardEdit, EditResult,
@@ -1490,15 +1491,9 @@ impl ConflictView {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .child(div().flex_none().child(name))
-                        .children(dir.map(|d| {
-                            div()
-                                .min_w_0()
-                                .text_ellipsis()
-                                .overflow_hidden()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(d)
-                        })),
+                        .children(
+                            dir.map(|d| div().truncate_path().text_xs().text_color(muted).child(d)),
+                        ),
                 )
         };
         let open_total = self.session.left();

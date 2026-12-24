@@ -33,10 +33,16 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Runs tab lists the runs of one workflow, or of the checked out branch.
 - A pull request's header shows its base branch whole, and a file's header its name, before the head
   branch and the directories. Rows of the lists show their whole title on hover.
+- Directories and paths too long for a list are cut at their start, so files of one name are told
+  apart. A changed file's row shows its whole path on hover, and what it was renamed from.
+- The Threads panel gives a thread's line under its file's name in place of the path again.
+- The command palette lists titles with words that start with what is typed before those that hold it
+  within a word: `set` lists Show Settings before Reset Zoom.
 - The commit graph dims merges, and shows code in subjects without its backticks.
 
 ### Fixed
 
+- Re-run Failed was offered on a run with no jobs.
 - A row of the pull request, issue, or run list stepped to with the keys could stay out of view until
   something else was drawn.
 - The background of code in descriptions and comments covered only the lower half of the text in some

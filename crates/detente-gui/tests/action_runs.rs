@@ -200,9 +200,12 @@ fn a_run_without_jobs_says_so(cx: &mut TestAppContext) {
     hub.stand("completed", Some("failure"));
     follow(&ws, vcx, LINK);
     assert!(vcx.debug_bounds("run-no-jobs").is_none());
+    assert!(vcx.debug_bounds("run-rerun-failed").is_some());
     *hub.no_jobs.lock().unwrap() = true;
     click(vcx, "run-refresh");
     assert!(vcx.debug_bounds("run-no-jobs").is_some());
+    // There are no failed jobs to run again.
+    assert!(vcx.debug_bounds("run-rerun-failed").is_none());
 }
 
 #[gpui::test]

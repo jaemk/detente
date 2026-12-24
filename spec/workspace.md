@@ -645,7 +645,8 @@ The command palette (`CommandPalette`, secondary-shift-p; `crates/detente-gui/sr
 and `vim::` ones with vim mode on), titled from their names (`MoveTabToNextPane` is "Move Tab to
 Next Pane"), with the first sentence of their documentation and the binding that wins there.
 Typing ranks them: the title that is the text or acts on it ("Toggle Blame" for `blame`), then
-titles starting with it, having each of its words, holding them within others, and last with each
+titles starting with it, having each of its words, having words that start with them, holding them
+within others, and last with each
 word's characters in order, closest first; the ones used lately lead among equals. Enter or a click gives the keys back and runs the action
 there; escape or a click outside gives them back.
 
