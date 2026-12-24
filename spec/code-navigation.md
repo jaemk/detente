@@ -272,13 +272,25 @@ only in the work tree
 (`detente_core::history::Repo::blame`: `git blame --line-porcelain`, given the shown text with
 `--contents -` in the work tree, so unsaved edits count). It is read off the UI thread, again
 when another file is shown or the text changed (checked every second). Hovering a line of the
-column names its commit's short hash and subject. Clicking a line's entry shows what that commit
+column names its commit's short hash and subject. In a shallow clone a line blamed on the commit
+the history starts at says "or earlier" (`Blamed::or_earlier`), and leads to no commit before it
+and no pull request. Clicking a line's entry shows what that commit
 changed in the file (`ShowCommit`).
 
 Go > Blame Before Line's Commit (`BlameBefore`) opens the file as it was before the commit that
 last changed the cursor's line, with blame on and at the same line, following a rename made by
 that commit. An uncommitted line, and a line from the commit that added the file, say so
 instead.
+
+Go > Pull Request of Line (`PullOfLine`, and the context menus of a code view and a diff) opens the
+pull request that the commit which last changed the cursor's line came from. In a diff a removed
+line is blamed at the base, by the file's old path, so it leads to the pull request that wrote it.
+The commit graph's menu (Open Pull Request) and the header of a commit's diff do the same of the
+commit (`PullOfCommit`). GitHub is asked for the commit's `associatedPullRequests`
+(`Client::pull_of_commit`): the one merged as the commit is taken first, then one merged with it,
+then an open one. One already shown, an uncommitted line, a commit GitHub does not have, and one of
+no pull request say so, the last two with a button to the commit's page
+(`crates/detente-gui/tests/links.rs`).
 
 View > File History... (`FileHistory`, and the context menu) lists in the palette the commits
 of the shown revision that changed the shown file (a code view's, or the one a diff shows;

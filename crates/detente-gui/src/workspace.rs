@@ -1462,18 +1462,30 @@ impl Workspace {
     /// revision, or `HEAD` for the work tree; in a diff, the new version's lines, or the old
     /// version's at the base when only removed lines are selected.
     pub fn github_link(&self, cx: &gpui::App) -> Result<detente_core::github::Permalink, String> {
+        let (repo, rev, path, lines) = self.selected_place(cx)?;
+        repo.permalink(rev.as_deref(), &path, Some((lines.start, lines.end)))
+    }
+
+    /// Where the focused view's selected lines are: the revision (the work tree when `None`) and
+    /// the file's path in it, which are the old version's when only removed lines are selected.
+    fn selected_place(
+        &self,
+        cx: &gpui::App,
+    ) -> Result<(Repo, Option<String>, std::path::PathBuf, Lines), String> {
         let selected = self.selection(None, cx)?;
-        let view = &selected.view;
+        let (view, lines) = (selected.view, selected.lines);
         if view.path.is_absolute() {
             return Err(outside_repository(&view.path));
         }
-        let rev = match self.only_old_lines_selected(cx) {
-            true => view.base.as_deref(),
-            false => view.rev.as_deref(),
-        };
-        let repo = detente_core::git::Repo::discover(&view.repo).map_err(|e| e.to_string())?;
-        let lines = (selected.lines.start, selected.lines.end);
-        repo.permalink(rev, &view.path, Some(lines))
+        let repo = Repo::discover(&view.repo).map_err(|e| e.to_string())?;
+        if !self.only_old_lines_selected(cx) {
+            return Ok((repo, view.rev, view.path, lines));
+        }
+        let from = self.active_view().and_then(View::diff).and_then(|diff| {
+            let diff = diff.read(cx);
+            diff.files.get(diff.selected)?.from.clone()
+        });
+        Ok((repo, view.base, from.unwrap_or(view.path), lines))
     }
 
     /// What each pane shows: its shown view and the lines in view.
@@ -2457,6 +2469,9 @@ impl Workspace {
                 if !blamed.committed() {
                     return this.tell("the line is not committed yet", cx);
                 }
+                if blamed.or_earlier {
+                    return this.tell(crate::code::history::cut_at(&blamed.hash), cx);
+                }
                 let Some((before, path)) = blamed.previous else {
                     let added = crate::short_rev(&blamed.hash);
                     return this.tell(format!("nothing before {added}, which added the file"), cx);
@@ -2476,6 +2491,105 @@ impl Workspace {
                         }
                     }),
                     Err(error) => this.tell(error, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Opens the pull request that the commit which last changed the cursor's line, or the first
+    /// one selected, came from (`PullOfLine`, NAVIGA-12): of a removed line in a diff, the one
+    /// that had written it.
+    pub fn pull_of_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (repo, rev, path, lines) = match self.selected_place(cx) {
+            Ok(place) => place,
+            Err(error) => return self.tell(error, cx),
+        };
+        // Unsaved edits move the lines.
+        let text = (self.active_view().and_then(View::code))
+            .filter(|_| rev.is_none())
+            .map(|code| code.read(cx).editor.read(cx).text().to_string());
+        let read = repo.clone();
+        let of = move || {
+            let blamed = read.blame(rev.as_deref(), &path, text.as_deref());
+            let line = blamed
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .nth(lines.start.saturating_sub(1))
+                .ok_or("no commit has this line")?;
+            match line.committed() {
+                true if line.or_earlier => Err(crate::code::history::cut_at(&line.hash)),
+                true => Ok(line.hash),
+                false => Err("the line is not committed yet".to_owned()),
+            }
+        };
+        self.find_pull(repo, of, window, cx);
+    }
+
+    /// Opens the pull request that commit `rev` came from ([`crate::PullOfCommit`]).
+    pub fn pull_of_commit(&mut self, rev: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(repo) = self.shown_repo(cx) else {
+            return self.tell("no repository is shown", cx);
+        };
+        self.find_pull(repo, move || Ok(rev), window, cx);
+    }
+
+    /// Opens the pull request that the commit of `repo` which `of` finds came from, asked of
+    /// GitHub off the UI thread. What stops it is said with a link to the commit on GitHub.
+    fn find_pull(
+        &mut self,
+        repo: Repo,
+        of: impl FnOnce() -> Result<String, String> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let github = cx.default_global::<crate::diff::GitHub>().clone();
+        let read = repo.clone();
+        let finding = crate::busy::read("Finding the pull request...", cx, async move {
+            let sha = read.commit_hash(&of()?)?;
+            let (_, repository) = read.github()?;
+            let number = (github.0)(&repository.host)
+                .and_then(|mut client| client.pull_of_commit(&repository, &sha));
+            Ok((repository, sha, number))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let found = finding.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let (repository, sha, number) = match found {
+                    Ok(found) => found,
+                    Err(error) => return this.tell(error, cx),
+                };
+                let number = number.and_then(|number| {
+                    let short = crate::short_rev(&sha);
+                    number.ok_or(format!(
+                        "no pull request of {repository} has commit {short}"
+                    ))
+                });
+                let number = match number {
+                    Ok(number) => number,
+                    Err(error) => {
+                        this.tell(&error, cx);
+                        let page = detente_core::links::Link::Commit { repository, sha }.page();
+                        let page = page.map(NoticeMore::Page);
+                        this.notice_more = Some((error, page.into_iter().collect()));
+                        return;
+                    }
+                };
+                let shown = (this.active_view().and_then(View::diff))
+                    .and_then(|diff| diff.read(cx).pull.as_ref())
+                    .is_some_and(|pull| pull.number == number && pull.repository.same(&repository));
+                if shown {
+                    let short = crate::short_rev(&sha);
+                    return this.tell(format!("{short} is of #{number}, shown here"), cx);
+                }
+                let link = detente_core::links::Link::Pull {
+                    repository: Some(repository.clone()),
+                    number,
+                    comment: None,
+                };
+                let found = crate::links::Found::Pull(repo, repository, number);
+                if let Err(error) = this.open_found(found, &link, None, window, cx) {
+                    this.tell(error, cx);
                 }
             });
         })
@@ -5359,6 +5473,14 @@ impl Render for Workspace {
                     this.blame_before(window, cx)
                 }),
             )
+            .on_action(
+                cx.listener(|this, _: &crate::PullOfLine, window, cx| {
+                    this.pull_of_line(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, of: &crate::PullOfCommit, window, cx| {
+                this.pull_of_commit(of.rev.clone(), window, cx)
+            }))
             .on_action(
                 cx.listener(|this, shown: &crate::ShowFileChanges, window, cx| {
                     this.show_file_diff(None, shown.path.clone(), window, cx);

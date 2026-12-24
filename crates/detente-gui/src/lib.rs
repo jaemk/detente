@@ -200,6 +200,9 @@ actions!(
         /// Show the shown file as it was before the commit that last changed the cursor's line,
         /// with blame on (NAVIGA-12).
         BlameBefore,
+        /// Open the pull request that the commit which last changed the cursor's line came from
+        /// (NAVIGA-12).
+        PullOfLine,
         /// Soft wrap the shown file's lines, or stop wrapping them. Files over 5,000 lines or
         /// 1 MiB are shown unwrapped.
         ToggleWrap,
@@ -651,6 +654,13 @@ pub struct OpenRun {
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
 pub struct ShowCommitDiff {
+    pub rev: String,
+}
+
+/// Open the pull request that commit `rev` came from (NAVIGA-12).
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct PullOfCommit {
     pub rev: String,
 }
 
@@ -1344,6 +1354,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Open in Code", OpenInCode),
                 MenuItem::action("Open in GitHub", OpenInGitHub),
                 MenuItem::action("Blame Before Line's Commit", BlameBefore),
+                MenuItem::action("Pull Request of Line", PullOfLine),
                 MenuItem::action("History...", ShowHistory),
                 MenuItem::separator(),
                 MenuItem::action("Next Change", NextChange),

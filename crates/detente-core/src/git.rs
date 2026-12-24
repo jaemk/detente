@@ -239,6 +239,16 @@ impl Repo {
             .collect())
     }
 
+    /// The full hash of the commit `rev` names.
+    pub fn commit_hash(&self, rev: &str) -> Result<String, String> {
+        let rev = (self.revision("rev-parse", rev)).map_err(|e| e.to_string())?;
+        let spec = format!("{rev}^{{commit}}");
+        let out = self
+            .git(&["rev-parse", "--verify", "-q", "--end-of-options", &spec])
+            .map_err(|_| format!("{rev} is not a commit"))?;
+        Ok(String::from_utf8_lossy(&out).trim().to_owned())
+    }
+
     /// The commit `rev` names: its abbreviated hash and message.
     pub fn commit(&self, rev: &str) -> Option<Commit> {
         let out = self
