@@ -688,6 +688,40 @@ fn typing_indents_as_the_file_is_indented(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_places_of_the_name_at_the_cursor_are_filled(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let code = "fn add(left: u8) {\n    left + left_over;\n    // left\n}\n";
+    std::fs::write(dir.path().join("a.rs"), code).unwrap();
+    let (view, cx) = open(cx, repo, None, at("a.rs", 0, 7));
+    let filled = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        (cx.executor()).advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| v.occurrences(cx))
+    };
+    let go = |cx: &mut VisualTestContext, path: &str, line, column| {
+        view.update_in(cx, |v, window, cx| {
+            v.navigate(at(path, line, column), window, cx);
+            let focus = gpui::Focusable::focus_handle(&v.editor, cx);
+            window.focus(&focus, cx);
+        });
+    };
+    assert_eq!(filled(cx), [7..11, 23..27, 48..52], "whole words");
+    go(cx, "a.rs", 1, 13);
+    assert!(filled(cx).is_empty(), "the only one");
+    go(cx, "a.rs", 0, 1);
+    assert!(filled(cx).is_empty(), "a keyword");
+    // An edit moves them and adds the one typed.
+    go(cx, "a.rs", 0, 0);
+    cx.simulate_input("left ");
+    go(cx, "a.rs", 0, 1);
+    assert_eq!(filled(cx), [0..4, 12..16, 28..32, 53..57]);
+    // Another file's are its own.
+    go(cx, "main.rs", 1, 5);
+    assert!(filled(cx).is_empty());
+}
+
+#[gpui::test]
 fn tabs_are_as_wide_as_the_setting_has_them(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     std::fs::write(dir.path().join("a.go"), "func a() {\n\tb()\n}\n").unwrap();

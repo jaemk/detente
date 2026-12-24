@@ -32,6 +32,7 @@ use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
 mod changes;
 pub mod history;
 mod notes;
+mod occurrences;
 mod preview;
 pub mod refactor;
 pub mod replace;
@@ -326,6 +327,8 @@ pub(crate) fn fill_share(style: Style) -> f32 {
 /// labeled with [`badge`], and a mark on the scrollbar.
 struct Decorations {
     fills: RangeDecorationCollection,
+    /// The fills of the other places of the name at the cursor.
+    occurrences: RangeDecorationCollection,
     /// The fills of a vim block selection, and their ranges.
     block: RangeDecorationCollection,
     block_shown: RefCell<Vec<std::ops::Range<usize>>>,
@@ -574,6 +577,7 @@ pub struct CodeView {
     /// The lines changed since `HEAD`.
     changes: changes::Changes,
     symbols: symbols::Symbols,
+    occurrences: occurrences::Occurrences,
     /// The shown file's language server and where it is, when the status bar names one.
     server: Option<(String, detente_core::lsp::State)>,
     /// The bookmarks shown, and whether their lines are to be found again.
@@ -753,6 +757,7 @@ impl CodeView {
                 this.bookmarks.edited();
                 this.text_edited(cx);
                 this.symbols_edited(cx);
+                this.occurrences_edited();
             }
         })
         .detach();
@@ -767,6 +772,7 @@ impl CodeView {
             state.create_line_decorations_collection(bands.clone(), cx);
             Decorations {
                 fills: state.create_range_decorations_collection(Vec::new(), cx),
+                occurrences: state.create_range_decorations_collection(Vec::new(), cx),
                 block: state.create_range_decorations_collection(Vec::new(), cx),
                 block_shown: RefCell::default(),
                 matches: state.create_range_decorations_collection(Vec::new(), cx),
@@ -858,6 +864,7 @@ impl CodeView {
             preview: None,
             changes: Default::default(),
             symbols: Default::default(),
+            occurrences: Default::default(),
             server: None,
             bookmarks: Default::default(),
         };
@@ -3575,6 +3582,7 @@ impl Render for CodeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.vim_paint_block(cx);
         self.vim_paint_matches(cx);
+        self.mark_occurrences(cx);
         // The setting may have changed since the file was shown.
         let tab_width = crate::settings::tab_width(cx);
         if self.tabs.hard_tabs && self.tabs.tab_size != tab_width {

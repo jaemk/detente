@@ -137,6 +137,10 @@ none running or none found, and in other revisions, it takes `Repo::symbols`: th
 Each is its kind and name, each file's under it in the order of its best
 (`crates/detente-gui/tests/code.rs`, `crates/detente-gui/tests/lsp.rs`).
 
+Once the cursor rests on a name for 200 ms, its places in the shown file are filled, when there are
+others: whole words, found off the UI thread, in files up to 2 MiB, and not for words that are
+keywords in common languages (`code/occurrences.rs`, `crates/detente-gui/tests/code.rs`).
+
 ## NAVIGA-7 Hover
 
 Hovering an identifier shows its type and docs from the language server.

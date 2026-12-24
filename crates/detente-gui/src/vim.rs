@@ -2994,6 +2994,7 @@ impl CodeView {
     /// Forgets what vim knew of the text after it was replaced as a whole (another file shown,
     /// a reload from disk): its history and the places in it belong to the old text.
     pub(crate) fn vim_text_replaced(&mut self) {
+        self.occurrences_edited();
         let vim = &mut self.vim;
         vim.shadow = None;
         vim.changed = false;

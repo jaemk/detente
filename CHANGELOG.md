@@ -13,6 +13,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ones the settings file changes, shows only those with Changed, and puts one back with Default.
 - Settings `wrap_lines` (whether files open with long lines wrapped) and `diff.all_files` (whether diffs
   open with every file in one scroll).
+- The other places in a file of the name at the cursor are filled.
 - Setting `tab_width` (4): the columns between the tab stops of code, in files, diffs, and conflicts.
 - The file tree's right-click menu lists the commits that changed a file or, in the commit graph, a
   folder.
