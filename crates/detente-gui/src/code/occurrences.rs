@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui::component::ActiveTheme;
 use gpui::component::input::{RangeDecoration, RangeDecorationStyle};
-use gpui::{App, AppContext as _, Context, Task};
+use gpui::{App, AppContext as _, Context, Hsla, Task};
 
 use super::{CodeView, word_matches};
 
@@ -13,7 +13,7 @@ use super::{CodeView, word_matches};
 const REST: Duration = Duration::from_millis(200);
 
 /// The largest text looked through, in bytes.
-const MOST: usize = 2 << 20;
+pub(crate) const MOST: usize = 2 << 20;
 
 /// Words that are no name in the languages most code is in: each is in too many places to say
 /// anything.
@@ -95,6 +95,16 @@ const KEYWORDS: &[&str] = &[
     "yield",
 ];
 
+/// Whether the places of `word`, an identifier, are worth showing: it is no keyword.
+pub(crate) fn is_name(word: &str) -> bool {
+    !KEYWORDS.contains(&word)
+}
+
+/// The fill of a name's places.
+pub(crate) fn fill(cx: &App) -> Hsla {
+    cx.theme().foreground.opacity(0.12)
+}
+
 /// What is filled.
 pub(super) struct Occurrences {
     /// The name at the cursor when last drawn, none on a keyword or no word.
@@ -122,7 +132,7 @@ impl CodeView {
 
     /// Fills the places of the name at the cursor once it rests there. Called as the view renders.
     pub(super) fn mark_occurrences(&mut self, cx: &mut Context<Self>) {
-        let name = (self.word_at_cursor(cx)).filter(|name| !KEYWORDS.contains(&name.as_str()));
+        let name = (self.word_at_cursor(cx)).filter(|name| is_name(name));
         let stale = std::mem::take(&mut self.occurrences.stale);
         if name == self.occurrences.name && !stale {
             return;
@@ -148,7 +158,7 @@ impl CodeView {
                 }
                 // One place is the cursor's.
                 let found = if found.len() > 1 { found } else { Vec::new() };
-                let color = cx.theme().foreground.opacity(0.12);
+                let color = fill(cx);
                 let fills = (found.into_iter())
                     .map(|range| {
                         RangeDecoration::new(range)

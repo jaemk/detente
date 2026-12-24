@@ -32,6 +32,7 @@ use gpui::{
 
 use crate::activity::{Did, UserDid};
 use crate::chrome::PathText;
+use crate::code::occurrences;
 use crate::lsp::Ask;
 use crate::{
     ClearSelection, CopyRows, ExtendDown, ExtendUp, LineDown, LineUp, MarkViewedAndNext,
@@ -419,6 +420,8 @@ pub struct DiffView {
     pub label: Option<String>,
     /// The commit shown, when `base` is `rev`'s parent, or nothing for a first commit: titles name it by its hash and subject.
     pub commit: Option<detente_core::git::Commit>,
+    /// Whether the commit's message is shown above its diff.
+    message_shown: bool,
     /// What the last definition search found (REVIEW-8), shown in the status bar.
     pub status: Option<String>,
     /// The name being searched for, while a definition or reference search runs.
@@ -545,6 +548,8 @@ pub struct DiffView {
     loaded: bool,
     /// How wide tabs show: the `tab_width` setting when last drawn.
     tab_width: usize,
+    /// The name at the caret when last drawn, whose places are filled when there are others.
+    occurring: Option<String>,
     /// Set while every file shows in one scroll ([`all`]); the shown file is the one the cursor
     /// is in.
     all: Option<all::AllFiles>,
@@ -888,6 +893,7 @@ impl DiffView {
             .and_then(|rev| repo.commit(rev));
         let mut view = DiffView {
             commit,
+            message_shown: false,
             repo,
             in_front: std::cell::Cell::new(true),
             scope,
@@ -963,6 +969,7 @@ impl DiffView {
             kind: Default::default(),
             loaded: false,
             tab_width: crate::settings::tab_width(cx),
+            occurring: None,
             all: None,
             staging: StagingState::new(window, cx),
         };
@@ -2614,6 +2621,26 @@ impl DiffView {
         Some((line, at))
     }
 
+    /// The name at the caret, when the file's diff has it elsewhere too.
+    fn occurring_name(&self) -> Option<String> {
+        let (line, at) = self.caret().filter(|_| self.columns.is_none())?;
+        let (_, name) = detente_core::navigate::word_at(line, at)?;
+        let text = &self.diff.text;
+        let looked = occurrences::is_name(name) && text.len() <= occurrences::MOST;
+        (looked && crate::code::word_matches(text, name).len() > 1).then(|| name.to_owned())
+    }
+
+    /// The places in row `row`, as shown, of the name at the caret.
+    pub fn occurrences_in_row(&self, row: usize) -> Vec<Range<usize>> {
+        let Some(name) = &self.occurring else {
+            return Vec::new();
+        };
+        let line = &self.diff.text[self.diff.spans[row].clone()];
+        (crate::code::word_matches(line, name).into_iter())
+            .map(|r| self.shown_offset(line, r.start)..self.shown_offset(line, r.end))
+            .collect()
+    }
+
     /// Moves the caret a character right in the cursor's line, or left when `back`, placing it
     /// at the line's start first.
     pub fn move_caret(&mut self, back: bool, cx: &mut Context<Self>) {
@@ -2706,6 +2733,71 @@ impl DiffView {
             self.rev
                 .as_deref()
                 .map_or("work tree".into(), crate::short_rev)
+        )
+    }
+
+    /// Shows the commit's message above its diff, or hides it.
+    pub fn toggle_message(&mut self, cx: &mut Context<Self>) {
+        self.message_shown = !self.message_shown;
+        cx.notify();
+    }
+
+    /// The commit's message with its author, while it is shown.
+    fn commit_message(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let commit = self.commit.as_ref().filter(|_| self.message_shown)?;
+        let theme = cx.theme();
+        let (border, muted) = (theme.border, theme.muted_foreground);
+        let mono = theme.mono_font_family.clone();
+        let copy = |id: &'static str, label: &'static str, text: String| {
+            Button::new(id)
+                .debug_selector(move || id.into())
+                .ghost()
+                .xsmall()
+                .icon(IconName::Copy)
+                .label(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                    this.say_done("copied", cx);
+                }))
+        };
+        let about = h_flex()
+            .gap_2()
+            .text_xs()
+            .text_color(muted)
+            .child(div().min_w_0().truncate().child(commit.author.clone()))
+            .child(
+                div()
+                    .flex_none()
+                    .child(crate::code::history::date(commit.time)),
+            )
+            .child(div().flex_1())
+            .child(copy("copy-message", "Message", commit.message.clone()))
+            .child(copy("copy-hash", "Hash", commit.id.clone()));
+        let (subject, body) = (commit.message.split_once('\n')).unwrap_or((&commit.message, ""));
+        let body = body.trim_start_matches('\n').trim_end();
+        let text = v_flex()
+            .id("message")
+            .max_h(px(240.))
+            .overflow_y_scroll()
+            .gap_2()
+            .child(div().font_semibold().child(subject.to_owned()))
+            .when(!body.is_empty(), |d| {
+                // Written in columns: lists and code line up in a fixed width.
+                d.child(
+                    (div().text_sm().font_family(mono)).child(SharedString::from(body.to_owned())),
+                )
+            });
+        Some(
+            v_flex()
+                .debug_selector(|| "commit-message".into())
+                .px_3()
+                .py_2()
+                .gap_1()
+                .border_b_1()
+                .border_color(border)
+                .child(about)
+                .child(text)
+                .into_any_element(),
         )
     }
 
@@ -3614,6 +3706,16 @@ impl DiffView {
             .filter(|(range, _)| range.end <= text.len())
             .map(|(range, current)| (range, find::found_fill(current, theme)))
             .collect();
+        // A place among the words that differ still shows as one of them.
+        let filled = |range: Range<usize>| {
+            let fill = occurrences::fill(cx);
+            let under = (styles.iter())
+                .filter(|(r, _)| r.start < range.end && range.start < r.end)
+                .find_map(|(_, style)| style.background_color);
+            (range, under.map_or(fill, |under| under.blend(fill)))
+        };
+        let occurring = (self.occurrences_in_row(row).into_iter().map(filled)).collect();
+        let styles = crate::chrome::fill_over(styles, occurring);
         let styles = crate::chrome::fill_over(styles, found);
         let caret = caret.map(|caret| (caret, theme.info.opacity(0.5)));
         let styles = crate::chrome::fill_over(styles, caret.into_iter().collect());
@@ -3811,11 +3913,16 @@ impl DiffView {
             })
             .when(file.binary, |d| {
                 d.child(div().text_color(muted).child("binary"))
+            })
+            // What there is to say of a file whose lines did not change.
+            .when(lines == 0 && !file.binary, |d| {
+                let said = file.mode.or(match file.status {
+                    Status::Added | Status::Deleted => Some("empty"),
+                    Status::Renamed => Some("renamed"),
+                    _ => None,
+                });
+                d.children(said.map(|said| div().text_color(muted).child(said)))
             });
-        // Said in the list too when it is all that changed.
-        let mode = (file.mode)
-            .filter(|_| lines == 0 && !file.binary)
-            .map(|mode| div().flex_none().text_xs().text_color(muted).child(mode));
         let icon = div()
             .id(("change", i))
             .flex_none()
@@ -3864,7 +3971,6 @@ impl DiffView {
             .when(file.generated, |d| {
                 d.child(crate::chrome::chip("gen", muted))
             })
-            .children(mode)
             .children(comments)
             .child(counts)
             .children(discard.map(|b| {
@@ -3901,6 +4007,7 @@ impl Render for DiffView {
             self.pr.pressed = None;
         }
         self.tab_width = crate::settings::tab_width(cx);
+        self.occurring = self.occurring_name();
         self.follow_top(window, cx);
         self.sync_all(cx);
         let theme = cx.theme();
@@ -4189,15 +4296,26 @@ impl Render for DiffView {
                         let message = (self.commit.as_ref())
                             .filter(|_| self.label.is_none())
                             .map(|c| SharedString::from(c.message.clone()));
+                        let view = cx.entity().downgrade();
                         div()
                             .id("revs")
+                            .debug_selector(|| "revs".into())
                             .flex_none()
                             .child(crate::chrome::chip(self.revs(), muted))
                             .when_some(message, |d, message| {
-                                d.tooltip(move |window, cx| {
-                                    gpui::component::tooltip::Tooltip::new(message.clone())
-                                        .build(window, cx)
-                                })
+                                d.cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_message(cx)))
+                                    .tooltip(move |window, cx| {
+                                        // One waiting to open when it is clicked is of before.
+                                        let shown = (view.upgrade())
+                                            .is_some_and(|view| view.read(cx).message_shown);
+                                        let text = match shown {
+                                            true => "Hide the message".into(),
+                                            false => message.clone(),
+                                        };
+                                        gpui::component::tooltip::Tooltip::new(text)
+                                            .build(window, cx)
+                                    })
                             })
                     })
                     .children(self.commit.as_ref().zip(self.rev.clone()).map(|(_, rev)| {
@@ -4254,6 +4372,7 @@ impl Render for DiffView {
                     )
                     .children(viewed),
             )
+            .children(self.commit_message(cx))
             .children(self.find_bar(cx))
             .children(error)
             .child(body)

@@ -3055,3 +3055,68 @@ fn moved_code_says_where_its_other_end_is_and_goes_there(cx: &mut TestAppContext
     vcx.run_until_parked();
     assert_eq!((shown(vcx).2, shown(vcx).3), (vec![], 0));
 }
+
+#[gpui::test]
+fn the_places_of_the_name_at_the_caret_are_filled(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("a.rs"), "one\nTWO\nthree\n\tlet three = one;\n").unwrap();
+    assert_eq!(run(cx, diff(d, "a.rs", None, None)), opened(1));
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let at = |vcx: &mut VisualTestContext, row, at| {
+        vcx.update(|window, cx| view.update(cx, |v, cx| v.set_caret(row, at, window, cx)));
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let view = view.read(cx);
+            (0..4)
+                .map(|row| view.occurrences_in_row(row))
+                .collect::<Vec<_>>()
+        })
+    };
+    // As shown, with the tab as 4 spaces.
+    let none = Vec::new;
+    assert_eq!(at(vcx, 0, 1), [vec![0..3], none(), none(), vec![16..19]]);
+    assert_eq!(at(vcx, 3, 6), [none(), none(), vec![0..5], vec![8..13]]);
+    let nowhere = [none(), none(), none(), none()];
+    assert_eq!(at(vcx, 1, 1), nowhere, "the only one");
+    assert_eq!(at(vcx, 3, 2), nowhere, "a keyword");
+}
+
+#[gpui::test]
+fn a_commits_message_shows_above_its_diff(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["commit", "-qam", "three\n\n- why\n- how"]);
+    assert_eq!(
+        run(cx, diff(d, "a.rs", Some("HEAD~1"), Some("HEAD"))),
+        opened(1)
+    );
+    let mut vcx = gpui::VisualTestContext::from_window(cx.windows()[0], cx);
+    vcx.run_until_parked();
+    let click = |vcx: &mut gpui::VisualTestContext, name: &'static str| {
+        let bounds = vcx.debug_bounds(name).unwrap();
+        vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    assert!(vcx.debug_bounds("commit-message").is_none());
+    click(&mut vcx, "revs");
+    assert!(vcx.debug_bounds("commit-message").is_some());
+    let copied = |vcx: &mut gpui::VisualTestContext| {
+        vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()))
+            .unwrap()
+    };
+    click(&mut vcx, "copy-message");
+    assert_eq!(copied(&mut vcx), "three\n\n- why\n- how");
+    click(&mut vcx, "copy-hash");
+    let hash = copied(&mut vcx);
+    assert!(
+        hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
+        "{hash}"
+    );
+    click(&mut vcx, "revs");
+    assert!(vcx.debug_bounds("commit-message").is_none());
+}

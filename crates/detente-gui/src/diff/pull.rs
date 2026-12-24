@@ -915,7 +915,8 @@ impl DiffView {
             return self.set_local_viewed(path, viewed, cx);
         }
         let shown = path.display().to_string();
-        let pull = self.pull.as_mut().ok_or("not a pull request")?;
+        let pull = (self.pull.as_mut())
+            .ok_or("only a pull request's files and the work tree's are marked viewed")?;
         let file = pull
             .files
             .iter_mut()

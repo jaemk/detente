@@ -660,14 +660,43 @@ pub(crate) fn changed_words(old: &str, new: &str) -> (Vec<Range<usize>>, Vec<Ran
             continue;
         }
         let (was, now) = (op.old_range(), op.new_range());
-        if !was.is_empty() {
-            removed.push(a[was.start].0.start..a[was.end - 1].0.end);
+        let bytes = |of: &[(Range<usize>, &str)], at: &Range<usize>| {
+            (!at.is_empty()).then(|| of[at.start].0.start..of[at.end - 1].0.end)
+        };
+        let (mut was, mut now) = (bytes(&a, &was), bytes(&b, &now));
+        if let (Some(was), Some(now)) = (&mut was, &mut now) {
+            let (start, end) = same_ends(&old[was.clone()], &new[now.clone()]);
+            for range in [was, now] {
+                *range = range.start + start..range.end - end;
+            }
         }
-        if !now.is_empty() {
-            added.push(b[now.start].0.start..b[now.end - 1].0.end);
-        }
+        removed.extend(was.filter(|r| !r.is_empty()));
+        added.extend(now.filter(|r| !r.is_empty()));
     }
     (removed, added)
+}
+
+/// How many bytes `old` and `new` share at the start and at the end, when they are long and
+/// mostly the same (encoded data, a minified line); none when not, as the words are then told
+/// apart better whole.
+fn same_ends(old: &str, new: &str) -> (usize, usize) {
+    const LONG: usize = 64;
+    let shorter = old.len().min(new.len());
+    if shorter < LONG {
+        return (0, 0);
+    }
+    let shared = |pairs: &mut dyn Iterator<Item = (char, char)>| -> usize {
+        (pairs.take_while(|(a, b)| a == b))
+            .map(|(a, _)| a.len_utf8())
+            .sum()
+    };
+    let start = shared(&mut old.chars().zip(new.chars()));
+    let (old, new) = (&old[start..], &new[start..]);
+    let end = shared(&mut old.chars().rev().zip(new.chars().rev()));
+    match (start + end) * 2 >= shorter {
+        true => (start, end),
+        false => (0, 0),
+    }
 }
 
 /// The words of `line` with their byte ranges: runs of letters, digits and `_`, runs of
@@ -806,6 +835,26 @@ mod tests {
         assert_eq!(at(3), Vec::<&str>::new(), "nothing in common");
         assert_eq!(at(4), Vec::<&str>::new());
         assert_eq!(at(6), Vec::<&str>::new(), "added without a removed line");
+
+        // Of a long word, what differs in it; of one with little in common, all of it.
+        let long = "x".repeat(100);
+        let changed = |old: &str, new: &str| {
+            let (was, now) = changed_words(old, new);
+            let of = |text: &str, at: Vec<Range<usize>>| -> Vec<String> {
+                at.into_iter().map(|r| text[r].to_owned()).collect()
+            };
+            (of(old, was), of(new, now))
+        };
+        let (old, new) = (format!("k {long}a\u{e9}{long}"), format!("k {long}b{long}"));
+        assert_eq!(
+            changed(&old, &new),
+            (vec!["a\u{e9}".to_owned()], vec!["b".to_owned()])
+        );
+        let (old, new) = (format!("k {long}"), format!("k {long}more"));
+        assert_eq!(changed(&old, &new), (vec![], vec!["more".to_owned()]));
+        let other = format!("x{}", "y".repeat(99));
+        let (old, new) = (format!("k {long}"), format!("k {other}"));
+        assert_eq!(changed(&old, &new), (vec![long.clone()], vec![other]));
 
         // Runs of different lengths are not paired.
         let diff = Diff::lines("a b\n", "a c\na d\n");
