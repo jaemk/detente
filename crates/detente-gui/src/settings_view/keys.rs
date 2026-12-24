@@ -9,6 +9,7 @@ use gpui::component::{ActiveTheme as _, Selectable as _, Sizable as _, h_flex, v
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
 
+use super::rows::{BOX, Row};
 use super::{LABEL, SettingsView};
 use crate::keys::Bound;
 
@@ -375,12 +376,7 @@ impl SettingsView {
     }
 
     /// The bindings found by what is typed over them, the file's own without anything.
-    pub(super) fn key_bindings(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let muted = cx.theme().muted_foreground;
-        let note = |text: String| {
-            let note = div().text_sm().text_color(muted).child(text);
-            note.into_any_element()
-        };
+    pub(super) fn key_bindings(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let query = self.keys.find.read(cx).value().trim().to_lowercase();
         let found: Vec<usize> = match query.is_empty() {
             true => (0..self.keys.all.len())
@@ -394,32 +390,35 @@ impl SettingsView {
                 })
                 .collect(),
         };
-        let find = Self::boxed(&self.keys.find, "settings-keys-find".into(), 360.);
-        let mut rows = vec![h_flex().child(find).into_any_element()];
+        let find = Self::boxed(&self.keys.find, "settings-keys-find".into(), BOX);
+        let mut rows = vec![Row::new("keys shortcuts", false, h_flex().child(find))];
         let mut changing = self.keys.changing.as_ref();
         for at in found.iter().take(LISTED) {
             let bound = &self.keys.all[*at];
-            rows.push(self.bound(bound, cx));
             // Under the one it is of.
-            if let Some(changing) = changing.take_if(|changing| changing.from == *bound) {
-                rows.push(self.changing(changing, cx));
-            }
+            let changing = changing.take_if(|changing| changing.from == *bound);
+            let row = v_flex()
+                .gap_2()
+                .child(self.bound(bound, cx))
+                .children(changing.map(|changing| self.changing(changing, cx)));
+            rows.push(Row::new(&self.keys.texts[*at], bound.own, row));
         }
         if let Some(changing) = changing {
-            rows.insert(1, self.changing(changing, cx));
+            rows.insert(1, Row::new("", false, self.changing(changing, cx)));
         }
         let more = found.len().saturating_sub(LISTED);
         match (query.is_empty(), found.is_empty()) {
-            (true, true) => rows.push(note(
+            (true, true) => rows.push(Row::note(
                 "The settings file changes none. Type to find the default ones, and the \
-                 actions without keys."
-                    .into(),
+                 actions without keys.",
+                cx,
             )),
-            (true, false) => rows.push(note(
-                "These are the settings file's. Type to find the others.".into(),
+            (true, false) => rows.push(Row::note(
+                "These are the settings file's. Type to find the others.",
+                cx,
             )),
-            (false, true) => rows.push(note("None match.".into())),
-            _ if more > 0 => rows.push(note(format!("{more} more match."))),
+            (false, true) => rows.push(Row::note("None match.", cx)),
+            _ if more > 0 => rows.push(Row::note(format!("{more} more match."), cx)),
             _ => {}
         }
         rows

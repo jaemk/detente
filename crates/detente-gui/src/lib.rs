@@ -559,6 +559,8 @@ actions!(
         /// Show the settings in a tab, as switches and lists over the settings file
         /// (WORKSP-12).
         ShowSettings,
+        /// Type what to find a setting by, in the settings tab (WORKSP-12).
+        FindSetting,
         /// Show the GitHub account, where the token is from, and the hosts in the settings tab.
         ShowGitHubSettings,
         /// Choose the light or dark theme, or the system's, and keep it in the settings file
@@ -736,6 +738,9 @@ pub const WORKSPACE_CONTEXT: &str = "Workspace";
 
 /// Key context of the file tree.
 pub const TREE_CONTEXT: &str = "FileTree";
+
+/// The key context of the settings tab.
+pub const SETTINGS_CONTEXT: &str = "Settings";
 
 /// Key context of the pull request and issue list.
 pub const PULL_LIST_CONTEXT: &str = "PullList";
@@ -924,6 +929,12 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
             SearchCommits,
             Some(GRAPH_CONTEXT),
         ),
+        KeyBinding::new(
+            secondary("cmd-f", "ctrl-f"),
+            FindSetting,
+            Some(SETTINGS_CONTEXT),
+        ),
+        KeyBinding::new("escape", Cancel, Some(SETTINGS_CONTEXT)),
         KeyBinding::new("up", SelectPrevious, Some(TEST_RUN_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(TEST_RUN_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(TEST_RUN_CONTEXT)),

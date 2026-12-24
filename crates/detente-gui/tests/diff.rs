@@ -774,9 +774,15 @@ fn side_by_side_pairs_removed_rows_with_added_ones(cx: &mut TestAppContext) {
     vcx.update(|_, cx| {
         let mut settings = detente_gui::settings::settings(cx);
         settings.diff.side_by_side = true;
+        settings.diff.all_files = true;
         detente_gui::settings::set(settings, cx);
     });
     assert!(split_of(vcx, 4, "HEAD", Some("HEAD~1")));
+    let all_of = |cx: &gpui::App, id| {
+        let diff = w.workspace.read(cx).diff(id).unwrap();
+        diff.read(cx).all_files()
+    };
+    vcx.update(|_, cx| assert_eq!([3, 4].map(|id| all_of(cx, id)), [false, true]));
 }
 
 #[gpui::test]

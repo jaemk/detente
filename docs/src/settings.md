@@ -2,7 +2,13 @@
 
 Settings live in `$XDG_CONFIG_HOME/detente/config.toml`, or `~/.config/detente/config.toml` without it. `DETENTE_CONFIG` names another file. `detente config edit` opens it in your editor, and in the app detente > Open Settings File opens it in the system's editor for `.toml` files; either starts a new file with every option commented out. `detente config path` prints where it is. The file is read at start and again within a second of changing, so edits apply without a restart.
 
-detente > Settings (`secondary-,`) shows the settings in a tab, with links to its sections at the top: the theme, syntax color schemes, and fonts with their lists, each theme's colors with a picker, switches for the on and off ones, boxes for the texts, where the GitHub token comes from, and lists of GitHub Enterprise hosts, of repositories with a test command of their own, of language servers, and of [key bindings](#key-bindings). A change there is written to the file, which keeps your comments: a text with `enter`, or once you go to another box. One that cannot be written says why under its box.
+![The settings tab](images/settings.png)
+
+detente > Settings (`secondary-,`) shows the settings in a tab, by section: the theme, syntax color schemes, and fonts with their lists, each theme's colors with a picker, switches for the on and off ones, boxes for the texts, where the GitHub token comes from, and lists of GitHub Enterprise hosts, of repositories with a test command of their own, of language servers, and of [key bindings](#key-bindings).
+
+`secondary-f` finds settings by name, by what they do, or by their key in the file, which hovering a name shows too. A bar marks each setting the file changes. Changed shows only those, and Default puts one back.
+
+A change there is written to the file, which keeps your comments: a text with `enter`, or once you go to another box. One that cannot be written says why under its box. `detente config check` says what is wrong in a file edited by hand.
 
 A missing file is the defaults. A file that does not parse, or has a key it does not know, is logged and the settings in effect stay.
 
@@ -12,6 +18,7 @@ raise = true         # false: the agent's windows ask for attention instead of c
 follow_agent = true  # false: the agent's moves wait while you are using the window
 vim = false          # true: code views are modal, with vim's keys
 relative_line_numbers = false  # true: lines are numbered from the cursor's
+wrap_lines = true    # false: long lines of code scroll sideways
 restore_tabs = true  # false: a repository opens on its changes, not the tabs it had
 display = "auto"     # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
 socket = ""          # the app's socket, e.g. "~/.detente/detente.sock"; "": the default place
@@ -31,6 +38,7 @@ reviews = true       # your review is asked for, a reply in a thread of yours, o
 
 [diff]
 side_by_side = false # true: diffs open with the old and new versions side by side
+all_files = false    # true: diffs open with every file in one scroll
 
 [web]                # the site that shows a pull request on a phone ("Copy Phone Link")
 url = "https://detente.kominick.com" # "": none

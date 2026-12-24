@@ -9,6 +9,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - The welcome page opens a pull request, an issue, or anything else by its link or `OWNER/NAME#N`.
+- The settings tab finds settings by name, description, or key (`ctrl-f`, `cmd-f` on macOS), marks the
+  ones the settings file changes, shows only those with Changed, and puts one back with Default.
+- Settings `wrap_lines` (whether files open with long lines wrapped) and `diff.all_files` (whether diffs
+  open with every file in one scroll).
+- `detente config check` exits 1 with what is wrong in the settings file.
 
 ### Changed
 
@@ -19,7 +24,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A run's row in the Runs tab always shows its number.
 - `ctrl-,` (`cmd-,` on macOS) and Settings on the welcome page show the Settings tab. They opened the settings file in the system's
   editor, which detente > Open Settings File still does.
+- The settings tab lists its sections beside them, says what each setting does, and has the theme and font
+  sizes as buttons in place of lists.
 - The side panel's tab with the pull requests, issues, and runs is named GitHub.
+
+### Fixed
+
+- A change made in the settings tab replaces the settings file in one step, so a full disk or a crash
+  cannot leave half of it. A settings file that is a link stays one.
 
 ## [0.16.0] - 2026-12-24
 

@@ -115,6 +115,13 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `escape` | `Cancel` | Close a picker, or leave a list. |
 | `secondary-f` | `SearchCommits` | Search the commit graph's commits (GITOPS-8). |
 
+## `Settings`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `secondary-f` | `FindSetting` | Type what to find a setting by, in the settings tab (WORKSP-12). |
+| `escape` | `Cancel` | Close a picker, or leave a list. |
+
 ## `TestRun`
 
 | Keys | Action | Does |

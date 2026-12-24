@@ -86,12 +86,13 @@ it) and prints `N messages waiting; read them with get_messages`. It counts them
 (`count_messages`) and leaves them for `get_messages` (AGENT-9), so none is lost when it is killed
 (`crates/detente/tests/wait.rs`).
 
-## CLI-9 `detente config [show | edit | path | socket]`
+## CLI-9 `detente config [show | edit | path | check | socket]`
 
 Works on the settings file (WORKSP-12): `DETENTE_CONFIG`, else
 `$XDG_CONFIG_HOME/detente/config.toml`, else `~/.config/detente/config.toml`. `show` (the
 default) prints the file; it exits 1 when there is none. `path` prints the path, whether or not
-the file exists. `edit` creates the file's directory and runs the editor `$VISUAL` names, else
+the file exists. `check` reads it as the app does (`Settings::load`) and exits 1 with what is
+wrong in it, or 0 when it is fine or there is none. `edit` creates the file's directory and runs the editor `$VISUAL` names, else
 `$EDITOR`, else `vi` (it may carry arguments, as in `code --wait`) on the file, and exits with
 the editor's status. `socket` prints the app's socket path in effect (ARCH-6), creating its
 directory, for allowing it in a sandbox. All exit 2 when no settings directory is known, the

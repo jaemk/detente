@@ -4,22 +4,24 @@
 mod colors;
 mod fields;
 mod keys;
+mod rows;
 mod servers;
 
 use detente_core::settings::{
-    Choice, DisplayChoice, Flag, LinksTo, Settings, Text, ThemeChoice, TokenSource,
+    Choice, DisplayChoice, Flag, Font, LinksTo, Settings, Text, ThemeChoice, TokenSource,
 };
-use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::switch::Switch;
-use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex, v_flex};
+use gpui::component::button::Button;
+use gpui::component::input::{Input, InputEvent, InputState};
+use gpui::component::{
+    ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex,
+};
 use gpui::prelude::*;
 use gpui::{
-    Action, AnyElement, Context, ElementId, FocusHandle, ScrollHandle, SharedString, Window, div,
-    px,
+    Context, Entity, FocusHandle, Focusable as _, ScrollHandle, SharedString, Window, div, px,
 };
 
-use crate::appearance::SetSetting;
 use crate::settings::AppSettings;
+use rows::{Named, Row, chosen, flag, named, options};
 
 pub struct SettingsView {
     pub(crate) focus: FocusHandle,
@@ -29,9 +31,15 @@ pub struct SettingsView {
     /// Whether the syntax colors are shown.
     syntax: bool,
     picked: Option<colors::Picked>,
+    /// What is typed to find settings by.
+    find: Entity<InputState>,
+    /// Whether only what the file changes is shown.
+    changed_only: bool,
     scroll: ScrollHandle,
     /// The section to be scrolled to once it is drawn.
     go_to: Option<&'static str>,
+    /// The section last gone to, until the view is scrolled.
+    at: Option<&'static str>,
     keys: keys::Keys,
 }
 
@@ -40,6 +48,9 @@ pub(crate) const GITHUB: &str = "GitHub";
 
 /// How wide the names of the settings are, with the space after them.
 const LABEL: f32 = 200.;
+
+/// How wide the list of the sections is.
+const SECTIONS: f32 = 150.;
 
 const TOKEN_SOURCES: [(TokenSource, &str); 4] = [
     (TokenSource::Auto, "Auto"),
@@ -62,6 +73,15 @@ impl SettingsView {
         .detach();
         let adding = fields::Adding::new(window, cx);
         let keys = keys::Keys::new(window, cx);
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find a setting"));
+        cx.subscribe(&find, |this, _, event, cx| {
+            if let InputEvent::Change = event {
+                this.scroll.set_offset(Default::default());
+                this.at = None;
+                cx.notify();
+            }
+        })
+        .detach();
         let mut view = SettingsView {
             focus: cx.focus_handle(),
             fields: Vec::new(),
@@ -69,197 +89,85 @@ impl SettingsView {
             servers: Vec::new(),
             syntax: false,
             picked: None,
+            find,
+            changed_only: false,
             scroll: ScrollHandle::new(),
             go_to: None,
+            at: None,
             keys,
         };
         view.sync(window, cx);
         view
     }
 
-    /// Scrolls to the section `title`.
-    pub(crate) fn go_to(&mut self, title: &'static str, cx: &mut Context<Self>) {
+    /// Scrolls to the section `title`, with every setting shown again.
+    pub(crate) fn go_to(
+        &mut self,
+        title: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_all(window, cx);
         self.go_to = Some(title);
+        self.at = Some(title);
+    }
+
+    /// Puts the cursor in the box settings are found by, over what it has.
+    pub(crate) fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find.update(cx, |find, cx| {
+            find.focus(window, cx);
+            find.select_all(window, cx);
+        });
+    }
+
+    /// Empties the box settings are found by, and leaves it.
+    fn end_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.find.focus_handle(cx).is_focused(window) {
+            return cx.propagate();
+        }
+        self.find
+            .update(cx, |find, cx| find.set_value("", window, cx));
+        window.focus(&self.focus, cx);
         cx.notify();
     }
-}
 
-/// `element` in a row of its own, named `id` for tests.
-fn row(id: &'static str, element: impl IntoElement) -> AnyElement {
-    h_flex()
-        .child(div().debug_selector(|| id.to_owned()).child(element))
-        .into_any_element()
-}
-
-/// A switch for `flag`, writing it to the file.
-fn flag(settings: &Settings, flag: Flag, id: &'static str, label: &'static str) -> AnyElement {
-    let switch = Switch::new(id)
-        .label(label)
-        .checked(flag.get(settings))
-        .on_click(move |on, window, cx| {
-            let choice = Choice::Flag(flag, *on);
-            window.dispatch_action(Box::new(SetSetting { choice }), cx);
-        });
-    row(id, switch)
-}
-
-/// One of a row of buttons of which one is `chosen`.
-fn source_button(id: impl Into<ElementId>, label: &'static str, chosen: bool) -> Button {
-    (Button::new(id).small().outline())
-        .label(label)
-        .selected(chosen)
-}
-
-/// A row of `name` and the buttons `options`: each what it writes, its name for tests, its
-/// label, and whether it is in effect.
-fn options<const N: usize>(
-    name: &'static str,
-    options: [(Choice, String, &'static str, bool); N],
-) -> AnyElement {
-    let buttons = options.map(|(choice, id, label, chosen)| {
-        source_button(SharedString::from(id.clone()), label, chosen)
-            .debug_selector(move || id)
-            .on_click(move |_, window, cx| {
-                let choice = choice.clone();
-                window.dispatch_action(Box::new(SetSetting { choice }), cx);
-            })
-    });
-    h_flex()
-        .gap_1()
-        .child(div().w(px(LABEL - 4.)).child(name))
-        .children(buttons)
-        .into_any_element()
-}
-
-/// A row of `name`, what is chosen, and a button opening the list to choose from.
-fn chosen(
-    name: &'static str,
-    value: String,
-    id: &'static str,
-    action: impl Action + Clone,
-) -> AnyElement {
-    h_flex()
-        .gap_2()
-        .child(div().w(px(LABEL - 8.)).child(name))
-        .child(div().w(px(360.)).truncate().child(value))
-        .child(
-            Button::new(id)
-                .small()
-                .label("Change...")
-                .on_click(move |_, window, cx| {
-                    window.dispatch_action(Box::new(action.clone()), cx)
-                }),
-        )
-        .into_any_element()
-}
-
-fn or_default(family: &str, default: &str) -> String {
-    match family {
-        "" => default.to_owned(),
-        family => family.to_owned(),
+    fn show_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.changed_only = false;
+        self.find
+            .update(cx, |find, cx| find.set_value("", window, cx));
+        cx.notify();
     }
-}
 
-impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = cx.try_global::<AppSettings>();
-        let path = state.and_then(|s| s.path.clone());
-        let unread = state.and_then(|s| s.file_error().map(str::to_owned));
-        let settings = crate::settings::settings(cx);
-        let muted = cx.theme().muted_foreground;
-        let note = move |text: SharedString| div().text_sm().text_color(muted).child(text);
-        let open_file = Button::new("settings-file")
-            .small()
-            .outline()
-            .label("Open File")
-            .disabled(path.is_none())
-            .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::OpenSettings), cx));
-        let header = h_flex()
-            .gap_2()
-            .child(note(match &path {
-                Some(path) => crate::start::home_relative(path).into(),
-                None => "There is no settings file.".into(),
-            }))
-            .child(open_file);
-        let page = v_flex()
-            .track_focus(&self.focus)
-            .key_context("Settings")
-            .debug_selector(|| "settings".into())
-            .size_full();
-        if let Some(error) = unread {
-            let error = div().text_color(cx.theme().danger).child(error);
-            return (page.p_4().gap_4().child(header).child(error)).child(note(
-                "Nothing can be changed here until the file is fixed.".into(),
-            ));
-        }
+    /// The sections and their rows, all of them.
+    fn sections(
+        &self,
+        settings: &Settings,
+        cx: &mut Context<Self>,
+    ) -> Vec<(&'static str, Vec<Row>)> {
+        vec![
+            ("Appearance", appearance(settings, cx)),
+            ("Colors", self.colors(cx)),
+            ("Editing", self.editing(settings, cx)),
+            ("Diffs", diffs(settings, cx)),
+            ("Agents", self.agents(settings, cx)),
+            ("Notifications", notifications(settings, cx)),
+            (GITHUB, self.github(settings, cx)),
+            ("Repositories", self.of_repositories(settings, cx)),
+            ("Language servers", self.language_servers(settings, cx)),
+            ("Key bindings", self.key_bindings(cx)),
+            ("App", self.app(settings, cx)),
+        ]
+    }
 
-        let font = &settings.font;
-        let theme = match settings.theme {
-            ThemeChoice::System => "System",
-            ThemeChoice::Light => "Light",
-            ThemeChoice::Dark => "Dark",
-        };
-        let scheme = |of: &detente_core::settings::Palette| {
-            (of.syntax_scheme.clone()).unwrap_or_else(|| "default".to_owned())
-        };
-        let (light, dark) = (
-            scheme(&settings.colors.light),
-            scheme(&settings.colors.dark),
-        );
-        let code_family = or_default(&font.code_family, "System monospace");
-        let family = or_default(&font.family, "The code font");
-        let appearance = vec![
-            chosen("Theme", theme.into(), "settings-theme", crate::ChooseTheme),
-            chosen(
-                "Light syntax colors",
-                light,
-                "settings-syntax-light",
-                crate::ChooseSyntaxColorsOf { dark: false },
-            ),
-            chosen(
-                "Dark syntax colors",
-                dark,
-                "settings-syntax-dark",
-                crate::ChooseSyntaxColorsOf { dark: true },
-            ),
-            chosen(
-                "Code font",
-                code_family,
-                "settings-code-font",
-                crate::ChooseCodeFont,
-            ),
-            chosen(
-                "Code font size",
-                font.code_size.to_string(),
-                "settings-code-size",
-                crate::ChooseCodeFontSize,
-            ),
-            chosen(
-                "Window font",
-                family,
-                "settings-font",
-                crate::ChooseWindowFont,
-            ),
-            chosen(
-                "Window font size",
-                font.size.to_string(),
-                "settings-size",
-                crate::ChooseWindowFontSize,
-            ),
-        ];
-        let editing = vec![
-            flag(&settings, Flag::Vim, "settings-vim", "Vim mode"),
+    fn editing(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
+        vec![
             flag(
-                &settings,
-                Flag::RelativeLineNumbers,
-                "settings-relative",
-                "Relative line numbers",
-            ),
-            flag(
-                &settings,
-                Flag::RestoreTabs,
-                "settings-restore",
-                "Show a repository's tabs again when it is opened",
+                settings,
+                Flag::Vim,
+                "settings-vim",
+                "Vim mode",
+                "Code views are modal, with vim's keys.",
+                cx,
             ),
             self.text(
                 Text::Leader,
@@ -267,7 +175,26 @@ impl Render for SettingsView {
                 "What <leader> stands for in key bindings, e.g. space.",
                 cx,
             ),
-        ];
+            flag(
+                settings,
+                Flag::RelativeLineNumbers,
+                "settings-relative",
+                "Relative line numbers",
+                "Lines are numbered from the cursor's.",
+                cx,
+            ),
+            flag(
+                settings,
+                Flag::WrapLines,
+                "settings-wrap",
+                "Wrap lines",
+                "Off: long lines of code scroll sideways.",
+                cx,
+            ),
+        ]
+    }
+
+    fn agents(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
         let links = [
             (LinksTo::GitHub, "GitHub"),
             (LinksTo::Web, "The phone site"),
@@ -275,142 +202,155 @@ impl Render for SettingsView {
         ]
         .map(|(links, label)| {
             let id = format!("settings-links-{}", links.name());
-            (
-                Choice::Links(links),
-                id,
-                label,
-                settings.agent.links == links,
-            )
+            let chosen = settings.agent.links == links;
+            (Choice::Links(links), id, label, chosen)
         });
-        let agents = vec![
+        vec![
             self.text(
                 Text::AgentCommand,
-                "Start Agent Here runs",
-                "By your shell in the repository.",
+                "Command",
+                "What Start Agent Here runs, by your shell in the repository.",
                 cx,
             ),
             self.text(
                 Text::AgentTerminal,
-                "In the terminal",
-                "E.g. kitty, or iTerm on macOS. Empty: the system's.",
+                "Terminal",
+                "What it runs in, e.g. kitty, or iTerm on macOS. Empty: the system's.",
                 cx,
             ),
-            options("Agents' links to GitHub lead to", links),
+            options(
+                named(
+                    "GitHub links lead to",
+                    "agent.links",
+                    "The links agents give you.",
+                ),
+                links,
+                cx,
+            ),
             flag(
-                &settings,
+                settings,
                 Flag::Raise,
                 "settings-raise",
-                "Agents may bring a window forward",
+                "Raise windows",
+                "Agents may bring a window forward. Off: it asks for attention.",
+                cx,
             ),
             flag(
-                &settings,
+                settings,
                 Flag::FollowAgent,
                 "settings-follow",
-                "Follow an agent's moves while you use the window",
+                "Follow agents",
+                "While you use the window too. Off: a bar says where the agent went.",
+                cx,
             ),
-            flag(
-                &settings,
-                Flag::NotifyAgent,
-                "settings-notify-agent",
-                "Notify of an agent's questions, tours, and patches",
-            ),
-            flag(
-                &settings,
-                Flag::NotifyChecks,
-                "settings-notify-checks",
-                "Notify when a pull request's checks finish",
-            ),
-            flag(
-                &settings,
-                Flag::NotifyReviews,
-                "settings-notify-reviews",
-                "Notify when your review is asked for, and of replies and reviews",
-            ),
-        ];
-        let diffs = vec![flag(
-            &settings,
-            Flag::SideBySide,
-            "settings-side-by-side",
-            "Open diffs side by side",
-        )];
+        ]
+    }
+
+    fn github(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
         let token = settings.github.token;
         let sources = TOKEN_SOURCES.map(|(source, label)| {
             let id = format!("settings-token-{source:?}").to_lowercase();
             (Choice::TokenSource(source), id, label, token == source)
         });
-        let mut github: Vec<AnyElement> = crate::account::row(cx).into_iter().collect();
-        github.extend([
-            flag(
-                &settings,
-                Flag::ReadAhead,
-                "settings-read-ahead",
-                "Read the pull requests asking for your review before you open them",
-            ),
-            flag(
-                &settings,
-                Flag::Avatars,
-                "settings-avatars",
-                "Show the pictures of accounts on github.com",
-            ),
-            options("Token from", sources),
+        let account = crate::account::row(cx);
+        let account =
+            account.map(|row| Row::new("account sign in out login permissions", false, row));
+        let mut rows: Vec<Row> = account.into_iter().collect();
+        rows.extend([
+            options(named("Token from", "github.token", ""), sources, cx),
             self.text(
                 Text::TokenEnv,
-                "Environment variable",
-                "What the token is read from, when it is from the environment.",
+                "Token variable",
+                "The environment variable the token is read from, when it is from there.",
                 cx,
             ),
         ]);
-        github.extend(self.hosts(&settings, cx));
-        let cloning = vec![
-            self.text(
-                Text::CloneDir,
-                "Clones go in",
-                "Each as OWNER/NAME in this folder.",
+        rows.extend(self.hosts(settings, cx));
+        rows.extend([
+            flag(
+                settings,
+                Flag::ReadAhead,
+                "settings-read-ahead",
+                "Read ahead",
+                "Read pull requests that ask for your review before you open them.",
                 cx,
             ),
             flag(
-                &settings,
+                settings,
+                Flag::Avatars,
+                "settings-avatars",
+                "Account pictures",
+                "Beside the names of accounts on github.com.",
+                cx,
+            ),
+            self.text(
+                Text::WebUrl,
+                "Phone site",
+                "Where Copy Phone Link leads. Empty: no phone links.",
+                cx,
+            ),
+        ]);
+        rows
+    }
+
+    fn of_repositories(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
+        let mut rows = vec![
+            flag(
+                settings,
+                Flag::RestoreTabs,
+                "settings-restore",
+                "Restore tabs",
+                "A repository opens with the tabs it had.",
+                cx,
+            ),
+            self.text(
+                Text::CloneDir,
+                "Clone folder",
+                "Clones go in it, each as OWNER/NAME.",
+                cx,
+            ),
+            flag(
+                settings,
                 Flag::CloneSsh,
                 "settings-clone-ssh",
-                "Try ssh before https",
+                "Clone with ssh",
+                "Before https is tried.",
+                cx,
             ),
+            self.text(
+                Text::TestsCommand,
+                "Test command",
+                "What Run Tests runs, by your shell at the repository's root. Empty: by its \
+                 files, e.g. cargo test.",
+                cx,
+            ),
+            Row::note("Repositories with a test command of their own:", cx),
         ];
-        let mut tests = vec![self.text(
-            Text::TestsCommand,
-            "Run Tests runs",
-            "By your shell at the repository's root. Empty: by its files, e.g. cargo test.",
-            cx,
-        )];
-        tests.push(note("Repositories with a command of their own:".into()).into_any_element());
-        tests.extend(self.repositories(cx));
-        let phone = vec![self.text(
-            Text::WebUrl,
-            "Site",
-            "Where Copy Phone Link leads. Empty: no phone links.",
-            cx,
-        )];
-        let mut servers = vec![flag(
-            &settings,
+        rows.extend(self.repositories(cx));
+        rows
+    }
+
+    fn language_servers(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
+        let mut rows = vec![flag(
+            settings,
             Flag::LanguageServers,
             "settings-lsp",
-            "Start language servers",
+            "Start servers",
+            "Off: definitions and references are searched for by name.",
+            cx,
         )];
-        servers.extend(self.servers(&settings, cx));
-        servers.push(
-            note(
-                "The command of each language's server; empty starts none. A change is for \
-                 servers started after it: Restart Language Server starts one again."
-                    .into(),
-            )
-            .into_any_element(),
-        );
-        servers.extend(self.not_offered(&settings, cx));
-        let updates = vec![flag(
-            &settings,
-            Flag::CheckForUpdates,
-            "settings-update",
-            "Look for a newer release once a day",
-        )];
+        rows.extend(self.servers(settings, cx));
+        rows.push(Row::note(
+            "The command of each language's server; empty starts none. A change is for servers \
+             started after it: Restart Language Server starts one again.",
+            cx,
+        ));
+        rows.extend(self.not_offered(settings, cx));
+        rows
+    }
+
+    /// What is of the app itself.
+    fn app(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
         let display = [
             (DisplayChoice::Auto, "Auto"),
             (DisplayChoice::Wayland, "Wayland"),
@@ -421,71 +361,348 @@ impl Render for SettingsView {
             let chosen = settings.display == display;
             (Choice::Display(display), id, label, chosen)
         });
-        let mut starting: Vec<AnyElement> = Vec::new();
+        let mut rows = vec![flag(
+            settings,
+            Flag::CheckForUpdates,
+            "settings-update",
+            "Look for updates",
+            "Once a day.",
+            cx,
+        )];
         if cfg!(target_os = "linux") {
-            starting.push(options("Display server", display));
+            let of = named("Display server", "display", "Read when the app starts.");
+            rows.push(options(of, display, cx));
         }
-        starting.push(self.text(
+        rows.push(self.text(
             Text::Socket,
             "Socket",
             "What commands and agents reach the app through, e.g. ~/.detente/detente.sock. \
-             Empty: the default place.",
+             Empty: the default place. Read when the app starts.",
             cx,
         ));
-        starting.push(note("Read when the app starts.".into()).into_any_element());
-        let sections = [
-            ("Appearance", appearance),
-            ("Colors", self.colors(cx)),
-            ("Editing", editing),
-            ("Agents", agents),
-            ("Diffs", diffs),
-            (GITHUB, github),
-            ("Tests", tests),
-            ("Cloning", cloning),
-            ("Phone", phone),
-            ("Language servers", servers),
-            ("Updates", updates),
-            ("Starting", starting),
-            ("Key bindings", self.key_bindings(cx)),
-        ];
+        rows
+    }
+}
+
+fn appearance(settings: &Settings, cx: &Context<SettingsView>) -> Vec<Row> {
+    let (font, defaults) = (&settings.font, Font::default());
+    let themes = [
+        (ThemeChoice::System, "System"),
+        (ThemeChoice::Light, "Light"),
+        (ThemeChoice::Dark, "Dark"),
+    ]
+    .map(|(theme, label)| {
+        let id = format!("settings-theme-{label}").to_lowercase();
+        (Choice::Theme(theme), id, label, settings.theme == theme)
+    });
+    let scheme = |dark: bool| {
+        let (of, id, palette) = match dark {
+            true => (
+                named("Dark syntax colors", "colors.dark.syntax_scheme", ""),
+                "settings-syntax-dark",
+                &settings.colors.dark,
+            ),
+            false => (
+                named("Light syntax colors", "colors.light.syntax_scheme", ""),
+                "settings-syntax-light",
+                &settings.colors.light,
+            ),
+        };
+        let name = (palette.syntax_scheme.as_deref()).filter(|name| *name != "default");
+        let default = name.map(|_| Choice::SyntaxScheme {
+            dark,
+            name: "default".into(),
+        });
+        let list = crate::ChooseSyntaxColorsOf { dark };
+        let name = name.unwrap_or("The theme's own");
+        chosen(of, name.to_owned(), id, list, default, cx)
+    };
+    let family = |of: Named, family: &str, default: &str| {
+        let shown = if family.is_empty() { default } else { family };
+        (of, shown.to_owned(), !family.is_empty())
+    };
+    let (code, code_family, code_set) = family(
+        named("Code font", "font.code_family", ""),
+        &font.code_family,
+        "The system's monospace",
+    );
+    let (own, own_family, own_set) = family(
+        named("Window font", "font.family", ""),
+        &font.family,
+        "The code font",
+    );
+    vec![
+        options(named("Theme", "theme", ""), themes, cx),
+        scheme(false),
+        scheme(true),
+        chosen(
+            code,
+            code_family,
+            "settings-code-font",
+            crate::ChooseCodeFont,
+            code_set.then(|| Choice::CodeFamily(String::new())),
+            cx,
+        ),
+        rows::size(
+            named("Code font size", "font.code_size", ""),
+            (font.code_size, defaults.code_size),
+            "settings-code-size",
+            crate::ChooseCodeFontSize,
+            Choice::CodeSize,
+            cx,
+        ),
+        chosen(
+            own,
+            own_family,
+            "settings-font",
+            crate::ChooseWindowFont,
+            own_set.then(|| Choice::Family(String::new())),
+            cx,
+        ),
+        rows::size(
+            named("Window font size", "font.size", ""),
+            (font.size, defaults.size),
+            "settings-size",
+            crate::ChooseWindowFontSize,
+            Choice::Size,
+            cx,
+        ),
+    ]
+}
+
+fn diffs(settings: &Settings, cx: &Context<SettingsView>) -> Vec<Row> {
+    vec![
+        flag(
+            settings,
+            Flag::SideBySide,
+            "settings-side-by-side",
+            "Side by side",
+            "Diffs open with the old and new versions beside each other.",
+            cx,
+        ),
+        flag(
+            settings,
+            Flag::AllFiles,
+            "settings-all-files",
+            "All files",
+            "Diffs open with every file in one scroll.",
+            cx,
+        ),
+    ]
+}
+
+fn notifications(settings: &Settings, cx: &Context<SettingsView>) -> Vec<Row> {
+    vec![
+        flag(
+            settings,
+            Flag::NotifyAgent,
+            "settings-notify-agent",
+            "Agents",
+            "An agent's questions, tours, and patches.",
+            cx,
+        ),
+        flag(
+            settings,
+            Flag::NotifyChecks,
+            "settings-notify-checks",
+            "Checks",
+            "The checks of the pull request in front finished.",
+            cx,
+        ),
+        flag(
+            settings,
+            Flag::NotifyReviews,
+            "settings-notify-reviews",
+            "Reviews",
+            "Your review is asked for, and replies to you and reviews of your pull requests.",
+            cx,
+        ),
+    ]
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = cx.try_global::<AppSettings>();
+        let path = state.and_then(|s| s.path.clone());
+        let unread = state.and_then(|s| s.file_error().map(str::to_owned));
+        let settings = crate::settings::settings(cx);
+        let theme = cx.theme();
+        let (muted, border, mark) = (theme.muted_foreground, theme.border, theme.info);
+        let (hover, selected) = (theme.list_hover, theme.list_active);
+        let note = move |text: SharedString| div().text_sm().text_color(muted).child(text);
+        let open_file = Button::new("settings-file")
+            .small()
+            .outline()
+            .label("Open File")
+            .disabled(path.is_none())
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::OpenSettings), cx));
+        let file = h_flex()
+            .min_w_0()
+            .gap_2()
+            .child(
+                note(match &path {
+                    Some(path) => crate::start::home_relative(path).into(),
+                    None => "There is no settings file.".into(),
+                })
+                .min_w_0()
+                .truncate(),
+            )
+            .child(open_file);
+        let page = v_flex()
+            .track_focus(&self.focus)
+            .key_context(crate::SETTINGS_CONTEXT)
+            .debug_selector(|| "settings".into())
+            .on_action(cx.listener(|this, _: &crate::Cancel, window, cx| this.end_find(window, cx)))
+            .size_full();
+        if let Some(error) = unread {
+            let error = div().text_color(cx.theme().danger).child(error);
+            return (page.p_4().gap_4().child(file).child(error)).child(note(
+                "Nothing can be changed here until the file is fixed.".into(),
+            ));
+        }
+
+        let sections = self.sections(&settings, cx);
+        let changes: usize = (sections.iter())
+            .map(|(_, rows)| rows.iter().filter(|row| row.changed).count())
+            .sum();
+        let typed = self.find.read(cx).value().trim().to_lowercase();
+        let changed_only = self.changed_only;
+        let all = typed.is_empty() && !changed_only;
+        let found: Vec<(&'static str, Vec<Row>)> = (sections.into_iter())
+            .map(|(title, mut rows)| {
+                if !all {
+                    rows.retain(|row| (row.changed || !changed_only) && row.matches(title, &typed));
+                }
+                (title, rows)
+            })
+            .filter(|(_, rows)| !rows.is_empty())
+            .collect();
         if let Some(title) = self.go_to.take()
-            && let Some(at) = sections.iter().position(|(known, _)| *known == title)
+            && let Some(at) = found.iter().position(|(known, _)| *known == title)
         {
             self.scroll.scroll_to_top_of_item(at);
         }
-        let titles = sections.each_ref().map(|(title, _)| *title);
-        let links = titles.map(|title| {
+        // The last ones cannot be scrolled to the top.
+        let at = (self.at).or_else(|| Some(found.get(self.scroll.top_item())?.0));
+        let links = found.iter().map(|(title, _)| {
+            let title = *title;
             let id = format!("settings-to-{title}");
-            Button::new(SharedString::from(id.clone()))
-                .xsmall()
-                .ghost()
-                .label(title)
+            div()
+                .id(SharedString::from(id.clone()))
                 .debug_selector(move || id)
-                .on_click(cx.listener(move |this, _, _, cx| this.go_to(title, cx)))
+                .px_2()
+                .py_0p5()
+                .rounded_md()
+                .text_sm()
+                .cursor_pointer()
+                .hover(move |link| link.bg(hover))
+                .when(at == Some(title), |link| link.bg(selected))
+                .child(title)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.go_to = Some(title);
+                    this.at = Some(title);
+                    cx.notify();
+                }))
         });
-        let top = v_flex()
+        let links = v_flex()
+            .flex_none()
+            .w(px(SECTIONS))
+            .p_2()
+            .gap_0p5()
+            .children(links);
+        let find = Input::new(&self.find)
+            .small()
+            .cleanable(true)
+            .prefix(Icon::from(IconName::Search).xsmall().text_color(muted));
+        let only = Button::new("settings-changed")
+            .small()
+            .outline()
+            .label(format!("Changed {changes}"))
+            .tooltip("Show only what the settings file changes")
+            .selected(changed_only)
+            .debug_selector(|| "settings-changed".into())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.changed_only = !this.changed_only;
+                this.scroll.set_offset(Default::default());
+                this.at = None;
+                cx.notify();
+            }));
+        let top = h_flex()
             .px_4()
             .py_2()
-            .gap_1()
+            .gap_2()
+            .justify_between()
             .border_b_1()
-            .border_color(cx.theme().border)
-            .child(header)
-            .child(h_flex().flex_wrap().gap_1().children(links));
-        let sections = sections.map(|(title, rows)| {
+            .border_color(border)
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w(px(280.))
+                            .debug_selector(|| "settings-find".into())
+                            .child(find),
+                    )
+                    .child(only),
+            )
+            .child(file);
+        let none = found.is_empty().then(|| {
+            let said = match changed_only && typed.is_empty() {
+                true => "The settings file changes nothing.",
+                false => "No setting matches.",
+            };
+            let show = Button::new("settings-show-all")
+                .small()
+                .outline()
+                .label("Show All")
+                .debug_selector(|| "settings-show-all".into())
+                .on_click(cx.listener(|this, _, window, cx| this.show_all(window, cx)));
+            h_flex().gap_2().child(note(said.into())).child(show)
+        });
+        let sections = found.into_iter().map(|(title, rows)| {
+            // A bar beside those the file changes.
+            let rows = rows.into_iter().map(|row| {
+                div()
+                    .pl_2()
+                    .border_l_2()
+                    .border_color(if row.changed { mark } else { mark.opacity(0.) })
+                    .child(row.element)
+            });
             v_flex()
                 .gap_2()
-                .child(div().font_weight(gpui::FontWeight::BOLD).child(title))
+                .child(
+                    div()
+                        .pl_2p5()
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .child(title),
+                )
                 .children(rows)
         });
         let body = v_flex()
             .id("settings-sections")
             .flex_1()
-            .min_h_0()
+            .min_w_0()
+            .h_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            .on_scroll(cx.listener(|this, _, _, cx| {
+                this.at = None;
+                cx.notify();
+            }))
+            .border_l_1()
+            .border_color(border)
             .p_4()
-            .gap_4()
-            .children(sections);
-        page.child(top).child(body)
+            .gap_6()
+            .children(sections)
+            .children(none);
+        page.child(top).child(
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .items_start()
+                .child(links)
+                .child(body),
+        )
     }
 }

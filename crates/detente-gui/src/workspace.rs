@@ -2372,7 +2372,8 @@ impl Workspace {
         };
         self.activate(pane, index, window, cx);
         if let (Some(section), Some(View::Settings(view))) = (section, self.active_view()) {
-            view.clone().update(cx, |view, cx| view.go_to(section, cx));
+            view.clone()
+                .update(cx, |view, cx| view.go_to(section, window, cx));
         }
     }
 
@@ -5521,6 +5522,12 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &crate::ShowSettings, window, cx| {
                 this.show_settings(None, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::FindSetting, window, cx| {
+                this.show_settings(None, window, cx);
+                if let Some(View::Settings(view)) = this.active_view() {
+                    view.clone().update(cx, |view, cx| view.find(window, cx));
+                }
             }))
             .on_action(
                 cx.listener(|this, _: &crate::ShowGitHubSettings, window, cx| {

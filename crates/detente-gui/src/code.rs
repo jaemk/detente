@@ -548,7 +548,8 @@ pub struct CodeView {
     /// goes on the next frames. The editor scrolls only as far as the cursor, so passing
     /// through a line below the target keeps the lines after it in view.
     settling: Option<(Position, Vec<Position>)>,
-    /// Whether the shown file's lines are soft wrapped: by its size ([`wraps`]), or as
+    /// Whether the shown file's lines are soft wrapped: by the `wrap_lines` setting and its size
+    /// ([`wraps`]), or as
     /// `ToggleWrap` last set it.
     pub wrapped: bool,
     /// Text that is no file: the conflict view's result editor. It has no header, language
@@ -2968,7 +2969,7 @@ impl CodeView {
                     self.kind = crate::chrome::FileKind::of(&to.path, &self.saved);
                     // Wrapping stops before the text changes and starts after, so the larger
                     // of the two texts is never wrapped.
-                    let wrap = wraps(&shown);
+                    let wrap = crate::settings::settings(cx).wrap_lines && wraps(&shown);
                     let was = self.wrapped;
                     self.wrapped = wrap;
                     self.editor.update(cx, |state, cx| {

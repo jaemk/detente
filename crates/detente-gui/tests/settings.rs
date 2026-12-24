@@ -1017,3 +1017,67 @@ fn texts_are_typed_in_the_settings_tab_and_written_to_the_file(cx: &mut TestAppC
     enter(vcx);
     assert_eq!(read(), file("https://a.example"));
 }
+
+#[gpui::test]
+fn settings_are_found_by_what_is_typed_and_by_being_changed(cx: &mut TestAppContext) {
+    let (_dir, path, vcx) = settings_tab("vim = true\n[font]\ncode_size = 15\n", cx);
+    let shows = |vcx: &mut gpui::VisualTestContext, ids: &[&'static str]| -> Vec<bool> {
+        (ids.iter().map(|id| vcx.debug_bounds(id).is_some())).collect()
+    };
+    let rows = [
+        "settings-vim",
+        "settings-code-size",
+        "settings-side-by-side",
+        "settings-to-Colors",
+    ];
+    assert_eq!(shows(vcx, &rows), [true; 4]);
+
+    // Typed: a setting's name, what it does, or its key in the file, in any order.
+    press(vcx, "secondary-f");
+    for (typed, found) in [
+        ("modal", [true, false, false, false]),
+        ("size code", [false, true, false, false]),
+        ("diff.side_by_side", [false, false, true, false]),
+        ("Diffs", [false, false, true, false]),
+        ("no such setting", [false; 4]),
+    ] {
+        press(vcx, "secondary-a");
+        vcx.simulate_input(typed);
+        vcx.run_until_parked();
+        assert_eq!(shows(vcx, &rows), found, "{typed}");
+    }
+    click(vcx, "settings-show-all");
+    assert_eq!(shows(vcx, &rows), [true; 4]);
+    // Escape in the box shows all again too.
+    press(vcx, "secondary-f");
+    vcx.simulate_input("modal");
+    press(vcx, "escape");
+    assert_eq!(shows(vcx, &rows), [true; 4]);
+
+    // Only those the file changes.
+    click(vcx, "settings-changed");
+    assert_eq!(shows(vcx, &rows), [true, true, false, false]);
+    click(vcx, "settings-code-size-default");
+    assert_eq!(shows(vcx, &rows), [true, false, false, false]);
+    // One gone to by name is there whatever was looked for.
+    vcx.dispatch_action(detente_gui::ShowGitHubSettings);
+    vcx.run_until_parked();
+    assert_eq!(shows(vcx, &rows), [true; 4]);
+
+    // A size is changed by a pixel.
+    click(vcx, "settings-code-size-larger");
+    click(vcx, "settings-code-size-larger");
+    click(vcx, "settings-code-size-smaller");
+    assert_eq!(
+        vcx.update(|_, cx| settings::settings(cx).font.code_size),
+        14
+    );
+    write(&path, "[font]\ncode_size = 72\n", 2);
+    vcx.update(|_, cx| settings::reload(cx));
+    vcx.run_until_parked();
+    click(vcx, "settings-code-size-larger");
+    assert_eq!(
+        vcx.update(|_, cx| settings::settings(cx).font.code_size),
+        72
+    );
+}

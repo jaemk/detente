@@ -331,6 +331,9 @@ enum Config {
     Edit,
     /// Print the path of the settings file, whether or not it exists.
     Path,
+    /// Check the settings file: exits 1 with what is wrong in it, a key it does not know
+    /// included. The app says which key bindings cannot be made.
+    Check,
     /// Print the default key bindings on this platform (context, keys, action), then the
     /// settings file's `[keys]`.
     Keys,
@@ -1054,6 +1057,20 @@ fn config(action: Config) -> ExitCode {
             ExitCode::SUCCESS
         }
         Config::Socket => socket(),
+        Config::Check => match detente_core::settings::Settings::load(&path) {
+            Ok(_) if path.exists() => {
+                println!("{}: ok", path.display());
+                ExitCode::SUCCESS
+            }
+            Ok(_) => {
+                println!("no settings file at {}: the defaults", path.display());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("error: {}: {e}", path.display());
+                ExitCode::from(1)
+            }
+        },
         Config::Keys => {
             #[cfg(feature = "gui")]
             print!("{}", detente_gui::keys::text());

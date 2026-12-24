@@ -139,3 +139,20 @@ fn link_prints_what_the_setting_says() {
     std::fs::write(&path, "[agent]\nlinks = \"elsewhere\"\n").unwrap();
     link(&[pull]).assert().code(2).stdout("");
 }
+
+#[test]
+fn check_says_what_is_wrong_in_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let none = format!("no settings file at {}: the defaults\n", path.display());
+    config(&path, &["check"]).assert().success().stdout(none);
+    std::fs::write(&path, "vim = true\n").unwrap();
+    config(&path, &["check"])
+        .assert()
+        .success()
+        .stdout(format!("{}: ok\n", path.display()));
+    std::fs::write(&path, "vim = true\nrasie = false\n").unwrap();
+    let checked = config(&path, &["check"]).assert().code(1);
+    let said = String::from_utf8(checked.get_output().stderr.clone()).unwrap();
+    assert!(said.contains("line 2") && said.contains("rasie"), "{said}");
+}

@@ -552,6 +552,12 @@ scenario_settings() {
   r=$(gui send '{"command":"raise"}')
   check "raise is back on" "$r" '.raised == true'
   shot light "the same diff in the light theme"
+  settings 'theme = "light"\n[font]\ncode_size = 14\n'
+  sleep 1.5
+  focus
+  key ctrl+comma
+  sleep 1
+  shot settings-tab "the settings tab: its sections listed at the left, Appearance marked; a bar beside Theme and Code font size, which has a Default button; Changed 4 beside the find box"
   settings_light
 }
 

@@ -1111,6 +1111,9 @@ impl DiffView {
             Some(computed) => view.show(0, computed, window, cx),
             None => view.select(0, window, cx),
         }
+        if crate::settings::settings(cx).diff.all_files {
+            view.toggle_all_files(cx);
+        }
         view.read_staging(cx);
         view
     }
