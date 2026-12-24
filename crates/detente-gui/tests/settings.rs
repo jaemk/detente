@@ -651,7 +651,7 @@ fn the_settings_tab_switches_the_file_s_settings(cx: &mut TestAppContext) {
     vcx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(4000.)));
 
     // One tab, shown again when asked for again.
-    vcx.dispatch_action(detente_gui::ShowSettings);
+    vcx.simulate_keystrokes("secondary-,");
     vcx.run_until_parked();
     vcx.dispatch_action(detente_gui::ShowSettings);
     vcx.run_until_parked();

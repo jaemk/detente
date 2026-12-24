@@ -6,6 +6,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The welcome page opens a pull request, an issue, or anything else by its link or `OWNER/NAME#N`.
+
 ### Changed
 
 - Rows of the pull request and issue lists show the labels that fit and how many more there are, named
@@ -13,6 +17,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Long titles in the commit graph, a stack, and a pull request's header show whole on hover, and titles
   that fit have no tooltip.
 - A run's row in the Runs tab always shows its number.
+- `ctrl-,` (`cmd-,` on macOS) and Settings on the welcome page show the Settings tab. They opened the settings file in the system's
+  editor, which detente > Open Settings File still does.
 - The side panel's tab with the pull requests, issues, and runs is named GitHub.
 
 ## [0.16.0] - 2026-12-24

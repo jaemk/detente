@@ -4661,11 +4661,16 @@ fn welcome(window: &Window, cx: &gpui::App) -> gpui::Div {
                 })
         })
         .collect();
-    let more: [(&str, IconName, Box<dyn gpui::Action>); 2] = [
+    let more: [(&str, IconName, Box<dyn gpui::Action>); 3] = [
+        (
+            "Open Pull Request, Issue, or Link...",
+            IconName::Link,
+            Box::new(crate::OpenLink),
+        ),
         (
             "Settings",
             IconName::Settings,
-            Box::new(crate::OpenSettings),
+            Box::new(crate::ShowSettings),
         ),
         (
             "Documentation",

@@ -10,7 +10,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 |------|--------|------|
 | `secondary-q` | `Quit` | Quit the application. |
 | `secondary-shift-n` | `NewWindow` | Open an empty workspace window (WORKSP-1). |
-| `secondary-,` | `OpenSettings` | Open the settings file in the system's editor, first writing one with every option commented out when there is none (WORKSP-12). |
+| `secondary-,` | `ShowSettings` | Show the settings in a tab, as switches and lists over the settings file (WORKSP-12). |
 | `secondary-=` | `ZoomIn` | Make the text larger in every window, until the app quits. |
 | `secondary--` | `ZoomOut` | Make the text smaller in every window, until the app quits. |
 | `secondary-0` | `ResetZoom` | Show the text at the sizes the settings give. |
