@@ -1827,11 +1827,11 @@ impl DiffView {
                                     )
                                     .children(self.pull_edit_buttons("title", cx)),
                                 false => d.child(
-                                    div()
+                                    h_flex()
+                                        .flex_1()
                                         .min_w_0()
-                                        .truncate()
                                         .font_semibold()
-                                        .child(crate::chrome::title(&pull.title, cx)),
+                                        .child(crate::chrome::title_line(&pull.title, cx)),
                                 ),
                             }),
                     ),

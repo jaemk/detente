@@ -278,13 +278,12 @@ impl DiffView {
                     .child(format!("#{number}")),
             )
             .child(
-                div()
+                h_flex()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
                     .when(shown, |d| d.font_semibold())
                     .when(done, |d| d.text_color(muted))
-                    .child(crate::chrome::title(layer.title, cx)),
+                    .child(crate::chrome::title_line(layer.title, cx)),
             )
             .children(layer.unfit.map(|word| crate::chrome::chip(word, warning)))
             .when(layer.draft, |d| {

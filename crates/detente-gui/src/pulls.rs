@@ -2083,10 +2083,13 @@ fn item_details(mark: Option<AnyElement>, name: String, item: &Item, cx: &App) -
                     let login = crate::chrome::login(author).to_owned();
                     div().flex_none().child(login)
                 }))
-                .children(item.labels.iter().enumerate().map(|(i, name)| {
-                    let color = item.label_colors.get(i).map_or("", String::as_str);
-                    crate::chrome::label(name.clone(), color, cx)
-                })),
+                .when(!item.labels.is_empty(), |d| {
+                    let labels = item.labels.iter().enumerate().map(|(i, name)| {
+                        let color = item.label_colors.get(i).cloned().unwrap_or_default();
+                        (name.clone(), color)
+                    });
+                    d.child(crate::chrome::labels(labels.collect(), cx))
+                }),
         )
         .child(marks(
             item.conflicts,
@@ -2162,7 +2165,6 @@ fn entry(
     let theme = cx.theme();
     let (hover, active, muted) = (theme.list_hover, theme.list_active, theme.muted_foreground);
     let ring = theme.ring;
-    let whole = crate::chrome::plain_title(&title);
     let age = crate::chrome::since(updated, jiff::Timestamp::now()).map(|age| {
         let when = format!("Updated {}", crate::chrome::moment(updated));
         div()
@@ -2207,14 +2209,7 @@ fn entry(
                     h_flex()
                         .min_w_0()
                         .gap_2()
-                        .child(
-                            (div().id("title").flex_1().min_w_0().truncate())
-                                .child(crate::chrome::title(&title, cx))
-                                .tooltip(move |window, cx| {
-                                    gpui::component::tooltip::Tooltip::new(whole.clone())
-                                        .build(window, cx)
-                                }),
-                        )
+                        .child(crate::chrome::title_line(&title, cx))
                         .children(age),
                 )
                 .child(

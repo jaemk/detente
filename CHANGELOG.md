@@ -6,6 +6,15 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Rows of the pull request and issue lists show the labels that fit and how many more there are, named
+  on hover. They were clipped within a word.
+- Long titles in the commit graph, a stack, and a pull request's header show whole on hover, and titles
+  that fit have no tooltip.
+- A run's row in the Runs tab always shows its number.
+- The side panel's tab with the pull requests, issues, and runs is named GitHub.
+
 ## [0.16.0] - 2026-12-24
 
 ### Added

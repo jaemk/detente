@@ -78,14 +78,18 @@ impl SideTab {
             SideTab::Messages => "Messages",
             SideTab::Conversation => "Conversation",
             SideTab::Threads => "Threads",
-            SideTab::PullRequests => "Pull requests",
+            // Issues and Actions runs are in it too.
+            SideTab::PullRequests => "GitHub",
             SideTab::Activity => "Activity",
         }
     }
 
     /// Its name in a command's answer.
     fn name(self) -> String {
-        self.label().to_lowercase().replace(' ', "_")
+        match self {
+            SideTab::PullRequests => "pull_requests".into(),
+            _ => self.label().to_lowercase(),
+        }
     }
 
     /// Whether the agent waits on the user in it.

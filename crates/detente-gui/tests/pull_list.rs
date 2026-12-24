@@ -2704,3 +2704,80 @@ fn changed_pull_requests_are_marked_and_searches_filtered(cx: &mut TestAppContex
     );
     assert!(vcx.debug_bounds("unseen-5").is_none(), "viewed");
 }
+
+/// A row of labels as wide as the window.
+struct Labels(Vec<(String, String)>);
+
+impl gpui::Render for Labels {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        (gpui::div().flex().w_full()).child(detente_gui::chrome::labels(self.0.clone(), cx))
+    }
+}
+
+#[gpui::test]
+fn labels_without_room_are_counted(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let names = ["enhancement", "priority-3", "gh-release"];
+    let labels = names.map(|name| (name.to_owned(), "d73a4a".to_owned()));
+    let (_, vcx) = cx.add_window_view(|_, _| Labels(labels.to_vec()));
+    let mut drawn = |width: f32| {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(100.)));
+        vcx.run_until_parked();
+        let labels = ["label-0", "label-1", "label-2"].map(|label| vcx.debug_bounds(label));
+        (labels, vcx.debug_bounds("more-labels"))
+    };
+    let (all, more) = drawn(1000.);
+    let [Some(first), Some(second), Some(third)] = all else {
+        panic!("{all:?}");
+    };
+    assert_eq!(more, None);
+
+    let (some, more) = drawn(f32::from(third.right()) - 4.);
+    assert_eq!(some, [Some(first), Some(second), None]);
+    assert!(more.unwrap().left() > second.right());
+
+    // One is cut short, but not to next to nothing.
+    let (one, more) = drawn(f32::from(first.right()) - 4.);
+    let [Some(cut), None, None] = one else {
+        panic!("{one:?}");
+    };
+    assert!(cut.right() < first.right());
+    assert!(more.unwrap().right() <= first.right());
+    let (none, more) = drawn(40.);
+    assert_eq!(none, [None; 3]);
+    assert!(more.is_some());
+}
+
+/// A title as wide as the window.
+struct Title;
+
+impl gpui::Render for Title {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        let title = detente_gui::chrome::title_line("Fix `gh pr` with a long title", cx);
+        gpui::div().flex().w_full().child(title)
+    }
+}
+
+#[gpui::test]
+fn a_title_with_room_has_no_tooltip(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let (_, vcx) = cx.add_window_view(|_, _| Title);
+    let mut cut = |width: f32| {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(100.)));
+        vcx.run_until_parked();
+        vcx.debug_bounds("title-cut")
+    };
+    assert_eq!(cut(1000.), None);
+    let short = cut(100.).expect("cut short");
+    assert!(short.size.width <= gpui::px(100.) && short.size.height > gpui::px(0.));
+}
