@@ -11,6 +11,7 @@ use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::component::{Disableable, Sizable, StyledExt};
 use gpui::{AnyElement, App, ClickEvent, Context, Entity, Task, Window, div, prelude::*};
 
+use crate::chrome::PathText;
 use crate::diff::DiffView;
 use crate::workspace::{View, Workspace};
 
@@ -842,8 +843,7 @@ impl Workspace {
                                     .child(
                                         div()
                                             .flex_1()
-                                            .min_w_0()
-                                            .truncate()
+                                            .truncate_path()
                                             .text_xs()
                                             .text_color(muted)
                                             .child(f.finding.place.describe()),

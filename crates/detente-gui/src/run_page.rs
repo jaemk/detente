@@ -314,13 +314,14 @@ impl RunTab {
             return self.asked(question, "Cancel Run", RunAct::Cancel, cx);
         }
         let url = self.url();
+        let rerun_failed = (self.page.as_ref()).is_some_and(|p| allowed(p, RunAct::RerunFailed));
         h_flex()
             .flex_wrap()
             .gap_2()
             .when(run.going(), |d| {
                 d.child(self.button("run-cancel", "Cancel Run", RunAct::Cancel, cx))
             })
-            .when(run.failed(), |d| {
+            .when(rerun_failed, |d| {
                 d.child(self.button("run-rerun-failed", "Re-run Failed", RunAct::RerunFailed, cx))
             })
             .when(!run.going() && !run.waits_to_start(), |d| {
@@ -514,7 +515,7 @@ fn allowed(page: &RunPage, act: RunAct) -> bool {
     match act {
         RunAct::Cancel => run.going(),
         RunAct::Rerun => !run.going() && !run.waits_to_start(),
-        RunAct::RerunFailed => run.failed(),
+        RunAct::RerunFailed => run.failed() && !page.jobs.is_empty(),
         RunAct::RerunJob(_) => !run.going(),
         RunAct::Start => run.waits_to_start(),
         RunAct::Deploy { environment, .. } => {

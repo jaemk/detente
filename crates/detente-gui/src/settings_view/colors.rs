@@ -115,7 +115,15 @@ impl SettingsView {
     /// The picker and the box of `field`.
     fn color(field: &Field, cx: &mut Context<Self>) -> AnyElement {
         let id = format!("{}-picker", field.what.id());
-        let picker = (field.picker.as_ref()).map(|picker| ColorPicker::new(picker).small());
+        let picker = (field.picker.as_ref()).map(|picker| {
+            // Its own border is of its color, which may be the background's.
+            div()
+                .flex_none()
+                .border_1()
+                .border_color(cx.theme().border)
+                .rounded_md()
+                .child(ColorPicker::new(picker).small())
+        });
         h_flex()
             .w(px(THEME))
             .gap_2()

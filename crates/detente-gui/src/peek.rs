@@ -2,6 +2,7 @@
 //! with keys to step through the others, go to one, or close it. The view it is over keeps its
 //! place, its focus, and what its keys do.
 
+use crate::chrome::PathText;
 use detente_core::navigate::Location;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
@@ -88,7 +89,7 @@ impl Peek {
             .child(
                 div()
                     .flex_1()
-                    .truncate()
+                    .truncate_path()
                     .child(format!("{}:{line}", to.path.display())),
             )
             .when(self.choices.len() > 1, |d| {

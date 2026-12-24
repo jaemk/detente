@@ -31,6 +31,7 @@ use gpui::{
 };
 
 use crate::activity::{Did, UserDid};
+use crate::chrome::PathText;
 use crate::lsp::Ask;
 use crate::{
     ClearSelection, CopyRows, ExtendDown, ExtendUp, LineDown, LineUp, MarkViewedAndNext,
@@ -3726,6 +3727,10 @@ impl DiffView {
             .path
             .file_name()
             .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        let whole = match &file.from {
+            Some(from) => format!("{}, was {}", file.path.display(), from.display()),
+            None => file.path.display().to_string(),
+        };
         // In the list, the directory after the name, cut short first.
         let dir = (!self.tree)
             .then(|| file.path.parent())
@@ -3832,9 +3837,13 @@ impl DiffView {
             .child(icon)
             .child(
                 h_flex()
+                    .id(("file-name", i))
                     .flex_1()
                     .min_w_0()
                     .gap_2()
+                    .tooltip(move |window, cx| {
+                        gpui::component::tooltip::Tooltip::new(whole.clone()).build(window, cx)
+                    })
                     .child(
                         div()
                             .flex_none()
@@ -3846,9 +3855,8 @@ impl DiffView {
                     )
                     .children(dir.map(|dir| {
                         div()
-                            .min_w_0()
                             .flex_shrink(1000.)
-                            .truncate()
+                            .truncate_path()
                             .text_xs()
                             .text_color(muted.opacity(0.8))
                             .child(dir)

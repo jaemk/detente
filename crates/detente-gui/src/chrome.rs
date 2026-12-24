@@ -241,6 +241,18 @@ pub fn title(text: &str, cx: &App) -> gpui::StyledText {
     gpui::StyledText::new(text).with_highlights(code.into_iter().map(|at| (at, style)))
 }
 
+/// For the text of a path or a directory: without room for all of it, its start is cut, as the end
+/// tells it from others.
+pub trait PathText: Styled + Sized {
+    fn truncate_path(self) -> Self {
+        (self.min_w_0().overflow_hidden())
+            .whitespace_nowrap()
+            .text_ellipsis_start()
+    }
+}
+
+impl<E: Styled> PathText for E {}
+
 /// The title `text` without the backticks [`title`] leaves out.
 pub fn plain_title(text: &str) -> String {
     code_spans(text).0

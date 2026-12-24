@@ -19,6 +19,7 @@ use gpui::{
 };
 
 use crate::branches::{GitChoice, Pick};
+use crate::chrome::PathText;
 use crate::code::CodeView;
 use crate::conflicts::ConflictView;
 use crate::diff::{ChecksFinished, DiffView};
@@ -3935,9 +3936,8 @@ impl Workspace {
                 )
                 .children(hints[i].clone().map(|hint| {
                     div()
-                        .min_w_0()
                         .max_w(px(160.))
-                        .truncate()
+                        .truncate_path()
                         .text_xs()
                         .text_color(muted)
                         .child(hint)
@@ -4534,7 +4534,7 @@ fn welcome(window: &Window, cx: &gpui::App) -> gpui::Div {
                 .unwrap_or_default();
             row(("recent", i), IconName::Folder)
                 .child(div().flex_none().text_color(fg).child(name))
-                .child(div().min_w_0().truncate().text_xs().child(place))
+                .child(div().truncate_path().text_xs().child(place))
                 .on_click(move |_, window, cx| {
                     let open = crate::OpenPath {
                         path: folder.clone(),

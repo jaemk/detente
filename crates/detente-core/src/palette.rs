@@ -58,7 +58,7 @@ fn object(title: &str) -> &str {
 
 /// The indices of `titles` that match `query`, best first: the title it is, or is of (`blame`
 /// for `Toggle Blame`), then titles starting with it, those having each of its words, those
-/// holding them within others, then those with each word's characters in order, the closest
+/// with words starting with them, those holding them within others, then those with each word's characters in order, the closest
 /// first; ties keep their order. Case is ignored. Every title, in order, for an empty query.
 pub fn rank(query: &str, titles: &[String]) -> Vec<usize> {
     let query = query.trim().to_lowercase();
@@ -76,20 +76,23 @@ pub fn rank(query: &str, titles: &[String]) -> Vec<usize> {
                     .split(' ')
                     .any(|own| own.trim_end_matches(':') == *word)
             };
+            let begins = |word: &&str| title.split(' ').any(|own| own.starts_with(*word));
             let tier = if title == query || object(&title) == query {
                 (0, 0)
             } else if title.starts_with(&query) {
                 (1, 0)
             } else if words.iter().all(has) {
                 (2, 0)
-            } else if words.iter().all(|w| title.contains(w)) {
+            } else if words.iter().all(begins) {
                 (3, 0)
+            } else if words.iter().all(|w| title.contains(w)) {
+                (4, 0)
             } else {
                 let spread = words
                     .iter()
                     .map(|w| crate::navigate::subsequence_spread(&title, w))
                     .sum::<Option<usize>>()?;
-                (4, spread)
+                (5, spread)
             };
             Some((tier, i))
         })
@@ -177,7 +180,7 @@ mod tests {
         assert_eq!(ranked("split r"), ["Split Right"]);
         assert_eq!(
             ranked("s"),
-            ["Split Right", "Show Tab 1", "Close Tab", "Toggle Split"]
+            ["Split Right", "Show Tab 1", "Toggle Split", "Close Tab"]
         );
         assert_eq!(ranked("tab next"), ["Next Tab"]);
         assert_eq!(ranked("NXT"), ["Next Tab", "Next Pane"]);
@@ -210,6 +213,8 @@ mod tests {
             ]
         );
         assert_eq!(ranked("history"), ["Show History", "File History"]);
+        let titles = ["Reset Zoom", "Show Settings"].map(String::from);
+        assert_eq!(rank("set", &titles), [1, 0]);
     }
 
     #[test]

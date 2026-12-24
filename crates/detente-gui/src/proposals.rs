@@ -13,6 +13,7 @@ use gpui::component::input::{Input, InputEvent, InputState, Textarea, TextareaSt
 use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
 
+use crate::chrome::PathText;
 use crate::workspace::Workspace;
 
 /// A patch proposed in a window.
@@ -775,8 +776,7 @@ impl Workspace {
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
-                    .truncate()
+                    .truncate_path()
                     .child(path.display().to_string()),
             )
             .child(

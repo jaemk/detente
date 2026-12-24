@@ -177,7 +177,7 @@ impl Render for SettingsView {
         let header = h_flex()
             .gap_2()
             .child(note(match &path {
-                Some(path) => path.display().to_string().into(),
+                Some(path) => crate::start::home_relative(path).into(),
                 None => "There is no settings file.".into(),
             }))
             .child(open_file);

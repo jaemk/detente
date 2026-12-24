@@ -1,6 +1,7 @@
 //! A pull request's conversation in the workspace's side panel: checks, reviewers, labels, and
 //! the timeline of events, with a box for a top-level comment (REVIEW-2).
 
+use crate::chrome::PathText;
 use detente_core::github::{Check, Event, PullRequest};
 use detente_core::outbox::Write;
 use detente_core::recent::Section;
@@ -482,7 +483,13 @@ impl DiffView {
 
     /// Thread `i` in the conversation panel's list: where it is, its state, and who started it,
     /// and while open there, its comments with Go to code, Reply, and Resolve.
-    fn panel_thread(&self, i: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// `under_file`: its file is named above it.
+    fn panel_thread(
+        &self,
+        i: usize,
+        under_file: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let thread = self.pull.as_ref()?.threads.get(i)?;
         if self.pr.unresolved_only && thread.resolved {
             return None;
@@ -496,9 +503,11 @@ impl DiffView {
             theme.success,
             theme.foreground,
         );
-        let at = match thread.line.or(thread.original_line) {
-            Some(line) => format!("{}:{line}", thread.path),
-            None => thread.path.clone(),
+        let at = match (thread.line.or(thread.original_line), under_file) {
+            (Some(line), true) => format!("line {line}"),
+            (None, true) => "the file".into(),
+            (Some(line), false) => format!("{}:{line}", thread.path),
+            (None, false) => thread.path.clone(),
         };
         let (state, color) = match (thread.resolved, thread.outdated) {
             (true, _) => ("resolved", muted),
@@ -529,16 +538,7 @@ impl DiffView {
                 h_flex()
                     .gap_2()
                     .text_xs()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_color(muted)
-                            .child(at),
-                    )
+                    .child(div().flex_1().truncate_path().text_color(muted).child(at))
                     .child(div().flex_none().text_color(muted).child(count))
                     .when(pending, |d| {
                         d.child(crate::chrome::chip("pending", warning))
@@ -812,7 +812,7 @@ impl DiffView {
         let mut rows = Vec::new();
         let mut file: Option<&str> = None;
         for i in order {
-            let Some(row) = self.panel_thread(i, cx) else {
+            let Some(row) = self.panel_thread(i, true, cx) else {
                 continue;
             };
             let path = pull.threads[i].path.as_str();
@@ -832,7 +832,7 @@ impl DiffView {
                         .text_xs()
                         .font_semibold()
                         .text_color(theme.foreground)
-                        .child(div().flex_1().truncate().child(path.to_owned()))
+                        .child(div().flex_1().truncate_path().child(path.to_owned()))
                         .child(
                             div()
                                 .text_color(theme.muted_foreground)
@@ -941,7 +941,7 @@ impl DiffView {
         }
         let count = pull.threads.len();
         let links: Vec<_> = (0..count)
-            .filter_map(|i| self.panel_thread(i, cx))
+            .filter_map(|i| self.panel_thread(i, false, cx))
             .collect();
         let edit_buttons =
             (self.pr.editing_pull).then(|| self.pull_edit_buttons("description", cx));
