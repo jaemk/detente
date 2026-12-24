@@ -789,7 +789,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
     vec![
         KeyBinding::new(secondary("cmd-q", "ctrl-q"), Quit, None),
         KeyBinding::new(secondary("cmd-shift-n", "ctrl-shift-n"), NewWindow, None),
-        KeyBinding::new(secondary("cmd-,", "ctrl-,"), OpenSettings, None),
+        KeyBinding::new(secondary("cmd-,", "ctrl-,"), ShowSettings, None),
         KeyBinding::new(secondary("cmd-=", "ctrl-="), ZoomIn, None),
         KeyBinding::new(secondary("cmd--", "ctrl--"), ZoomOut, None),
         KeyBinding::new(secondary("cmd-0", "ctrl-0"), ResetZoom, None),

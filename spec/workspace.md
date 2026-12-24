@@ -381,7 +381,7 @@ open or a click on its close button. An empty pane shows the welcome page: butto
 Folder... and Open File..., the repositories shown lately (before any was, two next steps:
 signing in to GitHub, or whose account is, and `claude mcp add detente -- detente mcp` with
 Copy, `first_run.rs`), the pull requests of any repository on github.com that wait for the user's
-review, and Settings and Documentation, each
+review, and Open Pull Request, Issue, or Link... (`OpenLink`, WORKSP-17), Settings, and Documentation, each
 action with the key the keymap binds to it in the `Workspace` context (remapped keys included;
 `key_text`). The requests are the last 5 updated, as the For You tab's rows (REVIEW-1), with how many
 there are when there are more. They are read when the page is drawn and what was read is over 3
@@ -681,7 +681,7 @@ Built (`detente_core::settings`, `crates/detente-gui/src/settings.rs`; tests the
 `crates/detente-gui/tests/settings.rs`): the file (or the one `DETENTE_CONFIG` names), read at
 start and again within a second of changing; a missing file is the defaults, and a file that
 does not parse, or has a key it does not know, is logged and keeps the settings in effect.
-`detente config edit`, and in the app `OpenSettings` (detente > Open Settings File, secondary-,), which
+`detente config edit`, and in the app `OpenSettings` (detente > Open Settings File), which
 opens the file in the system's editor, start a missing file as `detente_core::settings::SAMPLE`
 (`settings::start_file`), which has every key commented out. Keys:
 
