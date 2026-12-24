@@ -441,12 +441,11 @@ impl GraphView {
             .child(drawn(lanes.clone(), colors(cx)))
             .children(commit.labels.iter().map(label))
             .child(
-                div()
+                h_flex()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
                     .when(merge, |d| d.text_color(muted))
-                    .child(crate::chrome::title(&commit.subject, cx)),
+                    .child(crate::chrome::title_line(&commit.subject, cx)),
             )
             .child(
                 h_flex()

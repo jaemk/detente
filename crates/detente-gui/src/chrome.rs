@@ -45,22 +45,28 @@ fn crumb_dir(part: impl IntoElement, muted: gpui::Hsla) -> gpui::Div {
     )
 }
 
-/// How many of the parts of `widths`, from the last on, fit in `room` with a gap between each,
-/// and with `cut` before them when not all do.
-fn crumbs_that_fit(widths: &[Pixels], cut: Pixels, room: Pixels) -> usize {
+/// How many of the parts of `widths`, in order, fit in `room` with `gap` between each, and with
+/// `more`, which stands for the others, beside them when not all do.
+fn that_fit(widths: &[Pixels], more: Pixels, gap: Pixels, room: Pixels) -> usize {
     // Widths are rounded to the display's pixels.
     let room = room + px(1.);
     let all = widths.iter().fold(px(0.), |all, width| all + *width);
-    if all + CRUMB_GAP * widths.len().saturating_sub(1) as f32 <= room {
+    if all + gap * widths.len().saturating_sub(1) as f32 <= room {
         return widths.len();
     }
-    let mut taken = cut;
-    (widths.iter().rev())
+    let mut taken = more;
+    (widths.iter())
         .take_while(|width| {
-            taken += CRUMB_GAP + **width;
+            taken += gap + **width;
             taken <= room
         })
         .count()
+}
+
+/// How wide `part` is with all the room it wants.
+fn width_of(part: impl IntoElement, window: &mut Window, cx: &mut App) -> Pixels {
+    let space = gpui::size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+    (part.into_any_element().layout_as_root(space, window, cx)).width
 }
 
 /// `path` (from the repository at `root`) as its directories, muted, each followed by a
@@ -83,13 +89,11 @@ pub fn breadcrumb(root: &Path, path: &Path, cx: &App) -> impl IntoElement + use<
     let whole = h_flex().invisible().gap(CRUMB_GAP).children(names);
     let at_file = parts.len();
     let shown = gpui::container_query(move |size, window, cx| {
-        let space = gpui::size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
-        let mut width = |name: String| {
-            let mut part = crumb_dir(name, muted).into_any_element();
-            part.layout_as_root(space, window, cx).width
-        };
-        let widths: Vec<Pixels> = parts.iter().map(|(name, _)| width(name.clone())).collect();
-        let fit = crumbs_that_fit(&widths, width("\u{2026}".into()), size.width);
+        let mut width = |name: String| width_of(crumb_dir(name, muted), window, cx);
+        // The last ones are kept.
+        let widths = parts.iter().rev().map(|(name, _)| width(name.clone()));
+        let widths: Vec<Pixels> = widths.collect();
+        let fit = that_fit(&widths, width("\u{2026}".into()), CRUMB_GAP, size.width);
         let cut = parts.len() - fit;
         // What is left of the room shows the end of those cut.
         let rest: Vec<&str> = parts[..cut].iter().map(|(name, _)| name.as_str()).collect();
@@ -144,6 +148,30 @@ pub fn breadcrumb(root: &Path, path: &Path, cx: &App) -> impl IntoElement + use<
                 .truncate()
                 .text_color(fg)
         }))
+}
+
+/// The title `text` (see [`title`]) on one line, taking the room there is. Cut short, it shows whole
+/// on hover.
+pub fn title_line(text: &str, cx: &App) -> impl IntoElement + use<> {
+    let (text, whole) = (text.to_owned(), SharedString::from(plain_title(text)));
+    // Gives the line its height; what is drawn is over it, once the width is known.
+    let sized = div().invisible().truncate().child(title(&text, cx));
+    let shown = gpui::container_query(move |size, window, cx| {
+        let title = |cx: &App| title(&text, cx);
+        let cut = width_of(div().child(title(cx)), window, cx) > size.width + px(1.);
+        (div().id("title").w_full().truncate().child(title(cx))).when(cut, |d| {
+            d.debug_selector(|| "title-cut".into())
+                .tooltip(move |window, cx| {
+                    gpui::component::tooltip::Tooltip::new(whole.clone()).build(window, cx)
+                })
+        })
+    });
+    div()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .child(sized)
+        .child(shown.absolute().top_0().left_0())
 }
 
 /// The keys a text box takes to send what is written, `secondary-enter`, as the platform
@@ -254,6 +282,11 @@ pub fn label_color(hex: &str, cx: &App) -> Hsla {
 
 /// A label of a pull request or an issue, in its color `hex`.
 pub fn label(name: impl Into<SharedString>, hex: &str, cx: &App) -> gpui::Div {
+    label_box(hex, cx).child(name.into())
+}
+
+/// A label without its name.
+fn label_box(hex: &str, cx: &App) -> gpui::Div {
     let color = label_color(hex, cx);
     h_flex()
         .flex_none()
@@ -265,7 +298,83 @@ pub fn label(name: impl Into<SharedString>, hex: &str, cx: &App) -> gpui::Div {
         .border_1()
         .border_color(color)
         .bg(color.opacity(0.2))
-        .child(name.into())
+}
+
+/// The least room a label cut short is shown in.
+const LABEL_LEAST: Pixels = px(48.);
+
+/// The `labels` (each its name and color) of a row, on one line: those that fit, then how many
+/// more there are, which names them on hover. The first is cut short when not even it fits, and
+/// left out with little room.
+pub fn labels(labels: Vec<(String, String)>, cx: &App) -> impl IntoElement + use<> {
+    let gap = px(4.);
+    let muted = cx.theme().muted_foreground;
+    // Gives the line its height; what is drawn is over it, once the width is known.
+    let sized = labels
+        .first()
+        .map(|(name, color)| label(name.clone(), color, cx).invisible());
+    let shown = gpui::container_query(move |size, window, cx| {
+        let more = |count: usize| {
+            div()
+                .flex_none()
+                .text_color(muted)
+                .child(format!("+{count}"))
+        };
+        let mut widths = Vec::new();
+        for (name, color) in &labels {
+            widths.push(width_of(
+                label(name.clone(), color, cx).text_xs(),
+                window,
+                cx,
+            ));
+        }
+        let plus = width_of(more(labels.len()).text_xs(), window, cx);
+        let fit = that_fit(&widths, plus, gap, size.width);
+        let others = if labels.len() > 1 { plus + gap } else { px(0.) };
+        let short = fit == 0 && size.width - others >= LABEL_LEAST;
+        let fit = if short { 1 } else { fit };
+        let rest: Vec<&str> = labels
+            .iter()
+            .skip(fit)
+            .map(|(name, _)| name.as_str())
+            .collect();
+        let (count, named) = (rest.len(), SharedString::from(rest.join(", ")));
+        h_flex()
+            .size_full()
+            .gap(gap)
+            .children(
+                labels
+                    .iter()
+                    .take(fit)
+                    .enumerate()
+                    .map(|(at, (name, color))| {
+                        let label = match short {
+                            true => (label_box(color, cx).flex_shrink(1.).min_w_0())
+                                .child(div().min_w_0().truncate().child(name.clone())),
+                            false => label(name.clone(), color, cx),
+                        };
+                        label.debug_selector(move || format!("label-{at}"))
+                    }),
+            )
+            .when(count > 0, |d| {
+                d.child(
+                    more(count)
+                        .id("more-labels")
+                        .debug_selector(|| "more-labels".into())
+                        .tooltip(move |window, cx| {
+                            gpui::component::tooltip::Tooltip::new(named.clone()).build(window, cx)
+                        }),
+                )
+            })
+    });
+    div()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .text_xs()
+        .children(sized)
+        .child(shown.absolute().top_0().left_0())
 }
 
 /// The state of a pull request or an issue, as its page says it.
@@ -655,15 +764,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_last_directories_with_room_are_shown() {
-        let widths = [30., 20., 40.].map(px);
-        let fit = |room: f32| crumbs_that_fit(&widths, px(10.), px(room));
+    fn the_first_parts_with_room_are_shown() {
+        let widths = [40., 20., 30.].map(px);
+        let fit = |room: f32| that_fit(&widths, px(10.), px(4.), px(room));
         // All of them: 90 and two gaps of 4.
         assert_eq!((fit(98.), fit(200.)), (3, 3));
-        // The ellipsis, a gap, and the last: 54. With the one before it: 78.
+        // What stands for the others, a gap, and the first: 54. With the next: 78.
         assert_eq!((fit(90.), fit(78.), fit(70.), fit(54.)), (2, 2, 1, 1));
         assert_eq!((fit(40.), fit(0.)), (0, 0));
-        assert_eq!(crumbs_that_fit(&[], px(10.), px(0.)), 0);
+        assert_eq!(that_fit(&[], px(10.), px(4.), px(0.)), 0);
     }
 
     #[test]
