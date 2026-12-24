@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-24
+
 ### Added
 
 - Descriptions, comments, and Markdown files show GitHub's alerts (`> [!NOTE]`), and a `<details>`
