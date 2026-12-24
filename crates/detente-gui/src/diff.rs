@@ -417,7 +417,7 @@ pub struct DiffView {
     pub rev: Option<String>,
     /// Names `base..rev` in titles instead, e.g. for a proposed patch.
     pub label: Option<String>,
-    /// The commit shown, when `base` is `rev`'s parent: titles name it by its hash and subject.
+    /// The commit shown, when `base` is `rev`'s parent, or nothing for a first commit: titles name it by its hash and subject.
     pub commit: Option<detente_core::git::Commit>,
     /// What the last definition search found (REVIEW-8), shown in the status bar.
     pub status: Option<String>,
@@ -896,7 +896,12 @@ impl DiffView {
         let read_marks = read_hunks::of_tree(repo.root(), &base, cx);
         let commit = rev
             .as_deref()
-            .filter(|rev| detente_core::git::is_parent_of(&base, rev))
+            .filter(|rev| {
+                // A first commit has no parent: what it changed is from nothing.
+                detente_core::git::is_parent_of(&base, rev)
+                    || (detente_core::history::is_empty_tree(&base)
+                        && !repo.has_commit(&format!("{rev}^")))
+            })
             .and_then(|rev| repo.commit(rev));
         let mut view = DiffView {
             commit,
@@ -3266,6 +3271,7 @@ impl DiffView {
         }
         groups.push(vec![
             ("Open in Code View", Box::new(crate::OpenLineInCode)),
+            ("Pull Request of Line", Box::new(crate::PullOfLine)),
             ("Open in GitHub", Box::new(crate::OpenInGitHub)),
         ]);
         groups
@@ -4201,6 +4207,18 @@ impl Render for DiffView {
                                 })
                             })
                     })
+                    .children(self.commit.as_ref().zip(self.rev.clone()).map(|(_, rev)| {
+                        Button::new("pull-of-commit")
+                            .debug_selector(|| "pull-of-commit".into())
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::GitPullRequest)
+                            .tooltip("Open the commit's pull request")
+                            .on_click(move |_, window, cx| {
+                                let action = crate::PullOfCommit { rev: rev.clone() };
+                                window.dispatch_action(Box::new(action), cx)
+                            })
+                    }))
                     .when(self.files.len() > 1 || all, |d| {
                         d.child(
                             Button::new("all-files")

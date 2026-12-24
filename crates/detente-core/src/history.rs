@@ -29,6 +29,9 @@ pub struct Blamed {
     pub path: PathBuf,
     /// The commit before that one and the file's path in it; `None` when it added the file.
     pub previous: Option<(String, PathBuf)>,
+    /// The clone's history starts at the commit (a shallow clone), so an earlier one may have
+    /// changed the line.
+    pub or_earlier: bool,
 }
 
 impl Blamed {
@@ -85,7 +88,24 @@ impl Repo {
             (None, Some(text)) => self.git_with(&args, &[], text.as_bytes())?,
             _ => self.git(&args)?,
         };
-        Ok(parse_blame(&String::from_utf8_lossy(&out), path))
+        let mut blamed = parse_blame(&String::from_utf8_lossy(&out), path);
+        // git says it of a repository's first commit too.
+        if blamed.iter().any(|line| line.or_earlier) {
+            let cut = self.shallow();
+            for line in &mut blamed {
+                line.or_earlier = cut.contains(&line.hash);
+            }
+        }
+        Ok(blamed)
+    }
+
+    /// The commits a shallow clone's history starts at; none in a whole clone.
+    fn shallow(&self) -> Vec<String> {
+        let file = self.git(&["rev-parse", "--git-path", "shallow"]).ok();
+        let file = file.map(|out| String::from_utf8_lossy(&out).trim_end().to_owned());
+        file.and_then(|file| std::fs::read_to_string(self.root().join(file)).ok())
+            .map(|text| text.lines().map(str::to_owned).collect())
+            .unwrap_or_default()
     }
 
     /// The last `count` commits of revision `rev` (`HEAD` when `None`) that changed `path`,
@@ -218,6 +238,7 @@ fn parse_blame(out: &str, path: &Path) -> Vec<Blamed> {
                 summary: String::new(),
                 path: path.to_owned(),
                 previous: None,
+                or_earlier: false,
             });
             continue;
         };
@@ -225,6 +246,7 @@ fn parse_blame(out: &str, path: &Path) -> Vec<Blamed> {
         match key {
             "author" => at.author = value.to_owned(),
             "author-time" => at.time = value.parse().unwrap_or(0),
+            "boundary" => at.or_earlier = true,
             "summary" => at.summary = value.to_owned(),
             "filename" => at.path = PathBuf::from(value),
             "previous" => {
@@ -305,6 +327,28 @@ mod tests {
     }
 
     #[test]
+    fn blame_tells_where_a_shallow_clone_s_history_starts() {
+        let (_dir, whole) = repo();
+        let into = tempfile::tempdir().unwrap();
+        let from = format!("file://{}", whole.root().display());
+        let at = "1000259200 +0000";
+        git(
+            into.path(),
+            &["clone", "-q", "--depth", "1", &from, "c"],
+            at,
+        );
+        let clone = into.path().join("c");
+        std::fs::write(clone.join("b.txt"), "one\ntwo\n").unwrap();
+        git(&clone, &["commit", "-qam", "again"], at);
+        let repo = Repo::discover(&clone).unwrap();
+        let blamed = repo.blame(None, Path::new("b.txt"), None).unwrap();
+        let said: Vec<_> = (blamed.iter())
+            .map(|line| (line.summary.as_str(), line.or_earlier))
+            .collect();
+        assert_eq!(said, [("rename", true), ("again", false)]);
+    }
+
+    #[test]
     fn blame_names_each_line_s_commit() {
         let (_dir, repo) = repo();
         let b = Path::new("b.txt");
@@ -323,6 +367,7 @@ mod tests {
         assert_eq!(blamed[0].author, "t");
         assert!(blamed.iter().all(Blamed::committed));
         assert_eq!(blamed[0].previous, None, "the first commit added it");
+        assert!(!blamed.iter().any(|line| line.or_earlier));
         let previous = blamed[1].previous.as_ref().expect("an earlier commit");
         assert_eq!(
             (&previous.0, &previous.1),

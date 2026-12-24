@@ -16,7 +16,7 @@ use detente_core::navigate::{Declared, Location, word_at};
 use gpui::base::input::{DiagnosticEntry, DiagnosticSeverity, RopeExt};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{
-    DefinitionProvider, Editor, EditorState, GutterDecoration, GutterDecorationCollection,
+    self, DefinitionProvider, Editor, EditorState, GutterDecoration, GutterDecorationCollection,
     GutterStyle, Input, InputEvent, InputState, LineDecoration, LineDecorationProvider,
     OverviewRulerDecoration, OverviewRulerDecorationCollection, OverviewRulerLane, Position,
     RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Rope, SpacerProvider,
@@ -3642,7 +3642,20 @@ impl Render for CodeView {
                 let work_tree = !read_only && !scratch;
                 move |menu, _, cx| {
                     let can = editor.read(cx).context_menu_capabilities();
-                    let menu = gpui::component::input::default_context_menu(menu, can);
+                    let edits = !can.is_disabled() && !can.is_readonly();
+                    let (cut, copy) = (edits && can.is_copyable(), can.is_copyable());
+                    let menu = menu
+                        .menu_with_disabled(
+                            "Go to Definition",
+                            can.is_disabled() || !can.has_definition(),
+                            Box::new(input::GoToDefinition),
+                        )
+                        .menu("Find References", Box::new(crate::FindReferences))
+                        .separator()
+                        .menu_with_disabled("Cut", !cut, Box::new(input::Cut))
+                        .menu_with_disabled("Copy", !copy, Box::new(input::Copy))
+                        .menu_with_disabled("Paste", !edits, Box::new(input::Paste))
+                        .menu("Select All", Box::new(input::SelectAll));
                     let menu = match work_tree {
                         true => menu
                             .separator()
@@ -3657,6 +3670,7 @@ impl Render for CodeView {
                             .separator()
                             .menu("Blame", Box::new(crate::ToggleBlame))
                             .menu("File History...", Box::new(crate::FileHistory))
+                            .menu("Pull Request of Line", Box::new(crate::PullOfLine))
                             .menu("Open in GitHub", Box::new(crate::OpenInGitHub)),
                     }
                 }

@@ -2379,12 +2379,16 @@ fn a_right_click_is_for_the_selection_or_the_row_under_it(cx: &mut TestAppContex
         ["Comment for the Agent", "Copy"],
         ["Go to Definition", "Find References"],
     );
-    let open = ["Open in Code View", "Open in GitHub"];
+    let open = [
+        "Open in Code View",
+        "Pull Request of Line",
+        "Open in GitHub",
+    ];
     // On a changed row too.
     let read = &["Mark Change Read or Unread"][..];
     let without: Vec<_> = [&line, read, &open].concat();
     let with: Vec<_> = [&line, read, &name, &open].concat();
-    let same: Vec<_> = [line, name, open].concat();
+    let same: Vec<_> = [&line[..], &name, &open].concat();
     assert_eq!(menu(vcx, "row-3", 125.), (3..4, same), "on a name");
     assert_eq!(
         menu(vcx, "row-2", 20.),

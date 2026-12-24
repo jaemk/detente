@@ -3,7 +3,7 @@
 
 use std::path::Path;
 use std::process::Command as Std;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::github::Client;
@@ -400,4 +400,120 @@ fn the_command_line_hands_a_link_over(cx: &mut TestAppContext) {
     });
     assert!(matches!(started, Ok(Outcome::Starting)));
     assert_eq!(shown(&ws, cx).as_deref(), Some("o/one#2"));
+}
+
+/// Has GitHub say commits came from the pull request `number`, or none, and nothing else.
+/// Returns the commits asked of.
+fn commits_of(cx: &mut VisualTestContext, number: Option<u64>) -> Arc<Mutex<Vec<String>>> {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    cx.update(|_, cx| {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let seen = seen.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let Some(sha) = body["variables"]["sha"].as_str() else {
+                    return Err("offline".into());
+                };
+                seen.lock().unwrap().push(sha.to_owned());
+                let pulls: Vec<Value> = (number.iter())
+                    .map(|number| {
+                        json!({"number": number, "state": "MERGED",
+                            "repository": {"nameWithOwner": "o/one"}})
+                    })
+                    .collect();
+                Ok(json!({"data": {"repository": {"object":
+                    {"associatedPullRequests": {"nodes": pulls}}}}}))
+            })))
+        })))
+    });
+    asked
+}
+
+fn hash(dir: &Path, rev: &str) -> String {
+    let out = Std::new("git")
+        .args(["rev-parse", rev])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+#[gpui::test]
+fn a_line_leads_to_the_pull_request_it_came_from(cx: &mut TestAppContext) {
+    let (dir, clones) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let one = dir.path().join("one");
+    make(&one, "o/one");
+    let file = "detente://open?repo=o/one&path=a.rs&line=1";
+    let (ws, cx) = open(cx, &[&one], clones.path(), file);
+    let asked = commits_of(cx, Some(5));
+
+    // The first line is changed in the work tree.
+    cx.dispatch_action(detente_gui::PullOfLine);
+    cx.run_until_parked();
+    assert_eq!(notice(&ws, cx), "the line is not committed yet");
+    assert!(asked.lock().unwrap().is_empty());
+
+    follow(&ws, cx, "detente://open?repo=o/one&path=a.rs&line=2");
+    cx.dispatch_action(detente_gui::PullOfLine);
+    assert_eq!(shown(&ws, cx).as_deref(), Some("o/one#5"));
+    assert_eq!(*asked.lock().unwrap(), [hash(&one, "v1")]);
+}
+
+#[gpui::test]
+fn a_commit_without_a_pull_request_leads_to_its_page(cx: &mut TestAppContext) {
+    let (dir, clones) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let one = dir.path().join("one");
+    make(&one, "o/one");
+    let sha = hash(&one, "v1");
+    let commit = format!("https://github.com/o/one/commit/{sha}");
+    let (ws, cx) = open(cx, &[&one], clones.path(), &commit);
+    commits_of(cx, None);
+    let click = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let button = cx.debug_bounds("pull-of-commit").expect("a button");
+        cx.simulate_click(button.center(), Modifiers::default());
+        cx.run_until_parked();
+    };
+    click(cx);
+    let title = cx.update(|_, cx| {
+        let ws = ws.read(cx);
+        ws.active_view().unwrap().diff().unwrap().read(cx).title()
+    });
+    assert_eq!(title, format!("detente: a.rs {} one", &sha[..7]));
+    let why = format!("no pull request of o/one has commit {}", &sha[..7]);
+    assert_eq!(notice(&ws, cx), why);
+    let page = cx.debug_bounds("notice-page").expect("a button");
+    cx.simulate_click(page.center(), Modifiers::default());
+    assert_eq!(cx.opened_url(), Some(commit));
+
+    commits_of(cx, Some(5));
+    click(cx);
+    assert_eq!(shown(&ws, cx).as_deref(), Some("o/one#5"));
+}
+
+#[gpui::test]
+fn a_removed_line_of_a_renamed_file_is_of_the_old_path(cx: &mut TestAppContext) {
+    let (dir, clones) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let one = dir.path().join("one");
+    make(&one, "o/one");
+    std::fs::write(one.join("a.rs"), "one\ntwo\nthree\nfour\nfive\n").unwrap();
+    git(&one, &["commit", "-qam", "more"]);
+    git(&one, &["mv", "a.rs", "b.rs"]);
+    std::fs::write(one.join("b.rs"), "one\ntwo\nthree\nfour\n").unwrap();
+    git(&one, &["commit", "-qam", "move"]);
+    let sha = hash(&one, "HEAD");
+    let commit = format!("https://github.com/o/one/commit/{sha}");
+    let (ws, cx) = open(cx, &[&one], clones.path(), &commit);
+    let link = cx.update(|_, cx| ws.read(cx).github_link(cx)).unwrap().url;
+    let base = hash(&one, "HEAD~1");
+    assert_eq!(
+        link,
+        format!("https://github.com/o/one/blob/{base}/a.rs#L5")
+    );
+
+    let asked = commits_of(cx, Some(5));
+    cx.dispatch_action(detente_gui::PullOfLine);
+    assert_eq!(shown(&ws, cx).as_deref(), Some("o/one#5"));
+    assert_eq!(*asked.lock().unwrap(), [base]);
 }

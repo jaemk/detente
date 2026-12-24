@@ -296,11 +296,16 @@ impl GraphView {
         };
         let hash = commit.hash.clone();
         let show = crate::ShowCommitDiff { rev: hash.clone() };
+        let pull = crate::PullOfCommit { rev: hash.clone() };
         let copy = crate::CopyText { text: hash.clone() };
         let mut items = vec![
             Some((
                 "Show Changes".to_owned(),
                 Box::new(show) as Box<dyn gpui::Action>,
+            )),
+            Some((
+                "Open Pull Request".to_owned(),
+                Box::new(pull) as Box<dyn gpui::Action>,
             )),
             Some((
                 "Copy Hash".to_owned(),

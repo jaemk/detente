@@ -15,6 +15,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   done. Created lists your own open pull requests in every repository.
 - Clicking the box of a task in the description of a pull request or an issue you may edit ticks it on
   GitHub.
+- Go > Pull Request of Line (`PullOfLine`, and the right-click menus of files and diffs) opens the
+  pull request that the cursor's line came from. The commit graph's menu and the header of a commit's
+  diff open the commit's.
 - The commit graph has a search box (`ctrl-f`, `cmd-f` on macOS): words of the message,
   `author:NAME`, `path:src/`, or a hash. Escape goes back to the graph, at the commit selected.
 
@@ -43,6 +46,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Re-run Failed was offered on a run with no jobs.
+- Open in GitHub on a removed line of a renamed file led to a page that does not exist.
+- In a shallow clone, blame gave the commit its history starts at as the one that wrote every older
+  line. It says "or earlier" now.
+- A file's right-click menu offered code actions twice, once always dimmed. It has Find References
+  instead.
+- The diff of a repository's first commit was named by the empty tree's hash in place of the commit's
+  hash and subject.
 - A row of the pull request, issue, or run list stepped to with the keys could stay out of view until
   something else was drawn.
 - The background of code in descriptions and comments covered only the lower half of the text in some

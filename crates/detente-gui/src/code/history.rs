@@ -38,6 +38,7 @@ pub fn labels(lines: &[Blamed]) -> Vec<(String, bool)> {
     let label = |(i, line): (usize, &Blamed)| {
         let first = i == 0 || lines[i - 1].hash != line.hash;
         let text = match line.committed() {
+            true if line.or_earlier => format!("{} or earlier", date(line.time)),
             true => format!("{} {}", date(line.time), line.author),
             false => "not committed".to_owned(),
         };
@@ -51,6 +52,12 @@ pub fn labels(lines: &[Blamed]) -> Vec<(String, bool)> {
 pub fn label_of(labels: &[(String, bool)], row: usize, first_visible: usize) -> Option<&str> {
     let (text, first) = labels.get(row)?;
     (*first || row == first_visible).then_some(text.as_str())
+}
+
+/// Why a line that a shallow clone blames on `hash` may be from an earlier commit.
+pub(crate) fn cut_at(hash: &str) -> String {
+    let short = crate::short_rev(hash);
+    format!("from {short} or earlier: the history of this shallow clone starts there")
 }
 
 /// `time` (seconds since the Unix epoch) as a date in the system's time zone.
@@ -135,6 +142,7 @@ impl CodeView {
     pub fn blame_tip(&self) -> Option<String> {
         let blamed = self.blame_of(self.blame_hover?)?;
         Some(match blamed.committed() {
+            true if blamed.or_earlier => cut_at(&blamed.hash),
             true => format!("{} {}", crate::short_rev(&blamed.hash), blamed.summary),
             false => "not committed".to_owned(),
         })

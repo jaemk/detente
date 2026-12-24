@@ -291,6 +291,7 @@ fn a_commits_menu_offers_what_applies_to_it(cx: &mut TestAppContext) {
         menu(vcx, &graph, "aside"),
         [
             "Show Changes",
+            "Open Pull Request",
             "Copy Hash",
             "Switch to topic",
             "Check Out Commit",
@@ -305,6 +306,7 @@ fn a_commits_menu_offers_what_applies_to_it(cx: &mut TestAppContext) {
         menu(vcx, &graph, "second"),
         [
             "Show Changes",
+            "Open Pull Request",
             "Copy Hash",
             "New Branch Here...",
             "Revert",
@@ -315,6 +317,7 @@ fn a_commits_menu_offers_what_applies_to_it(cx: &mut TestAppContext) {
         menu(vcx, &graph, "first"),
         [
             "Show Changes",
+            "Open Pull Request",
             "Copy Hash",
             "Check Out Commit",
             "New Branch Here...",

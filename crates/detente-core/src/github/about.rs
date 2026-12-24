@@ -251,6 +251,44 @@ impl Client {
         }
     }
 
+    /// The number of the pull request of `repository` that commit `sha` came from, if any: the
+    /// one merged as it, else one merged with it, else an open one that has it.
+    pub fn pull_of_commit(
+        &mut self,
+        repository: &Repository,
+        sha: &str,
+    ) -> Result<Option<u64>, String> {
+        self.owns(repository)?;
+        let query = "query($owner: String!, $name: String!, $sha: String!) { \
+             repository(owner: $owner, name: $name) { object(expression: $sha) { \
+             ... on Commit { associatedPullRequests(first: 20) { nodes { number state \
+             mergeCommit { oid } repository { nameWithOwner } } } } } } }";
+        let data = self.graphql(
+            query,
+            json!({ "owner": repository.owner, "name": repository.name, "sha": sha }),
+        )?;
+        let commit = &data["repository"]["object"];
+        if commit.is_null() {
+            let short = sha.get(..7).unwrap_or(sha);
+            return Err(format!("{repository} has no commit {short} on GitHub"));
+        }
+        let full = format!("{}/{}", repository.owner, repository.name);
+        let rank = |pull: &Value| match pull["state"].as_str() {
+            _ if pull["mergeCommit"]["oid"] == sha => 0,
+            Some("MERGED") => 1,
+            Some("OPEN") => 2,
+            _ => 3,
+        };
+        Ok(page_nodes(&commit["associatedPullRequests"])
+            .iter()
+            .filter(|pull| {
+                (pull["repository"]["nameWithOwner"].as_str())
+                    .is_some_and(|name| name.eq_ignore_ascii_case(&full))
+            })
+            .min_by_key(|pull| rank(pull))
+            .and_then(|pull| pull["number"].as_u64()))
+    }
+
     /// The open milestones of `repository`, the one due first at the top.
     pub fn milestones(&mut self, repository: &Repository) -> Result<Vec<Milestone>, String> {
         self.owns(repository)?;
@@ -449,6 +487,42 @@ mod tests {
         assert_eq!((open.queued, open.deleted), (Some(2), None));
         let none = client.about(&repository(), 7).unwrap_err();
         assert_eq!(none, "no issue or pull request o/n#7");
+    }
+
+    #[test]
+    fn a_commit_is_of_the_pull_request_merged_as_it() {
+        let pull = |number: u64, state: &str, merged: Value, of: &str| {
+            json!({"number": number, "state": state, "mergeCommit": merged,
+                "repository": {"nameWithOwner": of}})
+        };
+        let commit = |pulls: Vec<Value>| json!({"repository": {"object": {"associatedPullRequests": {"nodes": pulls}}}});
+        let (closed, open) = (
+            pull(1, "CLOSED", Value::Null, "o/n"),
+            pull(2, "OPEN", Value::Null, "o/n"),
+        );
+        let with = pull(3, "MERGED", json!({"oid": "other"}), "O/N");
+        let by = pull(4, "MERGED", json!({"oid": "abc"}), "o/n");
+        let fork = pull(5, "MERGED", json!({"oid": "abc"}), "me/n");
+        let (mut client, sent) = client(vec![
+            commit(vec![
+                closed.clone(),
+                open.clone(),
+                with.clone(),
+                fork.clone(),
+                by,
+            ]),
+            commit(vec![closed.clone(), open.clone(), with]),
+            commit(vec![closed.clone(), open]),
+            commit(vec![fork]),
+            json!({"repository": {"object": null}}),
+        ]);
+        let mut of = || client.pull_of_commit(&repository(), "abc");
+        assert_eq!(of(), Ok(Some(4)));
+        assert_eq!(of(), Ok(Some(3)));
+        assert_eq!(of(), Ok(Some(2)));
+        assert_eq!(of(), Ok(None));
+        assert_eq!(of(), Err("o/n has no commit abc on GitHub".into()));
+        assert_eq!(sent.lock().unwrap()[0]["variables"]["sha"], "abc");
     }
 
     #[test]

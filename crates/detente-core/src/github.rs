@@ -429,14 +429,7 @@ impl Repo {
         lines: Option<(usize, usize)>,
     ) -> Result<Permalink, String> {
         let (remote, repository) = self.github()?;
-        let rev = self
-            .revision("rev-parse", rev.unwrap_or("HEAD"))
-            .map_err(|e| e.to_string())?;
-        let spec = format!("{rev}^{{commit}}");
-        let out = self
-            .git(&["rev-parse", "--verify", "-q", "--end-of-options", &spec])
-            .map_err(|_| format!("{rev} is not a commit"))?;
-        let commit = String::from_utf8_lossy(&out).trim().to_owned();
+        let commit = self.commit_hash(rev.unwrap_or("HEAD"))?;
         let pattern = format!("refs/remotes/{remote}/");
         let on = self
             .git(&["for-each-ref", "--count=1", "--contains", &commit, &pattern])

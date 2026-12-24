@@ -3,7 +3,7 @@ name: rerun-cancelled
 # A macOS job is sometimes cancelled before any step runs, when GitHub has no runner for it.
 # This runs the failed jobs of such a ci or release run again, up to two times. The run's
 # conclusion is `failure` when its other jobs passed, so both conclusions are looked at; the step
-# reruns only when a job was cancelled before running.
+# reruns only when a job was cancelled before running, and not once the pull request is closed.
 
 on:
   workflow_run:
@@ -13,6 +13,7 @@ on:
 permissions:
   actions: write
   contents: read
+  pull-requests: read
 
 jobs:
   rerun:
@@ -30,12 +31,21 @@ jobs:
           RUN: ${{ github.event.workflow_run.id }}
           BRANCH: ${{ github.event.workflow_run.head_branch }}
           SHA: ${{ github.event.workflow_run.head_sha }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
         run: |
           set -eu
           head=$(gh api "repos/$REPO/commits/$BRANCH" --jq .sha || true)
           if [ "$head" != "$SHA" ]; then
             echo "a newer commit superseded this run"
             exit 0
+          fi
+          if [ "$EVENT" = pull_request ]; then
+            open=$(gh api -X GET "repos/$REPO/pulls" -f state=open -f head="$OWNER:$BRANCH" --jq length)
+            if [ "$open" -eq 0 ]; then
+              echo "its pull request is merged or closed"
+              exit 0
+            fi
           fi
           idle=$(gh api "repos/$REPO/actions/runs/$RUN/jobs" --jq '
             [.jobs[]
