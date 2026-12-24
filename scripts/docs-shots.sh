@@ -37,4 +37,5 @@ crop docs-vim vim
 crop docs-conflicts conflicts
 crop docs-wand conflicts-wand
 crop settings-dark dark
+crop settings-settings-tab settings
 crop pull-docs screenshot docs/landing

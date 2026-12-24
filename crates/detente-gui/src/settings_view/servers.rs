@@ -9,6 +9,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 
 use super::fields::What;
+use super::rows::{BOX, Row};
 use super::{LABEL, SettingsView};
 use crate::settings::AppSettings;
 
@@ -139,7 +140,7 @@ impl SettingsView {
     }
 
     /// The languages with servers: the command of each, and what it is configured with.
-    pub(super) fn servers(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn servers(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
         let mut rows = Vec::new();
         for field in &self.fields {
             let What::Server(known) = &field.what else {
@@ -161,22 +162,25 @@ impl SettingsView {
             let row = h_flex()
                 .gap_2()
                 .child(Self::label(language))
-                .child(Self::boxed(&field.input, field.what.id(), 360.))
+                .child(Self::boxed(&field.input, field.what.id(), BOX))
                 .child(open)
                 .children(Self::reset(field, What::default_of(known), cx));
-            rows.push(Self::with_error(row, field.error.as_ref(), cx));
-            rows.extend(editing.map(|editing| Self::server_box(editing, cx)));
+            let row = v_flex()
+                .gap_2()
+                .child(Self::with_error(row, field.error.as_ref(), cx))
+                .children(editing.map(|editing| Self::server_box(editing, cx)));
+            let command = What::default_of(known);
+            let words =
+                format!("{language} {command} lsp.servers.{language} lsp.settings.{language}");
+            let changed = field.known != command || settings.lsp.settings.contains_key(language);
+            rows.push(Row::new(&words, changed, row));
         }
         rows
     }
 
     /// The programs that are not offered to be installed, each with a button that offers it
     /// again.
-    pub(super) fn not_offered(
-        &self,
-        settings: &Settings,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    pub(super) fn not_offered(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
         let programs = settings.lsp.dont_ask.iter().map(|program| {
             let choice = Choice::AskAgain(program.clone());
             let again = button(format!("settings-ask-{program}"), "Offer Again")
@@ -186,12 +190,13 @@ impl SettingsView {
                     let set = crate::appearance::SetSetting { choice };
                     window.dispatch_action(Box::new(set), cx);
                 }));
-            h_flex()
+            let row = h_flex()
                 .gap_2()
-                .child(Self::label("Not offered to install"))
-                .child(div().w(px(360.)).truncate().child(program.clone()))
-                .child(again)
-                .into_any_element()
+                .child(super::rows::label("Not offered to install", "lsp.dont_ask"))
+                .child(div().w(px(BOX)).truncate().child(program.clone()))
+                .child(again);
+            let words = format!("not offered to install {program} lsp.dont_ask");
+            Row::new(&words, true, row)
         });
         programs.collect()
     }

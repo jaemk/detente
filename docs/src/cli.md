@@ -60,9 +60,9 @@ Waits for you to answer a question, finish a tour, or decide on a proposed patch
 
 Signs in through detente's GitHub App, stores, removes, and checks the [GitHub token](github-token.md). `status --offline` only says where the token comes from. `--host HOST` is for the token of a host listed in `[github.hosts]`, and that host is asked whose it is.
 
-## `detente config [show | edit | path | socket | keys]`
+## `detente config [show | edit | path | check | socket | keys]`
 
-Works on the [settings file](settings.md). `show` (the default) prints it and exits 1 when there is none. `path` prints its path, whether or not it exists. `socket` prints the [app's socket](settings.md#socket) path in effect, and exits 2 when the setting `socket` is not a usable path. `keys` prints the default [key bindings](keys.md) on this platform, a line each (context, keys, action), then the settings file's `[keys]`. `edit` opens it in the editor `$VISUAL` names, else `$EDITOR`, else `vi`, and exits with the editor's status. When there is no file, it first writes one with every option commented out (creating its directory).
+Works on the [settings file](settings.md). `show` (the default) prints it and exits 1 when there is none. `path` prints its path, whether or not it exists. `check` exits 1 with what is wrong in it, e.g. a key it does not know (the app says which key bindings cannot be made). `socket` prints the [app's socket](settings.md#socket) path in effect, and exits 2 when the setting `socket` is not a usable path. `keys` prints the default [key bindings](keys.md) on this platform, a line each (context, keys, action), then the settings file's `[keys]`. `edit` opens it in the editor `$VISUAL` names, else `$EDITOR`, else `vi`, and exits with the editor's status. When there is no file, it first writes one with every option commented out (creating its directory).
 
 ## `detente completions SHELL`, `detente man [--dir DIR]`
 

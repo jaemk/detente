@@ -10,6 +10,7 @@ use gpui::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Entity, Keystroke, SharedString, Window, div, px};
 
+use super::rows::{self, BOX, Row, over_about};
 use super::{LABEL, SettingsView, TOKEN_SOURCES};
 use crate::appearance::SetSetting;
 
@@ -383,23 +384,27 @@ impl SettingsView {
         label: &'static str,
         about: &'static str,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Row {
         let what = What::Text(text);
+        let words = format!("{label} {} {about}", text.name());
         let Some(field) = self.fields.iter().find(|field| field.what == what) else {
-            return div().into_any_element();
+            return Row::new(&words, false, div());
         };
         let default = text.get(&Settings::default()).to_owned();
-        let input = Self::boxed(&field.input, what.id(), 360.);
+        let changed = field.known != default;
+        let input = Self::boxed(&field.input, what.id(), BOX);
         let reset = Self::reset(field, default, cx);
-        let muted = cx.theme().muted_foreground;
-        let about = div().pl(px(LABEL)).text_sm().text_color(muted).child(about);
         let row = h_flex()
             .gap_2()
-            .child(Self::label(label))
+            .child(rows::label(label, text.name()))
             .child(input)
             .children(reset);
-        let row = v_flex().gap_1().child(row).child(about);
-        Self::with_error(row, field.error.as_ref(), cx)
+        let row = over_about(row, about, cx);
+        Row::new(
+            &words,
+            changed,
+            Self::with_error(row, field.error.as_ref(), cx),
+        )
     }
 
     /// The button that takes `what` out, which `choice` does.
@@ -422,8 +427,9 @@ impl SettingsView {
         id: &'static str,
         row: gpui::Div,
         add: Do,
+        words: &str,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Row {
         let button = Button::new(id)
             .small()
             .outline()
@@ -431,11 +437,12 @@ impl SettingsView {
             .debug_selector(move || id.into())
             .on_click(cx.listener(move |this, _, window, cx| add(this, window, cx)));
         let refused = self.adding.refused.as_ref().filter(|(to, _)| *to == id);
-        Self::with_error(row.gap_2().child(button), refused.map(|(_, why)| why), cx)
+        let row = Self::with_error(row.gap_2().child(button), refused.map(|(_, why)| why), cx);
+        Row::new(words, false, row)
     }
 
     /// The repositories with a test command of their own, and the boxes that add one.
-    pub(super) fn repositories(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn repositories(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let mut rows = Vec::new();
         for field in &self.fields {
             let What::Tests(name) = &field.what else {
@@ -445,9 +452,10 @@ impl SettingsView {
             let row = h_flex()
                 .gap_2()
                 .child(Self::label(name.clone()))
-                .child(Self::boxed(&field.input, field.what.id(), 360.))
+                .child(Self::boxed(&field.input, field.what.id(), BOX))
                 .child(self.take_out(&field.what, remove, cx));
-            rows.push(Self::with_error(row, field.error.as_ref(), cx));
+            let row = Self::with_error(row, field.error.as_ref(), cx);
+            rows.push(Row::new(&format!("test command {name}"), true, row));
         }
         let (repository, command) = (&self.adding.repository, &self.adding.command);
         let row = h_flex()
@@ -457,13 +465,14 @@ impl SettingsView {
                 "settings-new-repository".into(),
                 LABEL - 8.,
             ))
-            .child(Self::boxed(command, "settings-new-command".into(), 360.));
-        rows.push(self.adding(TESTS, row, Self::add_tests, cx));
+            .child(Self::boxed(command, "settings-new-command".into(), BOX));
+        let words = "add a repository's test command tests.repositories";
+        rows.push(self.adding(TESTS, row, Self::add_tests, words, cx));
         rows
     }
 
     /// The GitHub Enterprise hosts and where their tokens are from, and the box that adds one.
-    pub(super) fn hosts(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn hosts(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
         let mut rows = Vec::new();
         for field in &self.fields {
             let What::Variable(name) = &field.what else {
@@ -481,7 +490,7 @@ impl SettingsView {
                     token_env,
                 };
                 let choice = Choice::Host(name.clone(), Some(to));
-                super::source_button(SharedString::from(id), label, host.token == source)
+                rows::source_button(SharedString::from(id), label, host.token == source)
                     .debug_selector(move || selector)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.choose_at(&what, choice.clone(), window, cx);
@@ -494,7 +503,12 @@ impl SettingsView {
                 .child("Variable")
                 .child(Self::boxed(&field.input, field.what.id(), 200.))
                 .child(self.take_out(&field.what, Choice::Host(name.clone(), None), cx));
-            rows.push(Self::with_error(row, field.error.as_ref(), cx));
+            let row = Self::with_error(row, field.error.as_ref(), cx);
+            rows.push(Row::new(
+                &format!("enterprise host token {name}"),
+                true,
+                row,
+            ));
         }
         let row = h_flex()
             .gap_2()
@@ -502,9 +516,10 @@ impl SettingsView {
             .child(Self::boxed(
                 &self.adding.host,
                 "settings-new-host".into(),
-                360.,
+                BOX,
             ));
-        rows.push(self.adding(HOST, row, Self::add_host, cx));
+        let words = "add an enterprise host github.hosts";
+        rows.push(self.adding(HOST, row, Self::add_host, words, cx));
         rows
     }
 }

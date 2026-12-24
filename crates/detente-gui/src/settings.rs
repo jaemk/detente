@@ -141,7 +141,7 @@ fn contexts(defaults: &[KeyBinding]) -> HashSet<String> {
     // Those without a default binding first.
     let own = [
         "global",
-        "Settings",
+        crate::SETTINGS_CONTEXT,
         crate::vim::PENDING_CONTEXT,
         crate::vim::SEARCH_CONTEXT,
     ];

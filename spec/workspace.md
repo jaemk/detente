@@ -148,7 +148,8 @@ Every tab is a view with an id unique within its window, a repository root, and 
 A file view soft wraps its lines, except a file over 5,000 lines or 1 MiB, which shows at once
 unwrapped: wrapping measures every line before the first frame, about 75 microseconds a
 distinct line (7 seconds for 100,000 lines). `ToggleWrap` (`alt-z`, View > Wrap Lines) wraps
-the shown file or stops, until another file is shown (`code::wraps`; tests in
+the shown file or stops, until another file is shown (`code::wraps`). With the setting
+`wrap_lines` off none is wrapped until it is asked to be (tests in
 `crates/detente-gui/tests/code.rs`).
 
 ## WORKSP-4 Highlights and annotations
@@ -513,7 +514,7 @@ the view's; views opened after it start the same way, until the app quits or the
 `diff.side_by_side` (how views start, unified by default) changes (`crates/detente-gui/tests/diff.rs`).
 
 ToggleAllFiles, or the button in the diff's heading, shows every listed file in one scroll
-(`crates/detente-gui/src/diff/all.rs`): each under a header with its path, changed line counts,
+(`crates/detente-gui/src/diff/all.rs`), as every diff opens with the setting `diff.all_files`: each under a header with its path, changed line counts,
 viewed mark, and, in a pull request, Comment on file. The header of the file at the top of the view
 stays there, and a click on a header goes to its file. The shown file, which the cursor, keys,
 commands, and the file list are about, is the one at the top after the wheel moves the view
@@ -615,12 +616,17 @@ without it) and apply when the file changes, without a restart. They hold the th
 overrides (WORKSP-11), whether the agent may raise windows and move them while they are in use
 (WORKSP-7), and key bindings.
 
-The app menu's Settings (`ShowSettings`) shows them in a tab, one per window, in sections that the
-links at its top scroll to (`ShowGitHubSettings`, as the login over the pull requests, to GitHub's)
-(`crates/detente-gui/src/settings_view.rs`): the theme, syntax colors, fonts and sizes, each with
-a button that opens its list; switches for vim mode, relative line numbers, restoring tabs,
-raising, following, the notifications, side by side diffs, reading ahead, ssh for clones, language
-servers, and the check for updates; where the GitHub token comes from, and the display server;
+The app menu's Settings (`ShowSettings`) shows them in a tab, one per window, in sections that a list
+beside them scrolls to and marks the one at the top of (`ShowGitHubSettings`, as the login over the
+pull requests, goes to GitHub's) (`crates/detente-gui/src/settings_view.rs`). A row
+(`settings_view/rows.rs`) is a setting's name, with its key in the file on hover, its control, and
+what it does. One the file changes has a bar beside it and a Default button, unless its control
+gives the default as easily. `FindSetting` (secondary-f) goes to a box that keeps the rows with each
+word typed in their name, key, description, or section, and Changed keeps those the file changes.
+The rows are: the theme; syntax colors and fonts, each on a button that opens its list; font sizes,
+with buttons for a pixel more or less; switches for vim mode, relative line numbers, wrapping,
+restoring tabs, raising, following, the notifications, side by side diffs, all files in one scroll,
+reading ahead, pictures, ssh for clones, language servers, and the check for updates; where the GitHub token comes from, and the display server;
 boxes for the texts (`Text`), each written with enter or once another place has the focus
 (`settings_view/fields.rs`); and the GitHub Enterprise hosts and the repositories with a test
 command of their own, which are added, changed, and removed. Each language's server
@@ -636,7 +642,7 @@ keys that a box finds by action, keys, or context. Change and Add Keys take the 
 nothing (`""`), as changing one does with its old keys, and Remove takes out what the file says. A
 text that cannot be one is not written, and why is said under its box. Open File opens the file. The file stays the source: a change is
 written to it, on the line where the sample has the setting commented out, keeping the rest and
-its comments (`Choice`, `write_choice`), and the tab shows the file's edits, but not over what is
+its comments (`Choice`, `write_choice`), replacing it in one step and following a link to it, and the tab shows the file's edits, but not over what is
 being typed. While the file does not parse, the tab shows why and offers no changes
 (`crates/detente-gui/tests/settings.rs`). The docs' settings page names every setting, which a
 test checks.
@@ -692,6 +698,7 @@ follow_agent = true  # false: the agent's moves wait while you are using the win
 notify = { agent = true, checks = true, reviews = true }  # desktop notifications; WORKSP-7
 vim = false       # true: code views are modal, with vim's keys
 relative_line_numbers = false  # true: lines are numbered from the cursor's (WORKSP-3)
+wrap_lines = true # false: code views scroll long lines sideways (WORKSP-3)
 restore_tabs = true  # false: opening a repository does not bring back its tabs (WORKSP-1)
 display = "auto"  # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
 socket = ""       # the app's socket, read at start; "": the default place (ARCH-6)

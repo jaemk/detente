@@ -11,6 +11,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Hsla, Task, Window, div, px};
 
 use super::fields::{Field, What};
+use super::rows::Row;
 use super::{LABEL, SettingsView};
 use crate::settings::{color_in, theme_of};
 
@@ -134,7 +135,7 @@ impl SettingsView {
     }
 
     /// The colors of both themes, a row for each.
-    pub(super) fn colors(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn colors(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let muted = cx.theme().muted_foreground;
         let theme = |name: &'static str| div().w(px(THEME)).text_color(muted).child(name);
         let head = h_flex()
@@ -142,10 +143,9 @@ impl SettingsView {
             .child(div().w(px(LABEL - 8.)))
             .child(theme("Light"))
             .child(theme("Dark"));
-        let about = div().text_sm().text_color(muted).child(
-            "As #rgb, #rrggbb, or #rrggbbaa. Empty: the theme's, or the syntax color scheme's.",
-        );
-        let mut rows = vec![head.into_any_element()];
+        let about =
+            "As #rgb, #rrggbb, or #rrggbbaa. Empty: the theme's, or the syntax color scheme's.";
+        let mut rows = vec![Row::new("", false, head)];
         let fields: Vec<&Field> = (self.fields.iter())
             .filter(|field| matches!(field.what, What::Color { .. }))
             .collect();
@@ -160,7 +160,9 @@ impl SettingsView {
                 .child(Self::label(name))
                 .children(pair.iter().map(|field| Self::color(field, cx)));
             let error = pair.iter().find_map(|field| field.error.as_ref());
-            let row = Self::with_error(row, error, cx);
+            let words = format!("{name} color colors.light.{name} colors.dark.{name}");
+            let changed = pair.iter().any(|field| !field.known.is_empty());
+            let row = Row::new(&words, changed, Self::with_error(row, error, cx));
             match color {
                 Color::Theme(_) => rows.push(row),
                 Color::Syntax(_) => syntax.push(row),
@@ -176,8 +178,9 @@ impl SettingsView {
                 this.syntax = !this.syntax;
                 this.sync(window, cx);
             }));
-        rows.push(about.into_any_element());
-        rows.push(h_flex().child(show).into_any_element());
+        rows.push(Row::note(about, cx));
+        let kinds = format!("syntax colors by token kind {}", SYNTAX_KINDS.join(" "));
+        rows.push(Row::new(&kinds, false, h_flex().child(show)));
         rows.extend(syntax);
         rows
     }

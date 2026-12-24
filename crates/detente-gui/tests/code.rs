@@ -97,6 +97,19 @@ fn large_files_are_shown_unwrapped_until_wrapped(cx: &mut TestAppContext) {
     });
     assert!(!wrapped(&view, cx), "over 1 MiB in one line");
     assert_eq!(text(&view, cx).len(), 1_050_003, "and shown whole");
+
+    // With the setting off, none is until it is asked to be.
+    cx.update(|_, cx| {
+        let mut settings = detente_gui::settings::settings(cx);
+        settings.wrap_lines = false;
+        detente_gui::settings::set(settings, cx);
+    });
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("main.rs", 0, 0), window, cx)
+    });
+    assert!(!wrapped(&view, cx));
+    view.update_in(cx, |v, window, cx| v.toggle_wrap(window, cx));
+    assert!(wrapped(&view, cx));
 }
 
 #[gpui::test]

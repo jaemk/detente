@@ -168,6 +168,8 @@ pub struct DiffSettings {
     /// Whether diff views open with the old and new versions side by side; switching a view
     /// sets this for the views opened after it, until the app quits.
     pub side_by_side: bool,
+    /// Whether diff views open with every file in one scroll.
+    pub all_files: bool,
 }
 
 /// The site that shows pull requests on a phone (WORKSP-12).
@@ -364,6 +366,9 @@ pub struct Settings {
     /// Whether code views number lines by their distance from the cursor's line, which shows
     /// its own number (WORKSP-3).
     pub relative_line_numbers: bool,
+    /// Whether code views wrap long lines, but those of large files (WORKSP-3). When not, they
+    /// scroll sideways.
+    pub wrap_lines: bool,
     /// Whether opening a repository shows again the tabs its window had (WORKSP-1).
     pub restore_tabs: bool,
     /// The display server to connect to on Linux, read when the app starts.
@@ -407,6 +412,7 @@ impl Default for Settings {
             notify: Notify::default(),
             vim: false,
             relative_line_numbers: false,
+            wrap_lines: true,
             restore_tabs: true,
             display: DisplayChoice::Auto,
             socket: String::new(),
@@ -777,6 +783,7 @@ pub fn start_file(path: &Path) -> std::io::Result<()> {
 pub enum Flag {
     Vim,
     RelativeLineNumbers,
+    WrapLines,
     RestoreTabs,
     Raise,
     FollowAgent,
@@ -788,6 +795,8 @@ pub enum Flag {
     NotifyReviews,
     /// [`DiffSettings::side_by_side`].
     SideBySide,
+    /// [`DiffSettings::all_files`].
+    AllFiles,
     /// [`GitHub::read_ahead`].
     ReadAhead,
     /// [`GitHub::avatars`].
@@ -806,6 +815,7 @@ impl Flag {
         match self {
             Flag::Vim => (&[], "vim"),
             Flag::RelativeLineNumbers => (&[], "relative_line_numbers"),
+            Flag::WrapLines => (&[], "wrap_lines"),
             Flag::RestoreTabs => (&[], "restore_tabs"),
             Flag::Raise => (&[], "raise"),
             Flag::FollowAgent => (&[], "follow_agent"),
@@ -813,6 +823,7 @@ impl Flag {
             Flag::NotifyChecks => (&["notify"], "checks"),
             Flag::NotifyReviews => (&["notify"], "reviews"),
             Flag::SideBySide => (&["diff"], "side_by_side"),
+            Flag::AllFiles => (&["diff"], "all_files"),
             Flag::ReadAhead => (&["github"], "read_ahead"),
             Flag::Avatars => (&["github"], "avatars"),
             Flag::LanguageServers => (&["lsp"], "enabled"),
@@ -821,11 +832,17 @@ impl Flag {
         }
     }
 
+    /// Its key in the settings file, with its table's, e.g. `diff.side_by_side`.
+    pub fn name(self) -> String {
+        dotted(self.place())
+    }
+
     /// The flag's value in `settings`.
     pub fn get(self, settings: &Settings) -> bool {
         match self {
             Flag::Vim => settings.vim,
             Flag::RelativeLineNumbers => settings.relative_line_numbers,
+            Flag::WrapLines => settings.wrap_lines,
             Flag::RestoreTabs => settings.restore_tabs,
             Flag::Raise => settings.raise,
             Flag::FollowAgent => settings.follow_agent,
@@ -833,6 +850,7 @@ impl Flag {
             Flag::NotifyChecks => settings.notify.checks,
             Flag::NotifyReviews => settings.notify.reviews,
             Flag::SideBySide => settings.diff.side_by_side,
+            Flag::AllFiles => settings.diff.all_files,
             Flag::ReadAhead => settings.github.read_ahead,
             Flag::Avatars => settings.github.avatars,
             Flag::LanguageServers => settings.lsp.enabled,
@@ -840,6 +858,10 @@ impl Flag {
             Flag::CloneSsh => settings.clone.ssh,
         }
     }
+}
+
+fn dotted((table, key): (&[&str], &str)) -> String {
+    [table, &[key]].concat().join(".")
 }
 
 /// A setting that is a text, typed in the app's settings tab (WORKSP-12).
@@ -876,6 +898,11 @@ impl Text {
             Text::TestsCommand => (&["tests"], "command"),
             Text::TokenEnv => (&["github"], "token_env"),
         }
+    }
+
+    /// Its key in the settings file, with its table's, e.g. `clone.dir`.
+    pub fn name(self) -> String {
+        dotted(self.place())
     }
 
     /// The text in `settings`.
@@ -1286,7 +1313,28 @@ fn put(table: &mut dyn toml_edit::TableLike, key: &str, value: Option<toml_edit:
 fn write_checked(path: &Path, file: &toml_edit::DocumentMut) -> Result<(), String> {
     let text = file.to_string();
     Settings::parse(&text)?;
-    std::fs::write(path, text).map_err(|e| e.to_string())
+    replace(path, &text).map_err(|e| e.to_string())
+}
+
+/// Puts `text` in the file at `path` in one step: the apps that watch it never read half of it,
+/// and a full disk leaves it as it was. A link to it, as dotfiles are often kept, stays one.
+fn replace(path: &Path, text: &str) -> std::io::Result<()> {
+    let path = std::fs::canonicalize(path)?;
+    let permissions = std::fs::metadata(&path)?.permissions();
+    if permissions.readonly() {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    let mut name = std::ffi::OsString::from(".");
+    name.push(path.file_name().unwrap_or_default());
+    name.push(format!(".{}.partial", std::process::id()));
+    let partial = path.with_file_name(name);
+    let written = std::fs::write(&partial, text)
+        .and_then(|()| std::fs::set_permissions(&partial, permissions))
+        .and_then(|()| std::fs::rename(&partial, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    written
 }
 
 #[cfg(test)]
@@ -1331,6 +1379,32 @@ mod tests {
         let error = write_choice(&path, &Choice::Size(14)).unwrap_err();
         assert!(error.starts_with("the settings cannot be read"), "{error}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "vim = \n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_settings_file_stays_a_link_and_keeps_its_permissions() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let dotfiles = dir.path().join("dotfiles");
+        std::fs::create_dir(&dotfiles).unwrap();
+        let real = dotfiles.join("detente.toml");
+        std::fs::write(&real, "vim = true\n").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let path = dir.path().join("config.toml");
+        std::os::unix::fs::symlink(&real, &path).unwrap();
+        write_choice(&path, &Choice::Theme(ThemeChoice::Dark)).unwrap();
+        assert!(std::fs::symlink_metadata(&path).unwrap().is_symlink());
+        let text = std::fs::read_to_string(&real).unwrap();
+        assert_eq!(text, "vim = true\ntheme = \"dark\"\n");
+        let mode = std::fs::metadata(&real).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        // Nothing is left beside it.
+        assert_eq!(std::fs::read_dir(&dotfiles).unwrap().count(), 1);
+
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o400)).unwrap();
+        assert!(write_choice(&path, &Choice::Theme(ThemeChoice::Light)).is_err());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), text);
     }
 
     #[test]
@@ -1494,6 +1568,7 @@ mod tests {
         let flags = [
             Flag::Vim,
             Flag::RelativeLineNumbers,
+            Flag::WrapLines,
             Flag::RestoreTabs,
             Flag::Raise,
             Flag::FollowAgent,
@@ -1501,7 +1576,9 @@ mod tests {
             Flag::NotifyChecks,
             Flag::NotifyReviews,
             Flag::SideBySide,
+            Flag::AllFiles,
             Flag::ReadAhead,
+            Flag::Avatars,
             Flag::LanguageServers,
             Flag::CheckForUpdates,
             Flag::CloneSsh,
