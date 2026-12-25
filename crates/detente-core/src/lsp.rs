@@ -607,27 +607,39 @@ impl Client {
         self.shared.published.load(Ordering::SeqCst)
     }
 
+    /// What `take` makes of the diagnostics the server last published for each file of the work
+    /// tree, by its path there.
+    fn published_for<T>(&self, take: impl Fn(&[lsp_types::Diagnostic]) -> T) -> Vec<(PathBuf, T)> {
+        let diagnostics = self.shared.diagnostics.lock();
+        let diagnostics = diagnostics.unwrap_or_else(|e| e.into_inner());
+        (diagnostics.iter())
+            .filter(|(_, d)| !d.is_empty())
+            .filter_map(|(file, d)| {
+                let relative = file
+                    .strip_prefix(&self.root)
+                    .or_else(|_| file.strip_prefix(&self.canonical_root))
+                    .ok()?;
+                Some((relative.to_owned(), take(d)))
+            })
+            .collect()
+    }
+
+    /// How many errors and warnings the server last published for each file of the work tree.
+    pub fn problem_counts(&self) -> Vec<(PathBuf, (usize, usize))> {
+        use lsp_types::DiagnosticSeverity as Severity;
+        self.published_for(|diagnostics| {
+            let count = |severity| {
+                let of = diagnostics.iter().filter(|d| d.severity == Some(severity));
+                of.count()
+            };
+            (count(Severity::ERROR), count(Severity::WARNING))
+        })
+    }
+
     /// Every diagnostic the server last published for the work tree's files, at its start in
     /// characters (the files read from disk), sorted by place.
     pub fn problems(&self) -> Vec<Problem> {
-        let published: Vec<(PathBuf, Vec<lsp_types::Diagnostic>)> = {
-            let diagnostics = self
-                .shared
-                .diagnostics
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            diagnostics
-                .iter()
-                .filter(|(_, d)| !d.is_empty())
-                .filter_map(|(file, d)| {
-                    let relative = file
-                        .strip_prefix(&self.root)
-                        .or_else(|_| file.strip_prefix(&self.canonical_root))
-                        .ok()?;
-                    Some((relative.to_owned(), d.clone()))
-                })
-                .collect()
-        };
+        let published = self.published_for(<[_]>::to_vec);
         let mut problems = Vec::new();
         for (path, diagnostics) in published {
             let text = std::fs::read_to_string(self.root.join(&path)).unwrap_or_default();

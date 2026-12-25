@@ -340,6 +340,8 @@ struct Decorations {
     bands: Rc<Bands>,
     gutter: GutterDecorationCollection,
     ruler: OverviewRulerDecorationCollection,
+    /// The marks of the changes from `HEAD` beside the scrollbar.
+    changes: OverviewRulerDecorationCollection,
     /// The marks of the errors and warnings beside the scrollbar.
     problems: OverviewRulerDecorationCollection,
     /// The label and color of each gutter bar, in the same order.
@@ -790,6 +792,7 @@ impl CodeView {
                 bands: bands.clone(),
                 gutter,
                 ruler: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
+                changes: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
                 problems: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
                 labels: RefCell::default(),
                 ids: RefCell::default(),
@@ -879,6 +882,13 @@ impl CodeView {
             server: None,
             bookmarks: Default::default(),
         };
+        // What the editor draws keeps the colors it was given.
+        cx.observe_global::<gpui::component::Theme>(|this: &mut Self, cx| {
+            this.decorate(cx);
+            this.mark_scrollbar(cx);
+            this.diagnostics_stale = true;
+        })
+        .detach();
         if let Some(text) = scratch {
             let language = crate::language_for(&location.path, &text).unwrap_or("text");
             code.kind = crate::chrome::FileKind::of(&location.path, &text);

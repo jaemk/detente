@@ -454,6 +454,8 @@ pub struct DiffView {
     pub(crate) definitions_asked: u64,
     /// The work tree language server's diagnostics on the shown file's rows (NAVIGA-10).
     pub problems: Vec<RowProblem>,
+    /// The errors and warnings of the changed files, once a language server runs.
+    pub file_problems: crate::lsp::FileProblems,
     /// The file and the server's count of publications `problems` are from.
     problems_from: Option<(PathBuf, u64)>,
     /// The file this view opened in its language server, which it closes there when it shows
@@ -1018,6 +1020,7 @@ impl DiffView {
             on_right: false,
             collapsed_dirs: HashSet::new(),
             problems: Vec::new(),
+            file_problems: Default::default(),
             problems_from: None,
             lsp_opened: None,
             polls_server: false,
@@ -2591,7 +2594,11 @@ impl DiffView {
     /// places what it last published for the file on the rows of its lines when that is new
     /// (NAVIGA-10).
     pub fn check_diagnostics(&mut self, cx: &mut Context<Self>) {
-        let Some(root) = self.server_root(cx) else {
+        let root = self.server_root(cx);
+        if self.file_problems.follow(root.as_deref(), cx) {
+            cx.notify();
+        }
+        let Some(root) = root else {
             return;
         };
         let Some(path) = self.files.get(self.selected).map(|f| f.path.clone()) else {
@@ -4144,6 +4151,7 @@ impl DiffView {
             .when(file.generated, |d| {
                 d.child(crate::chrome::chip("gen", muted))
             })
+            .children(self.file_problems.chip(&file.path, cx))
             .children(comments)
             .child(counts)
             .children(discard.map(|b| {

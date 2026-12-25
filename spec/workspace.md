@@ -128,7 +128,8 @@ Every tab is a view with an id unique within its window, a repository root, and 
   and white both show (`picture::paint_squares`). It is read off the UI thread (`Repo::read_bytes`). An SVG file
   is text, shown in the editor, with a Show Image button that draws it.
   A work tree file's lines changed from `HEAD` are marked beside the line numbers: added,
-  changed, and a wedge where lines were removed (`detente_core::diff::marks`). `HEAD`'s text is
+  changed, and a wedge where lines were removed (`detente_core::diff::marks`), and in the same
+  colors beside the scrollbar (`CodeView::mark_scrollbar`). `HEAD`'s text is
   read off the UI thread when the file is shown and when `HEAD` moves, and compared with the
   editor's text 300 ms after the last edit, also off the UI thread. A file not in `HEAD`, or
   over `LARGE_BYTES`, has none. Clicking a mark shows the removed lines below it, with Show
@@ -366,7 +367,9 @@ Built: `Repo::files` and `detente_core::filetree` (rows from paths and the open 
 Listing the work tree also reads its status (`Repo::status`): a changed file is marked at the
 row's end and colored by its change (`M` modified, `A` added, `?` untracked, `R` renamed, `D`
 deleted, `U` unmerged; staged and unstaged alike), and a directory holding one is colored as
-changed. The same `git status` reads the branch checked out (`Repo::status_and_head`), which
+changed. Before the mark is how many errors the work tree's language servers published for the file,
+or with none how many warnings, both on hover; a closed directory counts those of its files
+(`lsp::FileProblems`, NAVIGA-10). The same `git status` reads the branch checked out (`Repo::status_and_head`), which
 the header shows after the repository's name with the commits ahead of and behind its upstream
 and the operation in progress (`tree::Checkout`), or the commit when detached. The files and
 marks are listed off the UI thread, the tree keeping its rows until they
