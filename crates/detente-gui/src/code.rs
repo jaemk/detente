@@ -11,7 +11,9 @@ use std::sync::Arc;
 
 use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::git::{Error, NOT_TEXT, Repo};
+use detente_core::matching::{Matcher, Matching};
 use detente_core::navigate::{Declared, Location, word_at};
+use detente_core::within::Within;
 
 use gpui::base::input::{DiagnosticEntry, DiagnosticSeverity, RopeExt};
 use gpui::component::button::{Button, ButtonVariants};
@@ -273,7 +275,7 @@ const FIND_LIMIT: usize = 100;
 const FIND_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// The last search everywhere, which the next one starts with when nothing is selected.
-struct LastFind(String);
+struct LastFind(String, Matching);
 
 impl gpui::Global for LastFind {}
 
@@ -473,8 +475,12 @@ pub struct CodeView {
     pub symboling: bool,
     /// Whether the search box finds text to replace (NAVIGA-13), while finding.
     replacing: bool,
-    /// Which occurrences of it are replaced.
-    pub matching: detente_core::replace::Matching,
+    /// What a search everywhere, or a replacement, takes for a match.
+    pub matching: Matching,
+    /// What found the lines the picker lists, to fill what it matched.
+    found: Option<Matcher>,
+    /// Why the search failed, e.g. what is typed is no regular expression.
+    find_error: Option<String>,
     /// The box holding what replaces it.
     pub replace_box: Entity<InputState>,
     /// The code actions the picker lists, while it lists them, and the server offering them.
@@ -491,6 +497,8 @@ pub struct CodeView {
     pick_found: bool,
     /// The box a search everywhere is typed in.
     pub find_box: Entity<InputState>,
+    /// The box naming the files that a search everywhere, or a replacement, looks in.
+    pub within_box: Entity<InputState>,
     /// The shown file's text as last read or saved.
     pub(crate) saved: String,
     /// Unsaved edits of files navigated away from, by path: the text they were made to, and
@@ -808,11 +816,9 @@ impl CodeView {
             outline: Vec::new(),
             symboling: false,
             replacing: false,
-            // Text in another case is seldom meant.
-            matching: detente_core::replace::Matching {
-                case: true,
-                word: false,
-            },
+            matching: Matching::default(),
+            found: None,
+            find_error: None,
             replace_box: replace::replace_box(window, cx),
             actions: Vec::new(),
             acting_with: None,
@@ -821,6 +827,7 @@ impl CodeView {
             found_word: false,
             pick_found: false,
             find_box: find_box(window, cx),
+            within_box: within_box(window, cx),
             saved: String::new(),
             unsaved: HashMap::new(),
             overwrite: None,
@@ -1260,11 +1267,11 @@ impl CodeView {
     }
 
     /// Reads the lines of the peeked definition shown, as [`CodeView::text_of`] has them.
-    fn peek_load(&mut self, cx: &App) {
+    fn peek_load(&mut self, cx: &mut Context<Self>) {
         let shown = self.peek.as_ref().and_then(Peek::shown);
         let text = shown.and_then(|to| self.text_of(&to.path, cx));
         if let Some(peek) = self.peek.as_mut() {
-            peek.read(text.as_deref());
+            peek.read(text, |this| Some(&mut this.peek.as_mut()?.colors), cx);
         }
     }
 
@@ -1368,17 +1375,28 @@ impl CodeView {
         self.clear_choices();
         self.choices_title = "Find everywhere".into();
         // The selected text, else the last search (in any view), else the word at the cursor.
-        let word = self
+        let (word, matching) = (self
             .selected_line(cx)
-            .or_else(|| cx.try_global::<LastFind>().map(|last| last.0.clone()))
-            .or_else(|| self.word_at_cursor(cx))
-            .unwrap_or_default();
+            .map(|text| (text, Matching::default())))
+        .or_else(|| {
+            cx.try_global::<LastFind>()
+                .map(|last| (last.0.clone(), last.1))
+        })
+        .unwrap_or_else(|| {
+            (
+                self.word_at_cursor(cx).unwrap_or_default(),
+                Matching::default(),
+            )
+        });
+        self.matching = matching;
         self.find_box.update(cx, |input, cx| {
             input.set_placeholder("Find files and text", window, cx);
             input.set_value(word, window, cx);
             input.select_all(window, cx);
             input.focus(window, cx);
         });
+        // One left from an earlier search would hide files from this one.
+        (self.within_box).update(cx, |input, cx| input.set_value("", window, cx));
         self.find_run(window, cx);
         cx.notify();
     }
@@ -1432,7 +1450,7 @@ impl CodeView {
     /// Opens the picker as `search`.
     pub(crate) fn search_start(
         &mut self,
-        search: Search,
+        search: &Search,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1440,7 +1458,24 @@ impl CodeView {
             Search::Text => self.find_start(window, cx),
             Search::Symbols => self.symbols_start(window, cx),
             Search::Replace => self.replace_start(window, cx),
+            Search::Within(folder) => {
+                self.find_start(window, cx);
+                let named = Within::naming(folder);
+                (self.within_box).update(cx, |input, cx| input.set_value(named, window, cx));
+                self.find_run(window, cx);
+            }
         }
+    }
+
+    /// Whether the picker is searching the repository's files, which the box of the files to look
+    /// in is for.
+    pub(crate) fn finds_in_files(&self) -> bool {
+        self.finding && !self.outlining && !self.symboling
+    }
+
+    /// The files that a search everywhere looks in.
+    pub(crate) fn within(&self, cx: &App) -> Within {
+        Within::read(&self.within_box.read(cx).value())
     }
 
     /// Searches the repository's declarations for `query` once typing pauses: the work tree's
@@ -1533,9 +1568,10 @@ impl CodeView {
             return;
         }
         let files = self.files(cx);
-        let replacing = self.replacing.then_some(self.matching);
+        let (replacing, matching) = (self.replacing, self.matching);
+        let within = self.within(cx);
         self.searching = Some(query.clone());
-        cx.set_global(LastFind(query.clone()));
+        cx.set_global(LastFind(query.clone(), matching));
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(FIND_DELAY).await;
@@ -1550,8 +1586,8 @@ impl CodeView {
                 .background_executor()
                 .spawn(async move {
                     match replacing {
-                        Some(matching) => files.find_lines(&asked, matching),
-                        None => files.find(&asked),
+                        true => files.find_lines(&asked, matching, &within),
+                        false => files.find(&asked, matching, &within),
                     }
                 })
                 .await;
@@ -1563,17 +1599,34 @@ impl CodeView {
                 let pick = std::mem::take(&mut this.pick_found);
                 match found {
                     Ok(found) => {
-                        this.list_found(found, &query, cx);
+                        this.list_found(found, &query, matching, cx);
                         if pick && !this.choices.is_empty() {
                             this.pick(0, window, cx);
                         }
                     }
-                    Err(error) => this.status = error.to_string(),
+                    Err(error) => {
+                        this.clear_choices();
+                        this.choices_title = "Nothing searched".into();
+                        this.find_error = Some(error.to_string());
+                    }
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Changes what the search everywhere takes for a match, and searches again.
+    pub(crate) fn match_as(
+        &mut self,
+        change: impl FnOnce(&mut Matching),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.finds_in_files() {
+            change(&mut self.matching);
+            self.find_run(window, cx);
+        }
     }
 
     /// Goes to the highlighted result of a search everywhere and closes it.
@@ -2815,12 +2868,10 @@ impl CodeView {
     /// What the picker fills in `line`: the search everywhere's text, or the identifier whose
     /// references are listed.
     pub fn picker_fills(&self, line: &str) -> Vec<std::ops::Range<usize>> {
-        match self.found_word {
-            _ if self.is_replacing() => {
-                detente_core::replace::places(line, &self.found_query, self.matching)
-            }
-            true => word_matches(line, &self.found_query),
-            false => matches_in(line, &self.found_query),
+        match (&self.found, self.found_word) {
+            (Some(found), _) => found.places(line),
+            (None, true) => word_matches(line, &self.found_query),
+            (None, false) => matches_in(line, &self.found_query),
         }
     }
 
@@ -3044,8 +3095,6 @@ pub fn find_summary(names: usize, lines: usize, in_files: usize, limit: usize) -
     }
 }
 
-/// The bytes of `line` that a search everywhere for `query` found: as typed, case ignored
-/// unless `query` has an uppercase letter.
 /// The bytes of `line` holding the identifier `name` as a whole word, as typed.
 pub fn word_matches(line: &str, name: &str) -> Vec<std::ops::Range<usize>> {
     if name.is_empty() {
@@ -3061,6 +3110,8 @@ pub fn word_matches(line: &str, name: &str) -> Vec<std::ops::Range<usize>> {
         .collect()
 }
 
+/// The bytes of `line` that a search everywhere for `query` found: as typed, case ignored
+/// unless `query` has an uppercase letter.
 pub fn matches_in(line: &str, query: &str) -> Vec<std::ops::Range<usize>> {
     let query = query.trim();
     if query.chars().count() < 2 {
@@ -3082,10 +3133,12 @@ pub fn matches_in(line: &str, query: &str) -> Vec<std::ops::Range<usize>> {
 }
 
 /// What the picker's box searches for across the repository.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Search {
     /// Files by path, and lines (`FindEverywhere`).
     Text,
+    /// The same in one folder, from the repository's root (`FindInFolder`).
+    Within(PathBuf),
     /// Declarations (`GoToSymbol`).
     Symbols,
     /// Lines, to replace the text in them (`ReplaceEverywhere`).
@@ -3102,6 +3155,18 @@ fn find_box(window: &mut Window, cx: &mut Context<CodeView>) -> Entity<InputStat
             InputEvent::Change => this.find_run(window, cx),
             InputEvent::PressEnter { .. } => this.find_pick(window, cx),
             _ => {}
+        }
+    })
+    .detach();
+    input
+}
+
+/// The box naming the files to look in, as [`Within`] reads it: a change of it searches again.
+fn within_box(window: &mut Window, cx: &mut Context<CodeView>) -> Entity<InputState> {
+    let input = cx.new(|cx| InputState::new(window, cx).placeholder("src, *.rs, !*.snap"));
+    cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+        if this.finds_in_files() && matches!(event, InputEvent::Change) {
+            this.find_run(window, cx);
         }
     })
     .detach();
@@ -3297,7 +3362,8 @@ impl Render for CodeView {
                             .menu("Blame", Box::new(crate::ToggleBlame))
                             .menu("File History...", Box::new(crate::FileHistory))
                             .menu("Pull Request of Line", Box::new(crate::PullOfLine))
-                            .menu("Open in GitHub", Box::new(crate::OpenInGitHub)),
+                            .menu("Open in GitHub", Box::new(crate::OpenInGitHub))
+                            .menu("Copy GitHub Link", Box::new(crate::CopyGitHubLink)),
                     }
                 }
             });

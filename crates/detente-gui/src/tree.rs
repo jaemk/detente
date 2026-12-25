@@ -443,7 +443,7 @@ impl Workspace {
                     this.code_view(id)
                 });
                 match opened {
-                    Ok(view) => view.update(cx, |view, cx| view.search_start(search, window, cx)),
+                    Ok(view) => view.update(cx, |view, cx| view.search_start(&search, window, cx)),
                     Err(error) => this.tell(error, cx),
                 }
             });
@@ -616,6 +616,19 @@ impl Workspace {
         } else if let Some((root, rev)) = self.tree.shown.clone() {
             self.history_of(Repo::at(root), rev, of.path.clone(), window, cx);
         }
+    }
+
+    /// Opens what the file tree has at `of.path` on GitHub, at the commit listed.
+    pub(crate) fn path_in_github(&mut self, of: &crate::PathInGitHub, cx: &mut Context<Self>) {
+        let Some((root, rev)) = self.tree.shown.clone() else {
+            return;
+        };
+        let (repo, rev) = (Repo::at(root), rev.as_deref());
+        let link = match of.dir {
+            true => repo.folder_permalink(rev, &of.path),
+            false => repo.permalink(rev, &of.path, None),
+        };
+        self.follow_permalink(link, cx);
     }
 
     /// Reads the marks and what is checked out again, however lately they were.
@@ -1362,9 +1375,9 @@ impl Render for DraggedFile {
     }
 }
 
-/// A tree row's right-click menu: for a file, opening it here or beside; for both, the
-/// commits that changed it, copying its path, showing it in the system's file manager, and when the work tree is listed
-/// (`editable`), changing its files.
+/// A tree row's right-click menu: for a file, opening it here or beside; for a folder, searching
+/// in it; for both, the commits that changed it, its page on GitHub, copying its path, showing it
+/// in the system's file manager, and when the work tree is listed (`editable`), changing its files.
 pub fn tree_menu(
     path: &Path,
     absolute: Option<&Path>,
@@ -1390,12 +1403,23 @@ pub fn tree_menu(
         path: path.to_path_buf(),
         dir,
     };
-    let name = if dir {
-        "Folder History"
-    } else {
-        "File History..."
+    let github = crate::PathInGitHub {
+        path: path.to_path_buf(),
+        dir,
     };
-    menu = menu.menu(name, Box::new(history)).separator();
+    menu = match dir {
+        true => menu
+            .menu(
+                "Find in Folder...",
+                Box::new(crate::FindInFolder {
+                    path: path.to_path_buf(),
+                }),
+            )
+            .separator()
+            .menu("Folder History", Box::new(history)),
+        false => menu.menu("File History...", Box::new(history)),
+    };
+    menu = menu.menu("Open in GitHub", Box::new(github)).separator();
     let text = |path: &Path| {
         Box::new(crate::CopyText {
             text: path.to_string_lossy().into_owned(),

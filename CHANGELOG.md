@@ -38,6 +38,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - With a menu open, the mouse over another's name, or left and right, shows that one (Linux).
 - With every tab closed, the welcome page lists what to do in the repository: find files and text, its
   uncommitted changes, its pull requests, and its commit graph, with their keys.
+- A box beside the one of Find Everywhere and Replace Everywhere names the folders, files, or patterns to
+  look in (`src, *.rs, !*.snap`). Find in Folder... in the file tree's right-click menu fills it.
+- Find Everywhere and Replace Everywhere match the same case, whole words, or a regular expression, by
+  buttons after the box or `alt-c`, `alt-w`, and `alt-r` (with `cmd` on macOS). What replaces an expression
+  can have its groups, as `$1` or `${name}`.
+- Assigned over the pull requests and issues searched lists those assigned to you.
+- Copy GitHub Link copies the link to the selected lines, and the file tree's right-click menu opens a file
+  or folder on GitHub.
 
 ### Changed
 
@@ -65,7 +73,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A long name in the file tree keeps its extension in view, and shows whole on hover.
 - What can be done with a question, a tour's step, a patch, and the findings stays in view under what
   scrolls. A patch's files take the panel's height.
-- The lines beside a list of results are in the syntax colors, and there are more of them.
+- The lines beside a list of results are in the syntax colors, and there are more of them. So are
+  those of a peeked definition.
+- The tab of the work tree's changes is named `Changes (NAME)`. It was `NAME (HEAD..work tree)`.
 - Go to Symbol lists the best matches first whatever their file, a line each with its file and line.
 - Find Everywhere lists the first 8 files over the lines found, and the rest on Show all. Letters apart
   match a path, or an entry of the command palette's lists, only near each other or at the starts of its
@@ -79,6 +89,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of each.
 - Compare With, History, and the lists of branches and stashes open at once, saying they are read, and
   take what is typed meanwhile. Nothing showed until they were read, and keys went to the view.
+- Rows of the activity list have an icon for what was done and name the file before its folder. The folder
+  came first and cut the name off.
 - The list of a tour's steps gives the first line of each note in place of its file and lines.
 - The titles of findings, patches, and a question's options show code between backticks as code, and a
   place of one line is `a.rs:20`.

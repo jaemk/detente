@@ -297,8 +297,8 @@ view that cannot be opened again (conflicts, a proposed patch), stay dimmed unti
 cleared, and stepping skips them.
 
 Built: the panel lists each `open`, `open_diff`, `open_pr`, `highlight`, and `annotate` (with
-the note's first line) with its file or scope, lines, a bar in the highlight's style, and its
-age; previous, next, and clear icon buttons, alt-`]` and
+the note's first line) with an icon for what it was, in the highlight's style, its file by name with
+the lines, then the folder or note, and its age, the whole path on hover (`Activity::shown`); previous, next, and clear icon buttons, alt-`]` and
 alt-`[` (and `]a` and `[a` in a code view in vim mode), and a collapsible header. Stepping skips entries whose view was closed or whose
 highlight was cleared; those stay listed, dimmed (`crates/detente-gui/tests/workspace.rs`). The
 list is virtualized, keeps the latest 1,000 entries (`ACTIVITY_LIMIT`), and is drawn again every
@@ -470,7 +470,7 @@ in the diff has the focus):
 | RefreshPull (read the shown pull request again, REVIEW-1) | f5, secondary-r |
 | ToggleSidePanel (hide the side panel to a strip, or show it, WORKSP-10) | secondary-alt-b |
 | OpenInCode (the definitions of the caret's identifier, or the cursor's line in a code view, REVIEW-8) | f12 |
-| OpenInGitHub (in any view, `Workspace` context: the selected lines at the commit, `Workspace::github_link`) | cmd-ctrl-b (macOS), ctrl-shift-b |
+| OpenInGitHub (in any view, `Workspace` context: the selected lines at the commit, `Workspace::github_link`; `CopyGitHubLink` copies it, no key) | cmd-ctrl-b (macOS), ctrl-shift-b |
 | FindReferences (the references to the caret's identifier) | shift-f12 |
 | CaretLeft / CaretRight | left / right |
 | ToggleSplit (a diff side by side or unified, WORKSP-8) | alt-s |

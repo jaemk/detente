@@ -85,8 +85,9 @@ Alt-F12 shows a definition inline below the current line without leaving the vie
 Built: alt-F12 (`PeekDefinition`, and Go > Peek Definition) looks up the identifier at the
 cursor as go to definition does (NAVIGA-1), off the UI thread, and shows the first definition
 (the shown file's first) in a panel anchored below the cursor's line, or above it when the line
-is in the lower half of the editor: its file and line, which of how many, and 12 of its lines
-from 2 before it, the definition's highlighted. The panel takes the keys: up and down show the
+is in the lower half of the editor: its file and line, which of how many, and 16 lines
+from 2 before it in their syntax colors, the definition's highlighted (`excerpt::draw`, as the
+picker's preview). The panel takes the keys: up and down show the
 other definitions, enter goes to the one shown (a step in the history) and escape, a click
 outside, or Close closes it where the view was. The status names what was found, or that there
 is no definition or no identifier (`crates/detente-gui/tests/code.rs`). The panel is drawn
@@ -114,8 +115,25 @@ tree, the conflict view, an empty pane) it opens a code view on the shown reposi
 `README.md`, else the tree's cursor file, else its first text file, and searches from there;
 with no repository shown it says so. `GoToSymbol` (NAVIGA-6) is reached the same way.
 
+Buttons after the box, and MatchCase, MatchWholeWord, and MatchExpression (alt-c, alt-w, and alt-r in
+the picker, with cmd too on macOS), choose what matches (`detente_core::matching::Matching`): the
+same case whatever is typed, whole words, or a regular expression, all of which paths match too. An
+expression has the `regex` crate's syntax: `git grep -P` finds the lines it may match, and each is
+matched again; when git has no such expressions or reads this one otherwise (`\<`, operations on
+sets), the files are read instead (`Repo::lines_matching`). What is no expression is said in the
+picker. The last search starts the next one as it matched; selected text matches as it is.
+
+A box beside the first (`CodeView::within_box`) names the files to look in, all when it is empty:
+folders, files, and patterns with commas between them, read as a `.gitignore` has them
+(`detente_core::within::Within`): one with a `/` in it is from the root, another names a file or
+folder anywhere, `*` and `?` match within a name and `**` across folders, case is ignored, and one
+starting with `!` is left out. Git is given them as pathspecs, and paths are matched the same way
+(`names_and_patterns_choose_the_files_git_does`). It is empty again for the next search. Find in
+Folder... in a folder's menu in the file tree (`FindInFolder`) opens the search with that folder
+in it.
+
 Built: `crates/detente-gui/tests/code.rs`, `crates/detente-gui/tests/diff.rs`. Symbol search
-(secondary-t) is in NAVIGA-6. Not yet: regular expressions.
+(secondary-t) is in NAVIGA-6.
 
 ## NAVIGA-6 File tree and outline
 
@@ -313,7 +331,8 @@ date, author, and the file's path then when it differed. Choosing one shows a di
 it changed in the file: from its first parent, or from the empty tree for a first commit
 (`Repo::parent_or_empty`), scoped to the file (`crates/detente-gui/tests/workspace.rs`). The file
 tree's menu lists a file's the same way, and a folder's in the commit graph, searched for
-`path:FOLDER/` (`PathHistory`).
+`path:FOLDER/` (`PathHistory`), and opens the page of either on GitHub at the commit listed
+(`PathInGitHub`).
 
 Go > History... (`ShowHistory`) lists in the palette the commits of the shown repository's checked
 out branch, newest first (`Repo::history`: `git log`, 200 at a time), each as its short hash and
@@ -325,8 +344,8 @@ tree for a first commit. A repository without commits says "no commits yet".
 ## NAVIGA-13 Replace everywhere
 
 Built: secondary-shift-h (`ReplaceEverywhere`, Edit > Replace Everywhere...) opens the picker of
-NAVIGA-5 with a second box, "Replace with", from the same places. It lists the lines of the work
-tree's tracked files holding the text, 100 at most, with Match case (on at first) and Whole word.
+NAVIGA-5 with a box more, "Replace with", from the same places, in the files its other box names. It lists the lines of the work
+tree's tracked files holding the text, 100 at most, matched as there, but the same case at first.
 Tab goes between the boxes; with text selected the keys start in the second. Other revisions say
 that replacing is for the work tree.
 
@@ -338,5 +357,6 @@ the panel takes all of it back, or one file's changes; no agent is told.
 
 A file with unsaved edits is not replaced in: the preview, and Replace, say which to save. A file
 that is not UTF-8, or that git stores converted (`eol=crlf`, Git LFS), is left out, and the
-window says so. More than 1000 files are refused. The text is taken as it is, and is part of one
-line (`crates/detente-gui/tests/replace.rs`). Not yet: regular expressions.
+window says so. More than 1000 files are refused. The text is part of one line; it is
+taken as it is, or for an expression with what its groups matched for `$1` and `${name}`
+(`Matcher::replaced`, `crates/detente-gui/tests/replace.rs`).

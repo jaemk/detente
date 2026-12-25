@@ -1748,6 +1748,18 @@ impl Workspace {
                         .tooltip("Search by label")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_label_filter(cx))),
                 )
+                .child(
+                    Button::new("filter-assigned")
+                        .ghost()
+                        .xsmall()
+                        .label("Assigned")
+                        .debug_selector(|| "filter-assigned".into())
+                        .selected(has("assignee:@me"))
+                        .tooltip("Search those assigned to you")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.filter_search("assignee:@me", window, cx)
+                        })),
+                )
                 .when(!issues, |d| {
                     d.child(
                         Button::new("filter-draft")

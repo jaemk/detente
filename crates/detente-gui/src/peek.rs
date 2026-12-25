@@ -2,22 +2,24 @@
 //! with keys to step through the others, go to one, or close it. The view it is over keeps its
 //! place, its focus, and what its keys do.
 
+use std::sync::Arc;
+
 use crate::chrome::PathText;
+use crate::excerpt::{self, Around, Colors};
 use detente_core::navigate::Location;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, ClickEvent, Div, InteractiveElement, ParentElement, Pixels, Stateful, Styled, Window, div,
-    px,
+    App, ClickEvent, Context, Div, InteractiveElement, ParentElement, Pixels, Stateful, Styled,
+    Window, div, px,
 };
 
 /// Lines a peek shows before the definition's, and in all.
 const BEFORE: usize = 2;
-const LINES: usize = 12;
+const LINES: usize = 16;
 
 /// The definitions of an identifier, one of them shown.
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Peek {
     /// The identifier peeked at.
     pub name: String,
@@ -25,8 +27,9 @@ pub struct Peek {
     pub choices: Vec<Location>,
     /// The one shown.
     pub chosen: usize,
-    /// Its lines from [`BEFORE`] before it, numbered from 1.
-    pub lines: Vec<(usize, String)>,
+    /// The text of its file, once read.
+    text: Option<Arc<str>>,
+    pub(crate) colors: Colors,
 }
 
 impl Peek {
@@ -35,7 +38,8 @@ impl Peek {
             name,
             choices,
             chosen: 0,
-            lines: Vec::new(),
+            text: None,
+            colors: Colors::default(),
         }
     }
 
@@ -47,17 +51,42 @@ impl Peek {
     /// Chooses the definition `by` away, around the list. Its lines are to be read.
     pub fn step(&mut self, by: isize) {
         let n = self.choices.len() as isize;
+        let from = self.shown().map(|to| to.path.clone());
         self.chosen = (self.chosen as isize + by).rem_euclid(n.max(1)) as usize;
+        // The lines of the one left are not the ones of another file.
+        if self.shown().map(|to| &to.path) != from.as_ref() {
+            self.text = None;
+        }
     }
 
-    /// Takes the lines to show from the shown definition's file, `None` when it was not read.
-    pub fn read(&mut self, text: Option<&str>) {
-        let from = self.shown().map_or(0, |to| to.line.saturating_sub(BEFORE));
-        self.lines = (text.unwrap_or_default().lines().enumerate())
-            .skip(from)
-            .take(LINES)
-            .map(|(n, line)| (n + 1, line.to_owned()))
-            .collect();
+    /// Takes the text of the shown definition's file, `None` when it was not read. `colors` finds
+    /// this peek's in the view.
+    pub(crate) fn read<V: 'static>(
+        &mut self,
+        text: Option<String>,
+        colors: fn(&mut V) -> Option<&mut Colors>,
+        cx: &mut Context<V>,
+    ) {
+        self.text = text.map(Arc::from);
+        if let (Some(text), Some(to)) = (&self.text, self.choices.get(self.chosen)) {
+            self.colors.read(&to.path, text, colors, cx);
+        }
+    }
+
+    fn around(&self) -> Around {
+        Around {
+            line: self.shown().map_or(0, |to| to.line),
+            before: BEFORE,
+            count: LINES,
+        }
+    }
+
+    /// The lines shown, numbered from 1.
+    pub fn lines(&self) -> Vec<(usize, String)> {
+        let text = self.text.as_deref().unwrap_or_default();
+        (excerpt::around(text, self.around()).into_iter())
+            .map(|(number, bytes)| (number, text[bytes].to_owned()))
+            .collect()
     }
 
     /// The panel, at most `height` high, for its owner to focus, place, and give its actions;
@@ -71,12 +100,7 @@ impl Peek {
     ) -> Option<Stateful<Div>> {
         let to = self.shown()?;
         let theme = cx.theme();
-        let (border, active, muted, bg) = (
-            theme.border,
-            theme.list_active,
-            theme.muted_foreground,
-            theme.popover,
-        );
+        let (border, muted, bg) = (theme.border, theme.muted_foreground, theme.popover);
         let line = to.line + 1;
         let header = h_flex()
             .gap_2()
@@ -95,7 +119,10 @@ impl Peek {
             .when(self.choices.len() > 1, |d| {
                 d.child(format!("{} of {}", self.chosen + 1, self.choices.len()))
             })
-            .child("enter to go, up and down for others, esc to close")
+            .child(div().ml_2().child(match self.choices.len() {
+                1 => "enter to go, esc to close",
+                _ => "enter to go, up and down for others, esc to close",
+            }))
             .child(
                 Button::new("peek-close")
                     .ghost()
@@ -103,24 +130,14 @@ impl Peek {
                     .label("Close")
                     .on_click(close),
             );
+        let text = self.text.as_deref().unwrap_or_default();
+        let named = |line: &str| crate::code::word_matches(line, &self.name);
+        let lines = excerpt::draw((&to.path, text), self.around(), &self.colors, named, cx);
         let body = v_flex()
-            .px_2()
             .py_1()
-            .text_xs()
+            .text_sm()
             .font_family(theme.mono_font_family.clone())
-            .children(self.lines.iter().map(|(n, text)| {
-                h_flex()
-                    .gap_2()
-                    .when(*n == line, |d| d.bg(active))
-                    .child(
-                        div()
-                            .w(px(32.0))
-                            .flex_none()
-                            .text_color(muted)
-                            .child(n.to_string()),
-                    )
-                    .child(div().whitespace_nowrap().child(text.clone()))
-            }));
+            .children(lines);
         let panel = v_flex()
             .id("peek")
             .key_context(crate::PICKER_CONTEXT)

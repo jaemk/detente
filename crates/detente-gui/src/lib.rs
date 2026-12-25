@@ -178,6 +178,13 @@ actions!(
         /// Replace text in the tracked files of the work tree: type both, then choose the files
         /// in a diff of the changes (NAVIGA-13).
         ReplaceEverywhere,
+        /// Find Everywhere and Replace Everywhere match only the same case, or any again.
+        MatchCase,
+        /// Find Everywhere and Replace Everywhere match only whole words, or any text again.
+        MatchWholeWord,
+        /// Find Everywhere and Replace Everywhere read the text as a regular expression, or as it
+        /// is again.
+        MatchExpression,
         /// List the shown file's declarations in a picker, filtered as one types (NAVIGA-6).
         Outline,
         /// List the repository's declarations whose name holds what is typed, in a picker: the
@@ -400,6 +407,8 @@ actions!(
         /// Open the selected lines (the cursor's when nothing is selected) of the focused view's
         /// file on GitHub, at the shown revision's commit, or `HEAD`'s for the work tree.
         OpenInGitHub,
+        /// Copy the link that `OpenInGitHub` opens.
+        CopyGitHubLink,
         /// Move a diff's caret a character left in the cursor's line.
         CaretLeft,
         /// Move a diff's caret a character right in the cursor's line.
@@ -616,6 +625,23 @@ pub struct RevealPath {
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
 pub struct PathHistory {
+    pub path: std::path::PathBuf,
+    pub dir: bool,
+}
+
+/// Search everywhere in the folder at `path` (from the repository root) alone: a tree row's
+/// right-click menu.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct FindInFolder {
+    pub path: std::path::PathBuf,
+}
+
+/// Open the page of the file or folder at `path` (from the repository root) on GitHub, at the
+/// commit the file tree lists.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct PathInGitHub {
     pub path: std::path::PathBuf,
     pub dir: bool,
 }
@@ -937,6 +963,21 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("down", SelectNext, Some(PICKER_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(PICKER_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(PICKER_CONTEXT)),
+        KeyBinding::new(
+            secondary("cmd-alt-c", "alt-c"),
+            MatchCase,
+            Some(PICKER_CONTEXT),
+        ),
+        KeyBinding::new(
+            secondary("cmd-alt-w", "alt-w"),
+            MatchWholeWord,
+            Some(PICKER_CONTEXT),
+        ),
+        KeyBinding::new(
+            secondary("cmd-alt-r", "alt-r"),
+            MatchExpression,
+            Some(PICKER_CONTEXT),
+        ),
         KeyBinding::new("left", SelectPrevious, Some(QUESTION_CONTEXT)),
         KeyBinding::new("right", SelectNext, Some(QUESTION_CONTEXT)),
         KeyBinding::new("shift-tab", SelectPrevious, Some(QUESTION_CONTEXT)),
@@ -1434,6 +1475,7 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Open in Code", OpenInCode),
                 MenuItem::action("Open in GitHub", OpenInGitHub),
+                MenuItem::action("Copy GitHub Link", CopyGitHubLink),
                 MenuItem::action("Pull Request of Line", PullOfLine),
                 MenuItem::action("Blame Before Line's Commit", BlameBefore),
                 MenuItem::action("History...", ShowHistory),

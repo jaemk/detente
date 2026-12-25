@@ -1,11 +1,11 @@
 //! Replace everywhere (NAVIGA-13): the search everywhere's picker with a second box, listing the
 //! lines that would change. What it would do is then shown as a proposed patch is (AGENT-7).
 
-use detente_core::replace::Matching;
+use detente_core::matching::Matching;
+use detente_core::within::Within;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{Input, InputState};
-use gpui::component::{Sizable, h_flex};
+use gpui::component::{ActiveTheme, Sizable, h_flex};
 use gpui::{
     App, AppContext, Context, Entity, EventEmitter, Focusable, InteractiveElement, IntoElement,
     ParentElement, Styled, Window, div,
@@ -20,6 +20,8 @@ pub struct Replace {
     pub query: String,
     pub with: String,
     pub matching: Matching,
+    /// The files to replace it in, and how they were named.
+    pub within: (Within, String),
 }
 
 impl EventEmitter<Replace> for CodeView {}
@@ -53,6 +55,8 @@ impl CodeView {
         self.find_start(window, cx);
         self.replacing = true;
         self.choices_title = "Replace everywhere".into();
+        // Text in another case is seldom meant.
+        self.matching.case = true;
         self.find_box.update(cx, |input, cx| {
             input.set_placeholder("Find text", window, cx);
         });
@@ -86,52 +90,26 @@ impl CodeView {
         }
         let with = self.replace_box.read(cx).value().to_string();
         let matching = self.matching;
+        let named = self.within_box.read(cx).value().trim().to_owned();
+        let within = (self.within(cx), named);
         self.cancel_pick(window, cx);
         cx.emit(Replace {
             query,
             with,
             matching,
+            within,
         });
         cx.notify();
     }
 
-    /// The box of what replaces the text, which occurrences count, and the button showing the
-    /// changes.
+    /// The box of what replaces the text, the one of the files, and the button showing the changes.
     pub(super) fn replace_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let Matching { case, word } = self.matching;
         h_flex()
             .gap_3()
             .px_2()
             .pb_1()
             .child(div().flex_1().child(Input::new(&self.replace_box).small()))
-            .child(
-                div()
-                    .debug_selector(|| "replace-case".into())
-                    .text_xs()
-                    .child(
-                        Checkbox::new("replace-case")
-                            .label("Match case")
-                            .checked(case)
-                            .on_click(cx.listener(|this, on: &bool, window, cx| {
-                                this.matching.case = *on;
-                                this.find_run(window, cx);
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "replace-word".into())
-                    .text_xs()
-                    .child(
-                        Checkbox::new("replace-word")
-                            .label("Whole word")
-                            .checked(word)
-                            .on_click(cx.listener(|this, on: &bool, window, cx| {
-                                this.matching.word = *on;
-                                this.find_run(window, cx);
-                            })),
-                    ),
-            )
+            .child(self.within_part(cx.theme().muted_foreground))
             .child(
                 Button::new("replace-preview")
                     .primary()
@@ -168,11 +146,17 @@ impl Workspace {
             query,
             with,
             matching,
+            within: (within, named),
         } = asked;
-        let title = format!("{} with {}", quoted(query), quoted(with));
+        let mut title = format!("{} with {}", quoted(query), quoted(with));
+        if !within.is_everything() {
+            title.push_str(&format!(" in {named}"));
+        }
         let (query, with, matching) = (query.clone(), with.clone(), *matching);
+        let within = within.clone();
         let reading = crate::busy::read("Reading the changes...", cx, async move {
-            let made = (repo.replacement(&query, &with, matching)).map_err(|e| e.message)?;
+            let made =
+                (repo.replacement(&query, &with, matching, &within)).map_err(|e| e.message)?;
             let patched = match made.patch.is_empty() {
                 true => None,
                 false => Some(Patched::read(&repo, &made.patch)?.replacing(made.places)),

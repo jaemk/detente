@@ -293,12 +293,16 @@ impl ConflictView {
             let _ = this.update(cx, |this, cx| {
                 let open = this.nav.peek.as_mut();
                 if let Some(open) = open.filter(|open| open.peek.shown() == Some(&to)) {
-                    open.peek.read(text.as_deref());
+                    open.peek.read(text, Self::peek_colors, cx);
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    fn peek_colors(&mut self) -> Option<&mut crate::excerpt::Colors> {
+        Some(&mut self.nav.peek.as_mut()?.peek.colors)
     }
 
     fn peek_step(&mut self, by: isize, cx: &mut Context<Self>) {

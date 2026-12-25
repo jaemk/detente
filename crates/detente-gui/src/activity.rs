@@ -11,6 +11,7 @@ use detente_core::navigate::Location;
 use gpui::assets::IconName;
 use gpui::component::Icon;
 use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Window, div, prelude::*, px, uniform_list};
 
@@ -245,6 +246,142 @@ impl Activity {
             }
             Did::Discarded { number } => format!("discard review #{number}"),
         }
+    }
+}
+
+/// An entry as its row shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Shown {
+    icon: IconName,
+    /// What it was done to: a file by its name, so that it stays in view.
+    what: String,
+    /// The rest of it: the file's folder, or what was done.
+    detail: String,
+}
+
+impl Activity {
+    fn shown(&self) -> Shown {
+        let part = |part: Option<&std::ffi::OsStr>| {
+            part.map_or_else(String::new, |part| part.to_string_lossy().into_owned())
+        };
+        let path = self.path.as_deref();
+        let place = |lines: Option<Lines>| {
+            let name = part(path.and_then(|path| path.file_name()));
+            lines.map_or(name.clone(), |lines| format!("{name}:{lines}"))
+        };
+        let folder = part(
+            path.and_then(|path| path.parent())
+                .map(|dir| dir.as_os_str()),
+        );
+        let (icon, what, detail) = match &self.did {
+            Did::Opened { lines } => {
+                let what = place(*lines);
+                (crate::tree::file_icon(&place(None)), what, folder)
+            }
+            Did::Diffed { base, rev } => {
+                let rev = rev.as_deref().map_or("work tree".into(), crate::short_rev);
+                let range = format!("{}..{rev}", crate::short_rev(base));
+                match path {
+                    Some(_) => (IconName::GitCompare, place(None), range),
+                    None => (IconName::GitCompare, range, String::new()),
+                }
+            }
+            Did::OpenedPull { number, title } => (
+                IconName::GitPullRequest,
+                format!("#{number}"),
+                title.clone(),
+            ),
+            Did::Followed { title } => (IconName::Link, title.clone(), String::new()),
+            Did::Reviewed { number, comments } => (
+                IconName::MessageSquarePlus,
+                counted(*comments, "comment"),
+                format!("to the review of #{number}"),
+            ),
+            Did::Submitted { number, event } => {
+                use detente_core::github::ReviewEvent::*;
+                let (icon, what) = match event {
+                    Comment => (IconName::MessageSquare, "Reviewed"),
+                    Approve => (IconName::CircleCheck, "Approved"),
+                    RequestChanges => (IconName::MessageSquareWarning, "Requested changes"),
+                };
+                (icon, format!("{what} #{number}"), String::new())
+            }
+            Did::Marked { commit } => {
+                let detail = format!("at {}", crate::short_rev(commit));
+                (IconName::CheckCheck, "Marked reviewed".into(), detail)
+            }
+            Did::Committed {
+                commit, subject, ..
+            } => {
+                let icon = IconName::GitCommitHorizontal;
+                (icon, crate::short_rev(commit), subject.clone())
+            }
+            Did::Highlighted {
+                lines, note: None, ..
+            } => (IconName::Highlighter, place(Some(*lines)), folder),
+            Did::Highlighted {
+                lines,
+                note: Some(note),
+                ..
+            } => {
+                let first = note.lines().find(|l| !l.trim().is_empty());
+                let detail = plain_markdown(first.unwrap_or_default());
+                (IconName::MessageSquare, place(Some(*lines)), detail)
+            }
+            Did::Commented {
+                number,
+                lines,
+                pending,
+                ..
+            } => {
+                let (icon, detail) = match pending {
+                    true => (
+                        IconName::MessageSquarePlus,
+                        format!("to the review of #{number}"),
+                    ),
+                    false => (IconName::MessageSquare, format!("commented on #{number}")),
+                };
+                match path {
+                    Some(_) => (icon, place(*lines), detail),
+                    None => (icon, format!("#{number}"), "commented".into()),
+                }
+            }
+            Did::Replied { number, lines, .. } => {
+                let detail = format!("replied on #{number}");
+                (IconName::Reply, place(*lines), detail)
+            }
+            Did::Resolved {
+                number,
+                lines,
+                resolved,
+                ..
+            } => {
+                let (icon, did) = match resolved {
+                    true => (IconName::CircleCheck, "resolved"),
+                    false => (IconName::CircleDot, "unresolved"),
+                };
+                (icon, place(*lines), format!("{did} on #{number}"))
+            }
+            Did::Viewed { number, viewed } => {
+                let did = if *viewed { "viewed" } else { "not viewed" };
+                (IconName::Eye, place(None), format!("{did} in #{number}"))
+            }
+            Did::ViewedFiles { number, count } => {
+                let detail = format!("viewed in #{number}");
+                (IconName::Eye, counted(*count, "file"), detail)
+            }
+            Did::ResolvedOutdated { number, count } => (
+                IconName::CircleCheck,
+                counted(*count, "outdated thread"),
+                format!("resolved on #{number}"),
+            ),
+            Did::Discarded { number } => (
+                IconName::Eraser,
+                format!("#{number}"),
+                "discarded the review".into(),
+            ),
+        };
+        Shown { icon, what, detail }
     }
 }
 
@@ -539,8 +676,10 @@ impl Workspace {
                             let live = is_live(entry);
                             let color = match entry.did {
                                 Did::Highlighted { style, .. } => style_color(style, cx.theme()),
-                                _ => muted.opacity(0.4),
+                                _ => muted,
                             };
+                            let Shown { icon, what, detail } = entry.shown();
+                            let whole = entry.summary();
                             h_flex()
                                 .id(("activity", i))
                                 .w_full()
@@ -553,13 +692,25 @@ impl Workspace {
                                 .when(!live, |d| d.opacity(0.6))
                                 .when(this.activity_at == Some(i), |d| d.bg(active))
                                 .hover(|d| d.bg(active))
-                                .child(div().w(px(3.)).h_4().flex_none().bg(color))
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(whole.clone()).build(window, cx)
+                                })
+                                .child(Icon::from(icon).small().text_color(color))
                                 .when(entry.owner == Owner::User, |d| {
                                     d.child(
                                         div().flex_none().text_xs().text_color(muted).child("you"),
                                     )
                                 })
-                                .child(div().min_w_0().flex_1().truncate().child(entry.summary()))
+                                .child(div().min_w_0().truncate().child(what))
+                                .child(
+                                    div()
+                                        .min_w(px(40.))
+                                        .flex_1()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(detail),
+                                )
                                 .child(
                                     div()
                                         .flex_none()
@@ -859,6 +1010,80 @@ mod tests {
         for (entry, summary) in cases {
             assert_eq!(entry.summary(), summary);
         }
+    }
+
+    #[test]
+    fn a_row_names_the_file_before_its_folder() {
+        let row = |path: Option<&str>, did| {
+            let entry = Activity {
+                reopen: None,
+                view: 1,
+                path: path.map(PathBuf::from),
+                did,
+                owner: Owner::Agent,
+                at: Instant::now(),
+            };
+            let Shown { icon, what, detail } = entry.shown();
+            (icon.path().to_string(), what, detail)
+        };
+        let icon = |icon: IconName| icon.path().to_string();
+        let lines = Lines { start: 3, end: 4 };
+        assert_eq!(
+            row(Some("a/b/c.rs"), Did::Opened { lines: Some(lines) }),
+            (icon(IconName::FileCode), "c.rs:3-4".into(), "a/b".into())
+        );
+        let diffed = |rev: &str| Did::Diffed {
+            base: "main".into(),
+            rev: Some(rev.into()),
+        };
+        assert_eq!(
+            row(None, diffed("fix")),
+            (
+                icon(IconName::GitCompare),
+                "main..fix".into(),
+                String::new()
+            )
+        );
+        assert_eq!(
+            row(Some("a/b"), diffed("fix")),
+            (icon(IconName::GitCompare), "b".into(), "main..fix".into())
+        );
+        let noted = Did::Highlighted {
+            highlight: 1,
+            lines,
+            style: Style::Info,
+            note: Some("\n**Checks** the cache\nthen the disk".into()),
+        };
+        assert_eq!(
+            row(Some("a/b/c.rs"), noted),
+            (
+                icon(IconName::MessageSquare),
+                "c.rs:3-4".into(),
+                "Checks the cache".into()
+            )
+        );
+        let commented = |lines, pending| Did::Commented {
+            number: 12,
+            lines,
+            pending,
+            thread: None,
+        };
+        assert_eq!(
+            row(Some("a.rs"), commented(Some(lines), true)),
+            (
+                icon(IconName::MessageSquarePlus),
+                "a.rs:3-4".into(),
+                "to the review of #12".into()
+            )
+        );
+        assert_eq!(
+            row(None, commented(None, false)),
+            (
+                icon(IconName::MessageSquare),
+                "#12".into(),
+                "commented".into()
+            )
+        );
     }
 
     #[test]

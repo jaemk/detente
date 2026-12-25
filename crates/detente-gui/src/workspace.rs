@@ -1536,6 +1536,22 @@ impl Workspace {
         repo.permalink(rev.as_deref(), &path, Some((lines.start, lines.end)))
     }
 
+    /// Opens `link`, saying when GitHub may not have the commit it is at.
+    pub(crate) fn follow_permalink(
+        &mut self,
+        link: Result<detente_core::github::Permalink, String>,
+        cx: &mut Context<Self>,
+    ) {
+        match link {
+            Ok(link) => {
+                cx.open_url(&link.url);
+                self.notice = link.unpushed.map(not_pushed);
+            }
+            Err(error) => self.tell(error, cx),
+        }
+        cx.notify();
+    }
+
     /// Where the focused view's selected lines are: the revision (the work tree when `None`) and
     /// the file's path in it, which are the old version's when only removed lines are selected.
     fn selected_place(
@@ -1945,7 +1961,7 @@ impl Workspace {
     ) {
         match self.active_view().cloned() {
             Some(View::Code(code)) => {
-                code.update(cx, |code, cx| code.search_start(search, window, cx));
+                code.update(cx, |code, cx| code.search_start(&search, window, cx));
             }
             Some(View::Diff(diff)) if diff.update(cx, |diff, cx| diff.open_in_code(cx)) => {
                 // Read when the diff's request for the code view arrives.
@@ -1976,7 +1992,7 @@ impl Workspace {
                 if let Some(search) = search
                     && let Some(View::Code(code)) = self.active_view().cloned()
                 {
-                    code.update(cx, |code, cx| code.search_start(search, window, cx));
+                    code.update(cx, |code, cx| code.search_start(&search, window, cx));
                 }
             }
             Err(error) => diff.update(cx, |diff, cx| {
@@ -4667,6 +4683,11 @@ pub fn tab_hints(
         .collect()
 }
 
+/// Says that a link's commit is on no branch of `remote`.
+fn not_pushed(remote: String) -> String {
+    format!("This commit is on no branch of {remote}: GitHub may not have it.")
+}
+
 fn label(view: &View, cx: &gpui::App) -> String {
     let name = |path: &std::path::Path| {
         path.file_name()
@@ -4699,8 +4720,12 @@ fn label(view: &View, cx: &gpui::App) -> String {
             {
                 return format!("{} {}", commit.hash, crate::truncate(commit.subject(), 40));
             }
-            let scope = view.scope.as_deref().unwrap_or(view.repo().root());
-            format!("{} ({})", name(scope), view.revs())
+            let scope = name(view.scope.as_deref().unwrap_or(view.repo().root()));
+            // What the diff is opened for most.
+            if view.label.is_none() && view.base == "HEAD" && view.rev.is_none() {
+                return format!("Changes ({scope})");
+            }
+            format!("{scope} ({})", view.revs())
         }
         View::Conflicts(view) => view.read(cx).label(),
         View::Issue(view) => crate::truncate(&crate::chrome::plain_title(&view.read(cx).title), 40),
@@ -5238,14 +5263,19 @@ impl Render for Workspace {
                     let url = run.read(cx).url();
                     return cx.open_url(&url);
                 }
-                match this.github_link(cx) {
-                    Ok(link) => {
-                        cx.open_url(&link.url);
-                        this.notice = link.unpushed.map(|remote| {
-                            format!(
-                                "This commit is on no branch of {remote}: GitHub may not have it."
-                            )
-                        });
+                let link = this.github_link(cx);
+                this.follow_permalink(link, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::CopyGitHubLink, _, cx| {
+                let copied = match this.active_view() {
+                    Some(View::Run(run)) => Ok((run.read(cx).url(), None)),
+                    _ => (this.github_link(cx)).map(|link| (link.url, link.unpushed)),
+                };
+                match copied {
+                    Ok((url, unpushed)) => {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(url));
+                        let said = unpushed.map_or("copied the link to GitHub".into(), not_pushed);
+                        this.tell(said, cx);
                     }
                     Err(error) => this.tell(error, cx),
                 }
@@ -5390,6 +5420,13 @@ impl Render for Workspace {
                     this.file_history(window, cx)
                 }),
             )
+            .on_action(
+                cx.listener(|this, of: &crate::PathInGitHub, _, cx| this.path_in_github(of, cx)),
+            )
+            .on_action(cx.listener(|this, of: &crate::FindInFolder, window, cx| {
+                let search = crate::code::Search::Within(of.path.clone());
+                this.find_anywhere(search, window, cx)
+            }))
             .on_action(cx.listener(|this, of: &crate::PathHistory, window, cx| {
                 this.path_history(of, window, cx)
             }))

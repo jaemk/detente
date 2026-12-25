@@ -103,10 +103,21 @@ impl Colors {
     }
 }
 
-/// At most `count` lines of `text` around line `line` (from 0), a third of them before it: each
-/// one's number, from 1, and its bytes in `text`.
-pub(crate) fn around(text: &str, line: usize, count: usize) -> Vec<(usize, Range<usize>)> {
-    let from = line.saturating_sub(count / 3);
+/// The lines to show of a text.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Around {
+    /// The line they are for, from 0.
+    pub line: usize,
+    /// How many show before it, unless the text ends too soon after it.
+    pub before: usize,
+    /// How many show at most.
+    pub count: usize,
+}
+
+/// The lines `shown` has of `text`: each one's number, from 1, and its bytes in `text`.
+pub(crate) fn around(text: &str, shown: Around) -> Vec<(usize, Range<usize>)> {
+    let count = shown.count;
+    let from = shown.line.saturating_sub(shown.before);
     let mut start = 0;
     let mut lines: Vec<(usize, Range<usize>)> = Vec::with_capacity(count + 1);
     let mut before: std::collections::VecDeque<(usize, Range<usize>)> = Default::default();
@@ -135,19 +146,19 @@ pub(crate) fn around(text: &str, line: usize, count: usize) -> Vec<(usize, Range
     lines
 }
 
-/// Draws `count` lines of `text`, the file `path`'s, around line `line` (from 0), which is
-/// filled: each with its number, its text in `colors`, and in line `line` what `fills` finds.
+/// Draws the lines `shown` has of `text`, the file `path`'s, the one they are for filled: each
+/// with its number, its text in `colors`, and in that one what `fills` finds.
 pub(crate) fn draw(
     (path, text): (&Path, &str),
-    line: usize,
-    count: usize,
+    shown: Around,
     colors: &Colors,
     fills: impl Fn(&str) -> Vec<Range<usize>>,
     cx: &App,
 ) -> Vec<Div> {
     let theme = cx.theme();
     let tab_width = crate::settings::tab_width(cx);
-    let lines = around(text, line, count);
+    let line = shown.line;
+    let lines = around(text, shown);
     let (Some(first), Some(last)) = (lines.first(), lines.last()) else {
         return Vec::new();
     };
@@ -205,7 +216,15 @@ mod tests {
     fn a_place_has_a_third_of_the_lines_before_it() {
         let text: String = (1..=30).map(|n| format!("line {n}\n")).collect();
         let shown = |line, count| {
-            let lines = around(&text, line, count);
+            let before = count / 3;
+            let lines = around(
+                &text,
+                Around {
+                    line,
+                    before,
+                    count,
+                },
+            );
             let (first, last) = (lines[0].clone(), lines[lines.len() - 1].clone());
             assert_eq!(&text[first.1], format!("line {}", first.0));
             assert_eq!(&text[last.1], format!("line {}", last.0));
@@ -216,13 +235,23 @@ mod tests {
         assert_eq!(shown(29, 9), (22, 30), "as many at the end");
         assert_eq!(shown(3, 90), (1, 30), "all there are");
         assert_eq!(shown(99, 9), (22, 30), "past the end");
-        assert!(around("", 0, 9).is_empty());
+        let none = Around {
+            line: 0,
+            before: 3,
+            count: 9,
+        };
+        assert!(around("", none).is_empty());
     }
 
     #[test]
     fn a_line_shows_its_first_part_without_its_end() {
         let long = format!("{}\u{e9}\r\nshort", "x".repeat(LINE - 1));
-        let lines = around(&long, 0, 5);
+        let first = Around {
+            line: 0,
+            before: 1,
+            count: 5,
+        };
+        let lines = around(&long, first);
         assert_eq!(lines[0].1, 0..LINE - 1, "cut before the character");
         assert_eq!(&long[lines[1].1.clone()], "short");
     }
