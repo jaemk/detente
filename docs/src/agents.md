@@ -62,7 +62,7 @@ Run the skill with an argument for a common step:
 | --- | --- |
 | `"github"` | `https://github.com/OWNER/NAME/pull/N` |
 | `"web"` | its page in the [web app](web.md), as for an issue, an Actions run, a commit, a comparison, and a repository's pull requests |
-| `"desktop"` | `detente://pr/OWNER/NAME/N`, which opens it in the app, as for an issue, an Actions run, a commit, a file, and a repository; the agent shows the one it is talking about |
+| `"desktop"` | `detente://pr/OWNER/NAME/N`, which opens it in the app, as for an issue, an Actions run, a commit, a comparison, a file, and a repository; the agent shows the one it is talking about |
 
 Pages the site or the app does not show keep their GitHub links. The `detente` skill has the agent run `detente link URL...`, which prints the links to give; `detente mcp` tells it the setting when the session starts.
 
@@ -93,7 +93,7 @@ Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
 | Tool | Does |
 |------|------|
 | `open`, `open_diff`, `open_pr`, `list_pull_requests` | Show a file at a revision, a diff, or a pull request. |
-| `open_link` | Show what a GitHub link is to: an issue, an [Actions run](review.md#github-actions-runs), a commit, a file, or a pull request. No tool approves a run: that is left to you. |
+| `open_link` | Show what a GitHub link is to: an issue, an [Actions run](review.md#github-actions-runs), a commit, a comparison, a file, or a pull request. No tool approves a run: that is left to you. |
 | `list_issues`, `get_issue`, `get_checks`, `get_check_log`, `get_pull_request` | Read the repository's issues, a pull request's checks and whether it can be merged, a GitHub Actions check's log, or all of a pull request, from GitHub. |
 | `definition`, `references`, `implementations`, `type_definition`, `callers`, `hover`, `diagnostics` | Ask the language server the app runs for a file, with the text the user sees, unsaved edits included. |
 | `highlight`, `annotate`, `clear`, `list_highlights` | Mark lines or characters, with an optional Markdown note. |

@@ -371,4 +371,4 @@ the app does not show keeps its link, as does a file at a branch whose name may 
 (`links::given`, `Web::link`, `Link::own`).
 
 The tool `open_link` (command `follow`) shows what a link is to in the session's window: an issue, a
-run (REVIEW-14), a commit, or a file, and a pull request as `open_pr` does.
+run (REVIEW-14), a commit, a comparison, or a file, and a pull request as `open_pr` does.

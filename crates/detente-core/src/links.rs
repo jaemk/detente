@@ -1,5 +1,5 @@
 //! Links the app opens (WORKSP-17): its own, `detente://`, and GitHub's to a pull request, an
-//! issue, an Actions run, a commit, a file, or a repository.
+//! issue, an Actions run, a commit, a comparison, a file, or a repository.
 
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
@@ -45,6 +45,14 @@ pub enum Link {
         /// Its hash, or the start of it.
         sha: String,
     },
+    /// What changed from one revision to another.
+    Compare {
+        repository: Repository,
+        from: String,
+        to: String,
+        /// Whether it is from where the two parted (`A...B`), not from `from` itself (`A..B`).
+        parted: bool,
+    },
     Repository(Repository),
 }
 
@@ -68,9 +76,10 @@ pub fn is_url(arg: &str) -> bool {
 ///   `detente://commit/OWNER/NAME/SHA`, the same way
 /// - `detente://open?repo=OWNER/NAME&path=PATH&line=N` (`N-M` for lines, `rev=REV` for a
 ///   revision; without `path`, the repository)
+/// - `detente://open?repo=OWNER/NAME&compare=A...B`, or `A..B`
 /// - one of a pull request or an issue with a comment's place after it (`#issuecomment-1`)
-/// - a GitHub URL of a pull request, an issue, an Actions run or a job of one, a commit, a file
-///   (`/blob/REV/PATH#L1-L9`), or a repository
+/// - a GitHub URL of a pull request, an issue, an Actions run or a job of one, a commit, a
+///   comparison, a file (`/blob/REV/PATH#L1-L9`), or a repository
 /// - what [`github::parse_pull`] takes, e.g. `OWNER/NAME#N`
 pub fn parse(text: &str) -> Option<Link> {
     let text = text.trim();
@@ -127,6 +136,9 @@ fn own(rest: &str) -> Option<Link> {
                     .filter(|value| !value.is_empty())
             };
             let repository = parse_repository(&value("repo")?)?;
+            if let Some(range) = value("compare") {
+                return compared(repository, &range);
+            }
             let Some(path) = value("path") else {
                 return Some(Link::Repository(repository));
             };
@@ -161,6 +173,24 @@ fn numbered(what: &str, repository: Repository, which: &str, anchor: &str) -> Op
     }
 }
 
+/// The link to what changed over `range`, `A...B` or `A..B`, in `repository`.
+fn compared(repository: Repository, range: &str) -> Option<Link> {
+    let (from, to, parted) = match range.split_once("...") {
+        Some((from, to)) => (from, to, true),
+        None => {
+            let (from, to) = range.split_once("..")?;
+            (from, to, false)
+        }
+    };
+    let named = |rev: &str| !rev.is_empty() && is_rev(rev);
+    (named(from) && named(to)).then(|| Link::Compare {
+        repository,
+        from: from.to_owned(),
+        to: to.to_owned(),
+        parted,
+    })
+}
+
 fn github(text: &str) -> Option<Link> {
     let (url, anchor) = text.split_once('#').unwrap_or((text, ""));
     if let Some(pull) = github::parse_pull(text) {
@@ -182,6 +212,7 @@ fn github(text: &str) -> Option<Link> {
         // With `/job/ID` or `/attempts/N` after it.
         ["actions", "runs", id, ..] => numbered("run", repository, id, anchor),
         ["commit", sha] => numbered("commit", repository, sha, anchor),
+        ["compare", ..] => compared(repository, &parts[1..].join("/")),
         ["blob", ..] => {
             let parts = &parts[1..];
             let places: Vec<_> = (1..parts.len().min(BRANCH_PARTS + 1))
@@ -213,9 +244,11 @@ fn inside(path: &str) -> Option<PathBuf> {
 
 /// Whether `rev` can be given to git as a revision: not an option, a range, or a path of one.
 fn is_rev(rev: &str) -> bool {
+    // `@` can be in a tag's name, as in `package@1.2.0`.
     !rev.starts_with('-')
+        && rev != "@"
         && !rev.contains("..")
-        && !(rev.chars()).any(|c| c.is_whitespace() || c.is_control() || ":^~?*[\\@{".contains(c))
+        && !(rev.chars()).any(|c| c.is_whitespace() || c.is_control() || ":^~?*[\\{".contains(c))
 }
 
 /// Lines `12`, `12-20`, or GitHub's `L12`, `L12-L20`, `L12C3-L20C8`.
@@ -241,6 +274,7 @@ impl Link {
             | Link::Issue { repository, .. }
             | Link::Run { repository, .. }
             | Link::Commit { repository, .. }
+            | Link::Compare { repository, .. }
             | Link::Repository(repository) => Some(repository),
         }
     }
@@ -258,6 +292,18 @@ impl Link {
         (self.comment()).map_or(String::new(), |comment| format!("#{comment}"))
     }
 
+    /// The revisions of a comparison, `A...B`.
+    fn range(&self) -> Option<String> {
+        let Link::Compare {
+            from, to, parted, ..
+        } = self
+        else {
+            return None;
+        };
+        let dots = if *parted { "..." } else { ".." };
+        Some(format!("{from}{dots}{to}"))
+    }
+
     /// Its page on GitHub.
     pub fn page(&self) -> Option<String> {
         let url = self.repository()?.url();
@@ -266,6 +312,10 @@ impl Link {
             Link::Issue { number, .. } => format!("{url}/issues/{number}{}", self.anchor()),
             Link::Run { id, .. } => format!("{url}/actions/runs/{id}"),
             Link::Commit { sha, .. } => format!("{url}/commit/{sha}"),
+            Link::Compare { .. } => {
+                let range = github::percent_encoded(self.range()?.as_bytes());
+                format!("{url}/compare/{range}")
+            }
             Link::Repository(_) => url,
             Link::File {
                 repository,
@@ -293,6 +343,10 @@ impl Link {
             }
             Link::Run { id, .. } => format!("{SCHEME}run/{repository}/{id}"),
             Link::Commit { sha, .. } => format!("{SCHEME}commit/{repository}/{sha}"),
+            Link::Compare { .. } => {
+                let range = github::percent_encoded(self.range()?.as_bytes());
+                format!("{SCHEME}open?repo={repository}&compare={range}")
+            }
             Link::Repository(_) => format!("{SCHEME}open?repo={repository}"),
             Link::File { places, lines, .. } => {
                 let (rev, path) = places.first()?;
@@ -332,6 +386,9 @@ impl Link {
             Link::Commit { repository, sha } => {
                 format!("{} in {repository}", &sha[..sha.len().min(7)])
             }
+            Link::Compare { repository, .. } => {
+                format!("{} in {repository}", self.range().unwrap_or_default())
+            }
             Link::Repository(repository) => repository.to_string(),
             Link::File {
                 repository, places, ..
@@ -344,7 +401,8 @@ impl Link {
 }
 
 /// Whether the app shows all that the page `url` does: a pull request, an issue, an Actions run,
-/// a comment on one of the first two, a commit, or a file, and not a page within one of these.
+/// a comment on one of the first two, a commit, a comparison, or a file, and not a page within one
+/// of these.
 pub fn shown_here(url: &str) -> bool {
     let link = parse(url);
     let url = match link.as_ref().and_then(Link::comment) {
@@ -360,7 +418,9 @@ pub fn shown_here(url: &str) -> bool {
                         .ends_with(&format!("/{number}{tab}"))
                 })
         }
-        Some(Link::Issue { .. } | Link::Run { .. } | Link::Commit { .. }) => whole,
+        Some(
+            Link::Issue { .. } | Link::Run { .. } | Link::Commit { .. } | Link::Compare { .. },
+        ) => whole,
         Some(Link::File { .. }) => true,
         Some(Link::Repository(_)) | None => false,
     }
@@ -457,9 +517,8 @@ impl Repo {
             if branch.as_ref() == Some(rev) {
                 return Some((None, path));
             }
-            let tracked = (remote.as_ref()).map(|remote| format!("refs/remotes/{remote}/{rev}"));
-            let known = (tracked.into_iter()).chain([rev.clone()]);
-            (known.into_iter().find(|rev| self.has_commit(rev))).map(|rev| (Some(rev), path))
+            self.known(remote.as_deref(), rev)
+                .map(|rev| (Some(rev), path))
         });
         match found {
             Some((rev, path)) => Some(Place {
@@ -473,6 +532,59 @@ impl Repo {
                 missing: rev.clone(),
             }),
         }
+    }
+
+    /// What names `rev` of a repository on GitHub here, where its remote is `remote`: a commit, a
+    /// tag, a branch of the remote, or a branch here.
+    fn known(&self, remote: Option<&str>, rev: &str) -> Option<String> {
+        let tracked = remote.map(|remote| format!("refs/remotes/{remote}/{rev}"));
+        (tracked.into_iter())
+            .chain([rev.to_owned()])
+            .find(|rev| self.has_commit(rev))
+    }
+
+    /// [`Repo::known`], fetched from `remote` when it is not here.
+    fn known_or_fetched(&self, remote: &str, rev: &str) -> Result<String, String> {
+        if let Some(known) = self.known(Some(remote), rev) {
+            return Ok(known);
+        }
+        let whole = rev.len() >= 40 && rev.bytes().all(|b| b.is_ascii_hexdigit());
+        let fetched = match whole {
+            true => self.fetch_commit(remote, rev),
+            false => {
+                let tag = format!("refs/tags/{rev}:refs/tags/{rev}");
+                let branch = format!("+refs/heads/{rev}:refs/remotes/{remote}/{rev}");
+                self.fetch_ref(remote, &tag)
+                    .or_else(|_| self.fetch_ref(remote, &branch))
+            }
+        };
+        fetched.map_err(|error| format!("{rev} is not here: {error}"))?;
+        self.known(Some(remote), rev)
+            .ok_or_else(|| format!("{rev} is not here"))
+    }
+
+    /// The revisions to show the changes between for a comparison of `repository`
+    /// ([`Link::Compare`]), those not here fetched.
+    pub fn compared(
+        &self,
+        repository: &Repository,
+        from: &str,
+        to: &str,
+        parted: bool,
+    ) -> Result<(String, String), String> {
+        let remote = self
+            .remote_naming(repository)
+            .ok_or_else(|| format!("no remote here is {repository}"))?;
+        let from = self.known_or_fetched(&remote, from)?;
+        let to = self.known_or_fetched(&remote, to)?;
+        if !parted {
+            return Ok((from, to));
+        }
+        let base = (self.merge_base(&from, &to))
+            .map_err(|_| format!("{from} and {to} have no commit in common"))?;
+        // One that nothing was added to since keeps its name.
+        let same = self.commit_hash(&from)? == base;
+        Ok((if same { from } else { base }, to))
     }
 }
 
@@ -587,6 +699,11 @@ mod tests {
             "detente://issue/o/n/0",
             "detente://run/o/n",
             "detente://commit/o/n/--help",
+            "https://github.com/o/n/compare/main",
+            "https://github.com/o/n/compare/...v1",
+            "https://github.com/o/n/compare/v1...me:fix",
+            "https://github.com/o/n/compare/--output=x..v1",
+            "https://github.com/o/n/compare/v1..@",
             // A path on disk is no link.
             "o/n",
         ] {
@@ -627,6 +744,85 @@ mod tests {
             assert_eq!(parse(&link.own().unwrap()).as_ref(), Some(&link));
             assert_eq!(parse(&link.page().unwrap()).as_ref(), Some(&link));
         }
+    }
+
+    #[test]
+    fn links_to_comparisons() {
+        let of = |from: &str, to: &str, parted: bool| Link::Compare {
+            repository: Repository::new("o", "n"),
+            from: from.into(),
+            to: to.into(),
+            parted,
+        };
+        let (own, on) = (
+            "detente://open?repo=o/n&compare=",
+            "https://github.com/o/n/compare/",
+        );
+        for (range, to) in [
+            ("v1.0...v1.1", of("v1.0", "v1.1", true)),
+            ("fix/x..main", of("fix/x", "main", false)),
+            ("a%401.0...a%401.1", of("a@1.0", "a@1.1", true)),
+        ] {
+            assert_eq!(parse(&format!("{on}{range}")).as_ref(), Some(&to));
+            assert_eq!(to.page(), Some(format!("{on}{range}")));
+            assert_eq!(to.own(), Some(format!("{own}{range}")));
+            assert_eq!(parse(&format!("{own}{range}")).as_ref(), Some(&to));
+        }
+        assert_eq!(of("a", "b", false).title(), "a..b in o/n");
+        assert!(shown_here(&format!("{on}v1...v2")));
+        // GitHub's page to open a pull request.
+        assert!(!shown_here(&format!("{on}main...fix?expand=1")));
+    }
+
+    #[test]
+    fn a_comparison_is_from_where_its_revisions_parted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (up, here) = (dir.path().join("up"), dir.path().join("here"));
+        let git = |at: &Path, args: &[&str]| {
+            std::fs::create_dir_all(at).unwrap();
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(at)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {out:?}");
+        };
+        git(&up, &["init", "-q", "-b", "main"]);
+        let commit = |says: &str| git(&up, &["commit", "-q", "--allow-empty", "-m", says]);
+        commit("one");
+        git(&up, &["tag", "v1"]);
+        git(dir.path(), &["clone", "-q", "up", "here"]);
+        let on = "https://github.com/o/n";
+        git(&here, &["remote", "add", "github", on]);
+        let repo = Repo::discover(&here).unwrap();
+        // What was added since the clone is fetched, a tag and a branch.
+        commit("two");
+        git(&up, &["tag", "v2"]);
+        git(&up, &["checkout", "-q", "-b", "fix/x", "v1"]);
+        commit("fix");
+        let fetched = |rev: &str| repo.known_or_fetched("origin", rev);
+        assert_eq!(fetched("v2").as_deref(), Ok("v2"));
+        assert_eq!(fetched("fix/x").as_deref(), Ok("refs/remotes/origin/fix/x"));
+        let error = fetched("gone").unwrap_err();
+        assert!(error.starts_with("gone is not here: could not"), "{error}");
+        let tip = Repo::discover(&up).unwrap().commit_hash("fix/x").unwrap();
+        assert_eq!(fetched(&tip).as_ref(), Ok(&tip));
+
+        let compared = |from: &str, to: &str, parted: bool| {
+            let to = to.replace("fix/x", "refs/remotes/origin/fix/x");
+            repo.compared(&Repository::new("o", "n"), from, &to, parted)
+        };
+        let is = |from: &str, to: &str| Ok((from.to_owned(), to.to_owned()));
+        assert_eq!(compared("v1", "v2", true), is("v1", "v2"));
+        let one = repo.commit_hash("v1").unwrap();
+        let fix = "refs/remotes/origin/fix/x";
+        assert_eq!(compared("v2", "fix/x", true), is(&one, fix));
+        assert_eq!(compared("v2", "fix/x", false), is("v2", fix));
+        assert!(
+            repo.compared(&Repository::new("o", "m"), "v1", "v2", true)
+                .is_err()
+        );
     }
 
     #[test]
@@ -728,7 +924,11 @@ mod tests {
                 Some("commit/o/n/abcd"),
                 Some("commit/o/n/abcd".into()),
             ),
-            ("/compare/a/b...c", Some("compare/o/n/a/b...c"), None),
+            (
+                "/compare/a/b...c",
+                Some("compare/o/n/a/b...c"),
+                Some("open?repo=o/n&compare=a/b...c".into()),
+            ),
             ("", None, Some("open?repo=o/n".into())),
             (
                 "/blob/main/src/a%20b.rs#L3-L9",

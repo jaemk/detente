@@ -1953,7 +1953,7 @@ pub fn tools() -> Value {
         {
             "name": "open_link",
             "title": "Open a GitHub page",
-            "description": "Show what a github.com (or detente://) link is to in this session's window: an issue, a GitHub Actions run, a commit, a file, or a pull request. A run shows its jobs, and the buttons with which the user approves a deployment or a release it waits for: open the run for them and leave approving to them. Refused for other pages, and when no folder on this machine has the repository. Returns as open does.",
+            "description": "Show what a github.com (or detente://) link is to in this session's window: an issue, a GitHub Actions run, a commit, a comparison, a file, or a pull request. A run shows its jobs, and the buttons with which the user approves a deployment or a release it waits for: open the run for them and leave approving to them. Refused for other pages, and, but for an issue or a run, when no folder on this machine has the repository. Returns as open does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

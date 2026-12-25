@@ -1300,7 +1300,8 @@ pub fn truncate(text: &str, chars: usize) -> String {
 }
 
 /// `rev` for display: a full commit id (40 or 64 hex digits) shortened to 7, keeping any
-/// suffix (`^`, `~2`); the tree with no files as `nothing`; any other revision as is.
+/// suffix (`^`, `~2`); the tree with no files as `nothing`; a branch or a tag without the
+/// directory of its ref; any other revision as is.
 pub fn short_rev(rev: &str) -> String {
     if detente_core::history::is_empty_tree(rev) {
         return "nothing".into();
@@ -1309,7 +1310,10 @@ pub fn short_rev(rev: &str) -> String {
     if hex == 40 || hex == 64 {
         format!("{}{}", &rev[..7], &rev[hex..])
     } else {
-        rev.to_string()
+        let named = ["refs/remotes/", "refs/heads/", "refs/tags/"]
+            .iter()
+            .find_map(|directory| rev.strip_prefix(directory));
+        named.unwrap_or(rev).to_owned()
     }
 }
 
@@ -2139,6 +2143,7 @@ mod tests {
         assert_eq!(short_rev(&"a".repeat(64)), "aaaaaaa");
         assert_eq!(short_rev("main"), "main");
         assert_eq!(short_rev("HEAD~2"), "HEAD~2");
+        assert_eq!(short_rev("refs/remotes/origin/fix/x"), "origin/fix/x");
         assert_eq!(short_rev("abc1234"), "abc1234");
     }
 

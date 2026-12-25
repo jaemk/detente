@@ -102,8 +102,8 @@ pub(crate) enum Found {
     Repository(Repo),
     Issue(Repo, u64),
     Run(Repo, Repository, u64),
-    /// What a commit changed: from which revision, and it read.
-    Commit(Repo, String, String, Box<crate::diff::Read>),
+    /// What changed from one revision to another, read.
+    Changes(Repo, String, String, Box<crate::diff::Read>),
     /// No folder has its repository, and showing it takes one.
     Nowhere,
 }
@@ -175,7 +175,14 @@ pub(crate) fn find(link: Link, shown: Option<Repo>, places: &Places) -> Result<F
             }
             let base = repo.parent_or_empty(&sha);
             let read = crate::diff::Read::new(&repo, &base, Some(&sha), None)?;
-            Found::Commit(repo, base, sha, Box::new(read))
+            Found::Changes(repo, base, sha, Box::new(read))
+        }
+        Link::Compare {
+            from, to, parted, ..
+        } => {
+            let (base, rev) = repo.compared(&repository, &from, &to, parted)?;
+            let read = crate::diff::Read::new(&repo, &base, Some(&rev), None)?;
+            Found::Changes(repo, base, rev, Box::new(read))
         }
         Link::File { places, .. } => {
             let place = repo.place_of(&repository, &places).ok_or("no such file")?;
@@ -292,8 +299,7 @@ impl Workspace {
     pub fn ask_for_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let copied = cx.read_from_clipboard().and_then(|item| item.text());
         let copied = copied.filter(|text| links::parse(text).is_some());
-        let placeholder =
-            "Paste a link to a pull request, issue, run, commit, or file, or OWNER/NAME#N";
+        let placeholder = "Paste a link to a pull request, issue, run, commit, comparison, or file, or OWNER/NAME#N";
         self.palette_show(Vec::new(), placeholder, "not a link", window, cx);
         self.palette_types(&copied.unwrap_or_default(), Box::new(entry), window, cx);
     }
@@ -426,9 +432,9 @@ impl Workspace {
                 opened_lately(&repo, cx);
                 self.open_run(repo, repository, id, window, cx)
             }
-            Found::Commit(repo, base, sha, read) => {
+            Found::Changes(repo, base, rev, read) => {
                 record_recent(repo.root(), cx);
-                self.open_diff_read(repo, None, base, Some(sha), Some(*read), None, window, cx)
+                self.open_diff_read(repo, None, base, Some(rev), Some(*read), None, window, cx)
             }
             Found::File(repo, place, text) => {
                 record_recent(repo.root(), cx);
