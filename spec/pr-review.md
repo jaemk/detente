@@ -157,7 +157,9 @@ secondary-enter, `Client::update_issue`; text not saved is kept for the issue as
 `Workspace::issue_texts`). Its assignees are pills that take them off, and a button lists who to
 add (`Workspace::pick_for_issue`); while it has none, Assign yourself assigns the viewer. Open in Tab moves the issue to a tab of the focused
 pane (`Workspace::open_issue_tab`), with what is written in it; opening it from the list shows that
-tab, and closing the tab keeps what is written (`Workspace::issue_tabs`). Each label
+tab, and closing the tab keeps what is written (`Workspace::issue_tabs`). A tab at least 960 pixels
+wide has who it is assigned to, its labels, and its details beside the conversation, where they stay in
+view as it scrolls. Each label
 is a pill whose x removes it, and a button lists the repository's other labels as pills under a box
 that narrows them, and stays open to add more than one; each change is made off the UI thread and
 then the issue is read again, and a failure shows in the panel (`Client::close_issue`,

@@ -2245,7 +2245,11 @@ impl Workspace {
             );
         }
         if let Some(shown) = &list.issue {
-            return Some(panel.child(self.issue_panel(shown, cx)).into_any_element());
+            return Some(
+                panel
+                    .child(self.issue_panel(shown, false, cx).0)
+                    .into_any_element(),
+            );
         }
         Some(
             panel
