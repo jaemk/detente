@@ -8,8 +8,9 @@ one file of a revision in an editor, titled with the path and revision. Full com
 throughout the app (titles, tab labels, diff headers). A diff from a commit's first parent
 (`REV^`, `REV~1`) to it is named by the commit's short hash and subject instead of `base..rev`
 (`Repo::commit`, `git::is_parent_of`), with its message in a tooltip. A click on it keeps the message
-above the diff, with buttons that copy the message and the full hash (`DiffView::toggle_message`). NAVIGA-12
-has the bar over a commit's diff.
+above the diff, with buttons that copy the message and the full hash (`DiffView::toggle_message`). What the
+message names is a link, as on GitHub: addresses, `#12` and `owner/name#12`, and commits by their whole hash
+(`github::plain_links`, `links::linked`). NAVIGA-12 has the bar over a commit's diff.
 
 ## NAVIGA-1 Go to definition
 
@@ -45,6 +46,10 @@ no saving, blame, history, rename, code actions, GitHub link, or diagnostics, an
 asked from it go to the same server. Definitions in the work tree win when there are both. One
 that is no file says `NAME is defined outside the work tree`. Agents' `open` still refuses paths
 outside the repository (`crates/detente-gui/tests/lsp.rs`).
+
+A web address (`links::address_at`) is followed the same way, in files, job logs, and diffs: it opens in the
+app when that shows what is there (WORKSP-17), else in the browser. The right-click menu then has Open Link in
+place of Go to Definition. What ends the sentence an address is in, or shuts the brackets, is not of it.
 
 ## NAVIGA-2 References
 

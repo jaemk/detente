@@ -1,6 +1,7 @@
 //! Links the app opens (WORKSP-17): its own, `detente://`, and GitHub's to a pull request, an
 //! issue, an Actions run, a commit, a file, or a repository.
 
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
 use crate::clones::parse_repository;
@@ -365,6 +366,56 @@ pub fn shown_here(url: &str) -> bool {
     }
 }
 
+/// Where web addresses are in plain `text`: code, a log, or a commit's message. What ends the
+/// sentence one is in, or shuts the brackets, is not of it.
+pub fn addresses(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(colon) = text[from..].find("://").map(|at| from + at) {
+        from = colon + 3;
+        let start = match &text[..colon] {
+            before if before.ends_with("https") => colon - 5,
+            before if before.ends_with("http") => colon - 4,
+            _ => continue,
+        };
+        if (text[..start].chars().next_back()).is_some_and(char::is_alphanumeric) {
+            continue;
+        }
+        let ends = |c: char| c.is_whitespace() || c.is_control() || "<>\"'`|\\{}^".contains(c);
+        let rest = &text[from..];
+        let mut address = &text[start..from + rest.find(ends).unwrap_or(rest.len())];
+        loop {
+            let shut = |open: char, close: char| {
+                address.ends_with(close)
+                    && address.matches(close).count() > address.matches(open).count()
+            };
+            let last = address.chars().next_back();
+            let ends_sentence = last.is_some_and(|c| ".,;:!?*".contains(c));
+            if !ends_sentence && !shut('(', ')') && !shut('[', ']') {
+                break;
+            }
+            address = &address[..address.len() - 1];
+        }
+        let end = start + address.len();
+        if text[from..].starts_with(|c: char| c.is_alphanumeric() || c == '[') && end > from {
+            found.push(start..end);
+            from = end;
+        }
+    }
+    found
+}
+
+/// The web address in `text` that the byte at `offset` is in or right after.
+pub fn address_at(text: &str, offset: usize) -> Option<Range<usize>> {
+    let before = text.get(..offset)?;
+    let start = before.rfind('\n').map_or(0, |at| at + 1);
+    let end = text[offset..].find('\n').map_or(text.len(), |n| offset + n);
+    addresses(&text[start..end])
+        .into_iter()
+        .map(|range| start + range.start..start + range.end)
+        .find(|range| range.start <= offset && offset <= range.end)
+}
+
 /// The link to give the user for `url`, a page on GitHub, as they chose (AGENT-12): `url`
 /// itself when neither the site nor the app shows such a page.
 pub fn given(url: &str, settings: &Settings) -> String {
@@ -604,6 +655,45 @@ mod tests {
             "https://github.com/o/n/pull/3",
             "issuecomment-1"
         ));
+    }
+
+    #[test]
+    fn addresses_in_plain_text_end_where_they_do() {
+        let found = |text: &str| -> Vec<String> {
+            (addresses(text)
+                .into_iter()
+                .map(|range| text[range].to_owned()))
+            .collect()
+        };
+        for (text, is) in [
+            ("see https://a.b/c.", vec!["https://a.b/c"]),
+            ("(http://a.b/c_(d)), x", vec!["http://a.b/c_(d)"]),
+            ("[x](https://a.b?q=1#y)!", vec!["https://a.b?q=1#y"]),
+            (
+                r#"get("https://a.b/x"); // é https://é.x"#,
+                vec!["https://a.b/x", "https://é.x"],
+            ),
+            (
+                "https://a.b https://c.d/",
+                vec!["https://a.b", "https://c.d/"],
+            ),
+            ("http://[::1]:80/", vec!["http://[::1]:80/"]),
+            ("https:// https://. xhttps://a.b file:///a ://", vec![]),
+        ] {
+            assert_eq!(found(text), is, "{text}");
+        }
+        let text = "é\nat https://a.b/c, https://d.e\nhttps://f.g";
+        let at = |offset: usize| address_at(text, offset).map(|range| &text[range]);
+        let start = text.find("https").unwrap();
+        assert_eq!(at(start), Some("https://a.b/c"));
+        assert_eq!(at(start + 13), Some("https://a.b/c"), "right after it");
+        assert_eq!((at(start - 1), at(start + 14)), (None, None));
+        assert_eq!(at(text.len()), Some("https://f.g"));
+        assert_eq!(
+            (at(1), at(text.len() + 1)),
+            (None, None),
+            "not at a character"
+        );
     }
 
     #[test]

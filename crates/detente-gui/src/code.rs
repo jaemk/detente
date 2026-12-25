@@ -110,7 +110,21 @@ impl DefinitionProvider for Definitions {
         _window: &mut Window,
         cx: &mut App,
     ) -> Task<anyhow::Result<Vec<LocationLink>>> {
+        let rope = text;
         let text = text.to_string();
+        // An address leads to its page.
+        if let Some(range) = detente_core::links::address_at(&text, offset) {
+            let link = Uri::from_str(&text[range.clone()]).map(|target_uri| LocationLink {
+                origin_selection_range: Some(Range::new(
+                    rope.offset_to_position(range.start),
+                    rope.offset_to_position(range.end),
+                )),
+                target_uri,
+                target_range: Range::default(),
+                target_selection_range: Range::default(),
+            });
+            return Task::ready(Ok(link.into_iter().collect()));
+        }
         let Some((_, name)) = word_at(&text, offset) else {
             return Task::ready(Ok(Vec::new()));
         };
@@ -2928,8 +2942,17 @@ fn place_cursor(editor: &Entity<EditorState>, at: Position, cx: &mut App) {
     });
 }
 
+/// Whether the cursor of `editor` is on a web address.
+fn on_address(editor: &EditorState) -> bool {
+    let (rope, cursor) = (editor.text(), editor.cursor());
+    let row = rope.offset_to_point(cursor).row;
+    let start = rope.line_start_offset(row);
+    let line = rope.slice(start..rope.line_end_offset(row)).to_string();
+    detente_core::links::address_at(&line, cursor - start).is_some()
+}
+
 /// Shows a definition the editor follows, or a picker when `found` has several: in `view`,
-/// after the editor's update ends.
+/// after the editor's update ends. A web address is opened.
 fn follow(
     view: WeakEntity<CodeView>,
     found: &[Location],
@@ -2938,7 +2961,11 @@ fn follow(
     cx: &mut App,
 ) -> bool {
     let Some(path) = path_of(&params.uri) else {
-        return false;
+        if params.external == Some(true) {
+            let url = params.uri.as_str().to_owned();
+            window.defer(cx, |window, cx| crate::links::go_to(url, window, cx));
+        }
+        return params.external == Some(true);
     };
     let at = params.selection.map(|r| r.start).unwrap_or_default();
     let to = Location {
@@ -3224,12 +3251,17 @@ impl Render for CodeView {
                 let editor = self.editor.clone();
                 let work_tree = !read_only && !scratch;
                 move |menu, _, cx| {
-                    let can = editor.read(cx).context_menu_capabilities();
+                    let editor = editor.read(cx);
+                    let can = editor.context_menu_capabilities();
+                    let definition = match on_address(editor) {
+                        true => "Open Link",
+                        false => "Go to Definition",
+                    };
                     let edits = !can.is_disabled() && !can.is_readonly();
                     let (cut, copy) = (edits && can.is_copyable(), can.is_copyable());
                     let menu = menu
                         .menu_with_disabled(
-                            "Go to Definition",
+                            definition,
                             can.is_disabled() || !can.has_definition(),
                             Box::new(input::GoToDefinition),
                         )

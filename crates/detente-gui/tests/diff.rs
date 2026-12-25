@@ -3354,3 +3354,65 @@ fn a_commits_diff_goes_to_the_commits_beside_it(cx: &mut TestAppContext) {
     click(vcx, "whole-commit");
     assert_eq!(shown(vcx), is("four", "b.rs c.rs", "b.rs"));
 }
+
+#[gpui::test]
+fn addresses_and_references_open_their_pages(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["remote", "add", "origin", "git@github.com:o/n.git"]);
+    std::fs::write(d.join("a.rs"), "\thttps://example.com/a\n").unwrap();
+    git(
+        d,
+        &["commit", "-qam", "#12 is done\n\nhttps://example.com/b"],
+    );
+    let shown = diff(d, "a.rs", Some("HEAD~1"), Some("HEAD"));
+    assert_eq!(run(cx, shown), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let view = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+
+    // The caret in the address of an added line, and a click with secondary held.
+    let row = vcx.update(|_, cx| {
+        let rows = &view.read(cx).diff.rows;
+        (rows.iter()).position(|r| matches!(r, Row::Added { .. }))
+    });
+    let row = row.expect("an added row");
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.set_caret(row, 5, window, cx)));
+    vcx.dispatch_action(detente_gui::OpenInCode);
+    vcx.run_until_parked();
+    assert_eq!(vcx.opened_url().as_deref(), Some("https://example.com/a"));
+    let tabs = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| w.workspace.read(cx).panes()[0].tabs.len())
+    };
+    assert_eq!(tabs(vcx), 1, "no code view");
+    let labels = vcx.update(|_, cx| view.read(cx).menu_items());
+    let labels: Vec<_> = labels.iter().flatten().map(|(label, _)| *label).collect();
+    assert!(labels.contains(&"Open Link") && !labels.contains(&"Go to Definition"));
+    let held = vcx.update(|_, cx| gpui::Modifiers::secondary_key(cx));
+    vcx.update(|_, cx| cx.open_url("https://example.com/other"));
+    let name: &'static str = format!("row-{row}").leak();
+    let bounds = vcx.debug_bounds(name).unwrap();
+    let at = gpui::point(bounds.left() + gpui::px(260.), bounds.center().y);
+    vcx.simulate_click(at, held);
+    vcx.run_until_parked();
+    assert_eq!(vcx.opened_url().as_deref(), Some("https://example.com/a"));
+
+    // In the commit's message, once it is known what `#N` is of.
+    let click = |vcx: &mut VisualTestContext, name: &'static str, from_left: f32| {
+        let bounds = vcx.debug_bounds(name).unwrap_or_else(|| panic!("{name}"));
+        let at = gpui::point(bounds.left() + gpui::px(from_left), bounds.center().y);
+        vcx.simulate_click(at, gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    click(vcx, "commit-subject", 10.);
+    click(vcx, "message-body", 10.);
+    assert_eq!(vcx.opened_url().as_deref(), Some("https://example.com/b"));
+    let bounds = vcx.debug_bounds("message-subject").unwrap();
+    let at = gpui::point(bounds.left() + gpui::px(5.), bounds.center().y);
+    vcx.simulate_click(at, held);
+    vcx.run_until_parked();
+    let issue = "https://github.com/o/n/issues/12";
+    assert_eq!(vcx.opened_url().as_deref(), Some(issue), "in the browser");
+}

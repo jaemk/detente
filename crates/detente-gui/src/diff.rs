@@ -440,6 +440,8 @@ pub struct DiffView {
     pub commit: Option<detente_core::git::Commit>,
     /// Whether the commit's message is shown above its diff.
     message_shown: bool,
+    /// The URL of the repository on GitHub, once the message was shown.
+    on_github: Option<String>,
     /// Whether the commit beside it is being read, to show in its place.
     stepping: bool,
     /// Whether `base` is the snapshot the work tree was last marked reviewed as, which it then
@@ -983,6 +985,7 @@ impl DiffView {
         let mut view = DiffView {
             commit,
             message_shown: false,
+            on_github: None,
             stepping: false,
             since_reviewed: false,
             repo,
@@ -2835,9 +2838,18 @@ impl DiffView {
         detente_core::navigate::word_at(line, at).map(|(_, word)| word.to_owned())
     }
 
+    /// The web address at the caret.
+    fn caret_address(&self) -> Option<String> {
+        let (line, at) = self.caret()?;
+        detente_core::links::address_at(line, at).map(|range| line[range].to_owned())
+    }
+
     /// Asks for the definitions of the identifier at the caret (REVIEW-8), or, with the caret
-    /// on none, for the cursor's line in a code view.
-    pub fn go_to_definition(&mut self, cx: &mut Context<Self>) {
+    /// on none, for the cursor's line in a code view. Opens a web address there.
+    pub fn go_to_definition(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(url) = self.caret_address() {
+            return window.defer(cx, |window, cx| crate::links::go_to(url, window, cx));
+        }
         match self.caret_word() {
             Some(name) => {
                 let at = self.caret_start();
@@ -2912,6 +2924,19 @@ impl DiffView {
     /// Shows the commit's message above its diff, or hides it.
     pub fn toggle_message(&mut self, cx: &mut Context<Self>) {
         self.message_shown = !self.message_shown;
+        // What `#N` in it is of, read once: a pull request's page says it.
+        if self.on_github.is_none() && self.pull.is_none() {
+            let repo = self.repo.clone();
+            let reading = cx.background_spawn(async move { repo.github().map(|(_, on)| on.url()) });
+            cx.spawn(async move |this, cx| {
+                let on = reading.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.on_github = on.ok();
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         cx.notify();
     }
 
@@ -2961,16 +2986,28 @@ impl DiffView {
         };
         let (subject, body) = (commit.message.split_once('\n')).unwrap_or((&commit.message, ""));
         let body = body.trim_start_matches('\n').trim_end();
+        let page = self.page_url();
+        let on = (page.split_once("/pull/").map(|(on, _)| on)).or(self.on_github.as_deref());
+        let linked = |id, text: &str| crate::links::linked(id, text.to_owned(), on, cx);
         let text = v_flex()
             .id("message")
             .max_h(px(240.))
             .overflow_y_scroll()
             .gap_2()
-            .child(div().font_semibold().child(subject.to_owned()))
+            .child(
+                div()
+                    .debug_selector(|| "message-subject".into())
+                    .font_semibold()
+                    .child(linked("message-subject", subject)),
+            )
             .when(!body.is_empty(), |d| {
                 // Written in columns: lists and code line up in a fixed width.
                 d.child(
-                    (div().text_sm().font_family(mono)).child(SharedString::from(body.to_owned())),
+                    div()
+                        .debug_selector(|| "message-body".into())
+                        .text_sm()
+                        .font_family(mono)
+                        .child(linked("message-body", body)),
                 )
             });
         Some(
@@ -3548,7 +3585,9 @@ impl DiffView {
                 ("Discard Lines...", Box::new(crate::DiscardLines)),
             ]);
         }
-        if self.caret_word().is_some() {
+        if self.caret_address().is_some() {
+            groups.push(vec![("Open Link", Box::new(crate::OpenInCode))]);
+        } else if self.caret_word().is_some() {
             groups.push(vec![
                 ("Go to Definition", Box::new(crate::OpenInCode)),
                 ("Find References", Box::new(crate::FindReferences)),
@@ -3925,7 +3964,13 @@ impl DiffView {
         let styles = crate::chrome::fill_over(styles, caret.into_iter().collect());
         let chosen = (chosen.filter(|chosen| !chosen.is_empty())).map(|c| (c, theme.selection));
         let styles = crate::chrome::fill_over(styles, chosen.into_iter().collect());
-        let ranges = crate::conflicts::identifiers(&text);
+        let addresses = detente_core::links::addresses(&text);
+        let mut ranges = crate::conflicts::identifiers(&text);
+        ranges.retain(|r| {
+            !(addresses.iter()).any(|address| address.start < r.end && r.start < address.end)
+        });
+        let names_end = ranges.len();
+        ranges.extend(addresses);
         // Where each starts in the line itself: the shown text has tabs as spaces.
         let starts: Vec<usize> = (ranges.iter())
             .map(|r| tab_stops::source(line, r.start, self.tab_width))
@@ -3939,6 +3984,9 @@ impl DiffView {
                 return;
             }
             if let Some(name) = names.get(ix).cloned() {
+                if ix >= names_end {
+                    return crate::links::go_to(name, window, cx);
+                }
                 let _ = view.update(cx, |view, cx| {
                     view.open_definition(row, name, starts.get(ix).copied(), cx)
                 });
@@ -4919,7 +4967,9 @@ impl Render for DiffView {
                 let result = this.refresh_pull(window, cx);
                 this.report(result, cx);
             }))
-            .on_action(cx.listener(|this, _: &crate::OpenInCode, _, cx| this.go_to_definition(cx)))
+            .on_action(cx.listener(|this, _: &crate::OpenInCode, window, cx| {
+                this.go_to_definition(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &crate::OpenLineInCode, _, cx| {
                 this.open_in_code(cx);
             }))

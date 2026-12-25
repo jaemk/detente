@@ -3731,3 +3731,31 @@ fn a_markdown_file_is_drawn_and_its_links_followed(cx: &mut TestAppContext) {
     let status = view.read_with(cx, |v, _| v.status.clone());
     assert_eq!(status, "only a Markdown file has a preview");
 }
+
+#[gpui::test]
+fn an_address_in_a_file_opens_its_page(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let line = "// \u{e9}: see (https://example.com/a?b=1#c), or helper\n";
+    std::fs::write(dir.path().join("main.rs"), line).unwrap();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    let go = |cx: &mut VisualTestContext, column: usize| {
+        view.update_in(cx, |v, window, cx| {
+            v.navigate(at("main.rs", 0, column), window, cx)
+        });
+        cx.dispatch_action(GoToDefinition);
+        cx.run_until_parked();
+    };
+    go(cx, 20);
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://example.com/a?b=1#c")
+    );
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.location.path, Path::new("main.rs"), "still there");
+        assert_eq!(v.status, "");
+    });
+    go(cx, line.chars().count() - 3);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.location, at("lib.rs", 0, 7), "a name beside it is one")
+    });
+}
