@@ -95,6 +95,8 @@ const PULL_POLL: std::time::Duration = std::time::Duration::from_secs(60);
 /// How long after it is read a pull request is checked again when GitHub was still working out
 /// whether it can be merged.
 const MERGE_POLL: std::time::Duration = std::time::Duration::from_secs(4);
+/// How many times it is then, each [`MERGE_POLL`] apart.
+const MERGE_POLLS: usize = 5;
 /// With its window in the background, a pull request whose checks run is asked about every
 /// this many [`PULL_POLL`]s.
 const BACKGROUND_TICKS: u64 = 5;

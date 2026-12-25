@@ -148,7 +148,7 @@ impl DiffView {
         if body.is_empty() {
             return Err("the comment is empty".into());
         }
-        let (pull, _) = self.review_target()?;
+        let pull = self.review_target()?.pull;
         self.sending = true;
         self.pr.sync_error = None;
         self.notice = None;

@@ -192,12 +192,15 @@ shown file, whether the conversation is open, the reply box when its thread rema
 threads open in the conversation panel; a failure shows in the header and leaves the view as it was
 (`DiffView::refresh_pull`, `DiffView::update_pull`, `crates/detente-gui/tests/pulls.rs`).
 While its window is in use, a shown pull request is asked every minute when it last changed, its
-checks' combined state, and whether it can be merged (`Client::pull_status`, a small query; once
-more 4 s after a read when GitHub was still working out the last). Whether it can be merged shows
+checks' combined state, and whether it can be merged (`Client::pull_status`, a small query; while
+GitHub is still working out the last, up to 5 times more 4 s apart, what was known before showing until
+then). Whether it can be merged shows
 at once; when either of the others moves, it is read again as Refresh does,
 unless the diff is limited to some commits, a reply or new comment box is open, or a comment is
 being sent, when the header says it changed and it is read once that ends, or on Refresh
-(`DiffView::polled`).
+(`DiffView::polled`). When it then has other commits while a merge waits to be confirmed or the
+review's box is open, the question is taken back and the header says that commits were pushed
+(`DiffView::pushed`).
 
 In the background, while the checks of the pull request in front run and `notify.checks` is on,
 it is asked every fifth of those times. Checks seen to pass or fail send a notification
@@ -549,7 +552,11 @@ when its row is in it, else on its row (`DiffView::comment_on`,
 `crates/detente-gui/tests/diff.rs`). With no review
 pending, Comment now posts it at once (`Client::comment`: a review of just it, submitted as
 Comment) and Start a review starts one; with one pending (GitHub keeps one per reviewer), Add
-to review adds it. The comment shows as a new thread once GitHub has it. Pending comments are
+to review adds it. Both are of the head that was read (`commitOID`), not of what was pushed since. When
+GitHub refuses to start one as the viewer has started one elsewhere, that is looked up
+(`review::elsewhere`): a comment for the review joins it, one to post at once offers that, and a review
+is not submitted until the pull request is read again with the comments it has.
+The comment shows as a new thread once GitHub has it. Pending comments are
 marked `pending`. The header's Review (with the count pending) opens a summary box with
 Comment, Approve, Request changes, and Discard (with a review pending): submitting starts a
 review when there is none, then clears the pending marks; discarding deletes the review and
@@ -571,8 +578,9 @@ soon as GitHub has it, before it is read again. What GitHub refuses is not offer
 `submit_review` too: Comment with no summary and no pending comments, and Approve or Request
 changes on the viewer's own pull request (`PullRequest::viewer_is_author`; test:
 `a_review_github_would_refuse_is_not_sent_and_secondary_enter_comments` in
-`crates/detente-gui/tests/pulls.rs`). Discard and the actions' Close ask to confirm first. Once a comment, reply, or review is sent, its box closes and the diff has the focus
-again.
+`crates/detente-gui/tests/pulls.rs`). Discard and the actions' Close ask to confirm first. Once a
+comment, reply, or review is sent, its box closes and the diff has the focus again, unless the user went on
+to type elsewhere, and after a review the pull request is read again.
 
 Text not sent is kept: the summary while its box is closed, and each thread's reply while
 another thread is replied to or its thread is collapsed; Cancel in a reply box drops that

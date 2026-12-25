@@ -38,6 +38,16 @@ impl Finish {
     }
 }
 
+impl From<ReviewEvent> for Finish {
+    fn from(event: ReviewEvent) -> Self {
+        match event {
+            ReviewEvent::Comment => Finish::Comment,
+            ReviewEvent::Approve => Finish::Approve,
+            ReviewEvent::RequestChanges => Finish::RequestChanges,
+        }
+    }
+}
+
 /// Runs `send` with a client: what was sent, and the error, which is that of connecting when
 /// it cannot be made.
 fn send_all(

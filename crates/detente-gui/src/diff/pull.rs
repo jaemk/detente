@@ -2,8 +2,10 @@
 //! it changes on GitHub, its review threads and their replies, files marked viewed, and
 //! suggestions committed (REVIEW-4).
 
+use detente_core::github::MergeState;
 use detente_core::outbox::Write;
 use gpui::ScrollHandle;
+use gpui::component::spinner::Spinner;
 
 use super::*;
 
@@ -152,6 +154,8 @@ pub struct PullViewState {
     pub reverting: bool,
     /// Whether taking its stack on GitHub apart is asked about.
     pub unstacking: bool,
+    /// Asks GitHub again whether it can be merged, while it is working that out.
+    pub(super) merge_asked: Option<Task<()>>,
     /// What is being done to the pull request, as the header says it in place of its panels
     /// ([`DiffView::begin`]).
     pub acting: Option<SharedString>,
@@ -289,6 +293,7 @@ impl PullViewState {
             closing: false,
             reverting: false,
             unstacking: false,
+            merge_asked: None,
             acting: None,
             pressed: None,
             unpushed: None,
@@ -339,7 +344,7 @@ impl DiffView {
     }
 
     /// Shows the view as pull request `pull`.
-    pub fn set_pull(&mut self, pull: PullRequest, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_pull(&mut self, mut pull: PullRequest, window: &mut Window, cx: &mut Context<Self>) {
         // The reply box stays on its thread, found by id: thread indexes change with the list.
         let replying = self.pr.replying.and_then(|i| self.thread_id(i).ok());
         self.pr.replying = replying.and_then(|id| pull.threads.iter().position(|t| t.id == id));
@@ -358,7 +363,12 @@ impl DiffView {
         self.pr.pull_files = (pull.files.iter().enumerate())
             .map(|(at, file)| (file.path.clone(), at))
             .collect();
+        let state = pull.merge_state;
+        if let Some(shown) = (self.pull.as_ref()).filter(|shown| shown.head_oid == pull.head_oid) {
+            pull.merge_state = shown.merge_state;
+        }
         self.pull = Some(pull);
+        self.take_merge_state(state, window, cx);
         self.show_waiting(cx);
         self.pr.checks_told = false;
         self.pr.full_range = None;
@@ -381,16 +391,42 @@ impl DiffView {
             })
             .detach();
         }
-        // GitHub works out whether it can be merged once asked: the answer is there soon after.
-        let merge_state = self.pull.as_ref().and_then(|p| p.merge_state);
-        if merge_state == Some(github::MergeState::Unknown) {
-            cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor().timer(MERGE_POLL).await;
-                let _ = this.update_in(cx, |this, window, cx| this.poll_pull(window, cx));
-            })
-            .detach();
-        }
         cx.notify();
+    }
+
+    /// Shows `state` as whether the pull request can be merged. GitHub works that out once asked,
+    /// so while it is unknown what was known stays, and GitHub is asked again soon, a few times.
+    fn take_merge_state(
+        &mut self,
+        state: Option<MergeState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pull) = self.pull.as_mut() else {
+            return;
+        };
+        let unknown = state == Some(MergeState::Unknown);
+        if pull.merge_state != state && !(unknown && pull.merge_state.is_some()) {
+            pull.merge_state = state;
+            cx.notify();
+        }
+        if !unknown {
+            self.pr.merge_asked = None;
+            return;
+        }
+        if self.pr.merge_asked.is_some() {
+            return;
+        }
+        self.pr.merge_asked = Some(cx.spawn_in(window, async move |this, cx| {
+            for _ in 0..MERGE_POLLS {
+                cx.background_executor().timer(MERGE_POLL).await;
+                let asked = this.update_in(cx, |this, window, cx| this.poll_pull(window, cx));
+                if asked.is_err() {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |this, _| this.pr.merge_asked = None);
+        }));
     }
 
     /// One [`PULL_POLL`] of the pull request: asks GitHub about it. With the window in the
@@ -476,11 +512,8 @@ impl DiffView {
         let mut checks_changed = false;
         if let Some(pull) = self.pull.as_mut() {
             checks_changed = pull.checks_state != status.checks_state;
-            if pull.merge_state != status.merge_state {
-                pull.merge_state = status.merge_state;
-                cx.notify();
-            }
         }
+        self.take_merge_state(status.merge_state, window, cx);
         if !window.is_window_active() {
             let was = self.pull.as_ref().and_then(|p| p.checks_state.as_deref());
             let running = was.is_some_and(|state| checks_passed(state).is_none());
@@ -529,6 +562,16 @@ impl DiffView {
             || self.pr.editing_pull
             || self.sending
             || Rc::strong_count(&self.pr.writes) > 1
+    }
+
+    /// Reads the pull request again, now or once nothing holds that.
+    pub(super) fn read_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.holds_refresh() {
+            true => self.pr.held = true,
+            false => {
+                let _ = self.refresh_pull(window, cx);
+            }
+        }
     }
 
     /// Reads the pull request again when a held change (see [`DiffView::polled`]) is no
@@ -718,7 +761,8 @@ impl DiffView {
                     Some(_) => "read the pull request",
                     None => "refresh",
                 };
-                self.pr.sync_error = Some(format!("could not {what}: {error}"));
+                // Not over what went wrong since it began.
+                (self.pr.sync_error).get_or_insert(format!("could not {what}: {error}"));
                 return;
             }
         };
@@ -790,7 +834,14 @@ impl DiffView {
         self.base = base;
         self.rev = Some(pull.head_oid.clone());
         self.pr.partial = false;
+        let pushed = self.pushed(&pull);
         self.set_pull(pull, window, cx);
+        if let Some(pushed) = pushed {
+            // What is confirmed is what was looked at.
+            self.pr.merging = None;
+            self.pr.finish = Finish::Comment;
+            self.notice = Some(pushed);
+        }
         let threads = self.pull.as_ref().map_or(&[][..], |p| &p.threads[..]);
         let ids: HashSet<&String> = threads.iter().map(|t| &t.id).collect();
         self.pr.panel_threads.retain(|id| ids.contains(id));
@@ -809,6 +860,21 @@ impl DiffView {
         }
         self.go_to_wanted(window, cx);
         self.follow_head(cx);
+    }
+
+    /// What to say when `pull`, read again, has another head than the one shown while the user is
+    /// about to merge or review that.
+    fn pushed(&self, pull: &PullRequest) -> Option<String> {
+        let shown = self.pull.as_ref()?;
+        let about_to = self.pr.merging.is_some() || self.pr.finishing;
+        if !about_to || self.pr.opening.is_some() || shown.head_oid == pull.head_oid {
+            return None;
+        }
+        Some(match pull.commits.checked_sub(shown.commits) {
+            None | Some(0) => "its commits were replaced: look at the changes again".into(),
+            Some(1) => "a commit was pushed: look at it before you go on".into(),
+            Some(new) => format!("{new} commits were pushed: look at them before you go on"),
+        })
     }
 
     /// The pull request's review threads on the shown file (REVIEW-4), as indexes into its
@@ -1465,7 +1531,7 @@ impl DiffView {
         if self.thread_waits(index) {
             return Err(outbox::UNSENT.into());
         }
-        let (pull, review) = self.review_target()?;
+        let target = self.review_target()?;
         self.sending = true;
         self.pr.sync_error = None;
         self.notice = None;
@@ -1479,8 +1545,8 @@ impl DiffView {
         };
         let sent = crate::busy::spawn("Posting reply...", cx, async move {
             if in_review {
-                review::send_in_review(connect, &pull, review, |client, review| {
-                    client.reply(&thread, &body, Some(review))
+                review::send_in_review(connect, target, |client, pending| {
+                    client.reply(&thread, &body, Some(&pending.review))
                 })
             } else {
                 (
