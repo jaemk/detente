@@ -16,6 +16,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A run of tests says how many failed and passed, lists those that failed, a click going to why, and runs
   only those again (Run failed). Errors, warnings, and passed tests are colored in its output, its tab's
   icon turns green or red, and a window behind others notifies when it ends.
+- Run Test Here (`ctrl-shift-r`, `cmd-shift-r` on macOS) runs the test at the cursor, or those of its file,
+  in a file or in a diff, as does a click on the mark beside a test's line. For `cargo test`,
+  `cargo nextest`, Go, pytest, Jest, Vitest, `mix test`, and RSpec.
 - The settings tab finds settings by name, description, or key (`ctrl-f`, `cmd-f` on macOS), marks the
   ones the settings file changes, shows only those with Changed, and puts one back with Default.
 - Settings `wrap_lines` (whether files open with long lines wrapped) and `diff.all_files` (whether diffs

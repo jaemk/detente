@@ -3,15 +3,17 @@
 use std::time::Duration;
 
 use detente_core::navigate::{Location, Symbol};
+use detente_core::test_here;
 use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon, IconName, Sizable as _, h_flex};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
-    StatefulInteractiveElement, Styled, div, px,
+    AppContext as _, Context, CursorStyle, DispatchPhase, EventEmitter, HitboxBehavior,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, PathBuilder,
+    Pixels, StatefulInteractiveElement, Styled, div, point, px,
 };
 
-use super::CodeView;
+use super::{CodeView, GUTTER_WIDTH};
 use crate::chrome::{that_fit, width_of};
 
 /// Between a chevron and its name, and half of what is between the path's parts.
@@ -28,9 +30,16 @@ const SETTLE: Duration = Duration::from_millis(300);
 #[derive(Default)]
 pub(super) struct Symbols {
     list: Vec<Symbol>,
+    /// The lines that start a test that can be run by itself, in a work tree file.
+    tests: Vec<usize>,
     /// Which reading is the latest.
     epoch: u64,
 }
+
+/// Asks the window to run the test that starts at a line (0-based).
+pub struct RunTestAt(pub usize);
+
+impl EventEmitter<RunTestAt> for CodeView {}
 
 /// The declarations `line` is in, outermost first.
 fn around(symbols: &[Symbol], line: usize) -> Vec<&Symbol> {
@@ -49,6 +58,7 @@ impl CodeView {
     pub(super) fn forget_symbols(&mut self) {
         self.symbols = Symbols {
             list: Vec::new(),
+            tests: Vec::new(),
             epoch: self.symbols.epoch + 1,
         };
     }
@@ -66,6 +76,7 @@ impl CodeView {
         if self.scratch {
             return;
         }
+        let root = self.marks_changes().then(|| self.repo.root().to_owned());
         cx.spawn(async move |this, cx| {
             if !after.is_zero() {
                 cx.background_executor().timer(after).await;
@@ -76,20 +87,94 @@ impl CodeView {
             let Ok(Some(text)) = text else {
                 return;
             };
-            let list = cx
-                .background_spawn(async move {
-                    let text = text.to_string();
-                    detente_core::declarations::outline(&path, &text)
-                })
-                .await;
+            let read = cx.background_spawn(async move {
+                let text = text.to_string();
+                let list = detente_core::declarations::outline(&path, &text);
+                let tests = root.map(|root| test_here::lines(&root, &path, &text, &list));
+                (list, tests.unwrap_or_default())
+            });
+            let (list, tests) = read.await;
             let _ = this.update(cx, |this, cx| {
-                if this.symbols.epoch == epoch && this.symbols.list != list {
-                    this.symbols.list = list;
+                let now = &mut this.symbols;
+                if now.epoch == epoch && (now.list != list || now.tests != tests) {
+                    (now.list, now.tests) = (list, tests);
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    /// The lines (0-based) marked as a test's, which run it when clicked.
+    pub fn tests_marked(&self) -> &[usize] {
+        &self.symbols.tests
+    }
+
+    /// Where the mark of the test at `line` is drawn, when it is in view.
+    pub fn test_bounds(&self, line: usize, cx: &gpui::App) -> Option<gpui::Bounds<Pixels>> {
+        let editor = self.editor.read(cx);
+        let (height, rows) = (editor.line_height()?, editor.visible_row_range()?);
+        let view = editor.input_bounds();
+        let text = editor.text();
+        if !rows.contains(&line) || line >= text.len_lines(ropey::LineType::LF) {
+            return None;
+        }
+        let at = text.line_to_byte_idx(line, ropey::LineType::LF);
+        let top = editor.range_to_bounds(&(at..at))?.top();
+        let size = gpui::size(px(GUTTER_WIDTH), height);
+        let inside = top >= view.top() && top + height <= view.bottom();
+        inside.then(|| gpui::Bounds::new(point(view.left(), top), size))
+    }
+
+    /// Paints a mark left of the line numbers where a test starts; clicking one runs it.
+    pub(super) fn paint_tests(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity();
+        let theme = cx.theme();
+        let (quiet, over) = (theme.muted_foreground.opacity(0.7), theme.success);
+        let tests = self.symbols.tests.clone();
+        let of = view.clone();
+        gpui::canvas(
+            move |_, window, cx| {
+                let drawn = tests.into_iter().filter_map(|line| {
+                    let bounds = of.read(cx).test_bounds(line, cx)?;
+                    Some((line, bounds))
+                });
+                let drawn: Vec<_> = drawn.collect();
+                let hit = |bounds| window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                let hits: Vec<_> = drawn.iter().map(|(_, bounds)| *bounds).map(hit).collect();
+                (drawn.into_iter().zip(hits)).collect::<Vec<_>>()
+            },
+            move |_, drawn, window, _| {
+                for ((line, bounds), hit) in drawn {
+                    let (center, half) = (bounds.center(), px(4.));
+                    let left = center.x - px(3.);
+                    let mut path = PathBuilder::fill();
+                    path.move_to(point(left, center.y - half));
+                    path.line_to(point(left + px(7.), center.y));
+                    path.line_to(point(left, center.y + half));
+                    path.close();
+                    if let Ok(path) = path.build() {
+                        let color = if hit.is_hovered(window) { over } else { quiet };
+                        window.paint_path(path, color);
+                    }
+                    window.set_cursor_style(CursorStyle::PointingHand, &hit);
+                    let view = view.clone();
+                    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Bubble
+                            && event.button == MouseButton::Left
+                            && hit.is_hovered(window)
+                        {
+                            cx.stop_propagation();
+                            view.update(cx, |_, cx| cx.emit(RunTestAt(line)));
+                        }
+                    });
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
     }
 
     /// The path of the shown file, the declarations around the cursor, each leading to its line,

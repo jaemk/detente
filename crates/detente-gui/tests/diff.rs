@@ -2519,6 +2519,8 @@ fn a_right_click_is_for_the_selection_or_the_row_under_it(cx: &mut TestAppContex
         ["Go to Definition", "Peek Definition", "Find References"],
     );
     let open = [
+        // The file is one of Rust.
+        "Run Test Here",
         "Open in Code View",
         "Pull Request of Line",
         "Open in GitHub",
@@ -2528,6 +2530,8 @@ fn a_right_click_is_for_the_selection_or_the_row_under_it(cx: &mut TestAppContex
     let read = &["Mark Change Read or Unread"][..];
     let without: Vec<_> = [&line, read, &open].concat();
     let with: Vec<_> = [&line, read, &name, &open].concat();
+    // A removed line is in no test.
+    let removed: Vec<_> = [&line, read, &name, &open[1..]].concat();
     let same: Vec<_> = [&line[..], &name, &open].concat();
     assert_eq!(menu(vcx, "row-3", 125.), (3..4, same), "on a name");
     assert_eq!(
@@ -2544,13 +2548,13 @@ fn a_right_click_is_for_the_selection_or_the_row_under_it(cx: &mut TestAppContex
         (2..5, without),
         "not the cursor's"
     );
-    assert_eq!(menu(vcx, "row-1", 125.), (1..2, with.clone()));
+    assert_eq!(menu(vcx, "row-1", 125.), (1..2, removed));
 
     vcx.update(|_, cx| view.update(cx, |v, cx| v.toggle_split(cx)));
     vcx.run_until_parked();
     assert_eq!(menu(vcx, "right-2", 80.), (2..3, with));
-    // Picked from the menu, the sixth item opens the line in a code view.
-    vcx.simulate_keystrokes("down down down down down down enter");
+    // Picked from the menu, the item opens the line in a code view.
+    vcx.simulate_keystrokes("down down down down down down down down enter");
     vcx.run_until_parked();
     let shown = vcx.update(|_, cx| {
         let code = w.workspace.read(cx).active_view().unwrap().code().cloned();

@@ -65,6 +65,8 @@ The command is in a box at the top of the tab, to edit and run again with enter;
 
 With no pull request in front, Run Tests runs the tests of the work tree.
 
+`secondary-shift-r` (Run Test Here in the right-click menu) runs only the test at the cursor, or outside of one the tests of its module, class, or file: in a work tree file, saving it first, or in a pull request's diff, in its hidden copy. In a work tree file a click on the triangle beside a test's line does the same. **Run again**, or the same key in the tab, runs it again, and **Run all** goes back to all of them. The command is made from the one in the box, narrowed: for `cargo test`, `cargo nextest run`, `go test`, `pytest`, `mix test`, and `rspec`, and for a `test` script of `package.json` that runs Jest or Vitest. In a Rust workspace only the file's package and target are built.
+
 ## Reviewing
 
 While you are not typing in a box, each step has one key:

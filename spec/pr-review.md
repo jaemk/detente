@@ -817,3 +817,25 @@ text until Show is pressed.
 
 Not here: pinning and transferring an issue, and projects. Not verified against GitHub: what
 changes something (`crates/detente-gui/tests/about.rs` answers in its place).
+
+## REVIEW-16 Running one test
+
+Run the test being read, without typing its name.
+
+Built: `RunTestHere` (`secondary-shift-r`, Review > Run Test Here, and the menu of a file and of a
+diff) runs the test at the cursor in the tab of REVIEW-12: of the work tree for a work tree file,
+whose unsaved edits are saved first, and for the work tree's changes; of the pull request for its
+diff and for a file at its head, asked about first as there. Outside of a test it is the module,
+class, or group the cursor is in, else the file. In a work tree file each line that names a test has
+a mark in the gutter that runs it (`CodeView::paint_tests`). In the tab the box keeps the command
+that runs all, the status line names the test, Run again and the same key run it again, and Run all
+runs all.
+
+`detente_core::test_here::Test` tells the test from the file's text (its declarations and what is
+said right above them; the titles and the indentation of Jest's and Vitest's) and makes the command
+from the usual one: what chooses packages, targets, and tests in it is replaced, the rest is kept.
+One that is not of the file's language, or is several, gives way to the language's own. For Rust it
+names the package's manifest, the target the file is part of, and the test's whole name with
+`--exact`, but for tests that run as several and files that are parts of others, which go by the end
+or the start of their name. Elixir's and RSpec's go by their line. Tests of Node, Mocha, Java, and
+others cannot be run by themselves here.

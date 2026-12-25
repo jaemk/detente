@@ -358,6 +358,9 @@ actions!(
         RunTests,
         /// Run again only the tests that failed in the run shown.
         RunFailedTests,
+        /// Run the test at the cursor, else those of its file, in a tab; in the tab, that one
+        /// again (REVIEW-16).
+        RunTestHere,
         /// Show the shown repository's commit graph (GITOPS-8).
         ShowGraph,
         /// List branches to merge one into the one checked out (GITOPS-5).
@@ -1194,6 +1197,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-n", "ctrl-alt-n"), NextReview, w),
         KeyBinding::new(secondary("cmd-alt-o", "ctrl-alt-o"), ListIssues, w),
         KeyBinding::new(secondary("cmd-alt-u", "ctrl-alt-u"), ListRuns, w),
+        KeyBinding::new(secondary("cmd-shift-r", "ctrl-shift-r"), RunTestHere, w),
         KeyBinding::new(secondary("cmd-alt-r", "ctrl-alt-r"), MarkReviewed, w),
         KeyBinding::new(secondary("cmd-alt-s", "ctrl-alt-s"), SwitchBranch, w),
         KeyBinding::new(secondary("cmd-alt-g", "ctrl-alt-g"), ShowGraph, w),
@@ -1550,6 +1554,7 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Compare With...", CompareWith),
                 MenuItem::action("Mark Work Tree Reviewed", MarkReviewed),
                 MenuItem::action("Run Tests", RunTests),
+                MenuItem::action("Run Test Here", RunTestHere),
                 MenuItem::action("Run Failed Tests Again", RunFailedTests),
                 MenuItem::separator(),
                 MenuItem::action("Mark File Viewed", ToggleViewed),
