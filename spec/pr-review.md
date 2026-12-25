@@ -313,7 +313,9 @@ cancelled check again (`PullAction::RerunFailed`, `Client::rerun_failed_jobs`), 
 reads the pull request; GitHub's refusal is shown. Agents have no tool for it.
 A check the base branch's rules require says so (`PullRequest::requires_check`).
 A check that a later run of the same workflow has again, for the same event, is left out,
-as on GitHub; with a token that may not read workflow runs, every run's checks are listed. A
+as on GitHub; with a token that may not read workflow runs, every run's checks are listed. GitHub's
+combined state counts those left out, so with such ones, and no more than 100 checks, the state is
+that of the checks listed (`timeline::checks`); the lists show GitHub's. A
 reviewer who reviewed has a button requesting their review again
 (`Client::request_review`, by the user's node id; not for a team), after which they show as
 requested, or, when they had requested changes, as that with a clock, since it stands until they
