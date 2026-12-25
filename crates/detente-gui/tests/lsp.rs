@@ -1581,6 +1581,116 @@ fn work_tree_diffs_show_diagnostics_on_their_rows(cx: &mut TestAppContext) {
     assert_eq!(started.lock().unwrap().len(), 2);
 }
 
+#[gpui::test]
+fn a_diff_says_what_a_name_is_where_the_mouse_rests(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let d = dir.path();
+    std::fs::write(d.join("main.rs"), "fn main() {\n    helper(1);\n}\n").unwrap();
+    let root: PathBuf = repo.root().to_owned();
+    let (servers, started) = fakes(|root, method| match method {
+        "textDocument/hover" => json!({"contents": "fn helper()"}),
+        "textDocument/didOpen" => json!({
+            "method": "textDocument/publishDiagnostics",
+            "params": {
+                "uri": file_uri(&root.join("main.rs")),
+                "diagnostics": [diagnostic(1, 11, 12, 1, "takes no arguments")],
+            },
+        }),
+        _ => Value::Null,
+    });
+    cx.update(detente_gui::init);
+    let global = LanguageServers(servers.clone());
+    cx.update(|cx| cx.set_global(global));
+    let open = Command::OpenDiff {
+        repo: d.to_path_buf(),
+        path: Some("main.rs".into()),
+        base: None,
+        rev: None,
+        pane: None,
+    };
+    assert!(run(cx, open).is_ok());
+    wait_running(&servers, &root, "main.rs");
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    poll(vcx, &client, 1);
+    let received = started.lock().unwrap()[0].clone();
+    let hovers = || received.method("textDocument/hover");
+    let said = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let (problems, says) = view.read(cx).hovered()?;
+            let problems = problems.into_iter().map(str::to_owned).collect::<Vec<_>>();
+            Some((problems, says.map(str::to_owned)))
+        })
+    };
+    let helper = Some((Vec::new(), Some("fn helper()".to_owned())));
+    let rest = |vcx: &mut VisualTestContext| {
+        vcx.executor().advance_clock(Duration::from_millis(350));
+    };
+
+    // Rows: fn main() {, -helper();, +helper(1);, }. At the caret, by its keys.
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.set_caret(2, 6, window, cx)));
+    vcx.run_until_parked();
+    let keys = format!("{0}-k {0}-i", detente_gui::SECONDARY);
+    vcx.simulate_keystrokes(&keys);
+    assert_eq!(said(vcx), helper);
+    let panel = vcx.debug_bounds("diff-hover").expect("shown");
+    let row = vcx.debug_bounds("row-2").unwrap();
+    assert!(
+        panel.top() >= row.bottom() - gpui::px(2.),
+        "below: no room above"
+    );
+    assert_eq!(
+        hovers()[0]["params"]["position"],
+        json!({"line": 1, "character": 4})
+    );
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(said(vcx), None);
+    let caret = vcx.update(|_, cx| view.read(cx).caret().map(|(_, at)| at));
+    assert_eq!(caret, Some(6), "escape only closed it");
+
+    // Where the mouse rests, and once only.
+    let at = gpui::point(panel.left() + gpui::px(4.), row.center().y);
+    let none = gpui::Modifiers::none();
+    vcx.simulate_mouse_move(at, None, none);
+    assert_eq!(said(vcx), None, "not while it passes");
+    assert_eq!(hovers().len(), 1);
+    rest(vcx);
+    assert_eq!(said(vcx), helper);
+    vcx.simulate_mouse_move(at + gpui::point(gpui::px(3.), gpui::px(1.)), None, none);
+    rest(vcx);
+    assert_eq!((said(vcx), hovers().len()), (helper.clone(), 2));
+
+    // It stays while the mouse is on it, and closes once the mouse is elsewhere.
+    let panel = vcx.debug_bounds("diff-hover").unwrap();
+    vcx.simulate_mouse_move(panel.center(), None, none);
+    rest(vcx);
+    assert_eq!(said(vcx), helper);
+    let away = gpui::point(row.right() - gpui::px(20.), row.top() - gpui::px(8.));
+    vcx.simulate_mouse_move(away, None, none);
+    rest(vcx);
+    assert_eq!(said(vcx), None);
+
+    // A problem is said where it is underlined, whatever the server knows of it.
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.set_caret(2, 11, window, cx)));
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes(&keys);
+    let (problems, _) = said(vcx).expect("shown");
+    assert_eq!(problems, ["takes no arguments"]);
+
+    // The removed line is of a version no server reads.
+    let asked = hovers().len();
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.set_caret(1, 6, window, cx)));
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes(&keys);
+    assert_eq!((said(vcx), hovers().len()), (None, asked));
+    let status = vcx.update(|_, cx| view.read(cx).status.clone());
+    let needs = "a hover needs the file's language server running";
+    assert_eq!(status.as_deref(), Some(needs));
+}
+
 /// Servers whose command for rust is `program`, which is not installed, started by `start`.
 fn not_installed(program: &str, start: Box<detente_core::lsp::Starter>) -> Arc<Servers> {
     let settings = Lsp {

@@ -11,6 +11,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The welcome page opens a pull request, an issue, or anything else by its link or `OWNER/NAME#N`.
 - Web addresses in files, job logs, and diffs open with a `secondary-click`, `f12`, or Open Link in the
   right-click menu. In a commit's message they are links, as are `#12`, `owner/name#12`, and whole hashes.
+- In a diff, `alt-f12` (or Peek Definition in the right-click menu) shows a definition by its row. The mouse
+  resting on a name, or `ctrl-k ctrl-i` (`cmd` on macOS), shows its type, its docs, and the problems there.
 - The settings tab finds settings by name, description, or key (`ctrl-f`, `cmd-f` on macOS), marks the
   ones the settings file changes, shows only those with Changed, and puts one back with Default.
 - Settings `wrap_lines` (whether files open with long lines wrapped) and `diff.all_files` (whether diffs

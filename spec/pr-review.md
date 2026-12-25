@@ -606,8 +606,10 @@ renamed file for a removed row), where definitions and references are a key away
 a row's text places a caret there, drawn under its character, and left and right move it in the
 cursor's line; escape removes it. With the caret on an identifier, F12 searches for its
 definitions instead, and shift-F12 (`FindReferences`) for its references (NAVIGA-2), in the
-row's revision, listed in a code view's picker. A right-click places the cursor and the caret
-(keeping the selection when the row is in it) and offers Comment, Copy, Go to Definition and
+row's revision, listed in a code view's picker. Alt-F12 peeks at the definition by the row
+(NAVIGA-4), and a rest of the mouse on an identifier shows what its language server says of it
+(NAVIGA-7). A right-click places the cursor and the caret
+(keeping the selection when the row is in it) and offers Comment, Copy, Go to Definition, Peek Definition, and
 Find References when the caret is on an identifier, Open in Code View (`OpenLineInCode`), and
 Open in GitHub (`DiffView::menu_items`). In a diff of the work tree, an identifier in a row of the work
 tree's file asks its language server first (NAVIGA-8), at its place in the file on disk, and

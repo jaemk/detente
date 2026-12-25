@@ -9,7 +9,7 @@ use detente_core::resolution::Region;
 use gpui::component::Theme;
 use gpui::component::native_menu::NativeMenu;
 use gpui::{
-    Action, Anchor, AppContext as _, Context, FocusHandle, HighlightStyle, InteractiveElement as _,
+    Action, AppContext as _, Context, FocusHandle, HighlightStyle, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, Point, Task, Window, anchored, deferred, point, px,
 };
 
@@ -337,17 +337,7 @@ impl ConflictView {
         let line = (self.nav.spot.get())
             .filter(|line| line.top() >= rows.top() && line.bottom() <= rows.bottom());
         let width = (rows.size.width - px(32.)).min(px(720.)).max(px(240.));
-        let (anchor, top, room) = match line {
-            Some(line) if line.bottom() > rows.center().y => {
-                (Anchor::BottomLeft, line.top(), line.top() - rows.top())
-            }
-            Some(line) => (
-                Anchor::TopLeft,
-                line.bottom(),
-                rows.bottom() - line.bottom(),
-            ),
-            None => (Anchor::TopLeft, rows.top(), rows.size.height),
-        };
+        let (anchor, top, room) = crate::peek::beside(line, rows);
         let left = line.map_or(rows.left(), |line| line.left());
         let left = left.min(rows.right() - width - px(16.)).max(rows.left());
         let close = cx.listener(|this, _, window, cx| this.close_peek(false, window, cx));

@@ -7,11 +7,13 @@ use std::hash::{DefaultHasher, Hash, Hasher as _};
 use std::sync::OnceLock;
 
 use detente_core::github::{DETAILS, Details, fold_details, link_references, task_at};
-use gpui::component::text::{MarkdownExtensions, MarkdownNode, TextView, markdown_ast};
+use gpui::component::text::{
+    MarkdownExtensions, MarkdownNode, TextView, TextViewStyle, markdown_ast,
+};
 use gpui::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, Global, Hsla, MouseButton, SharedString,
-    StyleRefinement, Window, div, prelude::*, px,
+    StyleRefinement, Window, div, prelude::*, px, rems,
 };
 
 use crate::chrome::{CopyButton, clicked, link_target};
@@ -65,6 +67,23 @@ pub fn github(id: impl Into<ElementId>, markdown: &str, page: &str) -> TextView 
                 None => log::info!("not opened: {url}"),
             },
         )
+}
+
+/// [`text`] a language server says of a name, in a panel by it: compact, its signatures as plain
+/// lines, for the panel is a box already.
+pub(crate) fn hover(id: impl Into<ElementId>, markdown: &str, cx: &App) -> TextView {
+    let signature = StyleRefinement::default()
+        .bg(cx.theme().transparent)
+        .p_0()
+        .border_0()
+        .rounded_none();
+    let style = TextViewStyle::default()
+        .paragraph_gap(rems(0.5))
+        .heading_font_size(|_, base| base)
+        .code_block(signature);
+    text(id, markdown)
+        .style(style)
+        .code_block_actions(|_, _, _| gpui::Empty)
 }
 
 /// [`github`] of a description the viewer may edit: a click on the box of a task calls `tick` with

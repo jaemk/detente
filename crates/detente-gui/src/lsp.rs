@@ -23,6 +23,8 @@ use gpui::{
 };
 use lsp_types::DiagnosticSeverity;
 
+use crate::diff::ServerPlace;
+
 /// How long a definition or reference request waits for the server before searching instead.
 pub const WAIT: Duration = Duration::from_secs(5);
 
@@ -749,6 +751,83 @@ pub fn ask_server(
     Ok(match places(&client, ask, path, text, offset)? {
         (found, Some(outside)) if found.is_empty() => outside,
         (found, _) => found,
+    })
+}
+
+/// What [`look_up`] found.
+pub struct Found {
+    /// Whether the server says the name is defined only outside the work tree, in no file.
+    pub outside: bool,
+    pub places: Vec<Location>,
+    /// The first's path and text when it is outside the work tree.
+    pub read: Option<(PathBuf, String)>,
+}
+
+/// Looks `name` up in revision `rev` of `repo` (the work tree when `None`), off the UI thread: the
+/// language server answers first when one reads the file `at` is in (NAVIGA-8), else the revision
+/// is searched for what a search finds.
+pub fn look_up(
+    repo: Repo,
+    rev: Option<String>,
+    name: String,
+    ask: Ask,
+    at: Option<ServerPlace>,
+    cx: &mut App,
+) -> Task<Result<Found, String>> {
+    let asked = at.and_then(|at| {
+        start(&at.root, &at.path, cx);
+        Some((running(&at.root, &at.path, cx)?, at))
+    });
+    cx.background_spawn(async move {
+        let at = asked.and_then(|(client, at)| {
+            let (text, byte) = at.read()?;
+            Some((client, at.path, text, byte))
+        });
+        let found = |outside, places: Vec<Location>| Found {
+            outside,
+            read: crate::code::read_outside(&places),
+            places,
+        };
+        if !ask.searched() {
+            let (client, path, text, byte) = match at {
+                Some((client, path, text, byte)) => (Some(client), path, text, byte),
+                None => (None, PathBuf::new(), String::new(), 0),
+            };
+            let places = ask_server(client, ask, &path, &text, byte)?;
+            return Ok(found(false, places));
+        }
+        if let Some((client, path, text, byte)) = at
+            && let Some(places) = self::ask(Some(client), ask, &path, &text, byte)
+        {
+            // An empty answer from the server: defined outside the work tree only.
+            return Ok(found(places.is_empty(), places));
+        }
+        let places = match ask {
+            Ask::References => repo.references(rev.as_deref(), &name),
+            _ => repo.definitions(rev.as_deref(), &name),
+        };
+        Ok(found(false, places.map_err(|e| e.to_string())?))
+    })
+}
+
+/// Asks the server that reads the file `at` is in, if one runs, what it says of the symbol there, as
+/// Markdown (NAVIGA-7).
+pub fn hover(
+    at: ServerPlace,
+    cx: &App,
+) -> Option<impl FnOnce(&App) -> Task<Option<String>> + use<>> {
+    let client = running(&at.root, &at.path, cx)?;
+    Some(move |cx: &App| {
+        cx.background_spawn(async move {
+            let (text, byte) = at.read()?;
+            match client.hover(&at.path, &text, byte, HOVER_WAIT) {
+                Ok(hover) => hover.map(|hover| hover_markdown(hover.contents)),
+                Err(error) => {
+                    log::debug!("language server: {error}");
+                    None
+                }
+            }
+        })
     })
 }
 

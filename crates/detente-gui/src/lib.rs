@@ -1095,6 +1095,8 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-r", "ctrl-r"), RefreshPull, d),
         KeyBinding::new("f12", OpenInCode, d),
         KeyBinding::new("shift-f12", FindReferences, d),
+        KeyBinding::new("alt-f12", PeekDefinition, d),
+        KeyBinding::new(secondary("cmd-k cmd-i", "ctrl-k ctrl-i"), ShowHover, d),
         KeyBinding::new("ctrl-f12", GoToImplementation, d),
         KeyBinding::new("left", CaretLeft, d),
         KeyBinding::new("right", CaretRight, d),

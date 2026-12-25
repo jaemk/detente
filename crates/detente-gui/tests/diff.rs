@@ -2516,7 +2516,7 @@ fn a_right_click_is_for_the_selection_or_the_row_under_it(cx: &mut TestAppContex
     };
     let (line, name) = (
         ["Comment for the Agent", "Copy"],
-        ["Go to Definition", "Find References"],
+        ["Go to Definition", "Peek Definition", "Find References"],
     );
     let open = [
         "Open in Code View",
@@ -3353,6 +3353,76 @@ fn a_commits_diff_goes_to_the_commits_beside_it(cx: &mut TestAppContext) {
     assert_eq!(shown(vcx), is("four", "b.rs", "b.rs"));
     click(vcx, "whole-commit");
     assert_eq!(shown(vcx), is("four", "b.rs c.rs", "b.rs"));
+}
+
+#[gpui::test]
+fn a_diff_peeks_at_a_definition(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("lib.rs"), "// first\npub fn helper() {}\n").unwrap();
+    std::fs::write(d.join("a.rs"), "fn main() {\n    helper();\n}\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "two"]);
+    std::fs::write(d.join("lib.rs"), "pub fn helper(n: u8) {}\n").unwrap();
+    std::fs::write(d.join("a.rs"), "fn main() {\n    helper(1);\n}\n").unwrap();
+    git(d, &["commit", "-qam", "three"]);
+    let shown = diff(d, "a.rs", Some("HEAD~1"), Some("HEAD"));
+    assert_eq!(run(cx, shown), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let view = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    // Rows: fn main() {, -helper();, +helper(1);, }.
+    let peek = |vcx: &mut VisualTestContext, row: usize| {
+        vcx.update(|window, cx| view.update(cx, |v, cx| v.set_caret(row, 6, window, cx)));
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("alt-f12");
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let peek = view.read(cx).peek().expect("peeking");
+            (peek.shown().unwrap().line, peek.lines())
+        })
+    };
+    // Each line's own version of it, under the line, without a code view.
+    let line = |number: usize, text: &str| (number, text.to_owned());
+    let old = vec![line(1, "// first"), line(2, "pub fn helper() {}")];
+    assert_eq!(peek(vcx, 1), (1, old));
+    vcx.simulate_keystrokes("escape");
+    let closed = vcx.update(|_, cx| view.read(cx).peek().is_none());
+    assert!(closed);
+    let new = vec![line(1, "pub fn helper(n: u8) {}")];
+    assert_eq!(peek(vcx, 2), (0, new));
+    let panel = vcx.debug_bounds("diff-peek").expect("the panel");
+    let row = vcx.debug_bounds("row-2").unwrap();
+    assert!(
+        panel.top() >= row.bottom() - gpui::px(2.) && panel.top() < row.bottom() + gpui::px(4.)
+    );
+    let tabs = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| w.workspace.read(cx).panes()[0].tabs.len())
+    };
+    assert_eq!(tabs(vcx), 1);
+
+    // Enter goes there.
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(tabs(vcx), 2);
+    vcx.update(|_, cx| {
+        let shown = w.workspace.read(cx).active_view().unwrap().clone();
+        let code = shown.code().expect("a code view").read(cx);
+        assert_eq!(code.location.path, Path::new("lib.rs"));
+        assert_eq!((code.location.line, code.location.column), (0, 7));
+        assert_eq!(code.rev.as_deref(), Some("HEAD"));
+    });
+
+    // Nothing to peek at is said.
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.clear_selection(cx);
+            v.peek_definition(window, cx);
+            assert_eq!(v.status.as_deref(), Some("no identifier at the caret"));
+        })
+    });
 }
 
 #[gpui::test]

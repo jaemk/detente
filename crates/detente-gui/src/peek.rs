@@ -11,13 +11,30 @@ use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, ClickEvent, Context, Div, InteractiveElement, ParentElement, Pixels, Stateful, Styled,
-    Window, div, px,
+    Anchor, App, Bounds, ClickEvent, Context, Div, InteractiveElement, ParentElement, Pixels,
+    Stateful, Styled, Window, div, px,
 };
 
 /// Lines a peek shows before the definition's, and in all.
 const BEFORE: usize = 2;
 const LINES: usize = 16;
+
+/// Where a panel about `line` goes within `area`: which of its corners is there, the height, and
+/// the room it has. Below the line, or above it when it is in the lower half; at the top when the
+/// line is out of view.
+pub(crate) fn beside(
+    line: Option<Bounds<Pixels>>,
+    area: Bounds<Pixels>,
+) -> (Anchor, Pixels, Pixels) {
+    let line = line.filter(|at| at.top() >= area.top() && at.bottom() <= area.bottom());
+    match line {
+        Some(at) if at.bottom() > area.center().y => {
+            (Anchor::BottomLeft, at.top(), at.top() - area.top())
+        }
+        Some(at) => (Anchor::TopLeft, at.bottom(), area.bottom() - at.bottom()),
+        None => (Anchor::TopLeft, area.top(), area.size.height),
+    }
+}
 
 /// The definitions of an identifier, one of them shown.
 pub struct Peek {
