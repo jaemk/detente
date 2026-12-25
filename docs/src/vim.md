@@ -103,7 +103,7 @@ What they remove is copied to the clipboard and kept in the unnamed register. On
 
 ## Macros
 
-`q` and a letter or digit records the keys typed next, including searches and ex commands, until `q` again. `@` and the register types them (`3@a` three times), and `@@` the last one played. Macros are kept apart from the text registers, for the view's life.
+`q` and a letter or digit records the keys typed next, including searches and ex commands, until `q` again. `@` and the register types them (`3@a` three times), and `@@` the last one played. A macro may play others, and ends at a command that fails: a motion that goes nowhere, a search with no match. Macros are kept apart from the text registers, for the view's life.
 
 `gc` knows comments by file extension (`//`, `#`, `--`, `;`, `%`, `"`, and `/* */` or `<!-- -->` around the line for CSS, HTML, XML, and Markdown); other files say so in the status line. `=` does not know a language's rules: each line gets the indentation of the line above it, a level more after an opening bracket and a level less before a closing one.
 

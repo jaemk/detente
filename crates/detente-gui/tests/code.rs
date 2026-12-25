@@ -3308,7 +3308,7 @@ fn vim_comment_needs_a_known_file_type(cx: &mut TestAppContext) {
 #[gpui::test]
 fn vim_macros_record_and_play(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
-    std::fs::write(dir.path().join("m.txt"), "a\nb\nc\nd\ne\nf\n").unwrap();
+    std::fs::write(dir.path().join("m.txt"), "a\nb\nc\nd\nef\nf\n").unwrap();
     let (view, cx) = open(cx, repo, None, at("m.txt", 0, 0));
     vim(cx);
     cx.simulate_keystrokes("q q");
@@ -3316,13 +3316,13 @@ fn vim_macros_record_and_play(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("shift-a ; escape j q");
     cx.run_until_parked();
     view.read_with(cx, |v, _| assert_eq!(v.status, "recorded @q"));
-    assert_eq!(text(&view, cx), "a;\nb\nc\nd\ne\nf\n");
+    assert_eq!(text(&view, cx), "a;\nb\nc\nd\nef\nf\n");
     cx.simulate_keystrokes("@ q");
     cx.run_until_parked();
-    assert_eq!(text(&view, cx), "a;\nb;\nc\nd\ne\nf\n");
+    assert_eq!(text(&view, cx), "a;\nb;\nc\nd\nef\nf\n");
     cx.simulate_keystrokes("2 @ @");
     cx.run_until_parked();
-    assert_eq!(text(&view, cx), "a;\nb;\nc;\nd;\ne\nf\n");
+    assert_eq!(text(&view, cx), "a;\nb;\nc;\nd;\nef\nf\n");
     // A search typed in a macro is in it.
     cx.simulate_keystrokes("q w / f");
     cx.simulate_keystrokes("enter x q g g @ w");
@@ -3330,6 +3330,58 @@ fn vim_macros_record_and_play(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "a;\nb;\nc;\nd;\ne\n\n");
     cx.simulate_keystrokes("@ z");
     view.read_with(cx, |v, _| assert_eq!(v.status, "no macro in @z"));
+}
+
+#[gpui::test]
+fn vim_macros_type_each_key_once_the_one_before_is_done(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "abcdef\n".repeat(5);
+    std::fs::write(dir.path().join("m.txt"), &source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("m.txt", 0, 0));
+    vim(cx);
+    let run = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        text(&view, cx)
+    };
+    let keys_of = |name: char, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.vim.macros[&name].len())
+    };
+    // An ex command, entered before the key after it.
+    run("q e : s / a / X enter j q", cx);
+    assert_eq!(run("2 @ e", cx), "Xbcdef\nXbcdef\nXbcdef\nabcdef\nabcdef\n");
+    run("u u u g g", cx);
+    // `.` in its place, and typed again when the macro is: only the `.` is recorded.
+    run("q r x . j 0 q", cx);
+    assert_eq!(keys_of('r', cx), 4);
+    assert_eq!(run("@ r", cx), "cdef\ncdef\nabcdef\nabcdef\nabcdef\n");
+    // A macro in a macro, up to the motion that fails on the last line.
+    run("q s @ r $ x 0 q", cx);
+    assert_eq!(keys_of('s', cx), 5);
+    assert_eq!(run("1 0 0 @ s", cx), "cdef\ncdef\ncdef\ncde\ncde\n");
+}
+
+#[gpui::test]
+fn what_fails_ends_a_vim_macro_and_a_repeated_change(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("m.txt"), "ab)\ncd\nef\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("m.txt", 0, 0));
+    vim(cx);
+    let run = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        text(&view, cx)
+    };
+    // `f)` finds nothing on the second line, so what was typed after it is not.
+    run("c f ) d d escape", cx);
+    assert_eq!(run("j .", cx), "dd\ncd\nef\n");
+    // Nor after a search that finds nothing.
+    run("q q / d enter x q", cx);
+    assert_eq!(run("3 @ q", cx), "\nc\nef\n");
+    view.read_with(cx, |v, _| assert_eq!(v.status, "not found: d"));
+    // One that plays itself ends on the last line.
+    assert_eq!(run("g g q w shift-i - escape j @ w q", cx), "-\nc\nef\n");
+    assert_eq!(run("@ w", cx), "-\n-c\n-ef\n");
 }
 
 #[gpui::test]

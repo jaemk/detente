@@ -372,6 +372,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Vim's `.` after a command that starts with `g` (`gcc`, `gcip`, `guw`) ran something else: it left out
   the `g`.
 - Whole lines put with vim's `p` and `P` keep the empty lines they end with.
+- Each key of a vim macro is typed once the one before is done. Those after a search or an ex command went
+  into its box, and `.` ran after all of them. A macro, or a change `.` repeats, ends at a command that
+  fails (a motion that goes nowhere, a search with no match), so `100@q` stops where it should.
 
 ## [0.16.0] - 2026-12-24
 

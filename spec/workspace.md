@@ -862,7 +862,8 @@ refuses all three), and
 command and returns to insert mode. `gc` (`gcc`) comments lines out or back in by the file's
 extension (`vim::comment_style`, `vim::toggle_comment`), and `=` (`==`) indents lines from the
 line above and their brackets (`vim::reindent`). `q` and a register records the keys typed in
-the view and its search box until `q`; `@` plays them, `@@` the last played. `ctrl-v` enters
+the view and its search box until `q`; `@` plays them, `@@` the last played: each key once what the
+one before did is done, until a command fails (`Vim::played`). `ctrl-v` enters
 block visual mode: the editor shows the cursor alone and the block's columns on each line are
 filled (`vim::block_ranges`); operators work per line, `I` and `A` repeat what is typed in the
 first line on the others.
