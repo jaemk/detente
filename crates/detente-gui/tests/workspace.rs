@@ -1637,6 +1637,63 @@ diff --git a/a.rs b/a.rs
 }
 
 #[gpui::test]
+fn a_patch_is_not_applied_over_unsaved_edits(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    // As agents write them: miscounted, and with no newline at the end.
+    let propose = Command::ProposePatch {
+        repo: d.to_path_buf(),
+        patch: "--- a/a.rs\n+++ b/a.rs\n@@ -1,9 +1,9 @@\n one\n-two\n+TWO\n three\n four".into(),
+        title: None,
+    };
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    run(cx, Target::Focused, propose).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let code = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        let tab = ws.tabs().find(|tab| tab.id == 1).unwrap();
+        tab.view.code().unwrap().clone()
+    });
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        let at = vcx.debug_bounds(selector).expect(selector).center();
+        vcx.simulate_click(at, gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|_, cx| ws.update(cx, |ws, _| ws.notice.take()))
+    };
+    let edit = |vcx: &mut VisualTestContext, text: &str| {
+        let text = text.to_owned();
+        vcx.update(|window, cx| {
+            code.update(cx, |code, cx| {
+                (code.editor).update(cx, |editor, cx| editor.set_value(text, window, cx))
+            })
+        });
+        vcx.run_until_parked();
+    };
+    let read = || std::fs::read_to_string(d.join("a.rs")).unwrap();
+    let why = Some("a.rs has unsaved edits: save it first".to_owned());
+    let (before, after) = ("one\ntwo\nthree\nfour\n", "one\nTWO\nthree\nfour\n");
+
+    edit(vcx, "mine\n");
+    assert_eq!(click(vcx, "accept-patch"), why);
+    assert_eq!(read(), before);
+    edit(vcx, before);
+    assert_eq!(click(vcx, "accept-patch"), None);
+    assert_eq!(read(), after);
+
+    // Nor is it taken back over them.
+    edit(vcx, "mine\n");
+    assert_eq!(click(vcx, "undo-patch"), why);
+    assert_eq!(read(), after);
+    edit(vcx, after);
+    assert_eq!(click(vcx, "undo-patch"), None);
+    assert_eq!(read(), before);
+}
+
+#[gpui::test]
 fn proposed_patches_are_edited_before_they_are_accepted(cx: &mut TestAppContext) {
     use detente_core::command::ProposalStatus;
     cx.update(detente_gui::init);

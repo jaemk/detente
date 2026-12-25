@@ -439,12 +439,10 @@ impl Workspace {
         if p.files.as_ref().is_some_and(Vec::is_empty) {
             return Err(format!("no files of proposal {id} are chosen"));
         }
-        if p.replaces.is_some() {
-            let files = p.files.clone().unwrap_or_else(|| p.paths.clone());
-            let root = p.repo.root().to_path_buf();
-            if let Some(path) = self.unsaved_among(&root, &files, cx) {
-                return Err(crate::files::unsaved(&path));
-            }
+        let files = p.files.clone().unwrap_or_else(|| p.paths.clone());
+        let root = p.repo.root().to_path_buf();
+        if let Some(path) = self.unsaved_among(&root, &files, cx) {
+            return Err(crate::files::unsaved(&path));
         }
         let p = self.proposing(id)?;
         p.deciding = true;
@@ -669,10 +667,15 @@ impl Workspace {
         file: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let taken = self.taken.as_mut().ok_or("no patch was accepted")?;
+        let taken = self.taken.as_ref().ok_or("no patch was accepted")?;
         if taken.undoing {
             return Err("the patch is being taken back".into());
         }
+        let files = file.as_ref().map_or(&taken.files[..], std::slice::from_ref);
+        if let Some(path) = self.unsaved_among(taken.repo.root(), files, cx) {
+            return Err(crate::files::unsaved(&path));
+        }
+        let taken = self.taken.as_mut().ok_or("no patch was accepted")?;
         taken.undoing = true;
         let (id, repo, patch) = (taken.id, taken.repo.clone(), taken.patch.clone());
         let (title, own) = (taken.title.clone(), taken.own);

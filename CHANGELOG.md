@@ -476,6 +476,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - With several patches of an agent waiting, Accept applied the oldest one also while the diff of another was in
   front. The side panel is about the one in front, its arrows go to the others' diffs, and only a patch whose
   diff is in view can be accepted. A click on a notification goes to the patch or question it was about.
+- An agent's patch is not applied to a file with unsaved edits, nor taken back from one: either the edits or
+  what the patch changed was lost.
 
 ## [0.16.0] - 2026-12-24
 
