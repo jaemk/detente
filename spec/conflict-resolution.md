@@ -24,7 +24,9 @@ A file opens as three panes: ours, the result, and theirs, with changes against 
 highlighted in each. The base can be shown as a fourth pane. The result pane is editable
 (NAVIGA-9). Conflicting regions are linked across panes and scroll together.
 
-Built as three aligned columns of one scrolling list, a row per region (CONFLI-4), with each
+Built as three aligned columns of one scrolling list, a row per region (CONFLI-4), or per 40 lines
+of a changed one, so that only what is near the view is laid out (ARCH-5,
+`crates/detente-gui/src/conflicts/rows.rs`), with each
 conflict's result editable (EditResult). The ours and theirs headings name their side
 (`Repo::side_names`): the branch checked out, or the commit when detached as in a rebase; and
 the branch at the commit being merged, picked, reverted, or replayed, or else that commit's short

@@ -26,12 +26,13 @@ mod cell;
 mod display;
 mod find;
 mod navigate;
+mod rows;
 mod stage;
 mod watch;
 pub use agent::view_of;
 use cell::Cell;
 pub use cell::{Gutter, identifiers};
-pub use display::{COLLAPSE_LINES, Show, display, display_numbers, display_styles};
+pub use display::{COLLAPSE_LINES, ROW_LINES, Show, display, display_numbers, display_styles};
 pub use find::{FindState, Match};
 pub use navigate::{ShowDefinitions, Word};
 
@@ -65,6 +66,8 @@ struct Column {
     starts: Vec<usize>,
     /// The line each region starts on, from 0.
     first_lines: Vec<usize>,
+    /// How many digits its line numbers take.
+    digits: usize,
     /// The theme `styles` are in.
     theme: Arc<HighlightTheme>,
     /// Sorted and not overlapping.
@@ -92,6 +95,9 @@ impl Column {
                 line
             })
             .collect();
+        self.digits = (line + text[at..].matches('\n').count() + 1)
+            .to_string()
+            .len();
         self.text = text;
         self.starts = starts;
         self.theme = theme.clone();
@@ -148,10 +154,9 @@ pub fn settled_by(region: &Region) -> Option<(&'static str, &'static str)> {
     })
 }
 
-/// Pixels of rows laid out beyond each edge of the viewport.
-const OVERDRAW: f32 = 400.0;
-/// About how high a row is, for scrolling past those not laid out yet.
-const ROW_HEIGHT: f32 = 60.0;
+/// Pixels of rows laid out beyond each edge of the viewport: a page in most windows, as the page
+/// keys stop at rows that are not.
+const OVERDRAW: f32 = 1200.0;
 /// What a key for the current conflict says where there is none.
 const NO_CONFLICT: &str = "no conflict in this file";
 /// A view narrower than this leaves its columns some of the files' room.
@@ -173,8 +178,10 @@ pub struct ConflictView {
     focus: FocusHandle,
     pub find: FindState,
     nav: navigate::Navigation,
-    /// The shown file's rows: one per region.
+    /// The shown file's rows.
     rows: ListState,
+    /// The first row of each of its regions, then how many rows there are (`rows.rs`).
+    starts: Vec<usize>,
     /// Rows built since the view opened.
     pub rows_built: usize,
     /// Whether the view was last drawn narrower than [`NARROW`].
@@ -250,7 +257,6 @@ impl ConflictView {
         agent::register(cx.entity().downgrade(), cx);
         let cursor = session.next_open(None);
         let file = cursor.map_or(0, |c| c.file);
-        let count = session.files.get(file).map_or(0, |f| f.regions.len());
         let operation = repo.as_ref().and_then(Repo::operation);
         let sides = repo.as_ref().map(Repo::side_names).unwrap_or_default();
         let commits = repo.as_ref().map(Repo::side_commits).unwrap_or_default();
@@ -277,8 +283,8 @@ impl ConflictView {
             focus,
             find: FindState::new(window, cx),
             nav: navigate::Navigation::new(cx),
-            rows: ListState::new(count, ListAlignment::Top, px(OVERDRAW))
-                .with_uniform_item_height(px(ROW_HEIGHT)),
+            rows: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
+            starts: vec![0],
             rows_built: 0,
             narrow: false,
             editing: None,
@@ -337,11 +343,44 @@ impl ConflictView {
     }
 
     /// Scrolls the rows by `lines` lines, and `pages` of what is in view less a line. The
-    /// current conflict stays.
+    /// current conflict stays. It stops at a row not laid out yet, which the list takes to have no
+    /// height: its own `scroll_by` goes past all of those.
     fn scroll(&self, lines: f32, pages: f32, window: &Window, cx: &mut Context<Self>) {
         let line = window.line_height();
         let page = (self.rows.viewport_bounds().size.height - line).max(line);
-        self.rows.scroll_by(line * lines + page * pages);
+        let to = |item_ix, offset_in_item| {
+            self.rows.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item,
+            });
+        };
+        // The list tells the bounds of the rows from the one at the top on.
+        let height = |row| {
+            to(row, px(0.));
+            self.rows.bounds_for_item(row).map(|row| row.size.height)
+        };
+        let top = self.rows.logical_scroll_top();
+        let mut row = top.item_ix;
+        let mut within = top.offset_in_item + line * lines + page * pages;
+        while within < px(0.) {
+            let Some(above) = row.checked_sub(1).and_then(height) else {
+                within = px(0.);
+                break;
+            };
+            row -= 1;
+            within += above;
+        }
+        while within > px(0.) {
+            match height(row) {
+                Some(height) if height > within => break,
+                Some(height) => {
+                    row += 1;
+                    within -= height;
+                }
+                None => within = px(0.),
+            }
+        }
+        to(row, within);
         cx.notify();
     }
 
@@ -351,8 +390,7 @@ impl ConflictView {
             self.file = file;
             self.find.left_file();
             self.nav.left_file();
-            let count = self.session.files.get(file).map_or(0, |f| f.regions.len());
-            self.rows.reset(count);
+            self.reset_rows();
         }
     }
 
@@ -412,9 +450,12 @@ impl ConflictView {
         self.status = self.summary();
     }
 
-    /// Scrolls row `ix` to the top, below one row of context, unless it is fully in view. Rows
-    /// far off screen have no measured height, so this scrolls by row, not by pixels.
-    fn reveal(&self, ix: usize) {
+    /// Scrolls the first row of region `region` to the top, below one row of context, unless it
+    /// is fully in view. Rows far off screen have no measured height, so this scrolls by row, not
+    /// by pixels.
+    fn reveal(&mut self, region: usize) {
+        self.split_rows();
+        let ix = self.rows_of(region).start;
         let view = self.rows.viewport_bounds();
         let shown = self
             .rows
@@ -530,10 +571,8 @@ impl ConflictView {
         self.staged.remove(&file);
         self.cursor = None;
         if self.file == file {
-            let count = self.session.files[file].regions.len();
-            let top = self.rows.logical_scroll_top();
-            self.rows.reset(count);
-            self.rows.scroll_to(top);
+            self.split_rows();
+            self.rows.remeasure();
         }
     }
 
@@ -608,7 +647,7 @@ impl ConflictView {
         self.markers = None;
         self.staged.remove(&at.file);
         if at.file == self.file {
-            self.rows.remeasure_items(at.region..at.region + 1);
+            self.rows.remeasure_items(self.rows_of(at.region));
         }
         true
     }
@@ -1617,6 +1656,7 @@ impl ConflictView {
             text: String::new(),
             starts: Vec::new(),
             first_lines: Vec::new(),
+            digits: 1,
             theme: theme.clone(),
             styles: Vec::new(),
         };
@@ -1658,8 +1698,7 @@ impl ConflictView {
     ) -> Option<(Vec<Option<usize>>, usize)> {
         let column = self.columns.get(&(file, side))?;
         let first = *column.first_lines.get(region)?;
-        let digits = (column.text.matches('\n').count() + 1).to_string().len();
-        Some((display_numbers(text, show, first), digits))
+        Some((display_numbers(text, show, first), column.digits))
     }
 
     /// What ours and theirs changed from the base in region `region` of file `file`, or where the
@@ -1683,9 +1722,11 @@ impl ConflictView {
             .clone()
     }
 
-    /// Row `i` of the shown file: region `i`'s ours, result, and theirs cells.
-    fn row(&mut self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+    /// Row `row` of the shown file: the ours, result, and theirs cells of a region, or of a part
+    /// of a long one.
+    fn row(&mut self, row: usize, cx: &mut Context<Self>) -> AnyElement {
         self.rows_built += 1;
+        let (i, part) = self.region_at(row);
         let (ours_changed, theirs_changed) = self.side_changes(self.file, i);
         let Some(region) = self
             .session
@@ -1740,24 +1781,27 @@ impl ConflictView {
         // Changed regions are never collapsed.
         let show = match region {
             Region::Unchanged(_) => self.find.show_in(i),
-            _ => Show::All,
+            _ => Show::Part(part),
         };
+        let before = part * ROW_LINES;
         let unresolved = region.result().is_none();
         let conflict = matches!(region, Region::Conflict { .. });
         // What settled it, right of the result, which keeps clear of it.
-        let label = settled_by(region).map(|(label, tip)| {
-            div()
-                .id(("settled", i))
-                .debug_selector(move || format!("settled-{i}"))
-                .flex_none()
-                .pr_1()
-                .child(crate::chrome::chip(label, theme.muted_foreground))
-                .tooltip(move |window, cx| {
-                    gpui::component::tooltip::Tooltip::new(tip).build(window, cx)
-                })
-        });
+        let label = settled_by(region)
+            .filter(|_| part == 0)
+            .map(|(label, tip)| {
+                div()
+                    .id(("settled", i))
+                    .debug_selector(move || format!("settled-{i}"))
+                    .flex_none()
+                    .pr_1()
+                    .child(crate::chrome::chip(label, theme.muted_foreground))
+                    .tooltip(move |window, cx| {
+                        gpui::component::tooltip::Tooltip::new(tip).build(window, cx)
+                    })
+            });
         // An open conflict's sides are taken from its own row, as the toolbar takes them.
-        let take = (conflict && unresolved).then(|| {
+        let take = (conflict && unresolved && part == 0).then(|| {
             let button =
                 |id: &'static str, label: &'static str, tip: &'static str, choice: Choice| {
                     div()
@@ -1805,15 +1849,15 @@ impl ConflictView {
         });
         let file = self.file;
         // What each side changed from the base is filled, ours and theirs in their own color,
-        // over the syntax styles. Changed regions are shown whole, so their ranges are the shown
-        // text's, less the final line break.
+        // over the syntax styles: what of it is in the text shown, less the final line break.
         let fill = |styles: Vec<(Range<usize>, gpui::HighlightStyle)>,
                     changed: Vec<Range<usize>>,
                     text: &str,
                     color: Hsla| {
-            let shown = text.strip_suffix('\n').unwrap_or(text).len();
+            let shown = show.bytes(text.strip_suffix('\n').unwrap_or(text));
+            let within = |at: usize| at.clamp(shown.start, shown.end) - shown.start;
             let changed = (changed.into_iter())
-                .map(|r| r.start.min(shown)..r.end.min(shown))
+                .map(|r| within(r.start)..within(r.end))
                 .filter(|r| !r.is_empty())
                 .map(|r| (r, color));
             crate::chrome::fill_over(styles, changed.collect())
@@ -1838,8 +1882,11 @@ impl ConflictView {
         };
         let muted = theme.muted_foreground;
         let gutter = |side: Side, text: &str| {
-            (self.cell_numbers(file, i, side, text, show)).map(|(numbers, digits)| Gutter {
-                first: numbers.iter().flatten().next().copied().unwrap_or(1),
+            let (numbers, digits) = self.cell_numbers(file, i, side, text, show)?;
+            // A shorter side has none in the later rows.
+            let first = numbers.iter().flatten().next()? - before;
+            Some(Gutter {
+                first,
                 numbers,
                 digits,
                 color: muted.opacity(0.7),
@@ -1864,6 +1911,7 @@ impl ConflictView {
                 bg,
                 gutter,
                 spots: self.spots(i, side),
+                before,
             }
             .element(&view)
         };
@@ -1877,7 +1925,7 @@ impl ConflictView {
         let (ours, theirs) = (region.ours(), region.theirs());
         // Full width, so the columns line up with the header's.
         let row = h_flex()
-            .id(("region", i))
+            .id(("row", row))
             .w_full()
             // Each cell as tall as the row, so its color fills it.
             .items_stretch()
@@ -1987,6 +2035,7 @@ impl Render for ConflictView {
         if self.show_base {
             self.highlight(self.file, Side::Base, cx);
         }
+        self.split_rows();
         // The result editor's lines follow conflicts above it settled while it is open.
         if let Some(open) = &self.editing {
             let line = match open.whole {

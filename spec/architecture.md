@@ -166,7 +166,7 @@ in order. Each page of files, threads, and timeline carries the head it was read
 moved, the pull request is read again once, then refused as changed while it was read
 (`Client::pull_request` in `crates/detente-core/src/github.rs`).
 
-The conflict view's rows are a gpui `list`: only rows within the viewport plus 400px each side
+The conflict view's rows are a gpui `list`: only rows within the viewport plus 1200px each side
 are built and measured, and moving to an off-screen conflict scrolls by row (test:
 `large_files_build_only_rows_in_view` in `crates/detente-gui/tests/conflicts.rs`). File lists
 (`uniform_list`) and diff rows (`list`) are virtualized too, and a file chosen in a diff view's

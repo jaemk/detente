@@ -344,6 +344,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the markers `detente resolve` leaves in one. The lines typed ended in LF.
 - A file both sides added, or text both put in one place, has a conflict for each place they differ, as
   git shows it. All of it was one conflict, and all of it was filled as changed.
+- A conflict or a change of thousands of lines no longer slows the conflict view: only its lines near the
+  view are laid out.
 
 ## [0.16.0] - 2026-12-24
 

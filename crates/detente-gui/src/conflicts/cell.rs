@@ -60,6 +60,8 @@ pub(super) struct Cell {
     pub gutter: Option<Gutter>,
     /// The lines of the region (from 0) to note the places of.
     pub spots: Vec<(usize, Spot)>,
+    /// How many lines of the region are in the rows above.
+    pub before: usize,
 }
 
 impl Cell {
@@ -78,8 +80,10 @@ impl Cell {
         let rows = self.text.split('\n').enumerate().map(|(n, part)| {
             let range = start..start + part.len();
             start = range.end + 1;
-            let styles = (self.styles.iter())
-                .filter(|(r, _)| r.start < range.end && r.end > range.start)
+            // Sorted, and not overlapping.
+            let first = self.styles.partition_point(|(r, _)| r.end <= range.start);
+            let styles = (self.styles[first..].iter())
+                .take_while(|(r, _)| r.start < range.end)
                 .map(|(r, style)| {
                     let from = r.start.max(range.start) - range.start;
                     let to = r.end.min(range.end) - range.start;
@@ -101,19 +105,19 @@ impl Cell {
                         .text_color(gutter.color)
                         .child(number.map(|n| n.to_string()).unwrap_or_default()),
                 )
-                .child(self.line(n, line, part, styles, view).when_some(
-                    spot.cloned(),
-                    |d, (_, spot)| {
-                        let note =
-                            canvas(move |bounds, _, _| spot.set(Some(bounds)), |_, _, _, _| {});
-                        d.relative().child(note.absolute().size_full())
-                    },
-                ))
+                .child(
+                    self.line(self.before + n, line, part, styles, view)
+                        .when_some(spot.cloned(), |d, (_, spot)| {
+                            let note =
+                                canvas(move |bounds, _, _| spot.set(Some(bounds)), |_, _, _, _| {});
+                            d.relative().child(note.absolute().size_full())
+                        }),
+                )
         });
         cell.child(v_flex().children(rows))
     }
 
-    /// Displayed line `n`, which is the region's line `line`: a click on an identifier chooses
+    /// Displayed line `n` of the region, which is its line `line`: a click on an identifier chooses
     /// it, a `secondary-click` opens its definition, and a right-click opens the menu.
     fn line(
         &self,

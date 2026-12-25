@@ -260,16 +260,17 @@ impl ConflictView {
         let reveal = hidden.then_some((to.region, to.line));
         if self.find.revealed != reveal {
             for (region, _) in [self.find.revealed, reveal].into_iter().flatten() {
-                self.rows.remeasure_items(region..region + 1);
+                self.rows.remeasure_items(self.rows_of(region));
             }
             self.find.revealed = reveal;
         }
         // The row comes into view, then, once it is drawn, the match's line in it.
         let view = self.rows.viewport_bounds();
-        let row = self.rows.bounds_for_item(to.region);
-        if !row.is_some_and(|row| row.intersects(&view)) {
+        let row = self.row_at(to.region, to.line);
+        let at = self.rows.bounds_for_item(row);
+        if !at.is_some_and(|at| at.intersects(&view)) {
             self.rows.scroll_to(ListOffset {
-                item_ix: to.region,
+                item_ix: row,
                 offset_in_item: px(0.),
             });
         }
