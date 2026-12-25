@@ -104,13 +104,20 @@ that conflict current and take the side, as the toolbar does.
 | GoToDefinition / PeekDefinition / FindReferences | f12 / alt-f12 / shift-f12 |
 | FindInConflicts | secondary-f |
 | FindNext / FindPrevious | f3 / shift-f3 |
+| LineDown / LineUp | down / up |
+| PageDown / PageUp | pagedown / pageup |
+| vim::FileStart / vim::FileEnd | home / end |
+
+The last three rows scroll the shown file's regions; the current conflict stays (test
+`keys_scroll_the_conflicts`).
 
 These bindings apply in the `Conflicts` key context only, so keys typed in the result editor
 never resolve a conflict. With vim mode on that context also has `VimConflicts`, which adds
 `] x [ x` and `] c [ c` (NextConflict, PreviousConflict), `co ct cb cB ca` (AcceptOurs,
 AcceptTheirs, AcceptOursThenTheirs, AcceptTheirsThenOurs, AcceptBase), `u` (Reopen), `i`
 (EditResult), `shift-i` (EditWholeResult), `g d` (GoToDefinition), `/` and `n` (FindInConflicts, FindNext),
-and `ctrl-i` (GoForward) (`crates/detente-gui/tests/conflicts.rs`).
+`j k`, `ctrl-d ctrl-u`, and `gg G` (a line, a page, and the ends, as the keys above), and
+`ctrl-i` (GoForward) (`crates/detente-gui/tests/conflicts.rs`).
 
 EditResult opens a code editor (gpui-component `EditorState`, highlighted by the file's
 extension) below the rows on the current conflict's result, or ours when it is open. ApplyEdit

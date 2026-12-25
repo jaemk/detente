@@ -40,8 +40,9 @@ use crate::{
     AbortOperation, AcceptBase, AcceptOurs, AcceptOursThenTheirs, AcceptTheirs,
     AcceptTheirsThenOurs, ApplyEdit, CancelEdit, ContinueOperation, DiscardEdit, EditResult,
     EditWholeResult, FindInConflicts, FindNext, FindPrevious, FindReferences, GoBack, GoForward,
-    GoToDefinition, MagicWand, MarkResolved, NextAnyConflict, NextConflict, PeekDefinition,
-    PreviousAnyConflict, PreviousConflict, Reopen, SkipOperation, ToggleBase, UndoChoice,
+    GoToDefinition, LineDown, LineUp, MagicWand, MarkResolved, NextAnyConflict, NextConflict,
+    PageDown, PageUp, PeekDefinition, PreviousAnyConflict, PreviousConflict, Reopen, SkipOperation,
+    ToggleBase, UndoChoice,
 };
 
 /// A way to end the step an operation stopped on (GITOPS-6).
@@ -149,6 +150,8 @@ pub fn settled_by(region: &Region) -> Option<(&'static str, &'static str)> {
 
 /// Pixels of rows laid out beyond each edge of the viewport.
 const OVERDRAW: f32 = 400.0;
+/// About how high a row is, for scrolling past those not laid out yet.
+const ROW_HEIGHT: f32 = 60.0;
 /// What a key for the current conflict says where there is none.
 const NO_CONFLICT: &str = "no conflict in this file";
 /// A view narrower than this leaves its columns some of the files' room.
@@ -274,7 +277,8 @@ impl ConflictView {
             focus,
             find: FindState::new(window, cx),
             nav: navigate::Navigation::new(cx),
-            rows: ListState::new(count, ListAlignment::Top, px(OVERDRAW)),
+            rows: ListState::new(count, ListAlignment::Top, px(OVERDRAW))
+                .with_uniform_item_height(px(ROW_HEIGHT)),
             rows_built: 0,
             narrow: false,
             editing: None,
@@ -330,6 +334,15 @@ impl ConflictView {
     /// The index of the first row at least partly in view.
     pub fn scroll_top(&self) -> usize {
         self.rows.logical_scroll_top().item_ix
+    }
+
+    /// Scrolls the rows by `lines` lines, and `pages` of what is in view less a line. The
+    /// current conflict stays.
+    fn scroll(&self, lines: f32, pages: f32, window: &Window, cx: &mut Context<Self>) {
+        let line = window.line_height();
+        let page = (self.rows.viewport_bounds().size.height - line).max(line);
+        self.rows.scroll_by(line * lines + page * pages);
+        cx.notify();
     }
 
     /// Shows `file`, resetting the rows when it is not the one shown.
@@ -2021,6 +2034,26 @@ impl Render for ConflictView {
             .on_action(cx.listener(|this, _: &FindNext, window, cx| this.find_step(1, window, cx)))
             .on_action(cx.listener(|this, _: &FindPrevious, window, cx| {
                 this.find_step(-1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &LineDown, window, cx| {
+                this.scroll(1., 0., window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &LineUp, window, cx| {
+                this.scroll(-1., 0., window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PageDown, window, cx| {
+                this.scroll(0., 1., window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PageUp, window, cx| {
+                this.scroll(0., -1., window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::vim::FileStart, _, cx| {
+                this.rows.scroll_to(ListOffset::default());
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &crate::vim::FileEnd, _, cx| {
+                this.rows.scroll_to_end();
+                cx.notify();
             }))
             .on_action(cx.listener(|this, _: &EditResult, window, cx| {
                 if crate::chrome::on_button(&this.focus, window) {

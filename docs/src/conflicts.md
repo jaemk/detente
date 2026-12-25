@@ -42,6 +42,7 @@ After the magic wand (`secondary-shift-m`), the region whose two sides changed d
 | Magic wand | `secondary-shift-m` |
 | Next or previous conflict | `f7`, `alt-down` or `shift-f7`, `alt-up` |
 | Next or previous conflict, settled ones too | `shift-n` or `shift-p` |
+| Scroll by a line or a page, or to the file's start or end | `up` and `down`, `pageup` and `pagedown`, or `home` and `end` |
 | Undo the last choice (the magic wand's run is one) | `secondary-z` |
 | Accept ours or theirs | `alt-left` or `alt-right` |
 | Accept ours then theirs, or theirs then ours | `alt-shift-left` or `alt-shift-right` |

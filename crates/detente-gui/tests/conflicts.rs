@@ -993,21 +993,65 @@ fn edit_needs_a_conflict(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui::test]
-fn large_files_build_only_rows_in_view(cx: &mut TestAppContext) {
-    let n = 2000;
+/// `n` conflicts of a line, each after an unchanged one.
+fn many_conflicts(n: usize) -> Session {
     let text = |side: &str| -> String {
         (0..n)
             .map(|i| format!("keep {i}\nx{i} = {side}\n"))
             .collect()
     };
     let file = FileResolution::new("big".into(), &text("1"), &text("2"), &text("3"));
-    let regions = file.regions.len();
-    assert_eq!(regions, 2 * n);
-    let session = Session {
+    assert_eq!(file.regions.len(), 2 * n);
+    Session {
         files: vec![file],
         other: Vec::new(),
+    }
+}
+
+#[gpui::test]
+fn keys_scroll_the_conflicts(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, many_conflicts(500), None);
+    let press = |cx: &mut VisualTestContext, keys: &str| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| v.scroll_top())
     };
+    let pages = |cx: &mut VisualTestContext, down: &str, up: &str| {
+        let page = press(cx, down);
+        assert!((10..100).contains(&page), "{page}");
+        assert!(press(cx, down) > page);
+        assert_eq!(press(cx, &format!("{up} {up}")), 0);
+    };
+    let lines = |cx: &mut VisualTestContext, down: &str, up: &str| {
+        let four = press(cx, &[down; 4].join(" "));
+        assert!((2..8).contains(&four), "{four}");
+        assert_eq!(press(cx, &[up; 4].join(" ")), 0);
+    };
+    pages(cx, "pagedown", "pageup");
+    lines(cx, "down", "up");
+    let last = press(cx, "end");
+    assert!(last > 900, "{last}");
+    // Over rows not laid out before, a page is still about a page.
+    let above = press(cx, "pageup");
+    assert!((last - 100..last).contains(&above), "{above} of {last}");
+    assert_eq!(press(cx, "home"), 0);
+    view.read_with(cx, |v, _| assert_eq!(v.cursor, at(0, 0), "it stays"));
+
+    cx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    cx.run_until_parked();
+    pages(cx, "ctrl-d", "ctrl-u");
+    lines(cx, "j", "k");
+    assert_eq!(press(cx, "shift-g"), last);
+    assert_eq!(press(cx, "g g"), 0);
+}
+
+#[gpui::test]
+fn large_files_build_only_rows_in_view(cx: &mut TestAppContext) {
+    let session = many_conflicts(2000);
+    let regions = session.files[0].regions.len();
     let (view, cx) = open(cx, session, None);
     view.read_with(cx, |v, _| {
         assert!(v.rows_built > 0);
