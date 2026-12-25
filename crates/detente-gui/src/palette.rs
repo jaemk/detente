@@ -512,7 +512,11 @@ impl Workspace {
                                     d.font_family(font)
                                 })
                                 .truncate()
-                                .child(entry.title.clone()),
+                                // What is listed may have code in its title, as pull requests do.
+                                .child(match entry.title.contains('`') {
+                                    true => crate::chrome::title(&entry.title, cx),
+                                    false => gpui::StyledText::new(entry.title.clone()),
+                                }),
                         )
                         .children(
                             doc.map(|doc| div().text_xs().text_color(muted).truncate().child(doc)),
