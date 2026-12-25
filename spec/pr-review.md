@@ -343,7 +343,7 @@ request is read again; agents have no tool for it. In descriptions, comments, an
 of the repository, `OWNER/NAME#N` to another's, `@name` to the user, and a whole commit hash to the
 commit, an address of one of these on the same host is shown by its name, and `:name:` is its
 emoji, as on GitHub, leaving code, links, other URLs, and HTML alone (`github::link_references`).
-A click on a link to a pull request, an issue, a comment on one, an Actions run, a commit, or a file opens it here
+A click on a link to a pull request, an issue, a comment on one, an Actions run, a commit, a comparison, or a file opens it here
 when a folder known has its repository (WORKSP-17), GitHub being asked which of the first two N is;
 with secondary held or the middle button, and for any other page, it
 opens in the browser (`crates/detente-gui/src/markdown.rs`). GitHub's alerts (`> [!NOTE]`) have

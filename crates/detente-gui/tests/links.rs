@@ -501,6 +501,35 @@ fn a_line_leads_to_the_pull_request_it_came_from(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_link_to_a_comparison_shows_what_changed(cx: &mut TestAppContext) {
+    let (dir, clones) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let one = dir.path().join("one");
+    make(&one, "o/one");
+    git(&one, &["checkout", "-q", "-b", "fix/x"]);
+    git(&one, &["commit", "-qam", "two"]);
+    git(&one, &["checkout", "-q", "main"]);
+    git(&one, &["commit", "-q", "--allow-empty", "-m", "three"]);
+    let page = "https://github.com/o/one/compare/";
+    let link = format!("{page}v1...fix/x");
+    let (ws, cx) = open(cx, &[&one], clones.path(), &link);
+    let between = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let ws = ws.read(cx);
+            let diff = ws.active_view().unwrap().diff().unwrap().read(cx);
+            (diff.base.clone(), diff.rev.clone())
+        })
+    };
+    let to = Some("fix/x".to_owned());
+    assert_eq!(between(cx), ("v1".into(), to.clone()));
+    // From where the two parted, unless the link says otherwise.
+    follow(&ws, cx, &format!("{page}main...fix/x"));
+    assert_eq!(between(cx), (hash(&one, "v1"), to.clone()));
+    follow(&ws, cx, &format!("{page}main..fix/x"));
+    assert_eq!(between(cx), ("main".into(), to));
+}
+
+#[gpui::test]
 fn a_commit_without_a_pull_request_leads_to_its_page(cx: &mut TestAppContext) {
     let (dir, clones) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let one = dir.path().join("one");

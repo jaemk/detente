@@ -9,6 +9,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - An issue or an Actions run opens from its link or the Inbox without a clone of its repository.
+- A link to a comparison (`/compare/v1...v2`, as release notes have) opens as a diff, with the tags or
+  branches that are not here fetched, and is shown as `v1...v2` in comments.
 - The welcome page opens a pull request, an issue, or anything else by its link or `OWNER/NAME#N`.
 - Web addresses in files, job logs, and diffs open with a `secondary-click`, `f12`, or Open Link in the
   right-click menu. In a commit's message they are links, as are `#12`, `owner/name#12`, and whole hashes.

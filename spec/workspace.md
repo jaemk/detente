@@ -1003,17 +1003,19 @@ cask's upgrade.
 
 ## WORKSP-17 Links
 
-A pull request, issue, GitHub Actions run, commit, file, or repository opens from a link.
+A pull request, issue, GitHub Actions run, commit, comparison, file, or repository opens from a link.
 
 Built: `detente_core::links` parses `detente://pr/[HOST/]OWNER/NAME/N`,
 `detente://issue/`, `detente://run/`, and `detente://commit/` with the same and a number, an id, or
-a SHA, `detente://open?repo=[HOST/]OWNER/NAME&path=PATH&line=N[-M]&rev=REV`, GitHub's URLs of those,
-of a file (`/blob/`), and of a repository, and what `detente review` takes. A name that is not
+a SHA, `detente://open?repo=[HOST/]OWNER/NAME&path=PATH&line=N[-M]&rev=REV`, the same with
+`compare=A...B` (or `A..B`) in place of a path, GitHub's URLs of those, of a file (`/blob/`), and of a repository, and what `detente review` takes. A name that is not
 one GitHub gives, a path out of the repository or into `.git`, and a revision that git would read
 as an option or a range are refused, as any page can have such a link. In GitHub's links a
 branch's name can have `/` in it, so each split of it and the path is tried against the revisions
 here (`Repo::place_of`); the branch checked out is the work tree, and a revision not here shows
-the work tree's file and says so. A commit that is not here is fetched by its SHA.
+the work tree's file and says so. A commit that is not here is fetched by its SHA. A comparison
+shows the diff from where the two parted (`A..B`: from A as it is); a tag or a branch of one that is
+not here is fetched, under the name a fetch of all gives it (`Repo::compared`).
 
 A link to a pull request or an issue may name a comment as GitHub's do (`#issuecomment-N`,
 `#pullrequestreview-N`, `#discussion_rN`, or `/files#rN`; `Link::comment`). Once it is read, which it

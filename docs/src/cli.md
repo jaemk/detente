@@ -4,7 +4,7 @@ With no command, `detente [PATH]` opens the GUI on the repository containing PAT
 directory by default): its merge conflicts if it has any, else its uncommitted changes (or its
 README) and, with a GitHub remote, its pull requests. PATH may be a file, which is shown. A directory named like a command (`issues`, `open`) is given as `./issues`. With nothing at PATH it exits 2 and opens no window.
 
-PATH may also be a link, which opens in the window in front: `detente://pr/OWNER/NAME/N`, `detente://open?repo=OWNER/NAME&path=PATH&line=N` (`line=N-M` for lines, `rev=REV` for a revision, no `path` for the repository), `detente://issue/OWNER/NAME/N`, `detente://run/OWNER/NAME/ID`, `detente://commit/OWNER/NAME/SHA`, or GitHub's link to one of these. See [links](views.md#links).
+PATH may also be a link, which opens in the window in front: `detente://pr/OWNER/NAME/N`, `detente://open?repo=OWNER/NAME&path=PATH&line=N` (`line=N-M` for lines, `rev=REV` for a revision, no `path` for the repository), `detente://issue/OWNER/NAME/N`, `detente://run/OWNER/NAME/ID`, `detente://commit/OWNER/NAME/SHA`, `detente://open?repo=OWNER/NAME&compare=A...B`, or GitHub's link to one of these. See [links](views.md#links).
 
 ## `detente open [--rev REV] [--window ID | --new-window] PATH[:LINE[-END]]...`
 

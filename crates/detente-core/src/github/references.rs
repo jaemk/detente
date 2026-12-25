@@ -421,8 +421,8 @@ fn word(rest: &str, repository: &str, host: &str) -> Option<(usize, String)> {
 }
 
 /// The length of the address `text` holds without the punctuation after it, and the link it is
-/// shown as, when it is of an issue, a pull request, or a commit on `host`: `#N` or `HASH` of
-/// `repository`, else with the repository's name.
+/// shown as, when it is of an issue, a pull request, a commit, or a comparison on `host`: `#N`,
+/// `HASH`, or `A...B` of `repository`, else with the repository's name.
 fn shown_address(text: &str, repository: &str, host: &str) -> Option<(usize, String)> {
     let mut address = text.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '"', '*', '~']);
     if address.ends_with(')') && !address.contains('(') {
@@ -430,7 +430,7 @@ fn shown_address(text: &str, repository: &str, host: &str) -> Option<(usize, Str
     }
     let path = address.strip_prefix(host)?.strip_prefix('/')?;
     let (path, anchor) = path.split_once('#').unwrap_or((path, ""));
-    let [owner, name, kind, which] = path.split('/').collect::<Vec<_>>()[..] else {
+    let [owner, name, kind, which] = path.splitn(4, '/').collect::<Vec<_>>()[..] else {
         return None;
     };
     let plain = |part: &str| {
@@ -459,9 +459,20 @@ fn shown_address(text: &str, repository: &str, host: &str) -> Option<(usize, Str
             true => short(which),
             false => format!("{of}@{}", short(which)),
         },
+        "compare" if is_range(which) && anchor.is_empty() => match of.is_empty() {
+            true => format!("`{which}`"),
+            false => format!("{of}@`{which}`"),
+        },
         _ => return None,
     };
     Some((address.len(), format!("[{shown}]({address})")))
+}
+
+/// Whether `text`, of an address, is of two revisions with dots between.
+fn is_range(text: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._-/@+".contains(c);
+    let sides = text.split_once("...").or_else(|| text.split_once(".."));
+    sides.is_some_and(|(from, to)| !from.is_empty() && !to.is_empty()) && text.chars().all(plain)
 }
 
 /// The length of the `:name:` that `text` starts with, after `before`, and the emoji it names.
@@ -644,6 +655,8 @@ mod tests {
             ("a/b/pull/3", "a/b#3"),
             (&format!("o/n/{commit}"), "`6aa34bb`"),
             (&format!("a/b/{commit}"), "a/b@`6aa34bb`"),
+            ("o/n/compare/v1.0...v1.1", "`v1.0...v1.1`"),
+            ("a/b/compare/main..fix/x_y", "a/b@`main..fix/x_y`"),
         ] {
             let url = format!("https://github.com/{path}");
             assert_eq!(linked(&format!("({url}).")), format!("([{shown}]({url}))."));
@@ -651,6 +664,9 @@ mod tests {
         }
         for markdown in [
             "https://github.com/o/n/pull/3/files",
+            "https://github.com/o/n/compare/v1",
+            "https://github.com/o/n/compare/v1...",
+            "https://github.com/o/n/compare/v1...v2?w=1",
             "https://github.com/o/n/pull/3#top",
             "https://github.com/o/n",
             "https://x.y/o/n/pull/3",

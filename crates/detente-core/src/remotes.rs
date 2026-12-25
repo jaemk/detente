@@ -66,7 +66,12 @@ impl Repo {
     /// Fetches the commit with the whole hash `sha` from `remote`, which its host must have on a
     /// branch, a tag, or a pull request.
     pub fn fetch_commit(&self, remote: &str, sha: &str) -> Result<(), String> {
-        self.git_transfer(&["fetch", "--quiet", "--no-tags", "--", remote, sha])
+        self.fetch_ref(remote, sha)
+    }
+
+    /// Fetches `refspec` from `remote`.
+    pub(crate) fn fetch_ref(&self, remote: &str, refspec: &str) -> Result<(), String> {
+        self.git_transfer(&["fetch", "--quiet", "--no-tags", "--", remote, refspec])
             .map_err(|e| format!("could not fetch it: {}", said(&e)))
     }
 
