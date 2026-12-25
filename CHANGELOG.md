@@ -371,6 +371,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   back what was read from disk.
 - Vim's `.` after a command that starts with `g` (`gcc`, `gcip`, `guw`) ran something else: it left out
   the `g`.
+- Whole lines put with vim's `p` and `P` keep the empty lines they end with.
 
 ## [0.16.0] - 2026-12-24
 

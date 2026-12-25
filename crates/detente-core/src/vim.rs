@@ -1555,7 +1555,8 @@ pub fn paste(
     let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
     let line_end = text[at..].find('\n').map_or(text.len(), |i| at + i);
     if linewise {
-        let mut lines = register.trim_end_matches('\n').to_owned();
+        // Blank lines at its end are put too.
+        let mut lines = register.strip_suffix('\n').unwrap_or(register).to_owned();
         lines.push('\n');
         let lines = lines.repeat(count);
         let (pos, inserted, start) = if before {
@@ -2883,6 +2884,15 @@ mod tests {
         assert_eq!(got(&p(0, "z\n", true, false, 2)), (3, "z\nz\n".into(), 3));
         // Below the last line, which has no break.
         assert_eq!(got(&p(9, "z\n", true, false, 1)), (10, "\nz".into(), 11));
+        // The blank lines it ends in too.
+        assert_eq!(
+            got(&p(0, "z\n\n", true, false, 2)),
+            (3, "z\n\nz\n\n".into(), 3)
+        );
+        assert_eq!(
+            got(&p(9, "z\n\n", true, false, 1)),
+            (10, "\nz\n".into(), 11)
+        );
     }
 
     #[test]
