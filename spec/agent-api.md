@@ -198,9 +198,12 @@ Built: the commands `propose_patch`, `get_proposal`, and `cancel_proposal`, and 
 `propose_patch`, `await_patch`, and `cancel_patch`, which wait as in AGENT-4. The patch is
 checked with `git apply --check` and diffed from the work tree before it to after it (trees
 written through a temporary index, so nothing changes) in a tab named after the patch's title.
-The side panel shows one pending patch, the oldest at first, with buttons stepping to the others
-when several are pending: its title, how many files it changes, and Accept,
-Reject, and Show; Accept applies it, and if that fails it stays pending with the error. A patch of several files
+The side panel shows one pending patch, the one whose diff was in front last, with buttons
+stepping to the others and their diffs when several are pending: its title, how many files it
+changes, and Accept, Reject, and Show; Accept applies it, and if that fails it stays pending with
+the error. While no pane shows its diff, Accept is disabled and Show is the button to press. Once
+it is decided, the next one's diff takes its place, and one proposed while the user writes about
+another opens behind it. A patch of several files
 lists them with checkboxes, all ticked, and All and None over them; Accept applies the ticked ones
 (`git apply --include`), is disabled with none, and the result names them in `files` when not
 all. Reject opens a box for a note; Enter, or Reject again, rejects with what it holds, which

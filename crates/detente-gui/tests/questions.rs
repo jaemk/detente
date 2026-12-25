@@ -726,6 +726,8 @@ fn a_question_in_a_window_not_in_front_is_notified(cx: &mut TestAppContext) {
         let ws = w.workspace.read(cx);
         assert!(!ws.side_panel_hidden());
         assert_eq!(ws.side_front(), Some(SideTab::Question));
+        let open = ws.open_question().map(|q| q.id);
+        assert_eq!(open, Some(question), "the one it was about, not the oldest");
     });
 
     // In front, and turned off, nothing is sent.

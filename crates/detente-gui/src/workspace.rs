@@ -2019,9 +2019,15 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let side = match subject {
-            Subject::Question(_) => SideTab::Question,
+            Subject::Question(id) => {
+                self.show_question(id, window, cx);
+                SideTab::Question
+            }
             Subject::Tour(_) => SideTab::Tour,
-            Subject::Patch(_) => SideTab::Patch,
+            Subject::Patch(id) => {
+                self.choose_proposal(id, window, cx);
+                SideTab::Patch
+            }
             Subject::Pull(number) => {
                 let shows = |view: &View, cx: &gpui::App| {
                     let pull = view.diff().and_then(|v| v.read(cx).pull.as_ref());
@@ -3737,6 +3743,7 @@ impl Workspace {
                 {
                     p.active = index;
                     self.focused = pane;
+                    self.choose_patch_in_front();
                     self.refresh_title(window, cx);
                     cx.notify();
                 }
@@ -3842,6 +3849,7 @@ impl Workspace {
             p.active = index;
         }
         self.focused = pane;
+        self.choose_patch_in_front();
         self.refresh_title(window, cx);
         if let Some((id, view)) = self.shown().zip(self.active_view().cloned()) {
             self.note_keys(id, &view, window, cx);
@@ -4709,6 +4717,7 @@ impl Workspace {
                     this.focused = id;
                     this.left(before);
                     this.clicked_into = this.shown();
+                    this.choose_patch_in_front();
                     this.refresh_title(window, cx);
                     let shown = (this.panes().into_iter())
                         .find(|p| p.id == id)
