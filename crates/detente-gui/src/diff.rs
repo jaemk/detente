@@ -4296,6 +4296,7 @@ impl Render for DiffView {
                         let message = (self.commit.as_ref())
                             .filter(|_| self.label.is_none())
                             .map(|c| SharedString::from(c.message.clone()));
+                        let commits = self.commits().len();
                         let view = cx.entity().downgrade();
                         div()
                             .id("revs")
@@ -4314,6 +4315,20 @@ impl Render for DiffView {
                                             false => message.clone(),
                                         };
                                         gpui::component::tooltip::Tooltip::new(text)
+                                            .build(window, cx)
+                                    })
+                            })
+                            .when(commits > 1 && self.pr.full_range.is_none(), |d| {
+                                d.cursor_pointer()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        let result = this.step_commit(1, window, cx);
+                                        this.report(result, cx);
+                                    }))
+                                    .tooltip(move |window, cx| {
+                                        let said =
+                                            format!("{commits} commits: review them one by one");
+                                        gpui::component::tooltip::Tooltip::new(said)
+                                            .action(&crate::NextCommit, Some(crate::DIFF_CONTEXT))
                                             .build(window, cx)
                                     })
                             })
@@ -4516,6 +4531,14 @@ impl Render for DiffView {
                         this.show_conversation(true, window, cx)
                     }),
                 )
+                .on_action(cx.listener(|this, _: &crate::NextCommit, window, cx| {
+                    let result = this.step_commit(1, window, cx);
+                    this.report(result, cx);
+                }))
+                .on_action(cx.listener(|this, _: &crate::PreviousCommit, window, cx| {
+                    let result = this.step_commit(-1, window, cx);
+                    this.report(result, cx);
+                }))
                 .on_action(cx.listener(|this, _: &crate::ShowThreads, window, cx| {
                     this.show_threads(true, window, cx)
                 }))

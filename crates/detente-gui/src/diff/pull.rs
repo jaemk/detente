@@ -34,6 +34,8 @@ pub struct PullViewState {
     pub panel_threads: HashSet<String>,
     /// Whether the conversation panel lists only unresolved threads.
     pub unresolved_only: bool,
+    /// Whether the conversation lists every resolved thread, when there are many of them.
+    pub(super) resolved_shown: bool,
     /// The thread last gone to, by node id, with the file and the cursor's row it left them at:
     /// while those stay, the next one is counted from it.
     pub(super) at_thread: Option<(String, PathBuf, usize)>,
@@ -207,6 +209,7 @@ impl PullViewState {
             reply_in_panel: false,
             panel_threads: HashSet::new(),
             unresolved_only: false,
+            resolved_shown: false,
             at_thread: None,
             thread_rows: Vec::new(),
             opening: None,
@@ -1701,15 +1704,47 @@ impl DiffView {
         // While limited: what is shown and All changes; else Since my review, when there is a
         // review of an older head.
         let range = if self.pr.full_range.is_some() {
-            Some(
+            let step = |id: &'static str, by: isize, icon, words, action: &dyn gpui::Action| {
+                Button::new(id)
+                    .debug_selector(move || id.into())
+                    .ghost()
+                    .xsmall()
+                    .icon(icon)
+                    .tooltip_with_action(words, action, Some(crate::DIFF_CONTEXT))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let result = this.step_commit(by, window, cx);
+                        this.report(result, cx);
+                    }))
+            };
+            let steps = (self.commits().len() > 1).then(|| {
                 h_flex()
                     .flex_none()
+                    .child(step(
+                        "previous-commit",
+                        -1,
+                        IconName::ChevronUp,
+                        "Previous commit",
+                        &crate::PreviousCommit,
+                    ))
+                    .child(step(
+                        "next-commit",
+                        1,
+                        IconName::ChevronDown,
+                        "Next commit",
+                        &crate::NextCommit,
+                    ))
+            });
+            Some(
+                h_flex()
                     .gap_2()
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .text_color(theme.warning)
-                            .child(format!("showing {}", self.revs())),
+                            .child(self.limited_to()),
                     )
+                    .children(steps)
                     .child(
                         Button::new("all-changes")
                             .ghost()

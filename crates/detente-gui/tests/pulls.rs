@@ -110,7 +110,7 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         can_edit: false,
         assignees: Vec::new(),
         rules: Default::default(),
-        can_write: false,
+        permission: String::new(),
     }
 }
 
@@ -1230,6 +1230,7 @@ fn accounts_on_github_com_show_their_pictures(cx: &mut TestAppContext) {
         name: name.into(),
         state: state.map(str::to_owned),
         user_id: id.map(str::to_owned),
+        still_against: false,
     };
     let mut show = |host: &str, number: u64, pictures: bool| {
         let mut pull = pull(&base_tip, &head, "Fix");
@@ -1459,11 +1460,13 @@ fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppC
             name: "bob".into(),
             state: Some("changes_requested".into()),
             user_id: Some("U_bob".into()),
+            still_against: false,
         },
         Reviewer {
             name: "core".into(),
             state: None,
             user_id: None,
+            still_against: false,
         },
     ];
     run(
@@ -1572,13 +1575,39 @@ fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppC
     };
     assert_eq!(request(vcx, "U_x"), Err("no reviewer U_x".into()));
     request(vcx, "U_bob").unwrap();
-    let states: Vec<Option<String>> = vcx.update(|_, cx| {
+    let states: Vec<(Option<String>, bool)> = vcx.update(|_, cx| {
         let pull = diff.read(cx).pull.clone().unwrap();
-        pull.reviewers.into_iter().map(|r| r.state).collect()
+        let of = |r: Reviewer| (r.state, r.still_against);
+        pull.reviewers.into_iter().map(of).collect()
     });
-    assert_eq!(states, [None, None], "bob shows as requested");
-    assert!(vcx.debug_bounds("reviews-changes_requested").is_none());
+    assert_eq!(states, [(None, true), (None, false)], "bob is requested");
+    // What he asked for stands until he reviews again.
+    assert!(vcx.debug_bounds("reviews-changes_requested").is_some());
+    assert!(vcx.debug_bounds("asked-again").is_some());
     assert_eq!(last(&sent).1, json!({"pull": "PR_12", "user": "U_bob"}));
+
+    // Only what the viewer may do is offered.
+    let rows = |vcx: &mut VisualTestContext, permission: &str| {
+        vcx.update(|_, cx| {
+            diff.update(cx, |d, cx| {
+                let pull = d.pull.as_mut().unwrap();
+                pull.state = detente_core::github::PullState::Open;
+                pull.permission = permission.into();
+                d.show_actions(true, cx);
+            })
+        });
+        vcx.run_until_parked();
+        [
+            "actions-Merge",
+            "convert-to-draft",
+            "close-pull",
+            "not-yours",
+        ]
+        .map(|part| vcx.debug_bounds(part).is_some())
+    };
+    assert_eq!(rows(vcx, "write"), [true, true, true, false]);
+    assert_eq!(rows(vcx, "triage"), [false, false, true, true]);
+    assert_eq!(rows(vcx, "read"), [false, false, false, true]);
 
     // Checking out switches the work tree to the head branch.
     assert_eq!(git(d, &["branch", "--show-current"]), "main");
@@ -3550,7 +3579,7 @@ fn a_review_is_dismissed_with_a_reason_by_those_who_can_write(cx: &mut TestAppCo
     assert!(vcx.debug_bounds("dismiss-1").is_none());
     vcx.update(|_, cx| {
         diff.update(cx, |d, cx| {
-            d.pull.as_mut().unwrap().can_write = true;
+            d.pull.as_mut().unwrap().permission = "write".into();
             cx.notify();
         })
     });
@@ -4286,14 +4315,17 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
     let d = dir.path();
     let (fork, head, base_tip) = forked(d);
     let mut pull = pull(&base_tip, &head, "Fix");
-    pull.timeline = vec![TimelineItem {
-        at: "2026-12-01T00:00:00Z".into(),
-        actor: Some("ann".into()),
-        event: Event::Commit {
-            oid: head.clone(),
-            headline: "fix".into(),
-        },
-    }];
+    let long = format!("fix {}", "every part of it ".repeat(20));
+    pull.timeline = [long.as_str(), "fix"]
+        .map(|headline| TimelineItem {
+            at: "2026-12-01T00:00:00Z".into(),
+            actor: Some("ann".into()),
+            event: Event::Commit {
+                oid: head.clone(),
+                headline: headline.into(),
+            },
+        })
+        .into();
     run(
         cx,
         Command::OpenPr {
@@ -4310,6 +4342,9 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
     let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
     // It opens with the pull request, which has a description.
     assert!(vcx.update(|_, cx| diff.read(cx).pr.conversation));
+    // A commit takes a line, however long its subject.
+    let [long, short] = ["commit-0", "commit-1"].map(|row| vcx.debug_bounds(row).unwrap());
+    assert_eq!(long.size.height, short.size.height);
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(false, window, cx)));
     assert!(!vcx.update(|_, cx| diff.read(cx).pr.conversation));
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(true, window, cx)));
@@ -4348,12 +4383,12 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
     assert_eq!(post(vcx, "  "), Err("the comment is empty".into()));
     post(vcx, "refuse").unwrap();
     let (summaries, text, error) = state(vcx);
-    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries.len(), 2);
     assert_eq!(text, "refuse", "a refused comment stays in the box");
     assert_eq!(error, Some("could not comment: no".into()));
     post(vcx, "Looks good.").unwrap();
     let (summaries, text, error) = state(vcx);
-    assert_eq!(summaries[1], "me commented");
+    assert_eq!(summaries[2], "me commented");
     assert_eq!((text.as_str(), error), ("", None));
     let last = sent.lock().unwrap().last().unwrap()["variables"].clone();
     assert_eq!(last, json!({"pull": "PR_12", "body": "Looks good."}));
@@ -4422,7 +4457,7 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text(typed, window, cx)));
     vcx.run_until_parked();
     let (summaries, text, _) = state(vcx);
-    assert_eq!(summaries.len(), 5, "posted");
+    assert_eq!(summaries.len(), 6, "posted");
     assert_eq!(text, "");
 }
 
@@ -4629,6 +4664,11 @@ fn diffs_are_limited_to_commits_or_the_changes_since_a_review(cx: &mut TestAppCo
     to(vcx, &c1, true).unwrap();
     assert_eq!(state(vcx).1, format!("{c1}^"), "in either order");
     assert_eq!(state(vcx).2, Some(c2.clone()));
+    let said = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| diff.read(cx).limited_to())
+    };
+    assert_eq!(said(vcx), "commits 1-2 of 3");
     let limited = vcx.update(|_, cx| diff.read(cx).limited_commits());
     assert_eq!(limited, [c1.clone(), c2.clone()], "the timeline marks both");
     assert_eq!(
@@ -4655,6 +4695,30 @@ fn diffs_are_limited_to_commits_or_the_changes_since_a_review(cx: &mut TestAppCo
         vcx.update(|_, cx| diff.read(cx).pr.full_range.clone()),
         None
     );
+
+    // One commit after the other, from the revisions in the header, the keys, and the arrows.
+    let click = |vcx: &mut VisualTestContext, name: &'static str| {
+        vcx.run_until_parked();
+        let bounds = vcx.debug_bounds(name).unwrap();
+        vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    };
+    let nth = |n: usize, oid: &str| format!("commit {n} of 3: {} c", &oid[..7]);
+    click(vcx, "revs");
+    assert_eq!(said(vcx), nth(1, &c1));
+    vcx.dispatch_action(detente_gui::NextCommit);
+    assert_eq!(said(vcx), nth(2, &c2));
+    click(vcx, "next-commit");
+    assert_eq!(said(vcx), nth(3, &c3));
+    click(vcx, "next-commit");
+    assert_eq!(said(vcx), nth(3, &c3));
+    let notice = vcx.update(|_, cx| diff.read(cx).notice.clone());
+    assert_eq!(notice.as_deref(), Some("that was the last commit"));
+    click(vcx, "previous-commit");
+    assert_eq!(said(vcx), nth(2, &c2));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.limit(None, window, cx)))
+        .unwrap();
+    vcx.dispatch_action(detente_gui::PreviousCommit);
+    assert_eq!(said(vcx), nth(3, &c3), "from all changes, the last one");
 }
 
 #[gpui::test]
@@ -5498,4 +5562,57 @@ fn the_header_names_a_forks_branch_and_dismisses_its_lines_and_failed_checks_com
         (None, Some("done".into()))
     );
     assert_eq!(dismiss(vcx, "dismiss-pull-notice"), (None, None));
+}
+
+#[gpui::test]
+fn many_resolved_threads_are_listed_when_asked_for(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    let bodies = ["a", "b", "c", "d", "e", "f", "open"];
+    pull.threads = bodies
+        .map(|body| ReviewThread {
+            resolved: body != "open",
+            ..thread("a.rs", Side::Right, Some(1), body)
+        })
+        .into();
+    let open = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: fork,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let listed = |vcx: &mut VisualTestContext| -> Vec<usize> {
+        vcx.run_until_parked();
+        let rows = (0..7).filter(|i| {
+            vcx.debug_bounds(format!("thread-link-{i}").leak())
+                .is_some()
+        });
+        rows.collect()
+    };
+    assert_eq!(listed(vcx), [6]);
+    // One opened there is in the list, and 5 are few enough to show.
+    let toggle = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.toggle_panel_thread(2, window, cx)))
+            .unwrap();
+    };
+    toggle(vcx);
+    assert_eq!(listed(vcx), [0, 1, 2, 3, 4, 5, 6]);
+    assert!(vcx.debug_bounds("resolved-threads").is_none());
+    toggle(vcx);
+    assert_eq!(listed(vcx), [6]);
+    let button = vcx.debug_bounds("resolved-threads").unwrap();
+    vcx.simulate_click(button.center(), gpui::Modifiers::none());
+    assert_eq!(listed(vcx), [0, 1, 2, 3, 4, 5, 6]);
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.set_unresolved_only(true, cx)));
+    assert_eq!(listed(vcx), [6]);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("resolved-threads").is_none());
 }

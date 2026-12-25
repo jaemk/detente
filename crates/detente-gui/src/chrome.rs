@@ -184,7 +184,7 @@ pub fn file_name(name: &str, cx: &App) -> gpui::Div {
 
 /// What `line` makes, on one line taking the room there is. When it needs more, `whole` shows on
 /// hover.
-fn whole_on_hover(
+pub(crate) fn whole_on_hover(
     whole: String,
     line: impl Fn(&App) -> gpui::Div + 'static,
     cx: &App,

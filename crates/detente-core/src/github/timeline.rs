@@ -36,6 +36,22 @@ pub struct Reviewer {
     /// A user's node id, to request their review again; `None` for a team.
     #[serde(default)]
     pub user_id: Option<String>,
+    /// Whether their last review asked for changes and they were asked to review again since:
+    /// it blocks until they do.
+    #[serde(default)]
+    pub still_against: bool,
+}
+
+impl Reviewer {
+    /// Whether their review asks for changes, also once they were asked to review again.
+    pub fn against(&self) -> bool {
+        self.still_against || self.state.as_deref() == Some("changes_requested")
+    }
+
+    /// Whether their review approves.
+    pub fn approves(&self) -> bool {
+        self.state.as_deref() == Some("approved")
+    }
 }
 
 /// A check or commit status on the head commit.
@@ -494,7 +510,7 @@ pub(super) fn people(list: &Value) -> Vec<Person> {
 pub(super) fn reviewers(node: &Value) -> Vec<Reviewer> {
     let standing = |author: &Value| {
         nodes(&node["latestOpinionatedReviews"])
-            .find(|r| r["author"]["login"] == author["login"])
+            .find(|r| author["login"].is_string() && r["author"]["login"] == author["login"])
             .and_then(|r| lower(&r["state"]))
             .filter(|state| state == "approved" || state == "changes_requested")
     };
@@ -503,6 +519,7 @@ pub(super) fn reviewers(node: &Value) -> Vec<Reviewer> {
             name: handle(&r["author"])?,
             state: standing(&r["author"]).or(lower(&r["state"])),
             user_id: r["author"]["id"].as_str().map(str::to_owned),
+            still_against: false,
         })
     });
     let requested = nodes(&node["reviewRequests"]).filter_map(|r| {
@@ -515,11 +532,12 @@ pub(super) fn reviewers(node: &Value) -> Vec<Reviewer> {
                 .as_str()
                 .and(reviewer["id"].as_str())
                 .map(str::to_owned),
+            still_against: standing(reviewer).as_deref() == Some("changes_requested"),
         })
     });
     let mut all: Vec<Reviewer> = Vec::new();
     for reviewer in reviewed.chain(requested) {
-        // A re-requested reviewer shows as requested.
+        // One asked to review again shows as requested.
         all.retain(|r| r.name != reviewer.name);
         all.push(reviewer);
     }

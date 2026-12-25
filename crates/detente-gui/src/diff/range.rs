@@ -75,6 +75,53 @@ impl DiffView {
         }
     }
 
+    /// Limits the diff to the commit after those it is limited to (`by` 1) or before them (-1);
+    /// while it shows all the changes, or those since a review, to the first or the last one.
+    pub fn step_commit(
+        &mut self,
+        by: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.pull.as_ref().ok_or("not a pull request")?;
+        let (commits, shown) = (self.commits(), self.limited_commits());
+        let at = |oid: Option<&String>| commits.iter().position(|(c, _)| Some(c) == oid);
+        let to = match (by > 0, shown.is_empty()) {
+            (true, true) => Some(0),
+            (true, false) => at(shown.last()).map(|last| last + 1),
+            (false, true) => commits.len().checked_sub(1),
+            (false, false) => at(shown.first()).and_then(|first| first.checked_sub(1)),
+        };
+        match to.and_then(|to| commits.get(to)) {
+            Some((oid, _)) => self.limit_to_commit(&oid.clone(), false, window, cx),
+            None if commits.is_empty() => Err("the pull request's commits are not read".into()),
+            None => {
+                let end = if by > 0 { "last" } else { "first" };
+                self.say_done(format!("that was the {end} commit"), cx);
+                Ok(())
+            }
+        }
+    }
+
+    /// What the diff is limited to, in words: `commit 2 of 5: 1234567 its subject`, `commits 2-3
+    /// of 5`, or the two revisions when it is not some of the pull request's commits.
+    pub fn limited_to(&self) -> String {
+        let (commits, shown) = (self.commits(), self.limited_commits());
+        let all = commits.len();
+        let first = commits
+            .iter()
+            .position(|(oid, _)| Some(oid) == shown.first());
+        match (first, shown.len()) {
+            (Some(at), 1) => {
+                let (oid, headline) = &commits[at];
+                let short = crate::short_rev(oid);
+                format!("commit {} of {all}: {short} {headline}", at + 1)
+            }
+            (Some(at), count) => format!("commits {}-{} of {all}", at + 1, at + count),
+            (None, _) => format!("showing {}", self.revs()),
+        }
+    }
+
     /// Limits the diff to commit `oid`, or with `extend` to the commits from the first one it
     /// is limited to through `oid` (in either order).
     pub fn limit_to_commit(

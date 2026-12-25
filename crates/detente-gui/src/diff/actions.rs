@@ -157,13 +157,11 @@ enum Stands {
 /// What merging `pull`, an open one, turns on, in a few words each: its reviews, its checks, and
 /// its base.
 fn stands(pull: &PullRequest) -> Vec<(Stands, String)> {
-    let by = |state: &str| -> Vec<&str> {
-        (pull.reviewers.iter())
-            .filter(|reviewer| reviewer.state.as_deref() == Some(state))
-            .map(|reviewer| reviewer.name.split(" (").next().unwrap_or_default())
-            .collect()
-    };
-    let (approved, against) = (by("approved").len(), by("changes_requested"));
+    let approved = pull.reviewers.iter().filter(|r| r.approves()).count();
+    let against: Vec<&str> = (pull.reviewers.iter())
+        .filter(|r| r.against())
+        .map(|r| r.name.split(" (").next().unwrap_or_default())
+        .collect();
     let wanted = pull.rules.approvals as usize;
     let reviews = match against[..] {
         [name] => Some((Stands::Bad, format!("{name} requested changes"))),
@@ -720,6 +718,7 @@ impl DiffView {
                         let reviewers = this.pull.as_mut().map(|p| &mut p.reviewers);
                         for reviewer in reviewers.into_iter().flatten() {
                             if reviewer.user_id.as_deref() == Some(user.as_str()) {
+                                reviewer.still_against = reviewer.against();
                                 reviewer.state = None;
                             }
                         }
@@ -845,7 +844,18 @@ impl DiffView {
         let queued = about.queued.filter(|_| pull.state == PullState::Open);
         // A base with a queue is merged into through it; past it is for those let to.
         let queues = about.has_queue && queued.is_none();
-        let mergeable = pull.state == PullState::Open && !pull.draft && queued.is_none();
+        let ready = pull.state == PullState::Open && !pull.draft && queued.is_none();
+        let mergeable = ready && pull.may_merge();
+        let not_yours = (ready && !pull.may_merge()).then(|| {
+            div()
+                .debug_selector(|| "not-yours".into())
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(format!(
+                    "Only those who can write to {}/{} can merge it.",
+                    pull.repository.owner, pull.repository.name
+                ))
+        });
         let enqueue = (mergeable && queues && merging.is_none()).then(|| {
             act(
                 "enqueue",
@@ -1002,14 +1012,17 @@ impl DiffView {
             )
         });
         let state = match (pull.state, pull.draft) {
-            (PullState::Open, true) => {
+            (PullState::Open, true) if pull.may_edit() => {
                 Some(act("ready", "Ready for review".into(), PullAction::Ready, cx).primary())
             }
-            (PullState::Closed, _) => Some(act("reopen", "Reopen".into(), PullAction::Reopen, cx)),
+            (PullState::Closed, _) if pull.may_close() => {
+                Some(act("reopen", "Reopen".into(), PullAction::Reopen, cx))
+            }
             _ => None,
         };
         // Closing asks first.
-        let close = (pull.state == PullState::Open).then(|| match self.pr.closing {
+        let closes = pull.state == PullState::Open && pull.may_close();
+        let close = closes.then(|| match self.pr.closing {
             false => h_flex().child(
                 Button::new("close-pull")
                     .debug_selector(|| "close-pull".into())
@@ -1079,7 +1092,8 @@ impl DiffView {
                 )
                 .debug_selector(|| "disable-auto-merge".into())
             });
-        let draft = (pull.state == PullState::Open && !pull.draft).then(|| {
+        let drafts = pull.state == PullState::Open && !pull.draft && pull.may_edit();
+        let draft = drafts.then(|| {
             let label = "Convert to draft".to_string();
             act("convert-to-draft", label, PullAction::Draft, cx)
                 .debug_selector(|| "convert-to-draft".into())
@@ -1289,6 +1303,7 @@ impl DiffView {
                 .relative()
                 .children(heading)
                 .children(note)
+                .children(not_yours)
                 .children(auto)
                 .children(queue_note)
                 .children(mergeable.then(|| self.stack_note(cx)).flatten())
