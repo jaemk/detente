@@ -148,7 +148,7 @@ access close or reopen it, and only the latter label and assign it (`Issue::may_
 not known. When the viewer can edit it, a pencil opens boxes for its title and description (Save or
 secondary-enter, `Client::update_issue`; text not saved is kept for the issue as a comment is,
 `Workspace::issue_texts`). Its assignees are pills that take them off, and a button lists who to
-add (`Workspace::pick_for_issue`). Open in Tab moves the issue to a tab of the focused
+add (`Workspace::pick_for_issue`); while it has none, Assign yourself assigns the viewer. Open in Tab moves the issue to a tab of the focused
 pane (`Workspace::open_issue_tab`), with what is written in it; opening it from the list shows that
 tab, and closing the tab keeps what is written (`Workspace::issue_tabs`). Each label
 is a pill whose x removes it, and a button lists the repository's other labels as pills under a box
@@ -164,10 +164,14 @@ from the search box goes to the first result and up from it goes back; enter (o 
 mode) opens the row; escape goes back from an issue to the list, else to the focused pane
 (`Workspace::list_move`, `PullList::rows`). The plus on the Issues tab, or Review > New
 Issue... (`NewIssue`), shows a form in the panel in place of the lists
-(`Workspace::start_new_issue`, `crates/detente-gui/src/new_issue.rs`): title, description, and
-labels, with a button for each of the repository's Markdown templates (`Client::issue_target`;
-YAML issue forms are not offered). A template fills the title and description, asking first when
-that would replace what is written, and one without a title keeps a title typed. Open (or
+(`Workspace::start_new_issue`, `crates/detente-gui/src/new_issue.rs`): title and description, with
+a button for each of the repository's Markdown templates (`Client::issue_target`; YAML issue forms
+are not offered). A template fills the title and description, asking first when
+that would replace what is written, and one without a title keeps a title typed. With triage access
+the form also lists assignees and labels (`picker::Chosen`), each a pill that takes it back beside a
+button that lists what to add, as REVIEW-9's does, and a template's take the place of the last
+one's. Without it they are left out, the form says what the template gives, and GitHub adds that
+(`NewIssue::template`). A button opens GitHub's page for a new issue, which has the forms. Open (or
 secondary-enter) creates the issue (`Client::create_issue`) and shows it in the panel; a refusal
 shows in the form, which keeps its text. Escape or Back keeps the text too, and closing the
 window asks before losing it (`crates/detente-gui/tests/new_issue.rs`). The
@@ -271,8 +275,8 @@ When the viewer can edit the pull request, the reviewers, assignees, and labels 
 with a button that lists what can be added, narrowed by what is typed: the users who can be
 assigned (`Client::assignable_users`), less the author and those already asked for reviewers, and
 the repository's labels. Choosing one adds it (`Client::set_labels`, `Client::set_assignees`,
-`Client::request_review`); an assignee's pill and a label's x remove them. The pull request is
-then read again. Teams are not offered, and a review request cannot be withdrawn here.
+`Client::request_review`); an assignee's pill and a label's x remove them, and Assign yourself, while it
+has no assignees, assigns the viewer. The pull request is then read again. Teams are not offered, and a review request cannot be withdrawn here.
 
 Built: the state and branches in the pull request's header (REVIEW-1). The
 labels, reviewers (latest review state, or requested), the head commit's checks, and every page
@@ -631,9 +635,10 @@ Stack it on #N links the two on GitHub once it is opened, or adds it to the stac
 GitHub cannot link them: from a fork, below others of a stack, or on a server without stacks.
 
 The form also lists reviewers, assignees, and labels, each with a button that lists what to add
-(`Workspace::pick_for_new_pull`), the author not offered as a reviewer and teams not offered.
-They are added once the pull request is opened (`new_pull::Chosen`); one that cannot be added is
-reported, and the pull request stands.
+(`Workspace::pick_for_new_pull`), the author not offered as a reviewer and teams not offered;
+Assign yourself assigns the author. Those without triage access to the repository are not shown them
+(`PullTarget::may_triage`). They are added once the pull request is opened (`picker::Chosen`); one
+that cannot be added is reported, and the pull request stands.
 
 Open, Push and open when the remote does not have the branch at its commit, or secondary-enter
 in either box, pushes the branch under its own name (`Repo::push_head`, never forced; to the

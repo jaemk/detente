@@ -591,14 +591,14 @@ pub(super) fn labels(node: &Value) -> Vec<Label> {
 }
 
 pub(super) fn people(list: &Value) -> Vec<Person> {
-    nodes(list)
-        .filter_map(|n| {
-            Some(Person {
-                id: n["id"].as_str()?.to_owned(),
-                login: n["login"].as_str()?.to_owned(),
-            })
-        })
-        .collect()
+    nodes(list).filter_map(person).collect()
+}
+
+pub(super) fn person(node: &Value) -> Option<Person> {
+    Some(Person {
+        id: node["id"].as_str()?.to_owned(),
+        login: node["login"].as_str()?.to_owned(),
+    })
 }
 
 /// Reviewers with a latest review, then those requested. An approval or a request for changes

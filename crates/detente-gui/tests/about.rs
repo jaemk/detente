@@ -90,7 +90,7 @@ impl Hub {
             for (name, value) in &*self.issue.lock().unwrap() {
                 issue[name] = value.clone();
             }
-            json!({"repository": {"issue": issue,
+            json!({"viewer": {"id": "U_me", "login": "me"}, "repository": {"issue": issue,
                 "viewerPermission": *self.permission.lock().unwrap()}})
         } else {
             return Err("not read".into());
@@ -556,6 +556,24 @@ fn an_issue_says_what_happened_between_its_comments(cx: &mut TestAppContext) {
     assert_eq!(hub.sent(), []);
     let asked = vcx.opened_url();
     assert_eq!(asked, None, "not in the browser");
+}
+
+#[gpui::test]
+fn an_issue_of_nobody_is_taken_in_a_click(cx: &mut TestAppContext) {
+    let hub = Arc::new(Hub::default());
+    *hub.permission.lock().unwrap() = Some("TRIAGE");
+    let (_dir, ws, vcx) = show_issue(cx, &hub);
+    let assignees = json!({"nodes": [{"id": "U_me", "login": "me"}]});
+    *hub.issue.lock().unwrap() = vec![("assignees", assignees)];
+    click(vcx, "assign-yourself");
+    let assigned = json!({"to": "I_7", "users": ["U_me"]});
+    assert_eq!(
+        hub.sent(),
+        [("addAssigneesToAssignable".to_owned(), assigned)]
+    );
+    assert_eq!(reply(vcx, &ws).1, None);
+    assert!(vcx.debug_bounds("unassign-U_me").is_some());
+    assert!(vcx.debug_bounds("assign-yourself").is_none());
 }
 
 #[gpui::test]

@@ -6,7 +6,7 @@ use gpui::component::Sizable;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::{AnyElement, Context, InteractiveElement, Window, div, prelude::*};
 
-use crate::picker::{self, Pick, Picking};
+use crate::picker::{self, Choice, Pick, Picking};
 
 use super::DiffView;
 
@@ -157,20 +157,37 @@ impl DiffView {
         }))
     }
 
+    /// The button that assigns the viewer, while nobody is assigned.
+    pub(super) fn assign_yourself(
+        &self,
+        pull: &PullRequest,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let may = pull.may_triage() && pull.assignees.is_empty();
+        let id = pull.viewer.as_ref().filter(|_| may)?.id.clone();
+        Some(picker::assign_yourself(cx, move |this, window, cx| {
+            let (id, add) = (id.clone(), true);
+            let result = this.change_people(PeopleChange::Assignee { id, add }, window, cx);
+            this.report(result, cx);
+        }))
+    }
+
     /// The list of what can be added of `of`, while it is open.
     pub(super) fn picker_list(&self, of: Pick, cx: &Context<Self>) -> Option<AnyElement> {
         let picking = self.pr.picking.as_ref().filter(|p| p.of == of)?;
         let pull = self.pull.as_ref()?;
         let applied = |id: &str, name: &str| applied(pull, of, id, name);
-        Some(picking.list(applied, cx, move |this, (id, _), window, cx| {
-            let change = match of {
-                Pick::Label => PeopleChange::Label { id, add: true },
-                Pick::Assignee => PeopleChange::Assignee { id, add: true },
-                Pick::Reviewer => PeopleChange::Reviewer { id },
-            };
-            let result = this.change_people(change, window, cx);
-            this.report(result, cx);
-        }))
+        Some(
+            picking.list(applied, cx, move |this, Choice { id, .. }, window, cx| {
+                let change = match of {
+                    Pick::Label => PeopleChange::Label { id, add: true },
+                    Pick::Assignee => PeopleChange::Assignee { id, add: true },
+                    Pick::Reviewer => PeopleChange::Reviewer { id },
+                };
+                let result = this.change_people(change, window, cx);
+                this.report(result, cx);
+            }),
+        )
     }
 
     /// The assignees as pills, which remove them when the viewer may.

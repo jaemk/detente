@@ -1,7 +1,7 @@
 //! Choosing the labels and people of an issue or pull request: the pill that adds or removes
-//! one, and the list of those to add.
+//! one, the list of those to add, and those chosen for one still being written.
 
-use detente_core::github::{Person, Repository};
+use detente_core::github::{Label, Person, Repository};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState};
@@ -94,6 +94,117 @@ pub(crate) fn add_button<V: 'static>(
     named.child(button).into_any_element()
 }
 
+/// The button that assigns the viewer, for where nobody is assigned.
+pub(crate) fn assign_yourself<V: 'static>(
+    cx: &Context<V>,
+    click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> AnyElement {
+    let button = Button::new("assign-yourself")
+        .xsmall()
+        .ghost()
+        .label("Assign yourself")
+        .on_click(cx.listener(move |this, _, window, cx| click(this, window, cx)));
+    let named = div().debug_selector(|| "assign-yourself".into());
+    named.child(button).into_any_element()
+}
+
+/// The labels, assignees, and reviewers chosen for an issue or a pull request being written.
+#[derive(Debug, Clone, Default)]
+pub struct Chosen {
+    pub labels: Vec<Choice>,
+    pub assignees: Vec<Choice>,
+    pub reviewers: Vec<Choice>,
+}
+
+impl Chosen {
+    pub(crate) fn of(&self, of: Pick) -> &[Choice] {
+        match of {
+            Pick::Label => &self.labels,
+            Pick::Assignee => &self.assignees,
+            Pick::Reviewer => &self.reviewers,
+        }
+    }
+
+    /// The node ids of those chosen of `of`.
+    pub(crate) fn ids(&self, of: Pick) -> Vec<String> {
+        self.of(of).iter().map(|choice| choice.id.clone()).collect()
+    }
+
+    /// Adds `choice` to what is chosen of `of`, or takes it back.
+    pub(crate) fn choose(&mut self, of: Pick, choice: Choice, add: bool) {
+        let chosen = match of {
+            Pick::Label => &mut self.labels,
+            Pick::Assignee => &mut self.assignees,
+            Pick::Reviewer => &mut self.reviewers,
+        };
+        chosen.retain(|c| c.id != choice.id);
+        if add {
+            chosen.push(choice);
+        }
+    }
+}
+
+/// Lists what can be added of a kind in view `V`, or hides the list.
+pub(crate) type Toggle<V> = fn(&mut V, Pick, &mut Window, &mut Context<V>);
+
+/// Adds a choice to what view `V` has chosen of a kind, or takes it back.
+pub(crate) type Choose<V> = fn(&mut V, Pick, Choice, bool, &mut Context<V>);
+
+/// A row for what is `chosen` of `of`: each a pill that takes it back, the button that lists
+/// those to add, and the list `open`, when it is of `of`. `viewer` is who writes it, whom it can
+/// be assigned to with one click and who is not offered as its reviewer.
+pub(crate) fn chosen_row<V: 'static>(
+    (of, title): (Pick, &'static str),
+    chosen: &Chosen,
+    open: Option<&Picking>,
+    viewer: Option<&Person>,
+    cx: &Context<V>,
+    (toggle, choose): (Toggle<V>, Choose<V>),
+) -> AnyElement {
+    let chosen = chosen.of(of);
+    let pills = chosen.iter().map(|choice| {
+        let selector = format!("unpick-{}", choice.id);
+        let id = SharedString::from(selector.clone());
+        let taken = choice.clone();
+        choice
+            .pill(id, IconName::X, "Take it back", cx)
+            .debug_selector(move || selector)
+            .on_click(cx.listener(move |this, _, _, cx| choose(this, of, taken.clone(), false, cx)))
+    });
+    let open = open.filter(|picking| picking.of == of);
+    let add = add_button(of, open.is_some(), cx, move |this, window, cx| {
+        toggle(this, of, window, cx)
+    });
+    let yourself = viewer.filter(|_| of == Pick::Assignee && chosen.is_empty());
+    let yourself = yourself.map(|viewer| {
+        let viewer = Choice::from(viewer.clone());
+        assign_yourself(cx, move |this, _, cx| {
+            choose(this, of, viewer.clone(), true, cx)
+        })
+    });
+    let list = open.map(|picking| {
+        let own = |id: &str| of == Pick::Reviewer && viewer.is_some_and(|v| v.id == id);
+        let applied = |id: &str, _: &str| own(id) || chosen.iter().any(|c| c.id == id);
+        picking.list(applied, cx, move |this, choice, _, cx| {
+            choose(this, of, choice, true, cx)
+        })
+    });
+    let muted = cx.theme().muted_foreground;
+    let row = h_flex()
+        .flex_wrap()
+        .gap_1()
+        .items_center()
+        .child(div().text_xs().text_color(muted).child(title))
+        .children(pills)
+        .children(yourself)
+        .child(add);
+    v_flex()
+        .gap_1()
+        .child(row)
+        .children(list)
+        .into_any_element()
+}
+
 /// The list of what can be added.
 pub(crate) struct Picking {
     pub(crate) of: Pick,
@@ -112,11 +223,47 @@ pub(crate) struct Picking {
 pub(crate) type Found = Result<Vec<Choice>, String>;
 
 /// One that can be added: its node id, its name, and a label's color.
-#[derive(Clone)]
-pub(crate) struct Choice {
-    id: String,
-    name: String,
-    color: Option<String>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub id: String,
+    pub name: String,
+    pub color: Option<String>,
+}
+
+impl Choice {
+    /// It as a pill: a label's in its color.
+    fn pill(
+        &self,
+        id: impl Into<ElementId>,
+        icon: IconName,
+        tip: &'static str,
+        cx: &App,
+    ) -> Stateful<Div> {
+        match &self.color {
+            Some(color) => label_pill(id, &self.name, color, icon, tip, cx),
+            None => pill(id, &self.name, icon, tip, cx),
+        }
+    }
+}
+
+impl From<Label> for Choice {
+    fn from(label: Label) -> Self {
+        Choice {
+            id: label.id,
+            name: label.name,
+            color: Some(label.color),
+        }
+    }
+}
+
+impl From<Person> for Choice {
+    fn from(person: Person) -> Self {
+        Choice {
+            id: person.id,
+            name: person.login,
+            color: None,
+        }
+    }
 }
 
 impl Picking {
@@ -162,21 +309,12 @@ impl Picking {
             let mut client = connect.0(&repository.host)?;
             Ok(match of {
                 Pick::Label => (client.repo_labels(&repository)?.into_iter())
-                    .map(|label| Choice {
-                        id: label.id,
-                        name: label.name,
-                        color: Some(label.color),
-                    })
+                    .map(Choice::from)
                     .collect(),
-                Pick::Assignee | Pick::Reviewer => (client
-                    .assignable_users(&repository, &typed)?)
-                .into_iter()
-                .map(|Person { id, login }| Choice {
-                    id,
-                    name: login,
-                    color: None,
-                })
-                .collect(),
+                Pick::Assignee | Pick::Reviewer => {
+                    let users = client.assignable_users(&repository, &typed)?;
+                    users.into_iter().map(Choice::from).collect()
+                }
             })
         });
         (self.read_id, read)
@@ -200,7 +338,7 @@ impl Picking {
         &self,
         applied: impl Fn(&str, &str) -> bool,
         cx: &Context<V>,
-        pick: impl Fn(&mut V, (String, String), &mut Window, &mut Context<V>) + Clone + 'static,
+        pick: impl Fn(&mut V, Choice, &mut Window, &mut Context<V>) + Clone + 'static,
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let typed = self.filter.read(cx).value().trim().to_lowercase();
@@ -219,23 +357,12 @@ impl Picking {
         let choices = choices.into_iter().enumerate().map(|(i, choice)| {
             let (choice, pick) = (choice.clone(), pick.clone());
             let selector = format!("pick-{}", choice.id);
-            let pill = match &choice.color {
-                Some(color) => label_pill(
-                    ("pick", i),
-                    &choice.name,
-                    color,
-                    IconName::Plus,
-                    "Add it",
-                    cx,
-                ),
-                None => pill(("pick", i), &choice.name, IconName::Plus, "Add it", cx),
-            };
-            pill.debug_selector(move || selector).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    let Choice { id, name, .. } = choice.clone();
-                    pick(this, (id, name), window, cx);
-                },
-            ))
+            choice
+                .pill(("pick", i), IconName::Plus, "Add it", cx)
+                .debug_selector(move || selector)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    pick(this, choice.clone(), window, cx);
+                }))
         });
         v_flex()
             .gap_1()

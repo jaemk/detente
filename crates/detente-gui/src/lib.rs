@@ -52,7 +52,7 @@ mod notify;
 pub mod outbox;
 pub mod palette;
 pub mod peek;
-mod picker;
+pub mod picker;
 pub mod picture;
 pub mod prompts;
 pub mod proposals;

@@ -111,6 +111,7 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         assignees: Vec::new(),
         rules: Default::default(),
         permission: String::new(),
+        viewer: None,
     }
 }
 
@@ -2129,6 +2130,24 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
     let (query, vars) = last(&sent);
     assert!(query.contains("removeAssigneesFromAssignable"), "{query}");
     assert_eq!(vars, json!({"to": "PR_12", "users": ["U_cy"]}));
+    // While nobody is assigned, the viewer is with one click.
+    assert!(vcx.debug_bounds("assign-yourself").is_none());
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            let pull = d.pull.as_mut().unwrap();
+            pull.assignees.clear();
+            pull.viewer = Some(Person {
+                id: "U_me".into(),
+                login: "me".into(),
+            });
+            cx.notify();
+        })
+    });
+    vcx.run_until_parked();
+    click(vcx, "assign-yourself");
+    let (query, vars) = last(&sent);
+    assert!(query.contains("addAssigneesToAssignable"), "{query}");
+    assert_eq!(vars, json!({"to": "PR_12", "users": ["U_me"]}));
 
     // Labels are read once and narrowed here.
     click(vcx, "add-label");

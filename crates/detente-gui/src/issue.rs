@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use crate::comments::{self, Act, Comments, Found, Open, Said, flip};
 use crate::diff::GitHub;
-use crate::picker::{self, Pick, Picking};
+use crate::picker::{self, Choice, Pick, Picking};
 use crate::workspace::{View, Workspace};
 
 /// An issue shown in the list panel, or in a tab.
@@ -1735,8 +1735,15 @@ impl Workspace {
                         .children(edit)
                         .children(beside),
                 )
-                .children(about)
-                .children(labels)
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .items_start()
+                        .gap_x_4()
+                        .gap_y_1()
+                        .children(about)
+                        .children(labels),
+                )
                 .children(shown.about.clone())
                 .child(card(author, Some("opened"), &issue.created_at, description))
                 .children(issue.comments.iter().enumerate().flat_map(|(i, item)| {
@@ -1928,9 +1935,16 @@ impl Workspace {
                 this.pick_for_issue(Pick::Assignee, window, cx)
             })
         });
+        let viewer = issue.viewer.as_ref().filter(|_| may && assigned.is_empty());
+        let yourself = viewer.map(|viewer| {
+            let id = viewer.id.clone();
+            picker::assign_yourself(cx, move |this: &mut Self, _, cx| {
+                this.assign_issue(id.clone(), true, cx)
+            })
+        });
         let list = picking.map(|picking| {
             let applied = |id: &str, _: &str| issue.assignee_ids.iter().any(|a| a == id);
-            picking.list(applied, cx, |this: &mut Self, (id, _), _, cx| {
+            picking.list(applied, cx, |this: &mut Self, Choice { id, .. }, _, cx| {
                 this.assign_issue(id, true, cx)
             })
         });
@@ -1945,10 +1959,13 @@ impl Workspace {
                 false => "assigned to",
             })
             .children(assigned)
+            .children(yourself)
             .children(add);
         Some(
             v_flex()
                 .gap_1()
+                // The list takes the panel's width, and the row no more than it needs.
+                .when(list.is_some(), |d| d.w_full())
                 .child(row)
                 .children(list)
                 .into_any_element(),
@@ -1992,7 +2009,7 @@ impl Workspace {
         });
         let list = picking.map(|picking| {
             let applied = |id: &str, _: &str| issue.label_ids.iter().any(|label| label == id);
-            picking.list(applied, cx, |this: &mut Self, (id, _), _, cx| {
+            picking.list(applied, cx, |this: &mut Self, Choice { id, .. }, _, cx| {
                 this.label_issue(id, true, cx)
             })
         });
@@ -2009,6 +2026,8 @@ impl Workspace {
         Some(
             v_flex()
                 .gap_1()
+                // The list takes the panel's width, and the row no more than it needs.
+                .when(list.is_some(), |d| d.w_full())
                 .child(row)
                 .children(list)
                 .into_any_element(),

@@ -1,19 +1,19 @@
-//! Opening an issue (REVIEW-1): a form in the list panel with its title, description, and
-//! labels, filled from one of the repository's templates when it has some.
+//! Opening an issue (REVIEW-1): a form in the list panel with its title, description, labels,
+//! and assignees, filled from one of the repository's templates when it has some.
 
 use std::path::{Path, PathBuf};
 
 use detente_core::git::Repo;
-use detente_core::github::{IssueTarget, Repository};
+use detente_core::github::{IssueTarget, IssueTemplate, Label, NewIssue, Person, Repository};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
-use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*};
 
 use crate::diff::GitHub;
 use crate::new_pull::differs;
-use crate::picker::{self, Pick, Picking};
+use crate::picker::{self, Choice, Choose, Chosen, Pick, Picking, Toggle};
 use crate::workspace::Workspace;
 
 /// An issue being written for a work tree's repository.
@@ -24,10 +24,12 @@ pub struct NewIssueForm {
     pub target: Option<IssueTarget>,
     pub title: Entity<InputState>,
     pub body: Entity<TextareaState>,
-    /// The labels chosen, as (node id, name).
-    pub labels: Vec<(String, String)>,
-    /// The list of labels, while it is open.
+    /// The labels and assignees chosen, those of the template among them.
+    pub chosen: Chosen,
+    /// The list of what can be added, while it is open.
     picking: Option<Picking>,
+    /// The name of the template it is written from.
+    pub template: Option<String>,
     /// The title and description a template last filled in.
     filled: (String, String),
     /// The template asked about, as choosing it would replace what is written.
@@ -48,6 +50,35 @@ impl NewIssueForm {
         let (title, body) = (self.title.read(cx).value(), self.body.read(cx).value());
         differs(&title, &self.filled.0) || differs(&body, &self.filled.1)
     }
+
+    /// The template it is written from.
+    fn written_from(&self) -> Option<&IssueTemplate> {
+        let name = self.template.as_ref()?;
+        let mut templates = self.target.as_ref()?.templates.iter();
+        templates.find(|t| t.name == *name)
+    }
+}
+
+/// What GitHub does for an issue that gets `labels` and `assignees`, if anything.
+fn gives(labels: &[Label], assignees: &[Person]) -> Option<String> {
+    let labels: Vec<&str> = labels.iter().map(|l| &*l.name).collect();
+    let assignees: Vec<&str> = assignees.iter().map(|a| &*a.login).collect();
+    let labels = (!labels.is_empty()).then(|| {
+        let noun = if labels.len() == 1 { "label" } else { "labels" };
+        format!("adds the {noun} {}", labels.join(", "))
+    });
+    let assignees = (!assignees.is_empty()).then(|| format!("assigns {}", assignees.join(", ")));
+    match (labels, assignees) {
+        (Some(labels), Some(assignees)) => Some(format!("{labels} and {assignees}")),
+        (labels, assignees) => labels.or(assignees),
+    }
+}
+
+/// The labels and assignees an issue written from `template` gets.
+fn given(template: &IssueTemplate) -> impl Iterator<Item = (Pick, Choice)> + use<> {
+    let (labels, assignees) = (template.labels.clone(), template.assignees.clone());
+    let labels = labels.into_iter().map(|l| (Pick::Label, l.into()));
+    labels.chain((assignees.into_iter()).map(|a| (Pick::Assignee, a.into())))
 }
 
 impl Workspace {
@@ -121,8 +152,9 @@ impl Workspace {
             target: None,
             title,
             body,
-            labels: Vec::new(),
+            chosen: Chosen::default(),
             picking: None,
+            template: None,
             filled: Default::default(),
             replacing: None,
             loading: false,
@@ -186,7 +218,8 @@ impl Workspace {
     }
 
     /// Fills the boxes from template `at`, asking first when that would replace what is
-    /// written; `replace` is the answer to having been asked.
+    /// written; `replace` is the answer to having been asked. Its labels and assignees take the
+    /// place of the last one's, for a viewer who may set them.
     pub fn use_issue_template(
         &mut self,
         at: usize,
@@ -214,6 +247,16 @@ impl Workspace {
             return;
         }
         form.replacing = None;
+        if form.target.as_ref().is_some_and(IssueTarget::may_triage) {
+            let last = form.written_from().map(given).into_iter().flatten();
+            for (of, choice) in last.collect::<Vec<_>>() {
+                form.chosen.choose(of, choice, false);
+            }
+            for (of, choice) in given(&template) {
+                form.chosen.choose(of, choice, true);
+            }
+        }
+        form.template = Some(template.name.clone());
         form.filled = (template.title.clone(), template.body.clone());
         let (title_box, body_box) = (form.title.clone(), form.body.clone());
         if !keep_title {
@@ -234,17 +277,19 @@ impl Workspace {
         }
     }
 
-    /// Lists the labels the new issue can have, or hides the list.
-    pub fn pick_for_new_issue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Lists the labels the new issue can have (`of`) or who can be assigned to it, or hides
+    /// the list when it is the one shown.
+    pub fn pick_for_new_issue(&mut self, of: Pick, window: &mut Window, cx: &mut Context<Self>) {
         let Some((_, form)) = self.new_issue_shown() else {
             return;
         };
         cx.notify();
-        if form.picking.take().is_some() || form.sending || form.repository.is_none() {
+        let shown = form.picking.take().map(|picking| picking.of);
+        if shown == Some(of) || form.sending || form.repository.is_none() {
             return;
         }
         let ask = Self::read_new_issue_picker;
-        form.picking = Some(Picking::new(Pick::Label, ask, window, cx));
+        form.picking = Some(Picking::new(of, ask, window, cx));
         self.read_new_issue_picker(cx);
     }
 
@@ -270,19 +315,20 @@ impl Workspace {
         .detach();
     }
 
-    /// Adds `label`, a (node id, name), to what the new issue gets, or takes it back.
-    fn choose_for_new_issue(&mut self, label: (String, String), add: bool, cx: &mut Context<Self>) {
-        let Some((_, form)) = self.new_issue_shown() else {
-            return;
-        };
-        if form.sending {
-            return;
+    /// Adds `choice` to what the new issue gets of `of`, or takes it back.
+    fn choose_for_new_issue(
+        &mut self,
+        of: Pick,
+        choice: Choice,
+        add: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((_, form)) = self.new_issue_shown()
+            && !form.sending
+        {
+            form.chosen.choose(of, choice, add);
+            cx.notify();
         }
-        form.labels.retain(|(id, _)| *id != label.0);
-        if add {
-            form.labels.push(label);
-        }
-        cx.notify();
     }
 
     /// Goes back from the form to the list, keeping what is written.
@@ -308,9 +354,16 @@ impl Workspace {
             return;
         };
         let (repository, host) = (target.id.clone(), at.host.clone());
-        let title = form.title.read(cx).value().trim().to_owned();
-        let body = form.body.read(cx).value().trim().to_owned();
-        if title.is_empty() {
+        // GitHub adds the template's labels and assignees where the viewer may not choose them.
+        let template = form.template.clone().filter(|_| !target.may_triage());
+        let issue = NewIssue {
+            title: form.title.read(cx).value().trim().to_owned(),
+            body: form.body.read(cx).value().trim().to_owned(),
+            labels: form.chosen.ids(Pick::Label),
+            assignees: form.chosen.ids(Pick::Assignee),
+            template,
+        };
+        if issue.title.is_empty() {
             form.error = Some("it needs a title".into());
             cx.notify();
             return;
@@ -319,9 +372,8 @@ impl Workspace {
         form.error = None;
         form.picking = None;
         form.replacing = None;
-        let labels: Vec<String> = form.labels.iter().map(|(id, _)| id.clone()).collect();
         let created = crate::busy::spawn("Opening the issue...", cx, async move {
-            connect.0(&host)?.create_issue(&repository, &title, &body, &labels)
+            connect.0(&host)?.create_issue(&repository, &issue)
         });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -372,6 +424,20 @@ impl Workspace {
         let Some(form) = self.new_issues.get(root) else {
             return div().into_any_element();
         };
+        // GitHub's own page, which has the issue forms too, and where a repository sends some
+        // questions elsewhere.
+        let there = form.repository.as_ref().map(|repository| {
+            let url = format!("{}/issues/new/choose", repository.url());
+            let button = Button::new("new-issue-on-github")
+                .ghost()
+                .xsmall()
+                .icon(IconName::ExternalLink)
+                .tooltip("Write it on GitHub, which has the repository's issue forms too")
+                .on_click(move |_, _, cx| cx.open_url(&url));
+            div()
+                .debug_selector(|| "new-issue-on-github".into())
+                .child(button)
+        });
         let header = h_flex()
             .justify_between()
             .child(
@@ -384,13 +450,15 @@ impl Workspace {
                     .on_click(cx.listener(|this, _, window, cx| this.leave_new_issue(window, cx))),
             )
             .child(
-                Button::new("new-issue-refresh")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::RefreshCw)
-                    .loading(form.loading)
-                    .tooltip("Read the templates again")
-                    .on_click(cx.listener(|this, _, _, cx| this.read_new_issue(cx))),
+                h_flex().children(there).child(
+                    Button::new("new-issue-refresh")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::RefreshCw)
+                        .loading(form.loading)
+                        .tooltip("Read the templates again")
+                        .on_click(cx.listener(|this, _, _, cx| this.read_new_issue(cx))),
+                ),
             );
         let heading = match &form.repository {
             Some(repository) => format!("New issue on {repository}"),
@@ -402,7 +470,11 @@ impl Workspace {
                 .outline()
                 .xsmall()
                 .label(template.name.clone())
+                .selected(form.template.as_ref() == Some(&template.name))
                 .disabled(form.sending)
+                .when(!template.about.is_empty(), |b| {
+                    b.tooltip(template.about.clone())
+                })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.use_issue_template(i, false, window, cx)
                 }));
@@ -445,42 +517,21 @@ impl Workspace {
                     .child(keep),
             )
         });
-        let pills = form.labels.iter().map(|label| {
-            let id = gpui::SharedString::from(format!("unpick-{}", label.0));
-            let selector = id.to_string();
-            let label = label.clone();
-            picker::pill(id, &label.1, IconName::X, "Take it back", cx)
-                .debug_selector(move || selector)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.choose_for_new_issue(label.clone(), false, cx)
-                }))
-        });
-        let pills: Vec<_> = pills.collect();
-        let add = picker::add_button(
-            Pick::Label,
-            form.picking.is_some(),
-            cx,
-            |this, window, cx| this.pick_for_new_issue(window, cx),
-        );
-        let list = form.picking.as_ref().map(|picking| {
-            let applied = |id: &str, _: &str| form.labels.iter().any(|(c, _)| c == id);
-            picking.list(applied, cx, |this: &mut Self, label, _, cx| {
-                this.choose_for_new_issue(label, true, cx)
-            })
-        });
-        let labels = form.repository.is_some().then(|| {
-            v_flex()
-                .gap_1()
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .items_center()
-                        .child(div().text_xs().text_color(muted).child("Labels"))
-                        .children(pills)
-                        .child(add),
-                )
-                .children(list)
+        let gets = form.target.as_ref().and_then(|target| {
+            if !target.may_triage() {
+                let template = form.written_from()?;
+                let given = gives(&template.labels, &template.assignees)?;
+                let given = format!("GitHub {given}.");
+                let said = div().text_xs().text_color(muted).child(given);
+                return Some(said.into_any_element());
+            }
+            let (open, viewer) = (form.picking.as_ref(), target.viewer.as_ref());
+            let does: (Toggle<Self>, Choose<Self>) =
+                (Self::pick_for_new_issue, Self::choose_for_new_issue);
+            let kinds = [(Pick::Assignee, "Assignees"), (Pick::Label, "Labels")];
+            let rows =
+                kinds.map(|kind| picker::chosen_row(kind, &form.chosen, open, viewer, cx, does));
+            Some(v_flex().gap_1().children(rows).into_any_element())
         });
         let ready = !form.sending && !form.loading && form.target.is_some();
         // What `#N` in the preview links from.
@@ -500,7 +551,7 @@ impl Workspace {
             .child(
                 crate::comments::markdown_box("new-issue", &form.body, page).disabled(form.sending),
             )
-            .children(labels)
+            .children(gets)
             .child(
                 h_flex()
                     .gap_2()

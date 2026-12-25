@@ -1208,6 +1208,7 @@ impl DiffView {
                         .flex_wrap()
                         .gap_1()
                         .children(self.assignee_pills(pull, cx))
+                        .children(self.assign_yourself(pull, cx))
                 }))
                 .children(self.picker_list(Pick::Assignee, cx))
         });

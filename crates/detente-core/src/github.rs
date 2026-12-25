@@ -2289,6 +2289,9 @@ pub struct Issue {
     /// Whether the viewer opened it.
     #[serde(skip)]
     pub viewers: bool,
+    /// The user signed in, when they could be read.
+    #[serde(skip)]
+    pub viewer: Option<Person>,
     /// What the viewer may do in its repository, as [`PullRequest::permission`].
     #[serde(skip)]
     pub permission: String,
@@ -2327,9 +2330,14 @@ fn triages(permission: &str) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IssueTemplate {
     pub name: String,
+    /// What it is for, which may be empty.
+    pub about: String,
     /// The title it starts an issue with, which may be empty.
     pub title: String,
     pub body: String,
+    /// The labels and assignees an issue written from it gets.
+    pub labels: Vec<Label>,
+    pub assignees: Vec<Person>,
 }
 
 /// What GitHub says of a repository an issue is to be opened in.
@@ -2339,6 +2347,31 @@ pub struct IssueTarget {
     pub id: String,
     /// Its Markdown templates; issue forms are not among them.
     pub templates: Vec<IssueTemplate>,
+    /// What the viewer may do there, as [`PullRequest::permission`].
+    pub permission: String,
+    /// The user signed in, the issue's author to be.
+    pub viewer: Option<Person>,
+}
+
+impl IssueTarget {
+    /// Whether the viewer may label and assign issues there. Yes when what they may do is not
+    /// known.
+    pub fn may_triage(&self) -> bool {
+        self.permission.is_empty() || triages(&self.permission)
+    }
+}
+
+/// An issue to open.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewIssue {
+    pub title: String,
+    pub body: String,
+    /// The node ids of its labels and of its assignees. GitHub drops them when the viewer may
+    /// not set them.
+    pub labels: Vec<String>,
+    pub assignees: Vec<String>,
+    /// The name of the template whose labels and assignees GitHub is to add, whoever opens it.
+    pub template: Option<String>,
 }
 
 /// A pull request's overview and its changed files.
@@ -2437,6 +2470,9 @@ pub struct PullRequest {
     /// `admin`); empty when it is not known.
     #[serde(default)]
     pub permission: String,
+    /// The user signed in, when they could be read.
+    #[serde(skip)]
+    pub viewer: Option<Person>,
 }
 
 /// A merge GitHub is to make once a pull request's requirements are met.
@@ -2507,6 +2543,7 @@ impl PullRequest {
             assignees: Vec::new(),
             rules: Rules::default(),
             permission: String::new(),
+            viewer: None,
         }
     }
 }
@@ -2838,6 +2875,7 @@ fn pull_query(talk: &str) -> String {
     let (overview, rules) = (timeline::OVERVIEW_FIELDS, rules::FIELDS);
     format!(
         "query($owner: String!, $name: String!, $number: Int!, $after: String) {{
+  viewer {{ id login }}
   repository(owner: $owner, name: $name) {{
     squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed viewerDefaultMergeMethod
     viewerPermission
@@ -3053,6 +3091,7 @@ impl Client {
         pull.merge_methods = merge_methods(&data["repository"]);
         let permission = data["repository"]["viewerPermission"].as_str();
         pull.permission = permission.unwrap_or_default().to_lowercase();
+        pull.viewer = timeline::person(&data["viewer"]);
         pull.pending_review = node["reviews"]["nodes"][0]["id"]
             .as_str()
             .map(str::to_owned);
@@ -3421,12 +3460,14 @@ impl Client {
         Ok((requests, total))
     }
 
-    /// What opening an issue in `repository` needs: its node id and its templates.
+    /// What opening an issue in `repository` needs: its node id, its templates, and what the
+    /// viewer may set.
     pub fn issue_target(&mut self, repository: &Repository) -> Result<IssueTarget, String> {
         self.owns(repository)?;
-        let query = "query($owner: String!, $name: String!) { \
-             repository(owner: $owner, name: $name) { id hasIssuesEnabled \
-             issueTemplates { name title body } } }";
+        let query = "query($owner: String!, $name: String!) { viewer { id login } \
+             repository(owner: $owner, name: $name) { id hasIssuesEnabled viewerPermission \
+             issueTemplates { name about title body labels(first: 100) { nodes { id name color } } \
+             assignees(first: 100) { nodes { id login } } } } }";
         let variables = json!({ "owner": repository.owner, "name": repository.name });
         let data = self.graphql(query, variables)?;
         let node = &data["repository"];
@@ -3443,27 +3484,28 @@ impl Client {
             templates: templates
                 .map(|t| IssueTemplate {
                     name: text(&t["name"]),
+                    about: text(&t["about"]),
                     title: text(&t["title"]),
                     body: text(&t["body"]),
+                    labels: timeline::labels(t),
+                    assignees: timeline::people(&t["assignees"]),
                 })
                 .collect(),
+            permission: text(&node["viewerPermission"]).to_lowercase(),
+            viewer: timeline::person(&data["viewer"]),
         })
     }
 
-    /// Opens an issue in the repository with node id `repository`, with the labels whose node
-    /// ids are `labels`. Returns its number.
-    pub fn create_issue(
-        &mut self,
-        repository: &str,
-        title: &str,
-        body: &str,
-        labels: &[String],
-    ) -> Result<u64, String> {
-        let query = "mutation($repository: ID!, $title: String!, $body: String!, $labels: [ID!]) { \
+    /// Opens `issue` in the repository with node id `repository`. Returns its number.
+    pub fn create_issue(&mut self, repository: &str, issue: &NewIssue) -> Result<u64, String> {
+        let query = "mutation($repository: ID!, $title: String!, $body: String!, \
+             $labels: [ID!], $assignees: [ID!], $template: String) { \
              createIssue(input: {repositoryId: $repository, title: $title, body: $body, \
-             labelIds: $labels}) { issue { number } } }";
-        let variables = json!({ "repository": repository, "title": title, "body": body,
-            "labels": labels });
+             labelIds: $labels, assigneeIds: $assignees, issueTemplate: $template}) { \
+             issue { number } } }";
+        let variables = json!({ "repository": repository, "title": issue.title,
+            "body": issue.body, "labels": issue.labels, "assignees": issue.assignees,
+            "template": issue.template });
         let data = self.graphql(query, variables)?;
         data["createIssue"]["issue"]["number"]
             .as_u64()
@@ -3599,6 +3641,7 @@ impl Client {
         self.owns(repository)?;
         let query = "query($owner: String!, $name: String!, $number: Int!, $after: String, \
              $events: String, $moreComments: Boolean!, $moreEvents: Boolean!) { \
+             viewer { id login } \
              repository(owner: $owner, name: $name) { viewerPermission issue(number: $number) { \
              id number title body url state stateReason createdAt viewerCanUpdate viewerDidAuthor \
              author { login ... on User { name } } \
@@ -3652,6 +3695,7 @@ impl Client {
                 .filter(|_| node["state"] == "CLOSED"),
             can_edit: node["viewerCanUpdate"].as_bool() == Some(true),
             viewers: node["viewerDidAuthor"].as_bool() == Some(true),
+            viewer: timeline::person(&data["viewer"]),
             permission: (data["repository"]["viewerPermission"].as_str())
                 .unwrap_or_default()
                 .to_lowercase(),
@@ -4315,6 +4359,7 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         assignees: timeline::people(&node["assignees"]),
         rules: rules::rules(node),
         permission: String::new(),
+        viewer: None,
     })
 }
 
@@ -6481,10 +6526,13 @@ mod tests {
     fn an_issue_is_opened_with_what_its_repository_offers() {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let repository = |enabled: bool| {
-            json!({"data": {"repository": {"id": "R_1", "hasIssuesEnabled": enabled,
+            json!({"data": {"viewer": {"id": "U_me", "login": "me"}, "repository": {"id": "R_1",
+                "hasIssuesEnabled": enabled, "viewerPermission": "READ",
                 "issueTemplates": [
-                    {"name": "Bug", "title": "bug: ", "body": "## Seen"},
-                    {"name": "Idea", "title": null, "body": null}]}}})
+                    {"name": "Bug", "about": "It fails", "title": "bug: ", "body": "## Seen",
+                     "labels": {"nodes": [{"id": "L1", "name": "bug", "color": "d73a4a"}]},
+                     "assignees": {"nodes": [{"id": "U_al", "login": "al"}]}},
+                    {"name": "Idea", "about": null, "title": null, "body": null}]}}})
         };
         let pages = vec![
             repository(true),
@@ -6495,37 +6543,61 @@ mod tests {
         ];
         let mut client = Client::new(transport(pages, sent.clone()));
         let at = Repository::new("o", "n");
-        let template = |name: &str, title: &str, body: &str| IssueTemplate {
-            name: name.into(),
-            title: title.into(),
-            body: body.into(),
+        let person = |id: &str, login: &str| Person {
+            id: id.into(),
+            login: login.into(),
         };
-        assert_eq!(
-            client.issue_target(&at),
-            Ok(IssueTarget {
-                id: "R_1".into(),
-                templates: vec![
-                    template("Bug", "bug: ", "## Seen"),
-                    template("Idea", "", "")
-                ],
-            })
-        );
+        let bug = IssueTemplate {
+            name: "Bug".into(),
+            about: "It fails".into(),
+            title: "bug: ".into(),
+            body: "## Seen".into(),
+            labels: vec![Label {
+                id: "L1".into(),
+                name: "bug".into(),
+                color: "d73a4a".into(),
+            }],
+            assignees: vec![person("U_al", "al")],
+        };
+        let idea = IssueTemplate {
+            name: "Idea".into(),
+            ..Default::default()
+        };
+        let mut target = IssueTarget {
+            id: "R_1".into(),
+            templates: vec![bug, idea],
+            permission: "read".into(),
+            viewer: Some(person("U_me", "me")),
+        };
+        assert_eq!(client.issue_target(&at).as_ref(), Ok(&target));
+        assert!(!target.may_triage());
+        target.permission = "triage".into();
+        assert!(target.may_triage());
+        target.permission.clear();
+        assert!(target.may_triage(), "it is not known");
         assert_eq!(
             client.issue_target(&at),
             Err("issues are turned off for o/n".into())
         );
         assert_eq!(client.issue_target(&at), Err("no repository o/n".into()));
-        let labels = ["L1".to_owned()];
-        assert_eq!(client.create_issue("R_1", "Fix", "Text", &labels), Ok(7));
+        let issue = NewIssue {
+            title: "Fix".into(),
+            body: "Text".into(),
+            labels: vec!["L1".into()],
+            assignees: vec!["U_al".into()],
+            template: Some("Bug".into()),
+        };
+        assert_eq!(client.create_issue("R_1", &issue), Ok(7));
         assert_eq!(
-            client.create_issue("R_1", "Fix", "", &[]),
+            client.create_issue("R_1", &NewIssue::default()),
             Err("GitHub did not say what it opened".into())
         );
         let sent = sent.lock().unwrap();
         assert!(sent[3]["query"].as_str().unwrap().contains("createIssue("));
         assert_eq!(
             sent[3]["variables"],
-            json!({"repository": "R_1", "title": "Fix", "body": "Text", "labels": ["L1"]})
+            json!({"repository": "R_1", "title": "Fix", "body": "Text", "labels": ["L1"],
+                "assignees": ["U_al"], "template": "Bug"})
         );
     }
 
@@ -6786,6 +6858,7 @@ mod tests {
             assignees: Vec::new(),
             rules: Rules::default(),
             permission: String::new(),
+            viewer: None,
         }
     }
 
