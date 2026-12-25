@@ -124,7 +124,8 @@ Every tab is a view with an id unique within its window, a repository root, and 
   the tree, in place of the editor. It is never written, and it is shown once it reads as text.
   An image (png, jpg, gif, webp, bmp, tiff, ico) of at most 20 MB (`picture::LIMIT`) is drawn
   there instead, fitted to the view and never enlarged, with its size in pixels and bytes; one
-  that does not decode says so. It is read off the UI thread (`Repo::read_bytes`). An SVG file
+  that does not decode says so. One that is see-through somewhere is over gray squares, where black
+  and white both show (`picture::paint_squares`). It is read off the UI thread (`Repo::read_bytes`). An SVG file
   is text, shown in the editor, with a Show Image button that draws it.
   A work tree file's lines changed from `HEAD` are marked beside the line numbers: added,
   changed, and a wedge where lines were removed (`detente_core::diff::marks`). `HEAD`'s text is
@@ -324,8 +325,8 @@ comes takes the front, as does a question, patch, tour, or finding the agent add
 activity does not; a tab whose section waits on the user and is not shown has a dot
 (`Workspace::side_front`, `crates/detente-gui/tests/questions.rs`). A section's heading and what
 can be done in it stay in view, and what is between them scrolls (`chrome::section_body`,
-`chrome::section_foot`). Hide (or secondary-alt-b)
-folds it to a strip with a button to show it; it starts so while it holds only the activity.
+`chrome::section_foot`). Hide (or secondary-alt-b), before the tabs, or with one section in a strip
+at its left, folds it to a strip with a button to show it; it starts so while it holds only the activity.
 Kept hidden from another window, it shows regardless while something in it waits for the user (what the
 agent asks or adds, or a message being written), so a question is not missed; Hide then folds it until the
 agent adds something or the user starts a message, with a dot on the strip while something waits

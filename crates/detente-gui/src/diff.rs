@@ -129,6 +129,17 @@ pub struct Progress {
     pub lines: usize,
 }
 
+impl Progress {
+    /// How much of it was viewed, from 0 to 1. A file counts as a line more than it changes, as one
+    /// may change none: a picture, or a rename.
+    pub fn share(&self) -> f32 {
+        match self.lines + self.files {
+            0 => 1.,
+            all => (self.viewed_lines + self.viewed_files) as f32 / all as f32,
+        }
+    }
+}
+
 /// Unchanged rows shown on each side of a change; the rest are folded.
 const CONTEXT: usize = 3;
 
@@ -4768,13 +4779,7 @@ impl DiffView {
             .map(|p| format!("{} of {} lines viewed", p.viewed_lines, p.lines));
         // Lines viewed of the lines changed, as a bar under the header.
         let opened = progress.as_ref().filter(|_| self.pr.opening.is_none());
-        let fraction = opened.map(|p| {
-            if p.lines == 0 {
-                1.
-            } else {
-                p.viewed_lines as f32 / p.lines as f32
-            }
-        });
+        let fraction = opened.map(Progress::share);
         let (success, track) = (cx.theme().success, cx.theme().border);
         let tree = self.tree;
         let unviewed_only = self.pr.unviewed_only;

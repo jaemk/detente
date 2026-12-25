@@ -11,7 +11,7 @@ use detente_core::command::{Command, Request, Target};
 use detente_core::github_app::{AppToken, Code, Polled};
 use detente_gui::diff::GitHub;
 use detente_gui::instance::Instance;
-use detente_gui::pulls::Recent;
+use detente_gui::pulls::{ListTab, Recent};
 use detente_gui::sign_in::{Service, SigningIn, Step};
 use detente_gui::workspace::Workspace;
 use gpui::{App, Entity, Modifiers, TestAppContext, VisualTestContext};
@@ -167,6 +167,16 @@ fn an_error_for_want_of_a_token_signs_in(cx: &mut TestAppContext) {
     };
     vcx.run_until_parked();
     assert_eq!(error(vcx).as_deref(), Some(NO_TOKEN));
+
+    // A tab that could not be read for the same reason says it once.
+    let show = |vcx: &mut VisualTestContext, tab| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.set_list_tab(tab, window, cx)));
+        // A search waits for the typing to end.
+        pass(vcx, 1);
+        ["list-sign-in", "search-sign-in"].map(|id| vcx.debug_bounds(id).is_some())
+    };
+    assert_eq!(show(vcx, ListTab::Issues), [false, true]);
+    assert_eq!(show(vcx, ListTab::Yours), [true, false]);
 
     click(vcx, "list-sign-in");
     let code = Step::Code {

@@ -612,6 +612,20 @@ fn files_are_marked_viewed_here_and_on_github(cx: &mut TestAppContext) {
         })
     };
 
+    // One that changes no lines, a picture or a rename, is a part of it too.
+    let share = |viewed_files, files, viewed_lines, lines| {
+        let progress = detente_gui::diff::Progress {
+            viewed_files,
+            files,
+            viewed_lines,
+            lines,
+        };
+        progress.share()
+    };
+    assert_eq!(share(0, 4, 0, 0), 0.);
+    assert_eq!(share(1, 4, 0, 0), 0.25);
+    assert_eq!(share(1, 2, 8, 8), 0.9);
+    assert_eq!([share(2, 2, 8, 8), share(0, 0, 0, 0)], [1., 1.]);
     let progress = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| {
             let p = diff.read(cx).progress().unwrap();
