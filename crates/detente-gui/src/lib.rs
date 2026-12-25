@@ -821,6 +821,9 @@ pub const DIFF_CONTEXT: &str = "Diff";
 /// that keys bound in it, such as single letters, are never taken from typing.
 pub const DIFF_ROWS_CONTEXT: &str = "DiffRows";
 
+/// The contexts of a diff view whose rows have the focus, to find the keys of its actions in.
+pub const DIFF_KEYS: &str = "Diff DiffRows";
+
 /// Key context of a workspace window.
 pub const WORKSPACE_CONTEXT: &str = "Workspace";
 
@@ -886,6 +889,8 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
     let c = Some(CONFLICTS_CONTEXT);
     let w = Some(WORKSPACE_CONTEXT);
     let d = Some(DIFF_CONTEXT);
+    // Alt with a letter types one on macOS, so in a diff only while no box has the focus.
+    let rows = Some(DIFF_ROWS_CONTEXT);
     vec![
         KeyBinding::new(secondary("cmd-q", "ctrl-q"), Quit, None),
         KeyBinding::new(secondary("cmd-shift-n", "ctrl-shift-n"), NewWindow, None),
@@ -1010,7 +1015,11 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
             Some(CODE_CONTEXT),
         ),
         KeyBinding::new(secondary("cmd-s", "ctrl-s"), Save, Some(CODE_CONTEXT)),
-        KeyBinding::new("alt-z", ToggleWrap, Some(CODE_CONTEXT)),
+        KeyBinding::new(
+            secondary("cmd-alt-z", "alt-z"),
+            ToggleWrap,
+            Some(CODE_CONTEXT),
+        ),
         KeyBinding::new(
             secondary("cmd-shift-v", "ctrl-shift-v"),
             TogglePreview,
@@ -1100,20 +1109,16 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("shift-f8", PreviousFile, d),
         KeyBinding::new("alt-f8", NextProblem, d),
         KeyBinding::new("alt-shift-f8", PreviousProblem, d),
-        KeyBinding::new("alt-v", ToggleViewed, d),
-        KeyBinding::new("alt-shift-v", MarkViewedAndNext, d),
-        KeyBinding::new("alt-x", MarkChangeRead, d),
-        KeyBinding::new("alt-i", ToggleStaged, d),
-        KeyBinding::new("alt-shift-i", ToggleFileStaged, d),
-        KeyBinding::new("alt-backspace", DiscardLines, d),
-        KeyBinding::new(
-            "alt-shift-backspace",
-            PutBackDiscarded,
-            Some(DIFF_ROWS_CONTEXT),
-        ),
+        KeyBinding::new("alt-v", ToggleViewed, rows),
+        KeyBinding::new("alt-shift-v", MarkViewedAndNext, rows),
+        KeyBinding::new("alt-x", MarkChangeRead, rows),
+        KeyBinding::new("alt-i", ToggleStaged, rows),
+        KeyBinding::new("alt-shift-i", ToggleFileStaged, rows),
+        KeyBinding::new("alt-backspace", DiscardLines, rows),
+        KeyBinding::new("alt-shift-backspace", PutBackDiscarded, rows),
         // The answer to whether to discard.
-        KeyBinding::new("enter", Confirm, Some(DIFF_ROWS_CONTEXT)),
-        KeyBinding::new("alt-m", WriteCommit, d),
+        KeyBinding::new("enter", Confirm, rows),
+        KeyBinding::new("alt-m", WriteCommit, rows),
         KeyBinding::new("f5", RefreshPull, d),
         KeyBinding::new(secondary("cmd-r", "ctrl-r"), RefreshPull, d),
         KeyBinding::new("f12", OpenInCode, d),
@@ -1123,30 +1128,30 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-f12", GoToImplementation, d),
         KeyBinding::new("left", CaretLeft, d),
         KeyBinding::new("right", CaretRight, d),
-        KeyBinding::new("alt-s", ToggleSplit, d),
-        KeyBinding::new("alt-a", ToggleAllFiles, d),
-        KeyBinding::new("alt-w", ToggleWhitespace, d),
+        KeyBinding::new("alt-s", ToggleSplit, rows),
+        KeyBinding::new("alt-a", ToggleAllFiles, rows),
+        KeyBinding::new("alt-w", ToggleWhitespace, rows),
         KeyBinding::new("shift-down", ExtendDown, d),
         KeyBinding::new("shift-up", ExtendUp, d),
-        KeyBinding::new("alt-c", NewComment, d),
+        KeyBinding::new("alt-c", NewComment, rows),
         KeyBinding::new(
             secondary("cmd-shift-enter", "ctrl-shift-enter"),
             FinishReview,
             d,
         ),
         // Reviewing with one key each, while no box has the focus (REVIEW-3).
-        KeyBinding::new("space", NextChange, Some(DIFF_ROWS_CONTEXT)),
-        KeyBinding::new("shift-space", PreviousChange, Some(DIFF_ROWS_CONTEXT)),
-        KeyBinding::new("t", FilterFiles, Some(DIFF_ROWS_CONTEXT)),
-        KeyBinding::new("v", MarkViewedAndNext, Some(DIFF_ROWS_CONTEXT)),
-        KeyBinding::new("x", MarkChangeRead, Some(DIFF_ROWS_CONTEXT)),
-        KeyBinding::new("m", FollowMove, Some(DIFF_ROWS_CONTEXT)),
-        KeyBinding::new("c", NewComment, Some(DIFF_ROWS_CONTEXT)),
-        KeyBinding::new("r", ReplyToThread, Some(DIFF_ROWS_CONTEXT)),
-        KeyBinding::new("shift-r", ResolveThread, Some(DIFF_ROWS_CONTEXT)),
-        KeyBinding::new("e", ResolveThread, Some(DIFF_ROWS_CONTEXT)),
-        KeyBinding::new("a", ApprovePull, Some(DIFF_ROWS_CONTEXT)),
-        KeyBinding::new("?", CommandPalette, Some(DIFF_ROWS_CONTEXT)),
+        KeyBinding::new("space", NextChange, rows),
+        KeyBinding::new("shift-space", PreviousChange, rows),
+        KeyBinding::new("t", FilterFiles, rows),
+        KeyBinding::new("v", MarkViewedAndNext, rows),
+        KeyBinding::new("x", MarkChangeRead, rows),
+        KeyBinding::new("m", FollowMove, rows),
+        KeyBinding::new("c", NewComment, rows),
+        KeyBinding::new("r", ReplyToThread, rows),
+        KeyBinding::new("shift-r", ResolveThread, rows),
+        KeyBinding::new("e", ResolveThread, rows),
+        KeyBinding::new("a", ApprovePull, rows),
+        KeyBinding::new("?", CommandPalette, rows),
         KeyBinding::new("escape", ClearSelection, d),
         KeyBinding::new(secondary("cmd-c", "ctrl-c"), CopyRows, d),
         KeyBinding::new(secondary("cmd-f", "ctrl-f"), FindInDiff, d),
@@ -1200,8 +1205,8 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-k cmd-o", "ctrl-k ctrl-o"), OpenFolder, w),
         KeyBinding::new(secondary("cmd-k cmd-l", "ctrl-k ctrl-l"), OpenLink, w),
         KeyBinding::new(secondary("cmd-shift-m", "ctrl-shift-m"), Problems, w),
-        KeyBinding::new("alt-]", NextActivity, w),
-        KeyBinding::new("alt-[", PreviousActivity, w),
+        KeyBinding::new(secondary("cmd-alt-]", "alt-]"), NextActivity, w),
+        KeyBinding::new(secondary("cmd-alt-[", "alt-["), PreviousActivity, w),
         KeyBinding::new(secondary("cmd-alt-m", "ctrl-alt-m"), MessageAgent, w),
         KeyBinding::new(secondary("cmd-alt-p", "ctrl-alt-p"), ListPulls, w),
         KeyBinding::new(secondary("cmd-alt-n", "ctrl-alt-n"), NextReview, w),
@@ -1211,9 +1216,9 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-r", "ctrl-alt-r"), MarkReviewed, w),
         KeyBinding::new(secondary("cmd-alt-s", "ctrl-alt-s"), SwitchBranch, w),
         KeyBinding::new(secondary("cmd-alt-g", "ctrl-alt-g"), ShowGraph, w),
-        KeyBinding::new("alt-h", ToggleHighlight, w),
-        KeyBinding::new("alt-shift-h", NoteLines, w),
-        KeyBinding::new("alt-g", GoToAgent, w),
+        KeyBinding::new(secondary("cmd-ctrl-h", "alt-h"), ToggleHighlight, w),
+        KeyBinding::new(secondary("cmd-ctrl-shift-h", "alt-shift-h"), NoteLines, w),
+        KeyBinding::new(secondary("cmd-ctrl-g", "alt-g"), GoToAgent, w),
         KeyBinding::new(secondary("cmd-[", "ctrl-["), GoBack, w),
         KeyBinding::new(secondary("cmd-]", "ctrl-]"), GoForward, w),
         KeyBinding::new(secondary("cmd-alt-left", "ctrl-alt-left"), GoBack, w),
@@ -1255,15 +1260,15 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
             MoveTabToPreviousPane,
             w,
         ),
-        KeyBinding::new("alt-1", ChooseOption1, w),
-        KeyBinding::new("alt-2", ChooseOption2, w),
-        KeyBinding::new("alt-3", ChooseOption3, w),
-        KeyBinding::new("alt-4", ChooseOption4, w),
-        KeyBinding::new("alt-5", ChooseOption5, w),
-        KeyBinding::new("alt-6", ChooseOption6, w),
-        KeyBinding::new("alt-7", ChooseOption7, w),
-        KeyBinding::new("alt-8", ChooseOption8, w),
-        KeyBinding::new("alt-9", ChooseOption9, w),
+        KeyBinding::new(secondary("cmd-alt-1", "alt-1"), ChooseOption1, w),
+        KeyBinding::new(secondary("cmd-alt-2", "alt-2"), ChooseOption2, w),
+        KeyBinding::new(secondary("cmd-alt-3", "alt-3"), ChooseOption3, w),
+        KeyBinding::new(secondary("cmd-alt-4", "alt-4"), ChooseOption4, w),
+        KeyBinding::new(secondary("cmd-alt-5", "alt-5"), ChooseOption5, w),
+        KeyBinding::new(secondary("cmd-alt-6", "alt-6"), ChooseOption6, w),
+        KeyBinding::new(secondary("cmd-alt-7", "alt-7"), ChooseOption7, w),
+        KeyBinding::new(secondary("cmd-alt-8", "alt-8"), ChooseOption8, w),
+        KeyBinding::new(secondary("cmd-alt-9", "alt-9"), ChooseOption9, w),
         KeyBinding::new(secondary("cmd-enter", "ctrl-enter"), AnswerQuestion, w),
     ]
     .into_iter()

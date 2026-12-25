@@ -2503,7 +2503,10 @@ fn the_activity_list_steps_through_what_commands_did(cx: &mut TestAppContext) {
     assert_eq!(shown(cx), ("a.rs".into(), 1), "the open, at its lines");
     // The key steps too.
     let vcx = VisualTestContext::from_window(handle, cx).into_mut();
-    vcx.simulate_keystrokes("alt-]");
+    vcx.simulate_keystrokes(match detente_gui::SECONDARY {
+        "cmd" => "cmd-alt-]",
+        _ => "alt-]",
+    });
     assert_eq!(entries(vcx).1, Some(1));
     assert_eq!(shown(vcx), ("b.rs".into(), 0));
     step(vcx, true).unwrap();
@@ -2905,9 +2908,13 @@ fn agent_moves_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppCon
     );
 
     // The key goes there.
-    vcx.simulate_keystrokes("alt-g");
+    let there = match detente_gui::SECONDARY {
+        "cmd" => "cmd-ctrl-g",
+        _ => "alt-g",
+    };
+    vcx.simulate_keystrokes(there);
     assert_eq!(state(vcx), (Some(1), 3, None));
-    vcx.simulate_keystrokes("alt-g");
+    vcx.simulate_keystrokes(there);
     assert_eq!(state(vcx), (Some(1), 3, None), "nothing pending");
 
     // A move the window follows drops a pending one.

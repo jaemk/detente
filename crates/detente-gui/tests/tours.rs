@@ -489,7 +489,7 @@ fn tours_and_questions_wait_while_the_user_is_busy_and_not_following(cx: &mut Te
     assert_eq!(vcx.update(|window, cx| window.focused(cx)), focused);
     assert_eq!(at(vcx), (Some(1), Some(pending)));
 
-    vcx.simulate_keystrokes("alt-g");
+    vcx.dispatch_action(detente_gui::GoToAgent);
     assert_eq!(at(vcx), (Some(2), None));
 }
 

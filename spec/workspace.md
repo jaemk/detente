@@ -170,7 +170,7 @@ Every tab is a view with an id unique within its window, a repository root, and 
 
 A file view soft wraps its lines, except a file over 5,000 lines or 1 MiB, which shows at once
 unwrapped: wrapping measures every line before the first frame, about 75 microseconds a
-distinct line (7 seconds for 100,000 lines). `ToggleWrap` (`alt-z`, View > Wrap Lines) wraps
+distinct line (7 seconds for 100,000 lines). `ToggleWrap` (`alt-z`, cmd-alt-z on macOS, View > Wrap Lines) wraps
 the shown file or stops, until another file is shown (`code::wraps`). With the setting
 `wrap_lines` off none is wrapped until it is asked to be (tests in
 `crates/detente-gui/tests/code.rs`). When the lines wrap anew, as the view's width, the font, or
@@ -213,13 +213,13 @@ frame, so scrolling to one does not move the lines below it
 (`crates/detente-gui/tests/code.rs`). In a diff view a note is drawn below the row of its last
 line (WORKSP-8). The command `list_highlights` reads the window's highlights, by view then id:
 each with its id, view, file, lines, style, owner, and note. A highlight's owner is `agent`,
-or `user` for one the user made: `ToggleHighlight` (alt-h, in the `Workspace` context)
+or `user` for one the user made: `ToggleHighlight` (alt-h, cmd-ctrl-h on macOS, in the `Workspace` context)
 highlights the selected lines of the focused pane's shown view (WORKSP-5; in a diff, lines of the new version) in the `info` style,
 or removes the user's highlight of just those lines. `clear` with an `owner` removes only that
 owner's (`crates/detente-gui/tests/workspace.rs`). The user's highlights of the work tree, or of
 a commit named by its whole id, are kept between runs, a file for each repository beside its
 tabs (`detente_core::bookmarks`), and shown in every code and diff view of their file there.
-`NoteLines` (alt-shift-h) asks for a note on the selected lines, highlighting them; an empty one
+`NoteLines` (alt-shift-h, cmd-ctrl-shift-h on macOS) asks for a note on the selected lines, highlighting them; an empty one
 takes the note away. `GoToHighlight` lists the shown repository's in the palette, found by file, note,
 or the code of their first line. Edits take a kept highlight's lines along, kept once the file is saved;
 after a change by another program they are found again by their first line, the nearest that is
@@ -274,7 +274,7 @@ The `follow_agent` setting (on by default; WORKSP-12). With it off, and a key or
 in the window within the last 5 seconds, the moves of `open`, `open_diff`, `open_pr`, `focus`,
 `scroll`, `ask`, `tour`, `tour_findings`, and `propose_patch` are held: views open, reload, and get their highlights, but the focus, each pane's
 shown tab, and where views are stay. A bar at the top says where the agent moved (the last such
-move), with Go there (`GoToAgent`, alt-g, and in the Agent menu) and Dismiss; the agent's next move
+move), with Go there (`GoToAgent`, alt-g or cmd-ctrl-g on macOS, and in the Agent menu) and Dismiss; the agent's next move
 that is not held drops it. The outcome of a held command has `held: true`
 (`crates/detente-gui/tests/workspace.rs`). A held question or tour still shows its panel: the
 question's text box does not take the focus, and the tour's first step waits behind the bar
@@ -338,7 +338,7 @@ highlight was cleared; those stay listed, dimmed (`crates/detente-gui/tests/work
 list is virtualized, follows what is added unless scrolled up, scrolls to the entry shown, keeps the
 latest 1,000 entries (`ACTIVITY_LIMIT`), and is drawn again every
 30 seconds while it has entries, so the ages move. It also lists the user's own actions, marked
-"you": a highlight made with alt-h, marking the work tree reviewed, and, in a pull request once GitHub has taken them, a comment
+"you": a highlight made with ToggleHighlight, marking the work tree reviewed, and, in a pull request once GitHub has taken them, a comment
 (on lines, in the pending review, or in the conversation), a reply, resolving or unresolving a
 thread, marking a file viewed or unviewed, and submitting or discarding the pending review
 (`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/pulls.rs`). An entry on a
@@ -492,7 +492,7 @@ since viewed. The marks are kept by the work tree's root and base, of the 100 di
 in `.trees/` with the copies of pull requests (`saved::TreeMarks`), so the diff has them after a
 restart.
 One from `HEAD` also stages, discards, and commits its changes (GITOPS-1, GITOPS-2).
-Keys, in the `Diff` key context (the single letters, space, and `?` in `DiffRows`, while no box
+Keys, in the `Diff` key context (the single letters, those with alt, space, and `?` in `DiffRows`, while no box
 in the diff has the focus):
 
 | Action | Keys |
@@ -747,8 +747,10 @@ pending input). The docs' key page (`docs/src/keys.md`) is written from the defa
 
 Key bindings map keystrokes, including multi-key sequences (`g g`, `] a`), to actions, per
 context (code view, conflicts, picker). The defaults are the bindings of CONFLI-4 and NAVIGA-*;
-the settings file adds, replaces, or removes any of them. Single letters in a diff are bound in
-`DiffRows`, which it has only while no box in it has the focus. Enter presses the button that has the
+the settings file adds, replaces, or removes any of them. Letters in a diff, alone or with alt, are
+bound in `DiffRows`, which it has only while no box in it has the focus. On macOS, where Option types
+characters, alt with a letter, digit, or mark is bound only where nothing is typed
+(`crates/detente-gui/tests/keys.rs`). Enter presses the button that has the
 focus (tab reaches them), in every view, and acts on the selected row only from the rows or a box.
 
 A vim mode, off by default and turned on by a setting, makes code views modal:

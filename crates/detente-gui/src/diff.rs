@@ -3840,7 +3840,7 @@ impl DiffView {
             .child(Icon::from(IconName::Plus).xsmall())
             .tooltip(move |window, cx| {
                 gpui::component::tooltip::Tooltip::new(tooltip)
-                    .action(&crate::NewComment, Some(crate::DIFF_CONTEXT))
+                    .action(&crate::NewComment, Some(crate::DIFF_KEYS))
                     .build(window, cx)
             })
             // The row under it takes no press or click from it.
@@ -4375,7 +4375,7 @@ impl Render for DiffView {
             Some(i) => (i, listed.len()),
             None => (self.selected, self.files.len()),
         };
-        let context = Some(crate::DIFF_CONTEXT);
+        let context = Some(crate::DIFF_KEYS);
         let room = self.room;
         let place = (count > 1).then(|| {
             h_flex()

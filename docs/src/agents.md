@@ -129,7 +129,7 @@ The agent runs it in the background (in Claude Code, Bash with `run_in_backgroun
 
 ## Questions
 
-`ask` shows a question in the side panel with options, single or multiple choice, and optional free text. An option can carry an anchor (a place, a diff, or a patch), and choosing it shows the anchor. `alt-1` to `alt-9`, shown beside the options, choose them and `secondary-enter` answers. With several questions open, `<` and `>` in the panel step between them.
+`ask` shows a question in the side panel with options, single or multiple choice, and optional free text. An option can carry an anchor (a place, a diff, or a patch), and choosing it shows the anchor. `alt-1` to `alt-9` (`cmd-alt-1` and on, on macOS), shown beside the options, choose them and `secondary-enter` answers. With several questions open, `<` and `>` in the panel step between them.
 
 ![A question in the side panel with two options, each with its place, and a text box](images/question.png)
 
@@ -157,9 +157,9 @@ With a pull request shown, "Add N chosen to the review" adds the ticked ones on 
 
 ## Following the agent
 
-The agent's moves take effect at once by default. With `follow_agent = false` in [Settings](settings.md), while you are using the window its opens and scrolls wait behind a bar; `alt-g` goes there. The conflict you are at stays the current one while you use the window, whatever the setting. `raise = false` stops the agent bringing the window forward and marks it as wanting attention instead.
+The agent's moves take effect at once by default. With `follow_agent = false` in [Settings](settings.md), while you are using the window its opens and scrolls wait behind a bar; `alt-g` (`cmd-ctrl-g` on macOS) goes there. The conflict you are at stays the current one while you use the window, whatever the setting. `raise = false` stops the agent bringing the window forward and marks it as wanting attention instead.
 
-Tabs an agent opened have a dot before their label. The activity panel lists what it did, and `alt-]` and `alt-[` step through the entries. The side panel shows one section at a time (a question, a patch, a tour, findings, messages, the conversation, pull requests, or the activity), with tabs over it when there are several; a new question, patch, tour, or finding comes to the front, and a dot marks a waiting one behind another. Drag its left edge to resize it; Hide (or `secondary-alt-b`) folds it to a strip, with a dot while something waits for you. It starts folded while it holds only the activity, and opens by itself when the agent asks or adds something.
+Tabs an agent opened have a dot before their label. The activity panel lists what it did, and `alt-]` and `alt-[` (with `cmd` on macOS) step through the entries. The side panel shows one section at a time (a question, a patch, a tour, findings, messages, the conversation, pull requests, or the activity), with tabs over it when there are several; a new question, patch, tour, or finding comes to the front, and a dot marks a waiting one behind another. Drag its left edge to resize it; Hide (or `secondary-alt-b`) folds it to a strip, with a dot while something waits for you. It starts folded while it holds only the activity, and opens by itself when the agent asks or adds something.
 
 ## Sending context to the agent
 

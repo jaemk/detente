@@ -83,7 +83,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-.` | `CodeActions` | List the edits the file's language server offers at the cursor or for the selection, such as quick fixes, in a picker; picking one makes it. |
 | `secondary-shift-i` | `FormatDocument` | Lay out the shown work tree file as its language server's formatter does. |
 | `secondary-s` | `Save` | Write the shown file to the work tree. |
-| `alt-z` | `ToggleWrap` | Soft wrap the shown file's lines, or stop wrapping them. |
+| `alt-cmd-z / alt-z` | `ToggleWrap` | Soft wrap the shown file's lines, or stop wrapping them. |
 | `secondary-shift-v` | `TogglePreview` | Draw the shown Markdown file, or show its text again. |
 | `ctrl-g` | `GoToLine` | Ask for a line number, or LINE:COLUMN, and go there in the shown file. |
 
@@ -190,13 +190,6 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `shift-f8` | `PreviousFile` | Show the previous file of a diff. |
 | `alt-f8` | `NextProblem` | Go to the next error or warning the language servers reported, across the work tree's files, or in a diff, on the shown file's rows. |
 | `alt-shift-f8` | `PreviousProblem` | Go to the previous error or warning. |
-| `alt-v` | `ToggleViewed` | Mark the shown file of a pull request or work tree diff viewed, or unviewed when it is. |
-| `alt-shift-v` | `MarkViewedAndNext` | Mark the shown file of a pull request or work tree diff viewed and show the next one not viewed. |
-| `alt-x` | `MarkChangeRead` | Mark the change at a diff's cursor, or those selected, read, and go to the file's next one that is not; after its last, mark the file viewed and show the next one not viewed. |
-| `alt-i` | `ToggleStaged` | Stage the selected changed lines of a work tree diff, or the change its cursor is in; unstage them when they are. |
-| `alt-shift-i` | `ToggleFileStaged` | Stage the shown file of a work tree diff, or unstage it when it is. |
-| `alt-backspace` | `DiscardLines` | Ask to put the selected changed lines of a work tree diff, or the change its cursor is in, back as `HEAD` has them. |
-| `alt-m` | `WriteCommit` | Go to the box the message of a commit is written in. |
 | `f5` | `RefreshPull` | Read the shown pull request from GitHub again. |
 | `secondary-r` | `RefreshPull` | Read the shown pull request from GitHub again. |
 | `f12` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision. |
@@ -206,12 +199,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-f12` | `GoToImplementation` | List where the identifier at the cursor is implemented. |
 | `left` | `CaretLeft` | Move a diff's caret a character left in the cursor's line. |
 | `right` | `CaretRight` | Move a diff's caret a character right in the cursor's line. |
-| `alt-s` | `ToggleSplit` | Show a diff's old and new versions side by side, or unified again. |
-| `alt-a` | `ToggleAllFiles` | Show every file of a diff in one scroll, or one file at a time again. |
-| `alt-w` | `ToggleWhitespace` | Leave lines that differ only in whitespace out of a diff, or show them again. |
 | `shift-down` | `ExtendDown` | Move a diff's cursor down a line, selecting the lines it passes. |
 | `shift-up` | `ExtendUp` | Move a diff's cursor up a line, selecting the lines it passes. |
-| `alt-c` | `NewComment` | Open the box for a new comment on a pull request's selected lines. |
 | `secondary-shift-enter` | `FinishReview` | Open the box submitting or discarding the pull request review. |
 | `escape` | `ClearSelection` | Clear a diff's selection. |
 | `secondary-c` | `CopyRows` | Copy a diff's selected rows, or the cursor's row, to the clipboard. |
@@ -223,8 +212,19 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 
 | Keys | Action | Does |
 |------|--------|------|
+| `alt-v` | `ToggleViewed` | Mark the shown file of a pull request or work tree diff viewed, or unviewed when it is. |
+| `alt-shift-v` | `MarkViewedAndNext` | Mark the shown file of a pull request or work tree diff viewed and show the next one not viewed. |
+| `alt-x` | `MarkChangeRead` | Mark the change at a diff's cursor, or those selected, read, and go to the file's next one that is not; after its last, mark the file viewed and show the next one not viewed. |
+| `alt-i` | `ToggleStaged` | Stage the selected changed lines of a work tree diff, or the change its cursor is in; unstage them when they are. |
+| `alt-shift-i` | `ToggleFileStaged` | Stage the shown file of a work tree diff, or unstage it when it is. |
+| `alt-backspace` | `DiscardLines` | Ask to put the selected changed lines of a work tree diff, or the change its cursor is in, back as `HEAD` has them. |
 | `alt-shift-backspace` | `PutBackDiscarded` | Put back what was discarded last in a work tree diff, then what was before it. |
 | `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
+| `alt-m` | `WriteCommit` | Go to the box the message of a commit is written in. |
+| `alt-s` | `ToggleSplit` | Show a diff's old and new versions side by side, or unified again. |
+| `alt-a` | `ToggleAllFiles` | Show every file of a diff in one scroll, or one file at a time again. |
+| `alt-w` | `ToggleWhitespace` | Leave lines that differ only in whitespace out of a diff, or show them again. |
+| `alt-c` | `NewComment` | Open the box for a new comment on a pull request's selected lines. |
 | `space` | `NextChange` | Go to the next change: of a diff, across files, or in a work tree file, of its changes from HEAD. |
 | `shift-space` | `PreviousChange` | Go to the previous change. |
 | `t` | `FilterFiles` | Type in the box that filters a diff's changed files. |
@@ -275,8 +275,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-k secondary-o` | `OpenFolder` | Choose a folder in the system's dialog and open its repository as `detente PATH` does, in this window. |
 | `secondary-k secondary-l` | `OpenLink` | Open a link to a pull request, a file, or a repository, typed or pasted: GitHub's, or detente's own. |
 | `secondary-shift-m` | `Problems` | List the errors and warnings the work tree's language servers reported, by file. |
-| `alt-]` | `NextActivity` | Go to the next entry of the activity list. |
-| `alt-[` | `PreviousActivity` | Go to the previous entry of the activity list. |
+| `alt-cmd-] / alt-]` | `NextActivity` | Go to the next entry of the activity list. |
+| `alt-cmd-[ / alt-[` | `PreviousActivity` | Go to the previous entry of the activity list. |
 | `alt-cmd-m / ctrl-alt-m` | `MessageAgent` | Write a message to the agent with the selection. |
 | `alt-cmd-p / ctrl-alt-p` | `ListPulls` | List the shown repository's pull requests, bring the list to the front, or close the one in front. |
 | `alt-cmd-n / ctrl-alt-n` | `NextReview` | Open the next pull request that asks for your review. |
@@ -286,9 +286,9 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-cmd-r / ctrl-alt-r` | `MarkReviewed` | Record the shown repository's work tree as reviewed. |
 | `alt-cmd-s / ctrl-alt-s` | `SwitchBranch` | List the shown repository's branches to switch to one, or make one of the name typed. |
 | `alt-cmd-g / ctrl-alt-g` | `ShowGraph` | Show the shown repository's commit graph. |
-| `alt-h` | `ToggleHighlight` | Highlight the selected lines as the user's, or remove that highlight. |
-| `alt-shift-h` | `NoteLines` | Highlight the selected lines as the user's with a note, or change its note. |
-| `alt-g` | `GoToAgent` | Go where the agent moved while its moves were held. |
+| `ctrl-cmd-h / alt-h` | `ToggleHighlight` | Highlight the selected lines as the user's, or remove that highlight. |
+| `ctrl-cmd-shift-h / alt-shift-h` | `NoteLines` | Highlight the selected lines as the user's with a note, or change its note. |
+| `ctrl-cmd-g / alt-g` | `GoToAgent` | Go where the agent moved while its moves were held. |
 | `secondary-[` | `GoBack` | Go back to the previous location. |
 | `secondary-]` | `GoForward` | Go forward to the location gone back from. |
 | `alt-cmd-left / ctrl-alt-left` | `GoBack` | Go back to the previous location. |
@@ -314,15 +314,15 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-k secondary-left` | `PreviousPane` | Focus the previous pane. |
 | `secondary-k shift-right` | `MoveTabToNextPane` | Move the focused pane's shown tab to the next pane. |
 | `secondary-k shift-left` | `MoveTabToPreviousPane` | Move the focused pane's shown tab to the previous pane. |
-| `alt-1` | `ChooseOption1` | Choose the open question's first option. |
-| `alt-2` | `ChooseOption2` | Choose the open question's second option. |
-| `alt-3` | `ChooseOption3` | Choose the open question's third option. |
-| `alt-4` | `ChooseOption4` | Choose the open question's fourth option. |
-| `alt-5` | `ChooseOption5` | Choose the open question's fifth option. |
-| `alt-6` | `ChooseOption6` | Choose the open question's sixth option. |
-| `alt-7` | `ChooseOption7` | Choose the open question's seventh option. |
-| `alt-8` | `ChooseOption8` | Choose the open question's eighth option. |
-| `alt-9` | `ChooseOption9` | Choose the open question's ninth option. |
+| `alt-cmd-1 / alt-1` | `ChooseOption1` | Choose the open question's first option. |
+| `alt-cmd-2 / alt-2` | `ChooseOption2` | Choose the open question's second option. |
+| `alt-cmd-3 / alt-3` | `ChooseOption3` | Choose the open question's third option. |
+| `alt-cmd-4 / alt-4` | `ChooseOption4` | Choose the open question's fourth option. |
+| `alt-cmd-5 / alt-5` | `ChooseOption5` | Choose the open question's fifth option. |
+| `alt-cmd-6 / alt-6` | `ChooseOption6` | Choose the open question's sixth option. |
+| `alt-cmd-7 / alt-7` | `ChooseOption7` | Choose the open question's seventh option. |
+| `alt-cmd-8 / alt-8` | `ChooseOption8` | Choose the open question's eighth option. |
+| `alt-cmd-9 / alt-9` | `ChooseOption9` | Choose the open question's ninth option. |
 | `secondary-enter` | `AnswerQuestion` | Answer the open question with the options chosen and the text written. |
 
 ## `FileTree`

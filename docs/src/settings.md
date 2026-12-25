@@ -170,7 +170,7 @@ Showing a work tree file starts its language's server (see [Code and diff views]
 ## Agent behavior
 
 - `raise = false`: an agent's `raise` marks the window as wanting attention (the urgency hint or dock bounce) without taking focus.
-- `follow_agent = false`: while a key or button was pressed in the window in the last 5 seconds, the agent's opens, focus changes, and scrolls are held. A bar at the top says where it moved. `alt-g` goes there.
+- `follow_agent = false`: while a key or button was pressed in the window in the last 5 seconds, the agent's opens, focus changes, and scrolls are held. A bar at the top says where it moved. `alt-g` (`cmd-ctrl-g` on macOS) goes there.
 
 ## Notifications
 

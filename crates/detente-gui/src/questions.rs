@@ -90,10 +90,12 @@ impl Workspace {
         Ok(id)
     }
 
-    /// Chooses option `index` of the open question, when there is one with that option.
+    /// Chooses option `index` of the open question, when it has one. Without a question the key
+    /// goes on to what has the focus.
     pub fn choose_open(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.open_question().map(|q| q.id) {
-            let _ = self.choose(id, index, window, cx);
+        match self.open_question().map(|q| q.id) {
+            Some(id) => drop(self.choose(id, index, window, cx)),
+            None => cx.propagate(),
         }
     }
 
@@ -235,7 +237,7 @@ impl Workspace {
         Ok(())
     }
 
-    /// The open question's actions on `root`: alt-1 to alt-9 choose an option,
+    /// The open question's actions on `root`: ChooseOption1 to ChooseOption9 choose an option,
     /// secondary-enter answers, and DismissQuestion dismisses it.
     pub(crate) fn question_keys(&self, root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         use crate::{

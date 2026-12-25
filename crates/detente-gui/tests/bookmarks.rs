@@ -124,10 +124,10 @@ impl Shown<'_> {
         })
     }
 
-    /// Highlights `lines` of the shown file with alt-h, after selecting them.
+    /// Highlights `lines` of the shown file, after selecting them.
     fn highlight(&mut self, lines: Lines) {
         self.select(lines);
-        self.vcx.simulate_keystrokes("alt-h");
+        self.vcx.dispatch_action(detente_gui::ToggleHighlight);
         self.vcx.run_until_parked();
     }
 
@@ -191,7 +191,7 @@ fn highlights_and_their_notes_last_between_runs(cx: &mut TestAppContext) {
     assert_eq!(w.written(), [two]);
 
     // A note is asked for with what it says now.
-    w.vcx.simulate_keystrokes("alt-shift-h");
+    w.vcx.dispatch_action(detente_gui::NoteLines);
     w.vcx.simulate_input("why *two*");
     w.vcx.simulate_keystrokes("enter");
     let noted = ("a.rs".to_owned(), lines(2, 3), Some("why *two*".to_owned()));
