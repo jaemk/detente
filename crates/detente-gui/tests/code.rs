@@ -271,6 +271,109 @@ fn a_location_that_cannot_be_shown_leaves_the_history(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_place_lands_a_third_down_and_back_shows_the_view_as_it_was(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let lines: String = (0..300).map(|n| format!("{n}\n")).collect();
+    let wide = lines.replace("250\n", &format!("{}\n", "wide ".repeat(400)));
+    std::fs::write(dir.path().join("a.txt"), &lines).unwrap();
+    std::fs::write(dir.path().join("wide.txt"), wide).unwrap();
+    let (view, cx) = open(cx, repo, None, at("a.txt", 0, 0));
+    cx.update(|_, cx| {
+        let mut settings = detente_gui::settings::settings(cx);
+        settings.wrap_lines = false;
+        detente_gui::settings::set(settings, cx);
+    });
+    // How far the text is scrolled, in rows and sideways in pixels, and the rows in view.
+    let seen = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| {
+            let editor = v.editor.read(cx);
+            let height = f64::from(f32::from(editor.line_height().unwrap()));
+            let rows = f64::from(f32::from(editor.input_bounds().size.height)) / height;
+            let top = (-editor.scroll_y_f64() / height * 100.).round() / 100.;
+            (top, f32::from(editor.scroll_offset().x), rows)
+        })
+    };
+    let go = |cx: &mut VisualTestContext, path: &str, line, column| {
+        view.update_in(cx, |v, window, cx| {
+            v.navigate(at(path, line, column), window, cx)
+        });
+        seen(cx)
+    };
+    let scroll = |cx: &mut VisualTestContext, rows: f64| {
+        view.update(cx, |v, cx| {
+            v.editor.update(cx, |state, cx| {
+                let height = f64::from(f32::from(state.line_height().unwrap()));
+                state.scroll_by_y_f64(-height * rows, cx);
+            })
+        });
+        seen(cx)
+    };
+    let back = |cx: &mut VisualTestContext, forward: bool| {
+        view.update_in(cx, |v, window, cx| match forward {
+            true => v.go_forward(window, cx),
+            false => v.go_back(window, cx),
+        });
+        (seen(cx), view.read_with(cx, |v, _| v.location.line))
+    };
+    let (_, _, rows) = seen(cx);
+    let third = (rows / 3.).floor();
+
+    // The cursor stays behind, out of view.
+    let first = scroll(cx, 37.25);
+    assert_eq!(first.0, 37.25);
+    assert_eq!(go(cx, "a.txt", 45, 0), first, "in view: nothing moves");
+    assert_eq!(go(cx, "a.txt", 200, 0).0, 200. - third);
+    let second = scroll(cx, -3.5);
+    assert_eq!(go(cx, "wide.txt", 100, 0).0, 100. - third);
+    let third_down = go(cx, "wide.txt", 250, 1500);
+    assert_eq!(third_down.0, 250. - third);
+    assert!(third_down.1 < -100., "to its column: {third_down:?}");
+    // The end of the text is no further up than the bottom of the view.
+    let end = go(cx, "a.txt", 299, 0);
+    assert!(end.0 > 299. - rows && end.1 == 0., "{end:?}");
+
+    assert_eq!(back(cx, false), (third_down, 250));
+    back(cx, false);
+    assert_eq!(back(cx, false), (second, 200));
+    assert_eq!(back(cx, false), (first, 45));
+    assert_eq!(back(cx, false), (first, 0));
+    back(cx, true);
+    assert_eq!(back(cx, true), (second, 200));
+}
+
+#[gpui::test]
+fn a_choice_gone_to_lands_under_the_picker(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let lines: String = (0..300).map(|n| format!("{n}\n")).collect();
+    std::fs::write(dir.path().join("a.txt"), lines).unwrap();
+    let (view, cx) = open(cx, repo, None, at("a.txt", 0, 0));
+    view.update_in(cx, |v, window, cx| {
+        v.choose(
+            [5, 100, 200].map(|line| at("a.txt", line, 0)).into(),
+            window,
+            cx,
+        );
+    });
+    // How far down the view the cursor's line is, from 0 to 1, with the picker open.
+    let mut down = |ix| {
+        cx.run_until_parked();
+        view.update_in(cx, |v, window, cx| v.open_choice(ix, window, cx));
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| {
+            let editor = v.editor.read(cx);
+            let (at, view) = (editor.cursor(), editor.input_bounds());
+            let line = editor.range_to_bounds(&(at..at)).expect("in view");
+            (line.top() - view.top()) / view.size.height
+        })
+    };
+    for ix in [1, 2] {
+        let down = down(ix);
+        assert!((0.6..0.9).contains(&down), "{down}");
+    }
+}
+
+#[gpui::test]
 fn go_to_definition_then_back_and_forward(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));
@@ -2638,11 +2741,6 @@ fn vim_marks(cx: &mut TestAppContext) {
     // `'` to a mark in another file stays on the line's first non-blank once it shows.
     cx.simulate_keystrokes("' shift-h");
     cx.run_until_parked();
-    // The frames after showing the file leave it there.
-    view.update(cx, |v, cx| {
-        v.settle_cursor(cx);
-        v.settle_cursor(cx);
-    });
     assert_eq!(cursor(&view, cx), (1, 4));
 }
 

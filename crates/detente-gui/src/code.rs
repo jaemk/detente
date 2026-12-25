@@ -44,6 +44,8 @@ pub mod refactor;
 pub mod replace;
 pub(crate) mod server;
 mod symbols;
+use place::Landing;
+pub use place::Visited;
 pub use symbols::RunTestAt;
 
 use crate::lsp::Ask;
@@ -284,9 +286,6 @@ pub struct Highlight {
 /// Shows the view a code window was opened from, given the code window.
 pub type CameFrom = Rc<dyn Fn(gpui::AnyWindowHandle, &mut App)>;
 
-/// Lines kept in view below a location the view goes to.
-const CONTEXT_BELOW: usize = 10;
-
 /// How many files and how many lines a search everywhere lists at most.
 const FIND_LIMIT: usize = 500;
 
@@ -490,9 +489,9 @@ pub struct CodeView {
     pub editor: Entity<EditorState>,
     shown: Rc<RefCell<PathBuf>>,
     /// Locations to go back to, most recent last.
-    pub back: Vec<Location>,
+    pub back: Vec<Visited>,
     /// Locations to go forward to, most recent last.
-    pub forward: Vec<Location>,
+    pub forward: Vec<Visited>,
     /// Where back goes past the first location, for a window opened from another (NAVIGA-3):
     /// it shows that view again, given this view's window to come forward to.
     pub came_from: Option<CameFrom>,
@@ -608,11 +607,7 @@ pub struct CodeView {
     diagnostics_stale: bool,
     /// The errors and warnings last shown.
     problem_tally: (usize, usize),
-    /// After [`CodeView::show`] goes to a line: where it left the cursor, and where the cursor
-    /// goes on the next frames. The editor scrolls only as far as the cursor, so passing
-    /// through a line below the target keeps the lines after it in view.
-    settling: Option<(Position, Vec<Position>)>,
-    /// What is in view, kept there when the lines wrap anew.
+    /// What is in view, kept there when the lines wrap anew, and where the view goes.
     kept: place::Kept,
     /// Whether the shown file's lines are soft wrapped: by the `wrap_lines` setting and its size
     /// ([`wraps`]), or as
@@ -696,36 +691,9 @@ impl CodeView {
 
     /// Moves the cursor to the start of line `line` (from 0) of the text and scrolls to it.
     pub fn go_to_text_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.place(Position::new(line as u32, 0), window, cx);
+        let at = Position::new(line as u32, 0);
+        self.place(at, Landing::Through(line), false, window, cx);
         cx.notify();
-    }
-
-    /// Moves the cursor to `at` and scrolls to it, with lines after it in view.
-    fn place(&mut self, at: Position, window: &mut Window, cx: &mut Context<Self>) {
-        self.editor.update(cx, |state, cx| {
-            state.unfold_at(at, cx);
-            state.set_cursor_position(at, window, cx);
-        });
-        // The editor scrolls only as far as the cursor, so the target would sit on the bottom
-        // edge: passing through a line below it over the next two frames keeps the lines after
-        // it in view (the editor's scroll uses the last frame's layout).
-        let last = self
-            .editor
-            .read(cx)
-            .value()
-            .lines()
-            .count()
-            .saturating_sub(1);
-        let below = Position::new((at.line as usize + CONTEXT_BELOW).min(last) as u32, 0);
-        let placed = self.editor.read(cx).cursor_position();
-        self.settling = Some((placed, vec![below, at]));
-        let view = cx.entity().downgrade();
-        window.on_next_frame(move |window, cx| {
-            let _ = view.update(cx, |view, cx| view.settle_cursor(cx));
-            window.on_next_frame(move |_, cx| {
-                let _ = view.update(cx, |view, cx| view.settle_cursor(cx));
-            });
-        });
     }
 
     /// The line of the text that line `line` of the file (from 0) is, as shown in the gutter.
@@ -927,7 +895,6 @@ impl CodeView {
             diagnostics_shown: None,
             diagnostics_stale: false,
             problem_tally: (0, 0),
-            settling: None,
             kept: Default::default(),
             // The editor's default.
             wrapped: true,
@@ -1018,6 +985,11 @@ impl CodeView {
     pub fn choose(&mut self, choices: Vec<Location>, window: &mut Window, cx: &mut Context<Self>) {
         self.list_choices(choices, cx);
         window.focus(&self.picker, cx);
+    }
+
+    /// Whether the picker is open.
+    fn picking(&self) -> bool {
+        !self.choices.is_empty() || self.finding
     }
 
     /// Lists `choices` to pick a definition from, leaving the focus where it is.
@@ -1696,7 +1668,7 @@ impl CodeView {
             line: lines.start - 1,
             column: 0,
         };
-        self.navigate(to, window, cx);
+        self.navigate_to(to, lines.end - 1, window, cx);
         Ok(())
     }
 
@@ -2623,6 +2595,18 @@ impl CodeView {
     /// Shows `to` without touching the history. False, with the error in the status, when its
     /// file cannot be read.
     fn show(&mut self, to: Location, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let landing = Landing::Through(to.line);
+        self.show_as(to, landing, window, cx)
+    }
+
+    /// [`CodeView::show`], with the view as `landing` says.
+    fn show_as(
+        &mut self,
+        to: Location,
+        landing: Landing,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         // A peek belongs to the place it was opened at.
         self.peek = None;
         // A file not shown is read again when asked for.
@@ -2724,7 +2708,8 @@ impl CodeView {
             }
         }
         self.preview_goes_to(&to, !same_file, cx);
-        self.place(Position::new(to.line as u32, to.column as u32), window, cx);
+        let at = Position::new(to.line as u32, to.column as u32);
+        self.place(at, landing, !same_file, window, cx);
         self.location = to;
         // The status line shows where the cursor is.
         self.status.clear();
@@ -2990,15 +2975,27 @@ impl CodeView {
 
     /// Shows the shown file at `to`, where it was moved.
     pub(crate) fn show_moved(&mut self, to: Location, window: &mut Window, cx: &mut Context<Self>) {
-        self.show(to, window, cx);
+        let landing = self.visited(cx).landing();
+        self.show_as(to, landing, window, cx);
     }
 
-    /// Goes to `to`, remembering the cursor's location to go back to.
+    /// Goes to `to`, remembering the place the view is at to go back to.
     pub fn navigate(&mut self, to: Location, window: &mut Window, cx: &mut Context<Self>) {
-        let here = self.here(cx);
-        if self.show(to, window, cx) {
-            self.back.push(here);
-            self.forward.clear();
+        let through = to.line;
+        self.navigate_to(to, through, window, cx);
+    }
+
+    /// [`CodeView::navigate`], to be shown through line `last` where it is in view.
+    fn navigate_to(
+        &mut self,
+        to: Location,
+        last: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let here = self.visited(cx);
+        if self.show_as(to, Landing::Through(last), window, cx) {
+            self.remember(here);
         }
     }
 
@@ -3013,15 +3010,16 @@ impl CodeView {
     /// Goes to the place before this one in the history, or the one after. Those of a file that
     /// can not be read any more are dropped on the way, and the status names it.
     fn step_history(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let here = self.here(cx);
+        let here = self.visited(cx);
         let mut lost: Vec<PathBuf> = Vec::new();
         loop {
             let places = if forward { &self.forward } else { &self.back };
             let Some(to) = places.last().cloned() else {
                 break;
             };
-            let path = to.path.clone();
-            if self.show(to, window, cx) {
+            let path = to.at.path.clone();
+            let landing = to.landing();
+            if self.show_as(to.at, landing, window, cx) {
                 if forward {
                     self.forward.pop();
                     self.back.push(here);
@@ -3031,8 +3029,8 @@ impl CodeView {
                 }
                 break;
             }
-            self.back.retain(|at| at.path != path);
-            self.forward.retain(|at| at.path != path);
+            self.back.retain(|place| place.at.path != path);
+            self.forward.retain(|place| place.at.path != path);
             lost.push(path);
         }
         let Some(first) = lost.first().map(|path| path.display()) else {
@@ -3088,24 +3086,6 @@ fn keep_crlf(saved: &str, text: String) -> String {
         previous = Some(c);
     }
     kept
-}
-
-impl CodeView {
-    /// Takes the next step of [`CodeView::settling`], one a frame, while the cursor is where
-    /// the last one left it: a move made meanwhile (`'A` then its first non-blank, a macro's
-    /// next key) stays. Without the focus: the picker, going on to its choices, keeps it.
-    pub fn settle_cursor(&mut self, cx: &mut Context<Self>) {
-        let Some((left, mut steps)) = self.settling.take() else {
-            return;
-        };
-        if steps.is_empty() || self.editor.read(cx).cursor_position() != left {
-            return;
-        }
-        place_cursor(&self.editor, steps.remove(0), cx);
-        if !steps.is_empty() {
-            self.settling = Some((self.editor.read(cx).cursor_position(), steps));
-        }
-    }
 }
 
 /// Puts `editor`'s cursor at `at` without moving the focus, which
@@ -3387,7 +3367,7 @@ impl Render for CodeView {
             true => view,
             false => self.navigation(view, cx),
         };
-        let picker = (!self.choices.is_empty() || self.finding).then(|| self.picker(cx));
+        let picker = self.picking().then(|| self.picker(cx));
         let unreadable = self
             .unreadable
             .as_ref()

@@ -846,7 +846,7 @@ impl CodeView {
                     .top_0()
                     .left(px(8.))
                     .right(px(8.))
-                    .max_h(gpui::relative(0.6))
+                    .max_h(gpui::relative(super::place::PICKER))
                     .rounded_b_md(),
             })
             .overflow_hidden()

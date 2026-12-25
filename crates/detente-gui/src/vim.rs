@@ -1527,9 +1527,8 @@ impl CodeView {
             }
         }
         if motion.is_jump() && to != at {
-            let here = self.here(cx);
-            self.back.push(here);
-            self.forward.clear();
+            let here = self.visited(cx);
+            self.remember(here);
         }
         self.vim_go(&text, to, window, cx);
     }
@@ -2762,7 +2761,8 @@ impl CodeView {
         }
         let to = match jump {
             // Where the last jump in the file was made from, which going there is one of.
-            true => (self.back.iter().rev()).find(|at| at.path == self.location.path),
+            true => (self.back.iter().rev().map(|place| &place.at))
+                .find(|at| at.path == self.location.path),
             false => self.vim.marks.get(&self.mark_key(mark)),
         };
         let Some(to) = to.cloned() else {
@@ -2822,9 +2822,8 @@ impl CodeView {
             return;
         }
         if to != at {
-            let here = self.here(cx);
-            self.back.push(here);
-            self.forward.clear();
+            let here = self.visited(cx);
+            self.remember(here);
         }
         self.vim_go(text, to, window, cx);
     }
@@ -3414,7 +3413,8 @@ impl CodeView {
             window.dispatch_action(Box::new(crate::CloseTab), cx);
             return;
         };
-        let last = self.back.iter().rev().find(|at| at.path == path).cloned();
+        let mut places = self.back.iter().rev().map(|place| &place.at);
+        let last = places.find(|at| at.path == path).cloned();
         let to = last.unwrap_or(Location {
             path,
             line: 0,
