@@ -100,6 +100,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- "Copy Phone Link" is Copy Web App Link, and the "Phone site" setting is Web app.
 - The command palette names commands as the menus do, one a line with its menu, and says below the list
   what the chosen one does. It finds them by their menu (`git`), by a word of what they do (`dark`), and by
   the names the `[keys]` settings use, offers to find what no command is named in the settings, and lists those the shown view takes while the file tree has the keys.

@@ -41,7 +41,7 @@ reviews = true       # your review is asked for, a reply in a thread of yours, o
 side_by_side = false # true: diffs open with the old and new versions side by side
 all_files = false    # true: diffs open with every file in one scroll
 
-[web]                # the site that shows a pull request on a phone ("Copy Phone Link")
+[web]                # the web app that shows a pull request in a browser ("Copy Web App Link")
 url = "https://detente.kominick.com" # "": none
 
 [update]

@@ -61,7 +61,7 @@ Run the skill with an argument for a common step:
 | `links` | A link to a pull request |
 | --- | --- |
 | `"github"` | `https://github.com/OWNER/NAME/pull/N` |
-| `"web"` | its page on the [phone site](phone.md), as for an issue, an Actions run, a commit, a comparison, and a repository's pull requests |
+| `"web"` | its page in the [web app](web.md), as for an issue, an Actions run, a commit, a comparison, and a repository's pull requests |
 | `"desktop"` | `detente://pr/OWNER/NAME/N`, which opens it in the app, as for an issue, an Actions run, a commit, a file, and a repository; the agent shows the one it is talking about |
 
 Pages the site or the app does not show keep their GitHub links. The `detente` skill has the agent run `detente link URL...`, which prints the links to give; `detente mcp` tells it the setting when the session starts.

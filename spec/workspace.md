@@ -95,7 +95,7 @@ The last 20 closed tabs can be opened again, the latest first, each in its pane 
 the pane is still there: a file at its revision and line, a diff, or a pull request. Conflict
 views and diffs of patches are not kept. The strip of tabs scrolls to the shown tab when another
 is shown. A pull request's tab menu copies its link, number, and branch, and for one on github.com its
-link on the site for phones (the setting `web.url`, `https://detente.kominick.com` unless
+link in the web app (the setting `web.url`, `https://detente.kominick.com` unless
 changed; empty for none).
 
 A tab dropped on the right or bottom quarter of a pane's view splits that pane, the tab going to

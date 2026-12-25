@@ -231,7 +231,7 @@ impl SettingsView {
     fn agents(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
         let links = [
             (LinksTo::GitHub, "GitHub"),
-            (LinksTo::Web, "The phone site"),
+            (LinksTo::Web, "The web app"),
             (LinksTo::Desktop, "This app"),
         ]
         .map(|(links, label)| {
@@ -319,8 +319,8 @@ impl SettingsView {
             ),
             self.text(
                 Text::WebUrl,
-                "Phone site",
-                "Where Copy Phone Link leads. Empty: no phone links.",
+                "Web app",
+                "Where Copy Web App Link leads. Empty: no such links.",
                 cx,
             ),
         ]);

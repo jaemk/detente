@@ -176,7 +176,7 @@ pub struct DiffSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Web {
-    /// The site's address; empty for none, so no phone links are offered.
+    /// The site's address; empty for none, so no web app links are offered.
     pub url: String,
 }
 
