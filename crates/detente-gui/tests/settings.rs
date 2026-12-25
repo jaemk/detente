@@ -255,6 +255,23 @@ fn colors_replace_the_theme_s_own(cx: &mut TestAppContext) {
         "without overrides the theme is its own again"
     );
     assert_eq!(keyword(cx), default_keyword);
+
+    // The light theme's comments are gray, unless the settings color them.
+    let comment = |cx: &mut TestAppContext, kind: &str| {
+        cx.update(|cx| {
+            let theme = Theme::global(cx);
+            theme.highlight_theme.style(kind).unwrap().color.unwrap()
+        })
+    };
+    for kind in ["comment", "comment.doc"] {
+        let gray = comment(cx, kind);
+        assert!(gray.s < 0.2, "{kind}: {gray:?}");
+    }
+    set(
+        cx,
+        "theme = \"light\"\n[colors.light.syntax]\ncomment = \"#0070ff\"\n",
+    );
+    assert_eq!(comment(cx, "comment"), color("#0070ff"));
 }
 
 #[gpui::test]

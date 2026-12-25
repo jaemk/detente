@@ -640,7 +640,8 @@ Built: syntax highlighting, and the light and dark themes (gpui-component's defa
 the `theme` setting, following each window's appearance when it is `system`
 (`crates/detente-gui/src/settings.rs`), and color overrides per theme (`[colors.light]`,
 `[colors.dark]`; WORKSP-12) laid over gpui-component's theme files. In the dark theme menus, hovers, and
-pickers are a little lighter than the background, which a shadow does not set them off from. The highlight styles share
+pickers are a little lighter than the background, which a shadow does not set them off from. In the light theme
+comments are gray (`LIGHT_COMMENT`), unless the settings color them. The highlight styles share
 their colors with the rest of the window: `focus` is the primary color, `error` the danger
 color, `added` the success color, and `removed` the red.
 `syntax_scheme` names one of `detente_core::settings::schemes::SCHEMES` (`default`: the theme's

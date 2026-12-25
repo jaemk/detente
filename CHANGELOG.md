@@ -180,6 +180,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Labels, assignees, reviewers, and closing are offered only to those GitHub lets change them, also on a
   new issue or pull request. The author of one without access to the repository was offered all of them.
 - Labels in a timeline show in their colors also when they were taken off since.
+- Comments in the light theme are gray, as in the dark one. They were a brighter blue than the code.
+- The tabs of all issues and all pull requests say "No open issues", or that none matches, in place of
+  "0 results".
 
 ### Fixed
 

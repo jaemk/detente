@@ -443,11 +443,12 @@ fn raised(background: &str) -> Option<String> {
     Some(format!("#{:02x}{:02x}{:02x}", r as u8, g as u8, b as u8))
 }
 
+/// The color of comments in the light theme: gray, as in the dark one. The theme's own is a blue
+/// brighter than the code and close to that of its keywords.
+const LIGHT_COMMENT: &str = "#6a737d";
+
 /// `config` with the colors of `palette` in place of its own.
 fn themed(config: &Rc<ThemeConfig>, palette: &Palette) -> Rc<ThemeConfig> {
-    if *palette == Palette::default() && !config.mode.is_dark() {
-        return config.clone();
-    }
     let mut value = match serde_json::to_value(&**config) {
         Ok(value) => value,
         Err(error) => {
@@ -471,6 +472,10 @@ fn themed(config: &Rc<ThemeConfig>, palette: &Palette) -> Rc<ThemeConfig> {
         // The theme's own background is of a named color.
         let background = palette.background.as_deref().unwrap_or("#0a0a0a");
         value["colors"]["popover.background"] = raised(background).into();
+    } else {
+        for kind in ["comment", "comment.doc"] {
+            value["highlight"]["syntax"][kind]["color"] = LIGHT_COMMENT.into();
+        }
     }
     for (kind, color) in &palette.syntax_colors() {
         let style = &mut value["highlight"]["syntax"][kind.as_str()];

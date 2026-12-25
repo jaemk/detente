@@ -215,6 +215,21 @@ fn sorts(word: &str) -> bool {
     word.to_ascii_lowercase().starts_with("sort:")
 }
 
+/// What a search for `typed` that found nothing says: that there are no such issues (or pull
+/// requests) when only their state was asked for, else that none matches.
+pub fn none_found(issues: bool, open: Open, typed: &str) -> String {
+    let state = match open {
+        Open::Open => "open ",
+        Open::Closed => "closed ",
+        Open::All => "",
+    };
+    let what = if issues { "issue" } else { "pull request" };
+    match typed.split_whitespace().all(sorts) {
+        true => format!("No {state}{what}s"),
+        false => format!("No {state}{what} matches"),
+    }
+}
+
 /// The pull requests of every repository that concern the viewer (the For You tab): those that
 /// ask for their review, or as they chose.
 #[derive(Default)]
@@ -1940,10 +1955,12 @@ impl Workspace {
                             "searching...".to_string()
                         } else if search.error.is_some() {
                             String::new()
+                        } else if search.items.is_empty() {
+                            none_found(issues, search.open, &typed)
                         } else {
                             github::results(search.items.len(), search.total)
                         })
-                        .child(sort),
+                        .children((!search.items.is_empty() || search.searching).then_some(sort)),
                 )
                 .child(v_flex().gap_0p5().children(rows))
                 .when(search.searching && search.items.is_empty(), |d| {
