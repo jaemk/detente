@@ -12,7 +12,10 @@ use detente_core::outbox::Write;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex, v_flex};
-use gpui::{AnyElement, App, Context, ElementId, Entity, Hsla, Task, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, ElementId, Entity, Hsla, SharedString, Task, Window, div, prelude::*,
+    px,
+};
 
 use super::{DiffView, Finish, Item, Writer};
 use crate::activity::{Did, UserDid};

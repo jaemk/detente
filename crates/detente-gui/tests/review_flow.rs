@@ -378,16 +378,20 @@ fn what_is_approved_goes_into_the_merge_queue_of_its_base(cx: &mut TestAppContex
     let queue = queued.clone();
     let sent = github(cx, move |query, _| {
         if query.contains("issueOrPullRequest") {
-            return Some(json!({"data": {"repository": {"id": "R_1", "viewerPermission": "WRITE",
+            return Some(
+                json!({"data": {"repository": {"id": "R_1", "viewerPermission": "WRITE",
                 "issueOrPullRequest": {"__typename": "PullRequest", "id": "PR_12",
                     "pullState": "OPEN", "isMergeQueueEnabled": true,
                     "isInMergeQueue": *queue.lock().unwrap(),
-                    "mergeQueueEntry": {"position": 1}}}}}));
+                    "mergeQueueEntry": {"position": 1}}}}}),
+            );
         }
-        query.contains("{ ... on PullRequest { updatedAt ").then(|| {
-            json!({"data": {"node": {"updatedAt": "2026-12-21T00:00:00Z", "state": "OPEN",
+        query
+            .contains("{ ... on PullRequest { updatedAt ")
+            .then(|| {
+                json!({"data": {"node": {"updatedAt": "2026-12-21T00:00:00Z", "state": "OPEN",
                 "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN"}}})
-        })
+            })
     });
     let dir = tempfile::tempdir().unwrap();
     let (mut pull, base) = repository(dir.path());

@@ -4,6 +4,7 @@
 
 use detente_core::outbox::Write;
 use gpui::ScrollHandle;
+use gpui::component::spinner::Spinner;
 
 use super::*;
 
