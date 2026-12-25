@@ -348,6 +348,8 @@ pub fn status_bar(cx: &App) -> gpui::Div {
         .px_2()
         .border_t_1()
         .border_color(cx.theme().border)
+        // As large as the labels of its buttons.
+        .text_sm()
 }
 
 /// The right end of a status bar: the file's language and line ending, muted. They are the first

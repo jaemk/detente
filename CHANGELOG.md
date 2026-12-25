@@ -127,6 +127,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   each. A reviewer has an icon for what their review says.
 - A check that was cancelled is told from one that failed, and is listed after those. The checks of a pull
   request are cancelled, not failed, when none of them failed.
+- A pull request's checks are counted beside their heading, e.g. `12 passed, 11 skipped`. Those skipped come
+  last, and more than 2 of them are left out until Show N skipped is clicked.
+- The texts of a status bar are as large as its buttons.
 - Force-pushes one after the other are one entry of a pull request's timeline, which opens what they changed
   together, and what happened names people by their login alone.
 - A pull request is read again once a review is submitted, so that its header says who approved it and

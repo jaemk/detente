@@ -6034,6 +6034,63 @@ fn the_header_names_a_forks_branch_and_dismisses_its_lines_and_failed_checks_com
 }
 
 #[gpui::test]
+fn many_skipped_checks_are_listed_when_asked_for(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.checks_state = Some("success".into());
+    pull.checks = ["skipped", "success", "skipped", "skipped"]
+        .map(|state| Check {
+            name: state.into(),
+            state: state.into(),
+            url: None,
+            job: None,
+            run: None,
+        })
+        .into();
+    let open = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: fork,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let listed = |vcx: &mut VisualTestContext| -> Vec<&str> {
+        vcx.run_until_parked();
+        let names = ["check-0", "check-1", "check-2", "check-3"];
+        let listed = names.into_iter().filter(|i| vcx.debug_bounds(i).is_some());
+        listed.collect()
+    };
+    let click = |vcx: &mut VisualTestContext| {
+        let button = vcx.debug_bounds("skipped-checks").unwrap();
+        vcx.simulate_click(button.center(), gpui::Modifiers::none());
+    };
+    assert_eq!(listed(vcx), ["check-1"]);
+    click(vcx);
+    assert_eq!(listed(vcx), ["check-0", "check-1", "check-2", "check-3"]);
+    let last = vcx.debug_bounds("check-0").unwrap().top();
+    assert!(vcx.debug_bounds("check-1").unwrap().top() < last);
+    click(vcx);
+    assert_eq!(listed(vcx), ["check-1"]);
+
+    // Two are few enough to show.
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            d.pull.as_mut().unwrap().checks.pop();
+            cx.notify();
+        })
+    });
+    assert_eq!(listed(vcx), ["check-0", "check-1", "check-2"]);
+    assert!(vcx.debug_bounds("skipped-checks").is_none());
+}
+
+#[gpui::test]
 fn many_resolved_threads_are_listed_when_asked_for(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();

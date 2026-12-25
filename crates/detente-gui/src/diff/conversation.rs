@@ -54,11 +54,29 @@ fn combined<'a>(state: &'a str, checks: &[Check]) -> &'a str {
 }
 
 /// `checks` with their places in it: the failed ones first, then those cancelled or still to
-/// finish, then the rest, each in the order they were in.
-fn failed_first(checks: &[Check]) -> impl Iterator<Item = (usize, &Check)> {
+/// finish, then the rest, those skipped last, each in the order they were in.
+fn failed_first(checks: &[Check]) -> Vec<(usize, &Check)> {
     let mut ordered: Vec<_> = checks.iter().enumerate().collect();
-    ordered.sort_by_key(|(_, check)| check_rank(&check.state));
-    ordered.into_iter()
+    ordered.sort_by_key(|(_, check)| (is_skipped(check), check_rank(&check.state)));
+    ordered
+}
+
+fn is_skipped(check: &Check) -> bool {
+    check.state == "skipped"
+}
+
+/// How many of `checks`, in the order of [`failed_first`], stand how: `1 failed, 12 passed`.
+fn counted(checks: &[(usize, &Check)]) -> String {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for (_, check) in checks {
+        let word = detente_core::github::check_word(&check.state);
+        match counts.iter_mut().find(|(known, _)| *known == word) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((word, 1)),
+        }
+    }
+    let said = counts.iter().map(|(word, n)| format!("{n} {word}"));
+    said.collect::<Vec<_>>().join(", ")
 }
 
 /// The icon of check state `state`.
@@ -86,6 +104,9 @@ fn lead(event: &Event, badge: crate::avatars::Badge, color: Hsla) -> AnyElement 
 
 /// The most resolved threads the conversation lists without being asked to.
 const RESOLVED_LISTED: usize = 5;
+
+/// The most skipped checks the conversation lists without being asked to.
+const SKIPPED_LISTED: usize = 2;
 
 /// A place in a pull request to go to once it is read.
 #[derive(Debug, Clone)]
@@ -1073,7 +1094,31 @@ impl DiffView {
                     }))
             });
             let folded = is_folded(Section::Checks);
-            let listed = (!folded).then(|| failed_first(&pull.checks));
+            let mut listed = failed_first(&pull.checks);
+            let counts = counted(&listed);
+            // They say nothing of the pull request, and are often most of the checks.
+            let skipped = pull.checks.iter().filter(|check| is_skipped(check)).count();
+            let fold_skipped = skipped > SKIPPED_LISTED && !folded;
+            let shown = self.pr.skipped_shown;
+            if folded {
+                listed.clear();
+            } else if fold_skipped && !shown {
+                listed.truncate(listed.len() - skipped);
+            }
+            let skipped = fold_skipped.then(|| {
+                Button::new("skipped-checks")
+                    .debug_selector(|| "skipped-checks".into())
+                    .ghost()
+                    .xsmall()
+                    .label(match shown {
+                        true => "Hide the skipped ones".to_owned(),
+                        false => format!("Show {skipped} skipped"),
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.pr.skipped_shown = !shown;
+                        cx.notify();
+                    }))
+            });
             card(v_flex())
                 .gap_1()
                 .child(
@@ -1084,7 +1129,16 @@ impl DiffView {
                             let word = detente_core::github::check_word(state);
                             crate::chrome::chip(word, state_color(state, cx))
                         }))
-                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .debug_selector(|| "checks-counted".into())
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(counts),
+                        )
                         .children(rerun),
                 )
                 .children((unread && !folded).then(|| {
@@ -1114,7 +1168,7 @@ impl DiffView {
                         )
                 }))
                 .children(waiting.iter().map(|run| self.waiting_run(run, cx)))
-                .children(listed.into_iter().flatten().map(|(i, check)| {
+                .children(listed.into_iter().map(|(i, check)| {
                     let color = state_color(&check.state, cx);
                     // A check opens its run, or its page when it is not of GitHub Actions.
                     let url = check.url.clone();
@@ -1190,6 +1244,7 @@ impl DiffView {
                         )
                         .children(log)
                 }))
+                .children(skipped.map(|button| h_flex().child(button)))
         });
         let people = self.people_rows(pull, cx);
         let people = (!people.is_empty()).then(|| {
@@ -1587,9 +1642,15 @@ mod tests {
             assert_eq!(combined("failure", &checks(states)), shown, "{states:?}");
         }
         assert_eq!(combined("pending", &checks(&["cancelled"])), "pending");
-        let listed = checks(&["success", "cancelled", "failure"]);
-        let order: Vec<usize> = failed_first(&listed).map(|(at, _)| at).collect();
-        assert_eq!(order, [2, 1, 0]);
+        let checks = checks(&["skipped", "success", "cancelled", "failure", "success"]);
+        let listed = failed_first(&checks);
+        let order: Vec<usize> = listed.iter().map(|(at, _)| *at).collect();
+        assert_eq!(order, [3, 2, 1, 4, 0]);
+        assert_eq!(
+            counted(&listed),
+            "1 failed, 1 cancelled, 2 passed, 1 skipped"
+        );
+        assert_eq!(counted(&[]), "");
     }
 
     #[test]
