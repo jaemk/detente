@@ -3827,6 +3827,130 @@ fn a_repository_opens_on_the_tabs_it_had(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn what_was_shown_lately_is_listed_to_go_back_to(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("c.rs"), "c\n").unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let ws = w.workspace.clone();
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let recent = format!("{}-e", detente_gui::SECONDARY);
+    // What is listed, and which is chosen.
+    let listed = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        ws.read_with(vcx, |ws, _| {
+            let palette = ws.palette.as_ref()?;
+            let titles = palette.entries.iter().map(|entry| entry.title.clone());
+            Some((titles.collect::<Vec<_>>(), palette.chosen))
+        })
+    };
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        ws.read_with(vcx, |ws, cx| {
+            let view = ws.active_view().unwrap();
+            let line = (view.code()).map(|code| {
+                let editor = &code.read(cx).editor;
+                editor.read(cx).cursor_position().line
+            });
+            (view.label(cx), line)
+        })
+    };
+
+    vcx.simulate_keystrokes(&recent);
+    assert_eq!(listed(vcx), None);
+    let told = ws.read_with(vcx, |ws, _| ws.notice.clone());
+    assert_eq!(
+        told.as_deref(),
+        Some("nothing else was shown in this window yet")
+    );
+
+    for (file, line) in [("b.rs", 1), ("c.rs", 1), ("a.rs", 3)] {
+        run(
+            vcx,
+            Target::Focused,
+            open(d, file, None, Some(lines(line, line))),
+        )
+        .unwrap();
+        vcx.run_until_parked();
+    }
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            let repo = detente_core::git::Repo::discover(d).unwrap();
+            ws.open_diff(repo, None, "HEAD".into(), None, None, window, cx)
+        })
+    })
+    .unwrap();
+    vcx.run_until_parked();
+    // A tab that is closed is listed too.
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            let tab = |tab: &&detente_gui::workspace::Tab| tab.view.label(cx) == "a.rs";
+            let id = ws.panes()[0].tabs.iter().find(tab).unwrap().id;
+            ws.close(id, window, cx).unwrap();
+        })
+    });
+
+    // The last first, without the shown one, each once; the key again goes on.
+    vcx.simulate_keystrokes(&recent);
+    let titles = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    let files = titles(&["a.rs", "c.rs", "b.rs"]);
+    assert_eq!(listed(vcx), Some((files.clone(), 0)));
+    vcx.simulate_keystrokes(&recent);
+    assert_eq!(listed(vcx), Some((files, 1)));
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(shown(vcx).0, "c.rs");
+    let tabs = ws.read_with(vcx, |ws, _| ws.panes()[0].tabs.len());
+    assert_eq!(tabs, 3, "its tab is gone to");
+
+    // One without a tab opens at the line it was left at, and what is typed narrows them.
+    vcx.simulate_keystrokes(&recent);
+    let before = listed(vcx).unwrap().0;
+    assert_eq!(before.len(), 3);
+    assert_eq!(before[1..], titles(&["a.rs", "b.rs"]));
+    vcx.simulate_input("a.rs");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(shown(vcx), ("a.rs".to_owned(), Some(2)));
+}
+
+#[gpui::test]
+fn save_all_writes_each_file_with_unsaved_edits(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    for file in ["a.rs", "b.rs"] {
+        run(cx, Target::Focused, open(d, file, None, None)).unwrap();
+    }
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let ws = w.workspace.clone();
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let save_all = format!("{}-k s", detente_gui::SECONDARY);
+    let told = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        ws.read_with(vcx, |ws, _| ws.notice.clone())
+    };
+    vcx.simulate_keystrokes(&save_all);
+    assert_eq!(told(vcx).as_deref(), Some("no file has unsaved edits"));
+
+    vcx.update(|window, cx| {
+        for view in [1, 2] {
+            let code = ws.read(cx).view(view).unwrap().clone();
+            let editor = code.read(cx).editor.clone();
+            editor.update(cx, |editor, cx| editor.insert("new ", window, cx));
+        }
+    });
+    vcx.simulate_keystrokes(&save_all);
+    assert_eq!(told(vcx).as_deref(), Some("saved 2 files"));
+    for file in ["a.rs", "b.rs"] {
+        let text = std::fs::read_to_string(d.join(file)).unwrap();
+        assert!(text.starts_with("new "), "{file}: {text}");
+    }
+}
+
+#[gpui::test]
 fn tabs_are_switched_with_keys(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

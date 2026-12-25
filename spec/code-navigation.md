@@ -279,7 +279,8 @@ and the header marks a file with unsaved edits as modified. Navigating to anothe
 the unsaved text and restores it on return; it is only written by saving, and its tab is not
 closed. That tab's label keeps its `*` and its tooltip names the file, and opening the file from
 elsewhere goes to it there (`Workspace::show_text`). Saving a file that changed on disk since it was read keeps the disk contents and says
-so; saving again overwrites them. The editor's own undo history goes with the text it shows, so the
+so; saving again overwrites them. SaveAll (secondary-k s, File > Save All) writes every file with
+unsaved edits in the window (`Workspace::all_files`). The editor's own undo history goes with the text it shows, so the
 restored text is one edit to undo; vim's is kept for each file (`vim::History`). Closing a tab or window,
 or quitting, while files have unsaved
 edits asks first: Save, Discard, or Cancel (`crates/detente-gui/src/guard.rs`). Save writes the

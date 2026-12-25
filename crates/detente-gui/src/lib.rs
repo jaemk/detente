@@ -76,6 +76,7 @@ pub mod tours;
 pub mod tree;
 pub mod unsent;
 pub mod update;
+pub mod used;
 pub mod vim;
 pub mod web_pictures;
 mod welcome;
@@ -232,6 +233,8 @@ actions!(
         GoToLine,
         /// Write the shown file to the work tree (NAVIGA-9).
         Save,
+        /// Write every file with unsaved edits to the work tree (NAVIGA-9).
+        SaveAll,
         /// Highlight the previous item of a picker or list.
         SelectPrevious,
         /// Highlight the next item of a picker or list.
@@ -244,6 +247,9 @@ actions!(
         CloseTab,
         /// Open the tab closed last again, where it was (WORKSP-2).
         ReopenTab,
+        /// List what this window showed, last first, to go to one; again, choose the next
+        /// (WORKSP-2).
+        GoToRecent,
         /// Show the focused pane's next tab, wrapping.
         NextTab,
         /// Show the focused pane's previous tab, wrapping.
@@ -1240,6 +1246,8 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-right", "ctrl-alt-right"), GoForward, w),
         KeyBinding::new(secondary("cmd-w", "ctrl-w"), CloseTab, w),
         KeyBinding::new(secondary("cmd-shift-t", "ctrl-shift-t"), ReopenTab, w),
+        KeyBinding::new(secondary("cmd-e", "ctrl-e"), GoToRecent, w),
+        KeyBinding::new(secondary("cmd-k s", "ctrl-k s"), SaveAll, w),
         KeyBinding::new("ctrl-tab", NextTab, w),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, w),
         KeyBinding::new(secondary("cmd-}", "ctrl-pagedown"), NextTab, w),
@@ -1463,6 +1471,7 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Move File to Trash...", TrashFile),
                 MenuItem::separator(),
                 MenuItem::action("Save", Save),
+                MenuItem::action("Save All", SaveAll),
                 MenuItem::action("Close Tab", CloseTab),
                 MenuItem::action("Reopen Closed Tab", ReopenTab),
             ])
@@ -1537,6 +1546,7 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
             vec![
                 MenuItem::action("Back", GoBack),
                 MenuItem::action("Forward", GoForward),
+                MenuItem::action("Go to Recent...", GoToRecent),
                 MenuItem::separator(),
                 MenuItem::action("Go to Line...", GoToLine),
                 MenuItem::action("Go to Symbol...", GoToSymbol),
