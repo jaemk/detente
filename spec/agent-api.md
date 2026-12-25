@@ -34,7 +34,10 @@ question is of a symbol, the answer waits for it, up to 20 seconds; then `indexi
 had not finished, and a definition or reference it does not know is searched for by name, marked
 `by_name`; `crates/detente-gui/tests/lsp.rs`), `highlight`, `annotate`, `clear`, `list_highlights`, `layout`,
 `raise` (WORKSP-7), `close`, `focus`, and `scroll` (AGENT-2), and `get_layout`, `get_selection`, and
-`get_visible` (AGENT-3; before the session has a window, `get_selection` reads the window the
+`get_visible` (AGENT-3; what is long is cut in the server, with `left_out` saying by how much:
+places and diagnostics (errors first) after `limit`, 100 by default, and in `get_pull_request` the
+changed files after 100, the resolved threads, and the conversation, but for those `include` names;
+before the session has a window, `get_selection` reads the window the
 user focused last), and `ask`, `await_answer`, and
 `cancel_question` (AGENT-4), `tour`, `await_tour`, and `cancel_tour` (AGENT-5), and
 `add_findings`, `update_finding`, and `list_findings` (AGENT-6), and `propose_patch`,
@@ -169,7 +172,7 @@ accepted findings become comments in the pending GitHub review (REVIEW-6), which
 submits.
 
 Built: the commands `add_findings`, `update_finding`, and `list_findings`, and the MCP tools of
-the same names. A finding's place is as for a tour step (AGENT-5) and is checked when added;
+the same names (`add_findings` answers with the ids alone). A finding's place is as for a tour step (AGENT-5) and is checked when added;
 severities are `high`, `medium` (the default), and `low`. The window lists findings by severity
 in the side column, each with a checkbox that chooses it to act on (accepts it; unticked, it
 is open again), and All and None above the list, which choose every finding but the dismissed
@@ -276,7 +279,8 @@ a comment, approval, or request for changes, starting one when there is none, wi
 as its summary in place of the window's summary box, whose text stays; it adds `submit review #N: EVENT` to the activity list, and
 `get_review` reads whether GitHub took it. It is refused while the review is still being sent
 (`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/mcp.rs`). `get_threads` (command
-and MCP tool) reads a shown pull request's review threads with their comments, whether a change
+and MCP tool, which leaves out the resolved ones unless given `all`) reads a shown pull request's
+review threads with their comments, whether a change
 is being sent, and the error when GitHub refused the last one. `reply_to_thread` adds a reply to
 a thread, by its id, in the pending review (starting one when there is none), and
 `resolve_thread` resolves or unresolves a thread on GitHub at once; a thread GitHub refuses to
@@ -299,7 +303,8 @@ status line. `resolve_conflict` settles a conflict there as the toolbar or resul
 writing the file; it is refused for a file that is not unmerged, a conflict that is not there,
 one the wand cannot merge, and one whose result the user is editing. For a file that is not
 text it keeps `ours` or `theirs` for the file's one conflict, 0, and stages it (CONFLI-7),
-refusing any other take. The view goes to what was settled, unless the user is at work in its
+refusing any other take. It answers with the conflict as settled and how many are open in its file
+and in all, as `mark_resolved` does without the conflict. The view goes to what was settled, unless the user is at work in its
 window (WORKSP-7). It reads the index again before each of these commands (CONFLI-1). Neither is listed in a window's activity list (`crates/detente-gui/tests/conflicts.rs`,
 `crates/detente-core/src/mcp.rs`). `mark_resolved` marks a file resolved there as
 MarkResolved does (CONFLI-5), refused with the status when it cannot, and `step_operation`

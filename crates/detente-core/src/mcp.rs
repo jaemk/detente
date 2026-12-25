@@ -36,6 +36,12 @@ const WINDOW_CLOSED: &str = "the user closed the session's window, and its findi
 /// The lines of a job's log `get_check_log` returns when not told how many.
 const LOG_LINES: usize = 200;
 
+/// The places or diagnostics a tool lists when not told how many.
+const LISTED: usize = 100;
+
+/// The changed files `get_pull_request` lists unless asked for all.
+const FILES: usize = 100;
+
 /// Sends a command to the app: the outer error is the app being unreachable, the inner one the
 /// app refusing the command.
 pub type Call<'a> = dyn FnMut(Target, Command) -> io::Result<Result<Outcome, String>> + 'a;
@@ -489,10 +495,7 @@ impl<'a> Server<'a> {
             }),
             "remove_review_comment" => self.remove_review_comment(args),
             "submit_review" => self.submit_review(args),
-            "get_threads" => int(args, "pull").and_then(|pull| {
-                let target = self.own_window()?;
-                to_value(self.send(target, Command::GetThreads { pull })?)
-            }),
+            "get_threads" => self.get_threads(args),
             "get_conflicts" => self.repo_dir(args).and_then(|repo| {
                 to_value(self.send_making_window(Command::GetConflicts { repo })?)
             }),
@@ -775,6 +778,7 @@ impl<'a> Server<'a> {
         let (repo, path) = self.file_of(args, tool)?;
         let line = int(args, "line")?.ok_or(format!("{tool} needs a line"))?;
         let column = int(args, "column")?.ok_or(format!("{tool} needs a column"))?;
+        let limit = limit(args)?;
         let symbol = Command::Symbol {
             repo,
             path,
@@ -782,7 +786,12 @@ impl<'a> Server<'a> {
             column: usize::try_from(column).map_err(|e| e.to_string())?,
             ask,
         };
-        to_value(self.send(Target::Focused, symbol)?)
+        let mut outcome = self.send(Target::Focused, symbol)?;
+        let left_out = match &mut outcome {
+            Outcome::Places { places, .. } => cut(places, limit),
+            _ => 0,
+        };
+        shortened(outcome, left_out)
     }
 
     fn diagnostics(&mut self, args: &Value) -> Result<Value, String> {
@@ -793,7 +802,18 @@ impl<'a> Server<'a> {
                 (repo, Some(path))
             }
         };
-        to_value(self.send(Target::Focused, Command::Diagnostics { repo, path })?)
+        let limit = limit(args)?;
+        let mut outcome = self.send(Target::Focused, Command::Diagnostics { repo, path })?;
+        let left_out = match &mut outcome {
+            Outcome::Diagnostics { diagnostics, .. } => {
+                let least = ["error", "warning", "info"];
+                diagnostics
+                    .sort_by_key(|d| least.iter().position(|s| *s == d.severity).unwrap_or(3));
+                cut(diagnostics, limit)
+            }
+            _ => 0,
+        };
+        shortened(outcome, left_out)
     }
 
     fn list_issues(&mut self, args: &Value) -> Result<Value, String> {
@@ -908,8 +928,16 @@ impl<'a> Server<'a> {
             (None, Some(url)) => url,
             _ => return Err("get_pull_request needs one of number and url".into()),
         };
+        let include = args.get("include").and_then(Value::as_array);
+        let include: Vec<&str> = (include.into_iter().flatten())
+            .map(|part| part.as_str().unwrap_or_default())
+            .collect();
+        let parts = ["conversation", "files", "resolved_threads"];
+        if let Some(other) = include.iter().find(|part| !parts.contains(part)) {
+            return Err(format!("include takes {}, not {other}", parts.join(", ")));
+        }
         let mut client = (self.github)(&github::pull_host(&dir, &pull)?)?;
-        let pull = github::read_pull(&dir, &pull, &mut client)?.pull;
+        let mut pull = github::read_pull(&dir, &pull, &mut client)?.pull;
         // What it is stacked with is beside the rest: it is given without when that fails.
         let stack = client.stack(&pull).unwrap_or_default();
         let place = stack.place.map(|place| place.stack);
@@ -930,11 +958,26 @@ impl<'a> Server<'a> {
         let reviewers: Vec<Value> = (pull.reviewers.iter())
             .map(|r| json!({ "name": r.name, "state": r.state, "blocks": r.against() }))
             .collect();
+        let mut left_out = serde_json::Map::new();
+        let mut leave = |part: &str, count: usize| {
+            if count > 0 {
+                left_out.insert(part.into(), json!(count));
+            }
+        };
+        if !include.contains(&"files") {
+            leave("files", cut(&mut pull.files, FILES));
+        }
+        if !include.contains(&"resolved_threads") {
+            leave("resolved_threads", unresolved(&mut pull.threads));
+        }
+        if !include.contains(&"conversation") {
+            leave("conversation", cut(&mut pull.timeline, 0));
+        }
         let labels: Vec<&str> = pull.labels.iter().map(|l| l.name.as_str()).collect();
         let files: Vec<Value> = (pull.files.iter())
             .map(|f| json!({ "path": f.path, "additions": f.additions, "deletions": f.deletions }))
             .collect();
-        Ok(json!({
+        let mut read = json!({
             "number": pull.number,
             "url": pull.url,
             "title": pull.title,
@@ -958,8 +1001,14 @@ impl<'a> Server<'a> {
             "checks_unread": pull.checks_unread,
             "files": files,
             "threads": pull.threads,
-            "conversation": pull.timeline,
-        }))
+        });
+        if include.contains(&"conversation") {
+            read["conversation"] = json!(pull.timeline);
+        }
+        if !left_out.is_empty() {
+            read["left_out"] = Value::Object(left_out);
+        }
+        Ok(read)
     }
 
     fn list_pull_requests(&mut self, args: &Value) -> Result<Value, String> {
@@ -1177,8 +1226,13 @@ impl<'a> Server<'a> {
         if findings.is_empty() {
             return Err("add_findings needs findings".into());
         }
-        let outcome = self.send_making_window(Command::AddFindings { findings })?;
-        to_value(outcome)
+        let Outcome::Findings { window, findings } =
+            self.send_making_window(Command::AddFindings { findings })?
+        else {
+            return Err("the app did not list the findings".into());
+        };
+        let ids: Vec<u64> = findings.iter().map(|finding| finding.id).collect();
+        Ok(json!({ "outcome": "findings", "window": window, "count": ids.len(), "ids": ids }))
     }
 
     fn add_review_comments(&mut self, args: &Value) -> Result<Value, String> {
@@ -1353,15 +1407,34 @@ impl<'a> Server<'a> {
         to_value(self.send(target, reply)?)
     }
 
+    /// The unresolved review threads, or with `all` the resolved ones too.
+    fn get_threads(&mut self, args: &Value) -> Result<Value, String> {
+        let all = flag(args, "all")?;
+        let get = Command::GetThreads {
+            pull: int(args, "pull")?,
+        };
+        let target = self.own_window()?;
+        let mut outcome = self.send(target, get)?;
+        let left_out = match &mut outcome {
+            Outcome::Threads { threads, .. } if !all => unresolved(threads),
+            _ => 0,
+        };
+        shortened(outcome, left_out)
+    }
+
     fn resolve_thread(&mut self, args: &Value) -> Result<Value, String> {
         let thread = string(args, "thread")?.ok_or("resolve_thread needs a thread")?;
         let resolve = Command::ResolveThread {
             pull: int(args, "pull")?,
-            thread,
+            thread: thread.clone(),
             resolved: args.get("resolved").is_none() || flag(args, "resolved")?,
         };
         let target = self.own_window()?;
-        to_value(self.send(target, resolve)?)
+        let mut outcome = self.send(target, resolve)?;
+        if let Outcome::Threads { threads, .. } = &mut outcome {
+            threads.retain(|t| t.id == thread);
+        }
+        to_value(outcome)
     }
 
     fn update_finding(&mut self, args: &Value) -> Result<Value, String> {
@@ -1614,6 +1687,29 @@ fn to_value(outcome: Outcome) -> Result<Value, String> {
     serde_json::to_value(outcome).map_err(|e| e.to_string())
 }
 
+/// `outcome`, saying how many of what it lists were left out.
+fn shortened(outcome: Outcome, left_out: usize) -> Result<Value, String> {
+    let mut value = to_value(outcome)?;
+    if left_out > 0 {
+        value["left_out"] = json!(left_out);
+    }
+    Ok(value)
+}
+
+/// Keeps the first `limit` of `items`. How many it left out.
+fn cut<T>(items: &mut Vec<T>, limit: usize) -> usize {
+    let left_out = items.len().saturating_sub(limit);
+    items.truncate(limit);
+    left_out
+}
+
+/// Keeps the threads that are not resolved. How many it left out.
+fn unresolved(threads: &mut Vec<github::ReviewThread>) -> usize {
+    let all = threads.len();
+    threads.retain(|thread| !thread.resolved);
+    all - threads.len()
+}
+
 fn error(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
@@ -1812,6 +1908,15 @@ fn int(args: &Value, key: &str) -> Result<Option<u64>, String> {
     }
 }
 
+/// How many places or diagnostics to list: `limit`, else [`LISTED`].
+fn limit(args: &Value) -> Result<usize, String> {
+    match int(args, "limit")? {
+        None => Ok(LISTED),
+        Some(0) => Err("limit must be at least 1".into()),
+        Some(limit) => usize::try_from(limit).map_err(|e| e.to_string()),
+    }
+}
+
 /// `start_line` and `end_line` (default `start_line`), 1-based and inclusive.
 fn lines(args: &Value) -> Result<Option<Lines>, String> {
     let Some(start) = int(args, "start_line")? else {
@@ -1983,12 +2088,17 @@ pub fn tools() -> Value {
     let get_pull_request = json!({
         "name": "get_pull_request",
         "title": "Read a pull request",
-        "description": "Read a pull request: its title, body, author, state, draft, base and head, merge state (as get_checks says), stack (the pull requests below it, the lowest first, and those above it; number is null when GitHub has not linked them, and stack is null when it is in none), reviewers, labels, checks, changed files, review threads (as get_threads gives them), and conversation (comments, reviews, commits, and other events, oldest first). Give number or url. Opens nothing; open_pr shows it.",
+        "description": "Read a pull request: its title, body, author, state, draft, base and head, merge state (as get_checks says), stack (the pull requests below it, the lowest first, and those above it; number is null when GitHub has not linked them, and stack is null when it is in none), reviewers, labels, checks, the first 100 changed files, and the unresolved review threads (as get_threads gives them). left_out counts what is not in it: files, resolved_threads, and conversation (comments, reviews, commits, and other events, oldest first); name those you need in include. Give number or url. Opens nothing; open_pr shows it.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "number": { "type": "integer", "minimum": 1, "description": "Of the repository's GitHub remote, upstream first." },
                 "url": { "type": "string", "description": "Instead of number: its URL, or OWNER/NAME#N." },
+                "include": {
+                    "type": "array",
+                    "items": { "type": "string", "enum": ["conversation", "files", "resolved_threads"] },
+                    "description": "What to give besides: the conversation, every changed file, the resolved threads.",
+                },
                 "repo": in_repo,
             },
         },
@@ -2003,31 +2113,37 @@ pub fn tools() -> Value {
         },
         "required": ["path", "line", "column"],
     });
+    let mut listed_at = at_symbol.clone();
+    listed_at["properties"]["limit"] = json!({ "type": "integer", "minimum": 1, "description": "How many to list; 100 by default." });
     let server_note = "Answered by the language server the app runs for the file (started when it is not running), with the text the user sees: a code view's unsaved edits when one shows the file. Places are relative to the repository root, lines and columns 1-based. A server still reading the repository is waited for, up to 20 seconds: with `indexing` (the work it names) in the result it had not finished, so what is missing may be found later. Ask again then.";
     let language = [
         ("definition", "Go to a definition", "Where the symbol at a place in a file is defined, in the work tree. With `by_name`, the places are those a search by the name found, as the server had none yet."),
-        ("references", "Find references", "Where the symbol at a place in a file is referenced in the work tree, its declaration included. With `by_name`, the places are those a search by the name found, as the server had none yet."),
+        ("references", "Find references", "Where the symbol at a place in a file is referenced in the work tree, its declaration included; left_out says how many more than limit there are. With `by_name`, the places are those a search by the name found, as the server had none yet."),
         ("hover", "Read a hover", "What the language server says about the symbol at a place in a file (its type, signature, and documentation), as Markdown; none when it says nothing."),
-        ("implementations", "Find implementations", "Where the trait, interface, or method at a place in a file is implemented in the work tree."),
+        ("implementations", "Find implementations", "Where the trait, interface, or method at a place in a file is implemented in the work tree; left_out says how many more than limit there are."),
         ("type_definition", "Go to a type definition", "Where the type of the symbol at a place in a file is defined, in the work tree."),
-        ("callers", "Find callers", "Where the function at a place in a file is called in the work tree: each caller's first call."),
+        ("callers", "Find callers", "Where the function at a place in a file is called in the work tree: each caller's first call; left_out says how many more than limit there are."),
     ]
     .map(|(name, title, does)| {
         json!({
             "name": name,
             "title": title,
             "description": format!("{does} {server_note} Opens nothing."),
-            "inputSchema": at_symbol,
+            "inputSchema": match does.contains("left_out") {
+                true => &listed_at,
+                false => &at_symbol,
+            },
         })
     });
     let diagnostics = json!({
         "name": "diagnostics",
         "title": "Read diagnostics",
-        "description": format!("The errors, warnings, and hints the language servers published: for a file, or with no path, for every file of the repository the running servers checked. {server_note} A file no view shows is given to its server first, waiting a few seconds for its diagnostics. Opens nothing."),
+        "description": format!("The errors, warnings, and hints the language servers published: for a file, or with no path, for every file of the repository the running servers checked. Errors come first, then warnings; left_out says how many more than limit there are. {server_note} A file no view shows is given to its server first, waiting a few seconds for its diagnostics. Opens nothing."),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "path": { "type": "string", "description": "A work tree file, absolute or relative to `repo` or the server's working directory; every file the running servers checked when omitted." },
+                "limit": { "type": "integer", "minimum": 1, "description": "How many to list; 100 by default." },
                 "repo": { "type": "string", "description": "Directory relative paths start from." },
             },
         },
@@ -2310,7 +2426,7 @@ pub fn tools() -> Value {
         {
             "name": "add_findings",
             "title": "Add review findings",
-            "description": "Add findings (e.g. from a code review) to the findings list in this session's window. Each has a severity, a title, a Markdown body, and the code it is about: a file at lines, or with diff the file's changes at those lines. The user selects a finding to see its code, and accepts or dismisses it with an optional comment; read that with list_findings. Returns the findings added with their ids.",
+            "description": "Add findings (e.g. from a code review) to the findings list in this session's window. Each has a severity, a title, a Markdown body, and the code it is about: a file at lines, or with diff the file's changes at those lines. The user selects a finding to see its code, and accepts or dismisses it with an optional comment; read that with list_findings. Returns the ids of those added, in order, and their count.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2624,11 +2740,12 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "get_threads",
         "title": "Read the review threads",
-        "description": "Read the review threads of a pull request the window shows, as the window has them: each thread's id, path, side (left for old lines, right for new), line and start_line on that side at the head (null when outdated), original_line, resolved, outdated, and comments (author, Markdown body, pending when in the user's pending review). Also whether a change is still being sent and the error when GitHub refused the last one. Use a thread's id with reply_to_thread and resolve_thread.",
+        "description": "Read the unresolved review threads of a pull request the window shows, as the window has them (left_out counts the resolved ones, which all gives too): each thread's id, path, side (left for old lines, right for new), line and start_line on that side at the head (null when outdated), original_line, resolved, outdated, and comments (author, Markdown body, pending when in the user's pending review). Also whether a change is still being sent and the error when GitHub refused the last one. Use a thread's id with reply_to_thread and resolve_thread.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "pull": { "type": "integer", "description": "The pull request's number; the one in front when omitted." },
+                "all": { "type": "boolean", "description": "The resolved threads too." },
             },
         },
     }));
@@ -2649,7 +2766,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "resolve_thread",
         "title": "Resolve a review thread",
-        "description": "Resolve a review thread of a pull request the window shows, or unresolve it with resolved false. This changes the thread on GitHub at once, as the user: resolve threads only when the user asks, or when the user agreed that the change fixed them. Returns the threads as they are sent; when GitHub refuses, the thread goes back and get_threads reports the error.",
+        "description": "Resolve a review thread of a pull request the window shows, or unresolve it with resolved false. This changes the thread on GitHub at once, as the user: resolve threads only when the user asks, or when the user agreed that the change fixed them. Returns the thread as it is sent; when GitHub refuses, it goes back and get_threads reports the error.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2674,7 +2791,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "resolve_conflict",
         "title": "Settle a conflict",
-        "description": "Settle a conflict in the repository's conflict tab, as the user would there, for the user to review: with take (a side, both sides in either order, the merge base, the magic wand's word-by-word merge, or open to reopen it), or with text as its result. Nothing is written to the file until it is marked resolved, by the user in the window or with mark_resolved. A file listed under other (not a text merge) has one conflict, 0, settled with take ours or theirs: that side's version, or its deletion, is kept and staged at once. Returns the conflicts as get_conflicts does. Fails when the file is not unmerged, there is no such conflict, the wand cannot merge it, or the user is editing its result.",
+        "description": "Settle a conflict in the repository's conflict tab, as the user would there, for the user to review: with take (a side, both sides in either order, the merge base, the magic wand's word-by-word merge, or open to reopen it), or with text as its result. Nothing is written to the file until it is marked resolved, by the user in the window or with mark_resolved. A file listed under other (not a text merge) has one conflict, 0, settled with take ours or theirs: that side's version, or its deletion, is kept and staged at once. Returns the conflict as get_conflicts gives it, and how many are open in the file (open_in_file) and in all (open). Fails when the file is not unmerged, there is no such conflict, the wand cannot merge it, or the user is editing its result.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2690,7 +2807,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "mark_resolved",
         "title": "Mark a file resolved",
-        "description": "Mark an unmerged file resolved in the repository's conflict tab, as the user would there: write the result settled in the window to the file and stage it (git add). Call it once the user has reviewed the file's resolutions, or asked you to. A file edited outside the window, and a result with a conflict marker left in it, is written only when marked a second time (ask the user first); one already added with git is left as it is. Returns the conflicts as get_conflicts does. Fails, with the reason, when a conflict of the file is open or it needs marking again.",
+        "description": "Mark an unmerged file resolved in the repository's conflict tab, as the user would there: write the result settled in the window to the file and stage it (git add). Call it once the user has reviewed the file's resolutions, or asked you to. A file edited outside the window, and a result with a conflict marker left in it, is written only when marked a second time (ask the user first); one already added with git is left as it is. Returns how many conflicts are open in all, and the status. Fails, with the reason, when a conflict of the file is open or it needs marking again.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2933,10 +3050,19 @@ mod tests {
                 }
                 (
                     target,
-                    Command::GetConflicts { repo }
-                    | Command::ResolveConflict { repo, .. }
-                    | Command::MarkResolved { repo, .. },
-                ) => Ok(Outcome::Conflicts {
+                    Command::ResolveConflict { path, .. } | Command::MarkResolved { path, .. },
+                ) => Ok(Outcome::Settled {
+                    window: match target {
+                        Target::Window(id) => Some(id),
+                        _ => Some(5),
+                    },
+                    path,
+                    conflict: None,
+                    open_in_file: 0,
+                    open: 1,
+                    status: "1 conflict left".into(),
+                }),
+                (target, Command::GetConflicts { repo }) => Ok(Outcome::Conflicts {
                     window: match target {
                         Target::Window(id) => Some(id),
                         _ => Some(5),
@@ -3560,6 +3686,99 @@ mod tests {
     }
 
     #[test]
+    fn long_answers_are_cut_and_say_by_how_much() {
+        let dir = repo();
+        let place = |line| command::SourcePlace {
+            path: "a.rs".into(),
+            line,
+            column: 1,
+        };
+        let thread = |id: &str, resolved| github::ReviewThread {
+            id: id.into(),
+            path: "a.rs".into(),
+            side: Side::Right,
+            line: Some(1),
+            start_line: None,
+            start_side: None,
+            original_line: Some(1),
+            resolved,
+            outdated: false,
+            file: false,
+            comments: Vec::new(),
+        };
+        let mut server = Server::new(dir.path().to_path_buf(), move |_, command| {
+            Ok(Ok(match command {
+                Command::Symbol { .. } => Outcome::Places {
+                    places: (1..=130).map(place).collect(),
+                    indexing: None,
+                    by_name: false,
+                },
+                Command::Diagnostics { .. } => Outcome::Diagnostics {
+                    diagnostics: ["hint", "warning", "error", "warning"]
+                        .into_iter()
+                        .zip(1..)
+                        .map(|(severity, line)| command::Diagnostic {
+                            place: place(line),
+                            severity: severity.into(),
+                            message: "m".into(),
+                            source: None,
+                        })
+                        .collect(),
+                    indexing: None,
+                },
+                Command::GetThreads { .. } | Command::ResolveThread { .. } => Outcome::Threads {
+                    window: 5,
+                    pull: 7,
+                    sending: false,
+                    threads: vec![thread("a", true), thread("b", false), thread("c", true)],
+                    error: None,
+                },
+                _ => Outcome::Opened {
+                    window: 5,
+                    view: 1,
+                    highlight: None,
+                    held: false,
+                },
+            }))
+        });
+        let mut read = |tool: &str, args: Value| server.call(tool, &args).unwrap();
+        let at = |limit: Value| json!({"path": "a.rs", "line": 1, "column": 1, "limit": limit});
+
+        let found = read("references", at(Value::Null));
+        assert_eq!(found["places"].as_array().unwrap().len(), 100);
+        assert_eq!(found["left_out"], 30);
+        let found = read("callers", at(json!(130)));
+        assert_eq!(found["places"].as_array().unwrap().len(), 130);
+        assert_eq!(found.get("left_out"), None);
+
+        let problems = read("diagnostics", json!({"limit": 3}));
+        let severities = problems["diagnostics"].as_array().unwrap().iter();
+        assert_eq!(
+            severities.map(|d| &d["severity"]).collect::<Vec<_>>(),
+            ["error", "warning", "warning"]
+        );
+        assert_eq!(problems["left_out"], 1);
+
+        let ids = |read: &Value| {
+            let threads = read["threads"].as_array().unwrap().iter();
+            threads.map(|t| t["id"].clone()).collect::<Vec<_>>()
+        };
+        read("open", json!({"path": "a.rs"}));
+        let open = read("get_threads", json!({}));
+        assert_eq!(
+            (ids(&open), &open["left_out"]),
+            (vec![json!("b")], &json!(2))
+        );
+        let all = read("get_threads", json!({"all": true}));
+        assert_eq!((ids(&all).len(), all.get("left_out")), (3, None));
+        let resolved = read("resolve_thread", json!({"thread": "c"}));
+        assert_eq!(
+            (ids(&resolved), resolved.get("left_out")),
+            (vec![json!("c")], None)
+        );
+    }
+
+    #[test]
     fn issues_and_checks_are_read_without_the_app() {
         let dir = repo();
         let d = dir.path();
@@ -3603,7 +3822,9 @@ mod tests {
         node["reviewThreads"] = json!({"pageInfo": {"hasNextPage": false}, "nodes": [{
             "id": "T1", "path": "a.rs", "diffSide": "RIGHT", "line": 1,
             "comments": {"pageInfo": {"hasNextPage": false}, "nodes": [{"id": "C1",
-                "author": {"login": "ann"}, "body": "why", "createdAt": "t", "url": "c1"}]}}]});
+                "author": {"login": "ann"}, "body": "why", "createdAt": "t", "url": "c1"}]}},
+            {"id": "T2", "path": "a.rs", "diffSide": "RIGHT", "line": 1, "isResolved": true,
+            "comments": {"pageInfo": {"hasNextPage": false}, "nodes": []}}]});
         node["timelineItems"] = json!({"pageInfo": {"hasNextPage": false}, "nodes": [
             {"__typename": "IssueComment", "id": "IC1", "createdAt": "t",
              "author": {"login": "bo"}, "body": "ship it", "url": "c"}]});
@@ -3682,7 +3903,11 @@ mod tests {
                 json!([{"path": "a.rs", "additions": 1, "deletions": 1}])
             );
             assert_eq!(read["threads"][0]["comments"][0]["body"], "why", "{read}");
-            assert_eq!(read["conversation"][0]["body"], "ship it", "{read}");
+            assert_eq!(read.get("conversation"), None);
+            assert_eq!(
+                read["left_out"],
+                json!({"conversation": 1, "resolved_threads": 1})
+            );
             let stack = &read["stack"];
             assert_eq!(
                 (
@@ -3693,6 +3918,19 @@ mod tests {
                 (&Value::Null, &json!(1), &json!([]))
             );
         }
+        let all = json!({"number": 2, "include": ["conversation", "resolved_threads", "files"]});
+        let read = call(&mut server, 8, "get_pull_request", all);
+        let read = &read["structuredContent"];
+        assert_eq!(read["conversation"][0]["body"], "ship it", "{read}");
+        assert_eq!(read["threads"][1]["id"], "T2", "{read}");
+        assert_eq!(read.get("left_out"), None);
+        let other = json!({"number": 2, "include": ["timeline"]});
+        let refused = call(&mut server, 9, "get_pull_request", other);
+        assert_eq!(
+            refused["content"][0]["text"],
+            "include takes conversation, files, resolved_threads, not timeline"
+        );
+
         let neither = call(&mut server, 7, "get_pull_request", json!({}));
         assert_eq!(neither["isError"], true);
         assert!(sent.borrow().is_empty(), "nothing is opened");
@@ -4801,11 +5039,16 @@ mod tests {
             let refused = call(&mut server, 2, "resolve_conflict", args);
             assert_eq!(refused["content"][0]["text"], refusal);
         }
-        call(
+        let settled = call(
             &mut server,
             3,
             "resolve_conflict",
             json!({"path": "a.rs", "conflict": 1, "take": "ours_then_theirs"}),
+        );
+        assert_eq!(
+            settled["structuredContent"],
+            json!({"outcome": "settled", "window": 5, "path": d.join("a.rs"),
+                "open_in_file": 0, "open": 1, "status": "1 conflict left"})
         );
         call(
             &mut server,
@@ -5113,12 +5356,41 @@ mod tests {
             .to_path_buf();
         assert_eq!(
             added["structuredContent"],
-            json!({"outcome": "findings", "window": 5, "findings": [
-                {"id": 1, "severity": "high", "title": "leak", "body": "*here*", "repo": root,
-                 "path": dir.path().join("a.rs"), "lines": {"start": 4, "end": 4}, "status": "open"},
-                {"id": 2, "severity": "medium", "title": "naming", "repo": root,
-                 "path": dir.path().join("b.rs"), "diff": true, "status": "open"},
-            ]})
+            json!({"outcome": "findings", "window": 5, "count": 2, "ids": [1, 2]})
+        );
+        let place = |path: &str, lines, diff| command::Place {
+            repo: root.clone(),
+            path: dir.path().join(path),
+            rev: None,
+            lines,
+            diff,
+            base: None,
+            pull: None,
+        };
+        let finding = |severity, title: &str, body: &str, place| command::Finding {
+            severity,
+            title: title.into(),
+            body: body.into(),
+            place,
+        };
+        assert_eq!(
+            sent.borrow().last().unwrap().1,
+            Command::AddFindings {
+                findings: vec![
+                    finding(
+                        command::Severity::High,
+                        "leak",
+                        "*here*",
+                        place("a.rs", Some(Lines { start: 4, end: 4 }), false),
+                    ),
+                    finding(
+                        command::Severity::Medium,
+                        "naming",
+                        "",
+                        place("b.rs", None, true)
+                    ),
+                ]
+            }
         );
         assert_eq!(server.window, Some(5));
         let listed = call(&mut server, 6, "list_findings", json!({}));

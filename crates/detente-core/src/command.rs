@@ -1116,6 +1116,19 @@ pub enum Outcome {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         running: bool,
     },
+    /// What a conflict of `path` was settled with, or that the file was marked resolved
+    /// (without `conflict`, as for a file that is not text), and how many are open in it and
+    /// in all. `window` as for [`Outcome::Conflicts`].
+    Settled {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window: Option<u64>,
+        path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        conflict: Option<ConflictState>,
+        open_in_file: usize,
+        open: usize,
+        status: String,
+    },
     /// Findings of a window, oldest first: those added, changed, or all of them.
     Findings {
         window: u64,
@@ -1301,7 +1314,7 @@ impl Outcome {
             | Outcome::MessageCount { window, .. }
             | Outcome::Proposed { window, .. }
             | Outcome::Layout { window, .. } => Some(*window),
-            Outcome::Conflicts { window, .. } => *window,
+            Outcome::Conflicts { window, .. } | Outcome::Settled { window, .. } => *window,
             Outcome::Pong { .. }
             | Outcome::Starting
             | Outcome::Snapshot { .. }

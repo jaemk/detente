@@ -94,8 +94,8 @@ Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
 |------|------|
 | `open`, `open_diff`, `open_pr`, `list_pull_requests` | Show a file at a revision, a diff, or a pull request. |
 | `open_link` | Show what a GitHub link is to: an issue, an [Actions run](review.md#github-actions-runs), a commit, a comparison, a file, or a pull request. No tool approves a run: that is left to you. |
-| `list_issues`, `get_issue`, `get_checks`, `get_check_log`, `get_pull_request` | Read the repository's issues, a pull request's checks and whether it can be merged, a GitHub Actions check's log, or all of a pull request, from GitHub. |
-| `definition`, `references`, `implementations`, `type_definition`, `callers`, `hover`, `diagnostics` | Ask the language server the app runs for a file, with the text you see, unsaved edits included. While the server indexes, the answer waits up to 20 seconds, then says that it had not finished. |
+| `list_issues`, `get_issue`, `get_checks`, `get_check_log`, `get_pull_request` | Read the repository's issues, a pull request's checks and whether it can be merged, a GitHub Actions check's log, or a pull request, with its conversation when asked for, from GitHub. |
+| `definition`, `references`, `implementations`, `type_definition`, `callers`, `hover`, `diagnostics` | Ask the language server the app runs for a file, with the text you see, unsaved edits included. While the server indexes, the answer waits up to 20 seconds, then says that it had not finished. A long list stops at 100, or at `limit`, and says how many more there are. |
 | `highlight`, `annotate`, `clear`, `list_highlights` | Mark lines or characters, with an optional Markdown note. |
 | `layout`, `focus`, `scroll`, `close`, `raise` | Arrange the window and bring it forward. |
 | `set_label` | Label the session's window; the label starts its title. |
@@ -106,7 +106,7 @@ Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
 | `propose_patch`, `await_patch`, `cancel_patch` | Show a unified diff without applying it. |
 | `draft_pull_request` | Fill the New Pull Request form from the branch checked out. You edit it and open the pull request. |
 | `add_review_comments`, `get_review`, `remove_review_comment`, `submit_review` | Comments of a pull request's pending review, on new lines or removed ones. |
-| `get_threads`, `reply_to_thread`, `resolve_thread` | Read a pull request's review threads, reply in the pending review, and resolve them. |
+| `get_threads`, `reply_to_thread`, `resolve_thread` | Read a pull request's unresolved review threads (or all), reply in the pending review, and resolve them. |
 | `get_conflicts`, `resolve_conflict`, `mark_resolved`, `step_operation` | Read a repository's merge conflicts in its conflict tab, settle them there for the user to review, mark files resolved, and continue, skip, or abort the operation. |
 | `mark_reviewed` | Record a review snapshot of the work tree. |
 | `get_status`, `stage`, `commit` | Read what is changed and staged, stage files or the changes at given lines, and commit. The commit is listed in the window's activity, where a click shows what it changed. |

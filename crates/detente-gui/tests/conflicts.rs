@@ -2117,12 +2117,17 @@ fn agents_keep_a_side_of_non_text_conflicts(cx: &mut TestAppContext) {
         panic!("{state:?}");
     };
     assert_eq!(open, 1, "the file that is not text");
-    let outcome = run(cx, resolve(0, Some(Take::Theirs))).unwrap();
-    let detente_core::command::Outcome::Conflicts { other, status, .. } = outcome else {
-        panic!("{outcome:?}");
-    };
-    assert!(other.is_empty(), "{other:?}");
-    assert_eq!(status, "deleted g, as their side did");
+    assert_eq!(
+        run(cx, resolve(0, Some(Take::Theirs))),
+        Ok(detente_core::command::Outcome::Settled {
+            window: None,
+            path: "g".into(),
+            conflict: None,
+            open_in_file: 0,
+            open: 0,
+            status: "deleted g, as their side did".into(),
+        })
+    );
     assert!(!d.join("g").exists());
 }
 
@@ -2776,10 +2781,19 @@ fn agents_mark_files_resolved_and_end_the_operation(cx: &mut TestAppContext) {
     }
 
     run(cx, resolve(1, Take::Theirs)).unwrap();
-    let Ok(Outcome::Conflicts { files, status, .. }) = run(cx, mark("file")) else {
-        panic!("no conflicts");
+    let Ok(Outcome::Settled {
+        path,
+        conflict,
+        open_in_file,
+        open,
+        status,
+        ..
+    }) = run(cx, mark("file"))
+    else {
+        panic!("not marked");
     };
-    assert!(files[0].staged);
+    assert_eq!((path, conflict), ("file".into(), None));
+    assert_eq!((open_in_file, open), (0, 0));
     assert_eq!(status, "file resolved and staged; no conflicts left");
     assert_eq!(
         std::fs::read_to_string(d.join("file")).unwrap(),
@@ -2836,7 +2850,7 @@ fn agents_mark_files_resolved_and_end_the_operation(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn agents_are_told_of_a_file_edited_by_hand(cx: &mut TestAppContext) {
-    use detente_core::command::{Command as Cmd, OperationStep, Outcome, Take};
+    use detente_core::command::{Command as Cmd, OperationStep, Take};
 
     cx.update(detente_gui::init);
     let dir = edited_conflict();
@@ -2862,10 +2876,8 @@ fn agents_are_told_of_a_file_edited_by_hand(cx: &mut TestAppContext) {
         let refused = run(cx, command).unwrap_err();
         assert!(refused.starts_with("file was edited by hand"), "{refused}");
     }
-    let Ok(Outcome::Conflicts { files, .. }) = run(cx, mark()) else {
-        panic!("no conflicts");
-    };
-    assert!(files[0].staged);
+    run(cx, mark()).unwrap();
+    assert_eq!(git(d, &["diff", "--name-only", "--diff-filter=U"]), "");
     assert_eq!(std::fs::read_to_string(d.join("file")).unwrap(), "x = 2\n");
 }
 
@@ -2955,28 +2967,37 @@ fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
         assert_eq!(run(cx, command), Err(refusal.into()));
     }
 
-    run(cx, resolve("file", 0, Some(Take::Wand), None)).unwrap();
-    let Ok(Outcome::Conflicts {
-        open,
-        files,
-        status,
-        ..
-    }) = run(
-        cx,
-        resolve(&d.join("file").to_string_lossy(), 1, None, Some("x = 4")),
-    )
-    else {
-        panic!("no conflicts");
+    let answer = |conflict, open, status: &str| {
+        Ok(Outcome::Settled {
+            window: None,
+            path: "file".into(),
+            conflict: Some(conflict),
+            open_in_file: open,
+            open,
+            status: status.into(),
+        })
     };
     assert_eq!(
-        files[0].conflicts,
-        [
+        run(cx, resolve("file", 0, Some(Take::Wand), None)),
+        answer(
             conflict(0, 1, Settled::Wand, first, Some("A b C\n")),
+            1,
+            "1 conflict left"
+        ),
+        "that conflict alone"
+    );
+    assert_eq!(
+        run(
+            cx,
+            resolve(&d.join("file").to_string_lossy(), 1, None, Some("x = 4"))
+        ),
+        answer(
             conflict(1, 3, Settled::Text, second, Some("x = 4\n")),
-        ],
+            0,
+            "no conflicts left"
+        ),
         "text ends its line as the sides do"
     );
-    assert_eq!((open, status.as_str()), (0, "no conflicts left"));
     assert_eq!(
         std::fs::read_to_string(d.join("file")).unwrap(),
         merged,
@@ -2984,11 +3005,14 @@ fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
     );
 
     // Reopened, it is where the window is.
-    let Ok(Outcome::Conflicts { open, .. }) = run(cx, resolve("file", 1, Some(Take::Open), None))
-    else {
-        panic!("no conflicts");
-    };
-    assert_eq!(open, 1);
+    assert_eq!(
+        run(cx, resolve("file", 1, Some(Take::Open), None)),
+        answer(
+            conflict(1, 3, Settled::Open, second, None),
+            1,
+            "1 conflict left"
+        )
+    );
     let view = cx.update(|cx| conflicts::view_of(&root, cx)).unwrap();
     let cursor = cx.read(|cx| view.read(cx).cursor);
     assert_eq!(cursor, at(0, 2));

@@ -64,7 +64,7 @@ pub async fn run(
     if let Command::Symbol { .. } | Command::Diagnostics { .. } = &request.command {
         return crate::lsp::answer(request.command, cx).await;
     }
-    let read = match &request.command {
+    let mut read = match &request.command {
         Command::Follow { repo, link } => {
             let (repo, link) = (repo.clone(), link.clone());
             let places = cx.update(|cx| crate::links::places(&link, cx));
@@ -101,10 +101,11 @@ pub async fn run(
         _ => Read::Nothing,
     };
     if let Read::Conflicts(repo) = &read {
+        let repo = repo.clone();
         request.target = open_conflicts(repo.root(), request.target, cx).await?;
-        if stage_conflicts(repo, &request.command, cx).await? {
-            let repo = repo.root().to_path_buf();
-            request.command = Command::GetConflicts { repo };
+        stage_conflicts(&repo, &request.command, cx).await?;
+        if let Command::MarkResolved { .. } = request.command {
+            read = Read::Marked(repo);
         }
     }
     let mut opened = None;
@@ -208,36 +209,29 @@ async fn open_conflicts(root: &Path, target: Target, cx: &mut AsyncApp) -> Resul
 
 /// Stages in the open conflict view of `repo` what `command` does before it is answered, off the
 /// UI thread: the file marked resolved, or the resolved files before the operation goes on.
-/// Whether that was all of `command`, whose answer is then the conflicts.
-async fn stage_conflicts(
-    repo: &Repo,
-    command: &Command,
-    cx: &mut AsyncApp,
-) -> Result<bool, String> {
-    let (staging, all) = match command {
+async fn stage_conflicts(repo: &Repo, command: &Command, cx: &mut AsyncApp) -> Result<(), String> {
+    let staging = match command {
         Command::MarkResolved { path, .. } => {
             let path = within(repo, path)?;
             let view = cx.update(|cx| view_of(repo, cx))?;
-            let marking = cx.update(|cx| {
+            cx.update(|cx| {
                 let stay = busy_with(&view, cx);
                 view.update(cx, |view, cx| view.mark_path(&path, stay, cx))
-            });
-            (marking, true)
+            })
         }
         Command::StepOperation {
             step: OperationStep::Continue,
             ..
         } => {
             let view = cx.update(|cx| view_of(repo, cx))?;
-            let staging = cx.update(|cx| {
+            cx.update(|cx| {
                 let stay = busy_with(&view, cx);
                 view.update(cx, |view, cx| view.stage_resolved(stay, cx))
-            });
-            (staging, false)
+            })
         }
-        _ => return Ok(false),
+        _ => return Ok(()),
     };
-    staging.await.map(|()| all)
+    staging.await
 }
 
 /// The open conflict view of `repo`.
@@ -263,19 +257,18 @@ fn holds(ws: &Workspace, view: &Entity<crate::conflicts::ConflictView>) -> bool 
     (ws.tabs()).any(|tab| tab.view.conflicts() == Some(view))
 }
 
-/// The conflicts of `view`, with the window `target` names when it is in that one.
-fn conflicts_state(
-    view: &Entity<crate::conflicts::ConflictView>,
+/// The window `target` names, when `view` is in that one.
+fn shown_in(
     target: Target,
+    view: &Entity<crate::conflicts::ConflictView>,
     cx: &App,
-) -> Outcome {
-    let shown = match target {
+) -> Option<u64> {
+    match target {
         Target::Window(id) => find_window(id, cx)
             .is_some_and(|w| holds(w.workspace.read(cx), view))
             .then_some(id),
         _ => None,
-    };
-    view.read(cx).conflicts_state(shown)
+    }
 }
 
 /// The open conflict view of the repository `read` found for a conflict command.
@@ -435,6 +428,8 @@ enum Read {
     /// `get_conflicts`, `resolve_conflict`, `mark_resolved`, and `step_operation`: the
     /// repository.
     Conflicts(Repo),
+    /// `mark_resolved`, once the file is staged.
+    Marked(Repo),
     /// `ask`, `tour`, and `add_findings`: the command with its places checked, to run.
     Checked(Box<Command>),
     /// `propose_patch`: the repository and what the patch's diff reads.
@@ -596,9 +591,16 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         Command::Symbol { .. } | Command::Diagnostics { .. } => {
             Err("language server questions run only through the app's socket".into())
         }
-        // Stages the file off the UI thread, so only [`run`] takes it.
-        Command::MarkResolved { .. } => {
-            Err("mark_resolved runs only through the app's socket".into())
+        // Staged off the UI thread, by [`run`].
+        Command::MarkResolved { path, .. } => {
+            let Read::Marked(repo) = read else {
+                return Err("mark_resolved runs only through the app's socket".into());
+            };
+            let view = view_of(&repo, cx)?;
+            let shown = shown_in(request.target, &view, cx);
+            Ok(view
+                .read(cx)
+                .settled_state(shown, &within(&repo, &path)?, None))
         }
         Command::Start { path, from } => {
             let opening = crate::Start::new(path.as_deref()).asked_in(from).open(cx);
@@ -1018,7 +1020,8 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         }
         Command::GetConflicts { .. } => {
             let (_, view) = conflict_view(read, cx)?;
-            Ok(conflicts_state(&view, request.target, cx))
+            let shown = shown_in(request.target, &view, cx);
+            Ok(view.read(cx).conflicts_state(shown))
         }
         Command::ResolveConflict {
             path,
@@ -1033,12 +1036,14 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             view.update(cx, |view, cx| {
                 view.take(&path, conflict, take, text, stay, cx)
             })?;
-            Ok(conflicts_state(&view, request.target, cx))
+            let shown = shown_in(request.target, &view, cx);
+            Ok(view.read(cx).settled_state(shown, &path, Some(conflict)))
         }
         Command::StepOperation { step, .. } => {
             let (_, view) = conflict_view(read, cx)?;
             view.update(cx, |view, cx| view.run_step(step, cx))?;
-            Ok(conflicts_state(&view, request.target, cx))
+            let shown = shown_in(request.target, &view, cx);
+            Ok(view.read(cx).conflicts_state(shown))
         }
         Command::GetThreads { pull } => {
             let target = window(request.target, false, cx)?;
