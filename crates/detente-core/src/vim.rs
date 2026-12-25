@@ -1,5 +1,7 @@
 //! Vim motions over text (WORKSP-12): where a motion takes the cursor, as byte offsets.
 
+use std::path::Path;
+
 /// A normal mode motion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Motion {
@@ -546,21 +548,70 @@ impl Operator {
     }
 }
 
-/// One level of indentation in `text`: a tab when a line starts with one before any starts
-/// with spaces, else as many spaces as the least indented line that has some (from 2 to 8),
-/// else 4.
-pub fn indent_unit(text: &str) -> String {
-    let mut least: Option<usize> = None;
-    for line in text.lines() {
-        if line.starts_with('\t') && least.is_none() {
-            return "\t".into();
+/// One level of indentation in the file at `path` holding `text`: a tab when more of its lines
+/// start with one than with spaces, else as many spaces (from 2 to 8) as most of its lines that
+/// are indented further than the one before are indented by. A file with nothing indented has its
+/// language's usual one.
+pub fn indent_unit(path: &Path, text: &str) -> String {
+    /// The lines read, which is enough to tell.
+    const READ: usize = 5000;
+    let (mut tabs, mut spaces) = (0, 0);
+    // The line before's: none for the first, as `text` may be from the middle of a file.
+    let mut before = None;
+    // How many lines are indented by 2 to 8 more than the one before.
+    let mut steps = [0; 7];
+    let mut least = usize::MAX;
+    for line in text.lines().take(READ) {
+        let code = line.trim_start_matches([' ', '\t']);
+        // Lines of a block comment are a space further than its start.
+        if code.is_empty() || code.starts_with('*') {
+            continue;
         }
-        let spaces = line.len() - line.trim_start_matches(' ').len();
-        if spaces > 0 && line.len() > spaces {
-            least = Some(least.map_or(spaces, |l| l.min(spaces)));
+        if line.starts_with('\t') {
+            tabs += 1;
+            continue;
         }
+        let indent = line.len() - code.len();
+        if indent > 0 {
+            spaces += 1;
+            least = least.min(indent);
+        }
+        if let Some(step) = indent
+            .checked_sub(before.unwrap_or(indent))
+            .filter(|step| *step > 0)
+        {
+            steps[step.clamp(2, 8) - 2] += 1;
+        }
+        before = Some(indent);
     }
-    " ".repeat(least.unwrap_or(4).clamp(2, 8))
+    if tabs > spaces {
+        return "\t".into();
+    }
+    // The least of those as common.
+    let step = (0..steps.len()).rev().max_by_key(|step| steps[*step]);
+    match step.filter(|step| steps[*step] > 0) {
+        // One line is not enough to go against the least indented one.
+        Some(step) if steps[step] == 1 && least % (step + 2) != 0 => " ".repeat(least.clamp(2, 8)),
+        Some(step) => " ".repeat(step + 2),
+        None => usual_indent(path).into(),
+    }
+}
+
+/// One level of indentation as files named like `path` usually have it.
+fn usual_indent(path: &Path) -> &'static str {
+    let name = path.file_name().and_then(|name| name.to_str());
+    let extension = path.extension().and_then(|extension| extension.to_str());
+    match (name.unwrap_or_default(), extension.unwrap_or_default()) {
+        ("Makefile" | "makefile" | "GNUmakefile" | "go.mod" | "go.work", _) | (_, "go" | "mk") => {
+            "\t"
+        }
+        (
+            _,
+            "yml" | "yaml" | "json" | "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "css" | "scss"
+            | "html" | "vue" | "svelte" | "rb" | "lua" | "nix" | "tf" | "ex" | "exs" | "dart",
+        ) => "  ",
+        _ => "    ",
+    }
 }
 
 /// What `operator` puts in place of `covered` (whole lines for indenting, with their breaks),
@@ -2664,17 +2715,36 @@ mod tests {
         );
         assert_eq!(rewrite("a", Operator::Delete, "    "), None);
         assert_eq!(rewrite("a", Operator::Yank, "    "), None);
-        // The unit is the file's.
-        assert_eq!(indent_unit("fn a() {\n  b\n    c\n}\n"), "  ");
-        assert_eq!(indent_unit("a\n\tb\n"), "\t");
-        assert_eq!(indent_unit("a\n"), "    ");
-        assert_eq!(
-            indent_unit("a\n \n b\n"),
-            "  ",
-            "at least 2, blank lines left out"
-        );
         assert!(Operator::Indent.linewise() && !Operator::Lowercase.linewise());
         assert!(!Operator::Yank.edits() && Operator::ToggleCase.edits());
+    }
+
+    #[test]
+    fn the_indent_unit_is_the_files() {
+        let unit = |text: &str| indent_unit(Path::new("a.rs"), text);
+        assert_eq!(unit("fn a() {\n  b\n    c\n}\n"), "  ");
+        assert_eq!(unit("a\n\tb\n"), "\t");
+        assert_eq!(unit("a\n \n b\n"), "  ", "at least 2, blank lines left out");
+        assert_eq!(
+            unit("/*\n * a\n * b\n */\na {\n    b\n}\n"),
+            "    ",
+            "a comment's lines do not count"
+        );
+        assert_eq!(
+            unit("a(b,\n  c)\na {\n    b {\n        c\n"),
+            "    ",
+            "nor does one line aligned with another"
+        );
+        assert_eq!(unit("a {\n\tb\n\tc\n}\n  d\n"), "\t", "one line has spaces");
+        assert_eq!(unit("        a {\n          b\n"), "  ", "a part of a file");
+        assert_eq!(unit("a {\n      b\n    c\n}\n"), "    ", "one too far in");
+        // A file with nothing indented has its language's.
+        let usual = |name: &str| indent_unit(Path::new(name), "a\n");
+        assert_eq!(usual("a.rs"), "    ");
+        assert_eq!(usual("cmd/a.go"), "\t");
+        assert_eq!(usual("Makefile"), "\t");
+        assert_eq!(usual("a.yml"), "  ");
+        assert_eq!(usual("a"), "    ");
     }
 
     #[test]

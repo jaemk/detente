@@ -137,6 +137,10 @@ none running or none found, and in other revisions, it takes `Repo::symbols`: th
 Each is its kind and name, each file's under it in the order of its best
 (`crates/detente-gui/tests/code.rs`, `crates/detente-gui/tests/lsp.rs`).
 
+Once the cursor rests on a name for 200 ms, its places in the shown file are filled, when there are
+others: whole words, found off the UI thread, in files up to 2 MiB, and not for words that are
+keywords in common languages (`code/occurrences.rs`, `crates/detente-gui/tests/code.rs`).
+
 ## NAVIGA-7 Hover
 
 Hovering an identifier shows its type and docs from the language server.
@@ -298,7 +302,9 @@ elsewhere it says that no file is shown), newest first and following renames
 (`Repo::file_log`: `git log --follow`, at most 200), each as its short hash and subject with its
 date, author, and the file's path then when it differed. Choosing one shows a diff tab of what
 it changed in the file: from its first parent, or from the empty tree for a first commit
-(`Repo::parent_or_empty`), scoped to the file (`crates/detente-gui/tests/workspace.rs`).
+(`Repo::parent_or_empty`), scoped to the file (`crates/detente-gui/tests/workspace.rs`). The file
+tree's menu lists a file's the same way, and a folder's in the commit graph, searched for
+`path:FOLDER/` (`PathHistory`).
 
 Go > History... (`ShowHistory`) lists in the palette the commits of the shown repository's checked
 out branch, newest first (`Repo::history`: `git log`, 200 at a time), each as its short hash and

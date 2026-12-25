@@ -272,17 +272,6 @@ fn an_empty_file_a_mode_and_a_submodule_are_shown(cx: &mut TestAppContext) {
     assert!(lines.iter().all(|l| l.starts_with("Subproject commit ")));
 }
 
-#[test]
-fn shown_columns_map_back_to_the_lines_bytes() {
-    use detente_gui::diff::source_offset;
-    // `\tlet x` shows as `    let x`: `let` is at 4 shown, 1 in the line.
-    assert_eq!(source_offset("\tlet x", 4), 1);
-    assert_eq!(source_offset("\tlet x", 8), 5);
-    assert_eq!(source_offset("a\tb", 5), 2);
-    assert_eq!(source_offset("\u{e9}\tb", 6), 3);
-    assert_eq!(source_offset("ab", 9), 2, "past the end");
-}
-
 #[gpui::test]
 fn unchanged_rows_away_from_changes_are_folded(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);

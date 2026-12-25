@@ -65,6 +65,7 @@ pub mod settings_view;
 pub mod sign_in;
 pub mod start;
 pub mod start_agent;
+pub mod tab_stops;
 pub mod test_run;
 pub mod tours;
 pub mod tree;
@@ -599,6 +600,15 @@ actions!(
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
 pub struct RevealPath {
+    pub path: std::path::PathBuf,
+    pub dir: bool,
+}
+
+/// List the commits that changed `path` (from the repository root), as the file tree has it: of a
+/// file in the palette, of a directory in the commit graph.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct PathHistory {
     pub path: std::path::PathBuf,
     pub dir: bool,
 }

@@ -599,6 +599,24 @@ impl Workspace {
         rev.is_none().then(|| Repo::at(root.clone()))
     }
 
+    /// Lists the commits that changed what the file tree has at `of.path`: a file's in the palette,
+    /// a directory's in the commit graph.
+    pub(crate) fn path_history(
+        &mut self,
+        of: &crate::PathHistory,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if of.dir {
+            if let Some(graph) = self.show_graph(window, cx) {
+                let text = format!("path:\"{}/\"", of.path.display());
+                graph.update(cx, |graph, cx| graph.search_for(&text, window, cx));
+            }
+        } else if let Some((root, rev)) = self.tree.shown.clone() {
+            self.history_of(Repo::at(root), rev, of.path.clone(), window, cx);
+        }
+    }
+
     /// Reads the marks and what is checked out again, however lately they were.
     pub(crate) fn read_marks_now(&mut self, cx: &mut Context<Self>) {
         self.tree.marks_read = None;
@@ -1294,13 +1312,8 @@ impl Workspace {
                     this.drop_file(file, &into, window, cx)
                 })
             });
-        let name = div()
-            .min_w_0()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .when_some(changed, |d, color| d.text_color(color))
-            .child(row.name.clone());
+        let name = crate::chrome::file_name(&row.name, cx)
+            .when_some(changed, |d, color| d.text_color(color));
         if row.dir {
             base.child(name)
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -1337,8 +1350,8 @@ impl Render for DraggedFile {
     }
 }
 
-/// A tree row's right-click menu: for a file, opening it here or beside; for both, copying
-/// its path, showing it in the system's file manager, and when the work tree is listed
+/// A tree row's right-click menu: for a file, opening it here or beside; for both, the
+/// commits that changed it, copying its path, showing it in the system's file manager, and when the work tree is listed
 /// (`editable`), changing its files.
 pub fn tree_menu(
     path: &Path,
@@ -1361,6 +1374,16 @@ pub fn tree_menu(
             .menu("Open to the Side", open(true))
             .separator();
     }
+    let history = crate::PathHistory {
+        path: path.to_path_buf(),
+        dir,
+    };
+    let name = if dir {
+        "Folder History"
+    } else {
+        "File History..."
+    };
+    menu = menu.menu(name, Box::new(history)).separator();
     let text = |path: &Path| {
         Box::new(crate::CopyText {
             text: path.to_string_lossy().into_owned(),

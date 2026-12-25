@@ -315,7 +315,8 @@ impl DiffView {
         (self.find.found[start..].iter().enumerate())
             .take_while(|(_, (r, _))| *r == row)
             .map(|(i, (_, range))| {
-                let shown = shown_offset(line, range.start)..shown_offset(line, range.end);
+                let shown =
+                    self.shown_offset(line, range.start)..self.shown_offset(line, range.end);
                 (shown, self.find.at == Some(start + i))
             })
             .collect()

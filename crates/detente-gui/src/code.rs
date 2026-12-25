@@ -20,6 +20,7 @@ use gpui::component::input::{
     GutterStyle, Input, InputEvent, InputState, LineDecoration, LineDecorationProvider,
     OverviewRulerDecoration, OverviewRulerDecorationCollection, OverviewRulerLane, Position,
     RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Rope, SpacerProvider,
+    TabSize,
 };
 use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
@@ -31,6 +32,7 @@ use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
 mod changes;
 pub mod history;
 mod notes;
+mod occurrences;
 mod preview;
 pub mod refactor;
 pub mod replace;
@@ -325,6 +327,8 @@ pub(crate) fn fill_share(style: Style) -> f32 {
 /// labeled with [`badge`], and a mark on the scrollbar.
 struct Decorations {
     fills: RangeDecorationCollection,
+    /// The fills of the other places of the name at the cursor.
+    occurrences: RangeDecorationCollection,
     /// The fills of a vim block selection, and their ranges.
     block: RangeDecorationCollection,
     block_shown: RefCell<Vec<std::ops::Range<usize>>>,
@@ -552,6 +556,8 @@ pub struct CodeView {
     /// ([`wraps`]), or as
     /// `ToggleWrap` last set it.
     pub wrapped: bool,
+    /// What one level of indentation is in the shown file, and how wide its tabs show.
+    pub tabs: TabSize,
     /// Text that is no file: the conflict view's result editor. It has no header, language
     /// server, saving, or going to other files; `ApplyEdit`, `CancelEdit`, and `DiscardEdit` end it.
     pub scratch: bool,
@@ -571,6 +577,7 @@ pub struct CodeView {
     /// The lines changed since `HEAD`.
     changes: changes::Changes,
     symbols: symbols::Symbols,
+    occurrences: occurrences::Occurrences,
     /// The shown file's language server and where it is, when the status bar names one.
     server: Option<(String, detente_core::lsp::State)>,
     /// The bookmarks shown, and whether their lines are to be found again.
@@ -750,6 +757,7 @@ impl CodeView {
                 this.bookmarks.edited();
                 this.text_edited(cx);
                 this.symbols_edited(cx);
+                this.occurrences_edited();
             }
         })
         .detach();
@@ -764,6 +772,7 @@ impl CodeView {
             state.create_line_decorations_collection(bands.clone(), cx);
             Decorations {
                 fills: state.create_range_decorations_collection(Vec::new(), cx),
+                occurrences: state.create_range_decorations_collection(Vec::new(), cx),
                 block: state.create_range_decorations_collection(Vec::new(), cx),
                 block_shown: RefCell::default(),
                 matches: state.create_range_decorations_collection(Vec::new(), cx),
@@ -845,6 +854,7 @@ impl CodeView {
             settling: None,
             // The editor's default.
             wrapped: true,
+            tabs: TabSize::default(),
             scratch: scratch.is_some(),
             first_line: 0,
             read_ahead: read_ahead.map(|text| (location.path.clone(), text)),
@@ -854,12 +864,14 @@ impl CodeView {
             preview: None,
             changes: Default::default(),
             symbols: Default::default(),
+            occurrences: Default::default(),
             server: None,
             bookmarks: Default::default(),
         };
         if let Some(text) = scratch {
             let language = crate::language_for(&location.path, &text).unwrap_or("text");
             code.kind = crate::chrome::FileKind::of(&location.path, &text);
+            code.indent_as(&location.path, &text, cx);
             code.editor.update(cx, |state, cx| {
                 state.set_highlighter(language, cx);
                 state.set_value(text.clone(), window, cx);
@@ -1033,6 +1045,7 @@ impl CodeView {
                     .to_owned()
             })
             .collect();
+        let tab_width = crate::settings::tab_width(cx);
         self.surroundings = choices
             .iter()
             .map(|l| {
@@ -1043,7 +1056,7 @@ impl CodeView {
                         .enumerate()
                         .skip(from)
                         .take(l.line - from + 1 + PREVIEW_AROUND)
-                        .map(|(n, line)| (n + 1, line.to_owned()))
+                        .map(|(n, line)| (n + 1, crate::tab_stops::expand(line, tab_width)))
                         .collect()
                 })
                 .unwrap_or_default()
@@ -1572,13 +1585,14 @@ impl CodeView {
         self.previews = (shown.iter())
             .map(|s| format!("{}{} {}", "  ".repeat(s.depth), s.kind, s.name))
             .collect();
+        let tab_width = crate::settings::tab_width(cx);
         self.surroundings = (shown.iter())
             .map(|s| {
                 let from = s.line.saturating_sub(PREVIEW_AROUND);
                 (lines.iter().enumerate())
                     .skip(from)
                     .take(s.line - from + 1 + PREVIEW_AROUND)
-                    .map(|(n, line)| (n + 1, (*line).to_owned()))
+                    .map(|(n, line)| (n + 1, crate::tab_stops::expand(line, tab_width)))
                     .collect()
             })
             .collect();
@@ -1907,6 +1921,7 @@ impl CodeView {
         let chosen_line = self.choices.get(self.chosen).map(|l| l.line + 1);
         let preview = v_flex()
             .id("picker-preview")
+            .debug_selector(|| "picker-preview".into())
             .w(px(420.0))
             .flex_none()
             .overflow_hidden()
@@ -2039,6 +2054,7 @@ impl CodeView {
                             .id("picker-list")
                             .debug_selector(|| "picker-list".into())
                             .flex_1()
+                            .min_w_0()
                             .min_h_0()
                             .overflow_y_scroll()
                             .children(rows),
@@ -2879,6 +2895,15 @@ impl CodeView {
         true
     }
 
+    /// Has the editor indent as the file at `path` holding `text` is indented: with tabs, or
+    /// with as many spaces.
+    fn indent_as(&mut self, path: &Path, text: &str, cx: &mut Context<Self>) {
+        let unit = detente_core::vim::indent_unit(path, text);
+        let tabs = tab_size(&unit, crate::settings::tab_width(cx));
+        self.tabs = tabs;
+        (self.editor).update(cx, |state, cx| state.set_tab_size(tabs, cx));
+    }
+
     /// Shows `text`, what the shown file now holds, with the cursor on its line and column.
     pub(crate) fn reload_text(
         &mut self,
@@ -2890,6 +2915,8 @@ impl CodeView {
         self.saved = text.clone();
         self.stale = None;
         self.overwrite = None;
+        let path = self.location.path.clone();
+        self.indent_as(&path, &text, cx);
         self.editor
             .update(cx, |state, cx| state.set_value(text, window, cx));
         // A file reloaded in the background leaves the focus where it is.
@@ -2972,6 +2999,7 @@ impl CodeView {
                     let wrap = crate::settings::settings(cx).wrap_lines && wraps(&shown);
                     let was = self.wrapped;
                     self.wrapped = wrap;
+                    self.indent_as(&to.path, &shown, cx);
                     self.editor.update(cx, |state, cx| {
                         state.set_highlighter(language, cx);
                         if was && !wrap {
@@ -3530,6 +3558,16 @@ pub fn line_target(typed: &str) -> Option<(usize, usize)> {
     Some((from_one(line)?, column))
 }
 
+/// What the editor indents by for a file whose level of indentation is `unit`, with tabs shown
+/// `width` wide.
+fn tab_size(unit: &str, width: usize) -> TabSize {
+    let hard_tabs = unit == "\t";
+    TabSize {
+        tab_size: if hard_tabs { width } else { unit.len() },
+        hard_tabs,
+    }
+}
+
 /// The number shown beside line `number` (from 1) with the `relative_line_numbers` setting:
 /// its distance from `cursor`'s line (from 1), which shows its own number, as vim's `number`
 /// with `relativenumber`.
@@ -3544,6 +3582,14 @@ impl Render for CodeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.vim_paint_block(cx);
         self.vim_paint_matches(cx);
+        self.mark_occurrences(cx);
+        // The setting may have changed since the file was shown.
+        let tab_width = crate::settings::tab_width(cx);
+        if self.tabs.hard_tabs && self.tabs.tab_size != tab_width {
+            self.tabs.tab_size = tab_width;
+            let tabs = self.tabs;
+            (self.editor).update(cx, |editor, cx| editor.set_tab_size(tabs, cx));
+        }
         let theme = cx.theme();
         let (bg, fg, border, muted, info) = (
             theme.background,

@@ -663,6 +663,110 @@ fn references_open_in_the_picker(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn typing_indents_as_the_file_is_indented(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let files = [
+        ("a.go", "func a() {\n\tb()\n}\n", "\t"),
+        ("two.js", "a {\n  b\n}\n", "  "),
+        ("four.js", "a {\n    b\n}\n", "    "),
+        ("new.go", "package a\n", "\t"),
+    ];
+    for (name, text, _) in files {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    for (name, before, unit) in files {
+        view.update_in(cx, |v, window, cx| {
+            v.navigate(at(name, 0, 0), window, cx);
+            let focus = gpui::Focusable::focus_handle(&v.editor, cx);
+            window.focus(&focus, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("tab");
+        assert_eq!(text(&view, cx), format!("{unit}{before}"), "{name}");
+    }
+}
+
+#[gpui::test]
+fn the_places_of_the_name_at_the_cursor_are_filled(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let code = "fn add(left: u8) {\n    left + left_over;\n    // left\n}\n";
+    std::fs::write(dir.path().join("a.rs"), code).unwrap();
+    let (view, cx) = open(cx, repo, None, at("a.rs", 0, 7));
+    let filled = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        (cx.executor()).advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| v.occurrences(cx))
+    };
+    let go = |cx: &mut VisualTestContext, path: &str, line, column| {
+        view.update_in(cx, |v, window, cx| {
+            v.navigate(at(path, line, column), window, cx);
+            let focus = gpui::Focusable::focus_handle(&v.editor, cx);
+            window.focus(&focus, cx);
+        });
+    };
+    assert_eq!(filled(cx), [7..11, 23..27, 48..52], "whole words");
+    go(cx, "a.rs", 1, 13);
+    assert!(filled(cx).is_empty(), "the only one");
+    go(cx, "a.rs", 0, 1);
+    assert!(filled(cx).is_empty(), "a keyword");
+    // An edit moves them and adds the one typed.
+    go(cx, "a.rs", 0, 0);
+    cx.simulate_input("left ");
+    go(cx, "a.rs", 0, 1);
+    assert_eq!(filled(cx), [0..4, 12..16, 28..32, 53..57]);
+    // Another file's are its own.
+    go(cx, "main.rs", 1, 5);
+    assert!(filled(cx).is_empty());
+}
+
+#[gpui::test]
+fn tabs_are_as_wide_as_the_setting_has_them(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("a.go"), "func a() {\n\tb()\n}\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("a.go", 0, 0));
+    let set = |cx: &mut VisualTestContext, width: u8| {
+        cx.update(|_, cx| {
+            let mut settings = detente_gui::settings::settings(cx);
+            settings.tab_width = width;
+            detente_gui::settings::set(settings, cx);
+        });
+        cx.run_until_parked();
+    };
+    let tabs =
+        |cx: &mut VisualTestContext| view.read_with(cx, |v, _| (v.tabs.hard_tabs, v.tabs.tab_size));
+    assert_eq!(tabs(cx), (true, 4));
+    set(cx, 8);
+    assert_eq!(tabs(cx), (true, 8), "the open file's too");
+}
+
+#[gpui::test]
+fn long_lines_leave_the_picker_s_preview_its_room(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let line = format!("\thelper(); // {}\n", "long ".repeat(200));
+    std::fs::write(dir.path().join("long.rs"), line.repeat(3)).unwrap();
+    git(dir.path(), &["add", "long.rs"]);
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 4));
+    cx.simulate_keystrokes("shift-f12");
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.choices.len(), 5);
+        let shown = v.surroundings.iter().flatten().map(|(_, line)| line);
+        assert!(
+            shown
+                .clone()
+                .any(|line| line.starts_with("    helper(); // long"))
+        );
+        assert!(shown.clone().all(|line| !line.contains('\t')));
+    });
+    let picker = cx.debug_bounds("picker").expect("the picker");
+    let preview = cx.debug_bounds("picker-preview").expect("the preview");
+    assert_eq!(preview.size.width, gpui::px(420.));
+    assert!(preview.right() <= picker.right(), "{preview:?} {picker:?}");
+}
+
+#[gpui::test]
 fn a_long_picker_scrolls_inside_its_box(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     std::fs::write(dir.path().join("many.rs"), "helper();\n".repeat(200)).unwrap();

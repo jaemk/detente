@@ -71,6 +71,12 @@ pub fn settings(cx: &App) -> Settings {
         .unwrap_or_default()
 }
 
+/// How many columns apart tab stops are in code: the `tab_width` setting.
+pub fn tab_width(cx: &App) -> usize {
+    let width = (cx.try_global::<AppSettings>()).map(|state| state.settings.tab_width);
+    usize::from(width.unwrap_or(detente_core::settings::TAB_WIDTH))
+}
+
 /// Puts `settings` in effect.
 pub fn set(settings: Settings, cx: &mut App) {
     if let Some(servers) = crate::lsp::servers(cx) {

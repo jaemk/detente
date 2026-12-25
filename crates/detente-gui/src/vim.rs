@@ -1137,7 +1137,7 @@ impl CodeView {
             return;
         };
         let top_left = first.start;
-        let unit = vim::indent_unit(text);
+        let unit = vim::indent_unit(&self.location.path, text);
         let new: Vec<String> = match operator {
             Operator::Yank | Operator::Delete | Operator::Change => {
                 let copied: Vec<&str> = ranges.iter().map(|r| &text[r.clone()]).collect();
@@ -1952,7 +1952,7 @@ impl CodeView {
                 return;
             }
             _ => {
-                let unit = vim::indent_unit(text);
+                let unit = vim::indent_unit(&self.location.path, text);
                 let covered = &text[range.clone()];
                 let new = match operator {
                     Operator::Comment => match vim::comment_style(&self.location.path) {
@@ -2994,6 +2994,7 @@ impl CodeView {
     /// Forgets what vim knew of the text after it was replaced as a whole (another file shown,
     /// a reload from disk): its history and the places in it belong to the old text.
     pub(crate) fn vim_text_replaced(&mut self) {
+        self.occurrences_edited();
         let vim = &mut self.vim;
         vim.shadow = None;
         vim.changed = false;

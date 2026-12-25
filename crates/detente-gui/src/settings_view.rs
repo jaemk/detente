@@ -191,6 +191,7 @@ impl SettingsView {
                 "Off: long lines of code scroll sideways.",
                 cx,
             ),
+            tab_width(settings, cx),
         ]
     }
 
@@ -468,6 +469,19 @@ fn appearance(settings: &Settings, cx: &Context<SettingsView>) -> Vec<Row> {
             cx,
         ),
     ]
+}
+
+fn tab_width(settings: &Settings, cx: &Context<SettingsView>) -> Row {
+    let widths = [(2, "2"), (4, "4"), (8, "8")].map(|(width, label)| {
+        let id = format!("settings-tab-width-{width}");
+        let chosen = settings.tab_width == width;
+        (Choice::TabWidth(width), id, label, chosen)
+    });
+    let about = "The columns between the tab stops of code.";
+    let mut row = options(named("Tab width", "tab_width", about), widths, cx);
+    // The default is not the first of them.
+    row.changed = settings.tab_width != Settings::default().tab_width;
+    row
 }
 
 fn diffs(settings: &Settings, cx: &Context<SettingsView>) -> Vec<Row> {

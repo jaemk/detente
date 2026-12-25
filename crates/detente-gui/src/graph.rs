@@ -238,6 +238,14 @@ impl GraphView {
         });
     }
 
+    /// Searches the commits for `text`, as if it was typed in the search box.
+    pub fn search_for(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        (self.search).update(cx, |search, cx| {
+            search.set_value(text.to_owned(), window, cx)
+        });
+        self.search_soon(cx);
+    }
+
     /// Escape: empties the search box, and gives the keys back to the rows.
     fn leave_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |search, cx| {

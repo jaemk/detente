@@ -153,13 +153,48 @@ pub fn breadcrumb(root: &Path, path: &Path, cx: &App) -> impl IntoElement + use<
 /// The title `text` (see [`title`]) on one line, taking the room there is. Cut short, it shows whole
 /// on hover.
 pub fn title_line(text: &str, cx: &App) -> impl IntoElement + use<> {
-    let (text, whole) = (text.to_owned(), SharedString::from(plain_title(text)));
+    let (text, whole) = (text.to_owned(), plain_title(text));
+    whole_on_hover(
+        whole,
+        move |cx| div().truncate().child(title(&text, cx)),
+        cx,
+    )
+}
+
+/// The file or directory `name` on one line, taking the room there is. Cut short, it keeps its
+/// extension, and shows whole on hover.
+pub fn file_name(name: &str, cx: &App) -> gpui::Div {
+    /// The most characters an extension has, with its dot: a longer one is cut with the rest.
+    const EXTENSION: usize = 8;
+    let dot = (name.rfind('.')).filter(|dot| *dot > 0 && name[*dot..].chars().count() <= EXTENSION);
+    let (stem, extension) = name.split_at(dot.unwrap_or(name.len()));
+    let (stem, extension) = (stem.to_owned(), extension.to_owned());
+    let line = move |_: &App| {
+        h_flex()
+            .child(div().min_w_0().truncate().child(stem.clone()))
+            .child(
+                div()
+                    .debug_selector(|| "file-extension".into())
+                    .flex_none()
+                    .child(extension.clone()),
+            )
+    };
+    whole_on_hover(name.to_owned(), line, cx)
+}
+
+/// What `line` makes, on one line taking the room there is. When it needs more, `whole` shows on
+/// hover.
+fn whole_on_hover(
+    whole: String,
+    line: impl Fn(&App) -> gpui::Div + 'static,
+    cx: &App,
+) -> gpui::Div {
+    let whole = SharedString::from(whole);
     // Gives the line its height; what is drawn is over it, once the width is known.
-    let sized = div().invisible().truncate().child(title(&text, cx));
+    let sized = div().invisible().truncate().child(line(cx));
     let shown = gpui::container_query(move |size, window, cx| {
-        let title = |cx: &App| title(&text, cx);
-        let cut = width_of(div().child(title(cx)), window, cx) > size.width + px(1.);
-        (div().id("title").w_full().truncate().child(title(cx))).when(cut, |d| {
+        let cut = width_of(line(cx), window, cx) > size.width + px(1.);
+        (div().id("title").w_full().child(line(cx).w_full())).when(cut, |d| {
             d.debug_selector(|| "title-cut".into())
                 .tooltip(move |window, cx| {
                     gpui::component::tooltip::Tooltip::new(whole.clone()).build(window, cx)

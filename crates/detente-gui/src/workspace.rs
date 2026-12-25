@@ -2251,6 +2251,19 @@ impl Workspace {
             self.tell("no file is shown", cx);
             return;
         };
+        self.history_of(repo, rev, path, window, cx);
+    }
+
+    /// Lists the commits of `rev` (of `HEAD` without one) that changed the file at `path` of
+    /// `repo` in the palette.
+    pub(crate) fn history_of(
+        &mut self,
+        repo: Repo,
+        rev: Option<String>,
+        path: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if path.is_absolute() {
             self.tell(outside_repository(&path), cx);
             return;
@@ -5478,6 +5491,9 @@ impl Render for Workspace {
                     this.file_history(window, cx)
                 }),
             )
+            .on_action(cx.listener(|this, of: &crate::PathHistory, window, cx| {
+                this.path_history(of, window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &crate::BlameBefore, window, cx| {
                     this.blame_before(window, cx)
