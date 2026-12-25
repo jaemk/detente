@@ -866,11 +866,16 @@ is a regular expression (the `regex` crate's syntax, `^` and `$` at each line's 
 go around the file's ends and are jumps. After a search its matches are filled in the file,
 around the rows in view in a large one; they follow edits and the next search, and `:noh` hides
 them until then or `n` (`crates/detente-gui/tests/code.rs`). `:s`'s pattern is the last search.
+While a search is typed (`CodeView::vim_search_typed`) its matches are filled, the one it would go
+to more, and the view scrolls to that one; the cursor stays, and leaving the box, or a search with
+no match, scrolls back. Beside the box is which match it is of how many (`vim::match_place`),
+`not found`, or what is wrong with the expression. The status line says the place after a search
+too, and when it went around the file's end or start.
 
 `v` and `V` enter the visual and visual line modes, where the motions and searches move one end
 of the editor's selection (the selection of WORKSP-5), from the cursor's character or line when
-the mode began. The same key or escape leaves the mode; so does a click or a move elsewhere.
-These modes have the `VimVisual` key context beside `VimNormal`.
+the mode began. The view scrolls with the end that moves. The same key or escape leaves the mode;
+so does a click or a move elsewhere. These modes have the `VimVisual` key context beside `VimNormal`.
 
 `m` and a letter set a mark at the cursor; `` ` `` and the letter go to it, and `'` to its line's
 first character that is not blank. Marks belong to the view, name a file and place (so one in

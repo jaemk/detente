@@ -1678,6 +1678,16 @@ pub fn search_count(
     Some(starts[i])
 }
 
+/// Which match of `pattern` in `text` starts at byte `at`, from 1, and how many there are.
+pub fn match_place(text: &str, at: usize, pattern: &regex::Regex) -> (usize, usize) {
+    let (mut place, mut all) = (0, 0);
+    for found in pattern.find_iter(text) {
+        all += 1;
+        place += usize::from(found.start() <= at);
+    }
+    (place, all)
+}
+
 /// The word at byte `at` of `text`, or the next one in its line, with where it starts: what
 /// `*` and `#` search for.
 pub fn word_at(text: &str, at: usize) -> Option<(usize, &str)> {
@@ -2832,6 +2842,16 @@ mod tests {
         let bad = search_pattern("a(", false).unwrap_err();
         assert!(bad.contains("unclosed"), "{bad}");
         assert!(matches!(search_pattern("", false), Ok(None)));
+    }
+
+    #[test]
+    fn a_match_has_its_place_among_all() {
+        let ab = search_pattern("ab", false).unwrap().unwrap();
+        let text = "ab cd ab\nab";
+        assert_eq!(match_place(text, 0, &ab), (1, 3));
+        assert_eq!(match_place(text, 6, &ab), (2, 3));
+        assert_eq!(match_place(text, 9, &ab), (3, 3));
+        assert_eq!(match_place("cd", 0, &ab), (0, 0));
     }
 
     #[test]
