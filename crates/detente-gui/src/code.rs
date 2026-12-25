@@ -3043,7 +3043,6 @@ pub fn offset_at(text: &str, line: usize, column: usize) -> usize {
             .map_or(end, |(i, _)| i)
 }
 
-/// Puts `editor`'s cursor at `at` without moving the focus, which
 /// `text` with the line breaks of `saved`: when every `\n` there follows a `\r`, each lone `\n`
 /// of `text`, as Enter types one, becomes `\r\n`. A file with mixed endings, or none, is left as
 /// typed.
@@ -3064,8 +3063,6 @@ fn keep_crlf(saved: &str, text: String) -> String {
     kept
 }
 
-/// `InputState::set_cursor_position` takes: a box the user is typing in, or the picker, keeps
-/// it.
 impl CodeView {
     /// Takes the next step of [`CodeView::settling`], one a frame, while the cursor is where
     /// the last one left it: a move made meanwhile (`'A` then its first non-blank, a macro's
@@ -3084,6 +3081,9 @@ impl CodeView {
     }
 }
 
+/// Puts `editor`'s cursor at `at` without moving the focus, which
+/// `InputState::set_cursor_position` takes: a box the user is typing in, or the picker, keeps
+/// it.
 fn place_cursor(editor: &Entity<EditorState>, at: Position, cx: &mut App) {
     editor.update(cx, |state, cx| {
         let text = state.value();
