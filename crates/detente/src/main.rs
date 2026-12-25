@@ -233,7 +233,8 @@ enum Command {
     /// the detente window, then prints the result as JSON; or until they send a message from it.
     /// The MCP tools `ask`, `tour`, and `propose_patch` return this command for an agent to
     /// run in the background. `detente wait message` leaves the messages for `get_messages`
-    /// to read. Exits 1 when `--timeout` passes first (printing the pending result), 2 when
+    /// to read. When the window is closed first, prints the result as cancelled, with the
+    /// `reason`. Exits 1 when `--timeout` passes first (printing the pending result), 2 when
     /// the app can't be reached or has no such item.
     Wait {
         /// What to wait for.
@@ -419,7 +420,20 @@ fn wait(what: Waited, id: Option<u64>, window: Option<u64>, timeout: Option<u64>
             check: Box::new(check.clone()),
             timeout_ms: hold.as_millis() as u64,
         };
-        let outcome = match client.call(target, wait) {
+        let answered = client.call(target, wait);
+        if let Some(why) = gone(target, &answered) {
+            return match cancelled(&check, &why) {
+                Some(ended) => {
+                    println!("{ended}");
+                    ExitCode::SUCCESS
+                }
+                None => {
+                    eprintln!("error: {why}");
+                    ExitCode::from(2)
+                }
+            };
+        }
+        let outcome = match answered {
             Ok(Ok(outcome)) => outcome,
             Ok(Err(error)) => {
                 eprintln!("error: {error}");
@@ -454,6 +468,55 @@ fn wait(what: Waited, id: Option<u64>, window: Option<u64>, timeout: Option<u64>
         // The rest of a wait the app cut short.
         std::thread::sleep(hold.saturating_sub(held.elapsed()));
     }
+}
+
+/// Why there is no more window to ask, when what the app `answered` for `target` says so.
+#[cfg(unix)]
+fn gone(
+    target: Target,
+    answered: &std::io::Result<Result<detente_core::command::Outcome, String>>,
+) -> Option<String> {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionReset, UnexpectedEof};
+
+    match (answered, target) {
+        (Ok(Err(error)), Target::Window(id)) if *error == format!("no window {id}") => {
+            Some(format!("window {id} is not open: the user closed it"))
+        }
+        (Err(error), _) => matches!(error.kind(), BrokenPipe | ConnectionReset | UnexpectedEof)
+            .then(|| "the detente app quit, and its windows with it".into()),
+        _ => None,
+    }
+}
+
+/// How what `check` asks about ended when its window is gone, and `why`. Messages do not end.
+#[cfg(unix)]
+fn cancelled(check: &detente_core::command::Command, why: &str) -> Option<serde_json::Value> {
+    use detente_core::command::{Answer, Command as Cmd, Outcome, ProposalStatus, TourStatus};
+
+    let outcome = match *check {
+        Cmd::GetAnswer { question } => Outcome::Answer {
+            question,
+            answer: Answer::Cancelled,
+        },
+        Cmd::GetTour { tour } => Outcome::Tour {
+            tour,
+            status: TourStatus::Cancelled,
+            step: 0,
+            reactions: Vec::new(),
+        },
+        Cmd::GetProposal { proposal } => Outcome::Proposal {
+            proposal,
+            status: ProposalStatus::Cancelled,
+            error: None,
+            edited: None,
+            note: None,
+            files: None,
+        },
+        _ => return None,
+    };
+    let mut ended = serde_json::to_value(outcome).ok()?;
+    ended["reason"] = why.into();
+    Some(ended)
 }
 
 /// The check `detente wait` repeats for `what`, and the window it asks.

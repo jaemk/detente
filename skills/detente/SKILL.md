@@ -168,7 +168,8 @@ they cannot talk to you. So:
 3. Do not pass `timeout_seconds`, and do not call `await_answer`, `await_tour`, or
    `await_patch`: each blocks you the same way. Use them only when the user asks you to wait.
 4. When you are told the background command exited, read the JSON it printed (the same
-   result, no longer pending) and act on it.
+   result, no longer pending) and act on it. `cancelled` with a `reason` means the user closed the
+   window or quit the app: ask again only if you still need the answer.
 5. If the user answers in the chat instead, cancel what you asked with `cancel_question`,
    `cancel_tour`, or `cancel_patch` and the id, so it leaves the window.
 

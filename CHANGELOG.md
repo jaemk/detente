@@ -494,6 +494,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that is null counts as left out in every tool.
 - A message sent from a window that is no agent's goes to the agent connected, when there is only one, and
   the panel says so. It waited there unread. With several, or none, the panel says that nobody reads it.
+- `detente wait` for a question, tour, or patch says that it was cancelled and why when you close its window
+  or quit the app. It failed with `no window 1`.
 - An agent's tools answer with less: settling a conflict gives that conflict and how many are left, adding
   findings their ids, and reading a pull request leaves out its conversation, its resolved threads, and
   files after 100 unless asked for them. Places and diagnostics stop at 100, or at `limit`, errors first.
