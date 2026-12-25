@@ -53,6 +53,7 @@ pub mod palette;
 pub mod peek;
 mod picker;
 pub mod picture;
+pub mod prompts;
 pub mod proposals;
 pub mod pulls;
 pub mod questions;
@@ -74,6 +75,7 @@ pub mod unsent;
 pub mod update;
 pub mod vim;
 pub mod web_pictures;
+mod welcome;
 pub mod workspace;
 
 use gpui::component::input::{GoToDefinition, ShowHover};
@@ -776,6 +778,9 @@ pub const REBASE_CONTEXT: &str = "Rebase";
 /// Key context of the definition picker.
 pub const PICKER_CONTEXT: &str = "Picker";
 
+/// Key context of a question asked over the window, within [`PICKER_CONTEXT`].
+pub const QUESTION_CONTEXT: &str = "Question";
+
 /// Key context of the code view.
 pub const CODE_CONTEXT: &str = "Code";
 
@@ -932,6 +937,10 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("down", SelectNext, Some(PICKER_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(PICKER_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(PICKER_CONTEXT)),
+        KeyBinding::new("left", SelectPrevious, Some(QUESTION_CONTEXT)),
+        KeyBinding::new("right", SelectNext, Some(QUESTION_CONTEXT)),
+        KeyBinding::new("shift-tab", SelectPrevious, Some(QUESTION_CONTEXT)),
+        KeyBinding::new("tab", SelectNext, Some(QUESTION_CONTEXT)),
         // Over the box's own keys (on macOS, line moves).
         KeyBinding::new("ctrl-n", SelectNext, Some(PICKER_INPUT_CONTEXT)),
         KeyBinding::new("ctrl-p", SelectPrevious, Some(PICKER_INPUT_CONTEXT)),
@@ -1818,36 +1827,46 @@ fn x11_environment() -> Option<gpui::GraphicalEnvironment> {
     Some(environment)
 }
 
+/// Sets up what every start of the app has, before it serves the socket: tests set up what they
+/// need of it.
+fn ready(cx: &mut App) {
+    detente_core::ui_thread::claim();
+    init(cx);
+    watch_settings(cx);
+    lsp::init(cx);
+    hidden::init(cx);
+    start::init_recent(cx);
+    layout::init(cx);
+    restore::init(cx);
+    bookmarks::init(cx);
+    crash_log();
+    cx.set_global(diff::PullCopies(detente_core::saved::path()));
+    requests::init(cx);
+    let pictures = detente_core::pictures::Pictures::default();
+    web_pictures::init(move |url| pictures.read(url), cx);
+    avatars::init(
+        detente_core::avatars::Avatars::new(detente_core::avatars::dir()),
+        cx,
+    );
+    if let Some(file) = detente_core::recent::window_path() {
+        instance::continue_window_ids(file, cx);
+    }
+    account::init(cx);
+    update::watch(cx);
+    news::watch(cx);
+    // macOS has dialogs of its own.
+    if cfg!(not(target_os = "macos")) {
+        prompts::init(cx);
+    }
+}
+
 /// Runs the app with no window until a client opens one and the last window closes. Exits at
 /// once when another app already serves the socket.
 pub fn serve() -> anyhow::Result<()> {
     let failed = std::rc::Rc::new(std::cell::RefCell::new(None));
     let report = failed.clone();
     application().run(move |cx| {
-        detente_core::ui_thread::claim();
-        init(cx);
-        watch_settings(cx);
-        lsp::init(cx);
-        hidden::init(cx);
-        start::init_recent(cx);
-        layout::init(cx);
-        restore::init(cx);
-        bookmarks::init(cx);
-        crash_log();
-        cx.set_global(diff::PullCopies(detente_core::saved::path()));
-        requests::init(cx);
-        let pictures = detente_core::pictures::Pictures::default();
-        web_pictures::init(move |url| pictures.read(url), cx);
-        avatars::init(
-            detente_core::avatars::Avatars::new(detente_core::avatars::dir()),
-            cx,
-        );
-        if let Some(file) = detente_core::recent::window_path() {
-            instance::continue_window_ids(file, cx);
-        }
-        account::init(cx);
-        update::watch(cx);
-        news::watch(cx);
+        ready(cx);
         match serve_socket(cx) {
             Ok(true) => {
                 unsent::init(cx);
@@ -1956,30 +1975,7 @@ pub fn run(path: Option<&Path>) {
     let (link, links) = async_channel::unbounded();
     application.on_open_urls(move |urls| drop(link.try_send(urls)));
     application.run(move |cx| {
-        detente_core::ui_thread::claim();
-        init(cx);
-        watch_settings(cx);
-        lsp::init(cx);
-        hidden::init(cx);
-        start::init_recent(cx);
-        layout::init(cx);
-        restore::init(cx);
-        bookmarks::init(cx);
-        crash_log();
-        cx.set_global(diff::PullCopies(detente_core::saved::path()));
-        requests::init(cx);
-        let pictures = detente_core::pictures::Pictures::default();
-        web_pictures::init(move |url| pictures.read(url), cx);
-        avatars::init(
-            detente_core::avatars::Avatars::new(detente_core::avatars::dir()),
-            cx,
-        );
-        if let Some(file) = detente_core::recent::window_path() {
-            instance::continue_window_ids(file, cx);
-        }
-        account::init(cx);
-        update::watch(cx);
-        news::watch(cx);
+        ready(cx);
         match serve_socket(cx) {
             Ok(true) => {
                 unsent::init(cx);

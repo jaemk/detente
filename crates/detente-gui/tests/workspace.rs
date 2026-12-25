@@ -3993,6 +3993,68 @@ fn shown_repositories_are_recent_folders_the_empty_pane_opens(cx: &mut TestAppCo
     vcx.executor().run_until_parked();
     let written = detente_core::recent::load_folders(&file);
     assert_eq!(written.first(), folders.first());
+
+    // With every tab closed, the page has what to do in the repository in place of opening it.
+    vcx.simulate_keystrokes("secondary-w");
+    vcx.run_until_parked();
+    let elsewhere = vcx.debug_bounds("recent-0").expect("the others");
+    let graph = vcx.debug_bounds("here-3").expect("its commit graph");
+    assert!(graph.bottom() < elsewhere.top());
+    vcx.simulate_click(graph.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let shown = w.workspace.read(cx).active_view();
+        assert!(matches!(shown, Some(View::Graph(_))));
+    });
+}
+
+/// Where the platform has no dialogs, the window draws them.
+#[gpui::test]
+fn a_question_in_the_window_is_answered_by_keys_and_clicks(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        detente_gui::init(cx);
+        detente_gui::prompts::init(cx);
+    });
+    cx.update(|cx| cx.dispatch_action(&detente_gui::NewWindow));
+    cx.run_until_parked();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ask = |vcx: &mut VisualTestContext, answers: &[&str]| {
+        let level = gpui::PromptLevel::Warning;
+        let answer = vcx.update(|window, cx| {
+            window.prompt(level, "Discard them?", Some("They are lost."), answers, cx)
+        });
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("question").is_some());
+        answer
+    };
+    let three = ["Save", "Discard", "Cancel"];
+    for (keys, answer) in [
+        ("enter", 0),
+        ("escape", 2),
+        ("right enter", 1),
+        ("tab tab enter", 2),
+        ("left left enter", 1),
+        ("shift-tab down enter", 0),
+    ] {
+        let mut answered = ask(vcx, &three);
+        vcx.simulate_keystrokes(keys);
+        assert_eq!(answered.try_recv(), Ok(Some(answer)), "{keys}");
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("question").is_none(), "{keys}");
+    }
+    // What is under it takes no clicks meanwhile, and one that only says something closes.
+    let mut answered = ask(vcx, &three);
+    let settings = vcx.debug_bounds("welcome-1").expect("the page under it");
+    vcx.simulate_click(settings.center(), gpui::Modifiers::none());
+    assert_eq!(answered.try_recv(), Ok(None));
+    vcx.update(|_, cx| assert!(w.workspace.read(cx).active_view().is_none()));
+    let discard = vcx.debug_bounds("answer-1").unwrap();
+    vcx.simulate_click(discard.center(), gpui::Modifiers::none());
+    assert_eq!(answered.try_recv(), Ok(Some(1)));
+    let mut answered = ask(vcx, &["OK"]);
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(answered.try_recv(), Ok(Some(0)));
 }
 
 #[gpui::test]

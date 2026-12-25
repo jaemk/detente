@@ -98,6 +98,15 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
 | `escape` | `Cancel` | Close a picker, or leave a list. |
 
+## `Question`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `left` | `SelectPrevious` | Highlight the previous item of a picker or list. |
+| `right` | `SelectNext` | Highlight the next item of a picker or list. |
+| `shift-tab` | `SelectPrevious` | Highlight the previous item of a picker or list. |
+| `tab` | `SelectNext` | Highlight the next item of a picker or list. |
+
 ## `Picker > Input`
 
 | Keys | Action | Does |
