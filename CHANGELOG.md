@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- An issue or an Actions run opens from its link or the Inbox without a clone of its repository.
 - The welcome page opens a pull request, an issue, or anything else by its link or `OWNER/NAME#N`.
 - Web addresses in files, job logs, and diffs open with a `secondary-click`, `f12`, or Open Link in the
   right-click menu. In a commit's message they are links, as are `#12`, `owner/name#12`, and whole hashes.

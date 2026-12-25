@@ -20,9 +20,14 @@ const MOST: usize = 32;
 const REMOVALS: usize = 50;
 const REMOVE_AGAIN: Duration = Duration::from_millis(200);
 
-/// Where hidden trees are kept, when a directory for them is known: `$XDG_CACHE_HOME`, else the
-/// system's own in the home directory.
+/// Where hidden trees are kept, when a directory for them is known.
 pub fn dir() -> Option<PathBuf> {
+    Some(cache()?.join("trees"))
+}
+
+/// What is kept of the app and can be made again: in `$XDG_CACHE_HOME`, else the system's own in
+/// the home directory.
+pub(crate) fn cache() -> Option<PathBuf> {
     let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
     let cache = match var("XDG_CACHE_HOME") {
         Some(dir) => PathBuf::from(dir),
@@ -34,7 +39,7 @@ pub fn dir() -> Option<PathBuf> {
             }
         }
     };
-    Some(cache.join("detente").join("trees"))
+    Some(cache.join("detente"))
 }
 
 /// A hidden work tree in use. Dropped without [`HiddenTree::remove`], it is left for [`clean`].

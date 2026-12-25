@@ -30,6 +30,8 @@ pub struct ShownIssue {
     /// The work tree its repository is of.
     root: PathBuf,
     repository: Option<Repository>,
+    /// Whether the repository is not on disk: the tab then says which it is.
+    apart: bool,
     /// What takes the keys back when an edit of a comment closes.
     focus: FocusHandle,
     /// The number of the tab showing it, when one does.
@@ -443,6 +445,7 @@ impl Workspace {
         .detach();
         ShownIssue {
             number,
+            apart: detente_core::stand_in::is(&Repo::at(&root)),
             root,
             repository,
             focus,
@@ -1524,7 +1527,10 @@ impl Workspace {
             theme.border,
             theme.foreground,
         );
-        let url = shown.issue.as_ref().map(|issue| issue.url.clone());
+        // One that could not be read has its page too.
+        let page = |of: &Repository| format!("{}/issues/{}", of.url(), shown.number);
+        let url = (shown.issue.as_ref().map(|issue| issue.url.clone()))
+            .or_else(|| shown.repository.as_ref().map(page));
         let back = shown.tab.is_none().then(|| {
             Button::new("issue-back")
                 .ghost()
@@ -1565,6 +1571,7 @@ impl Workspace {
                     .xsmall()
                     .icon(IconName::ExternalLink)
                     .tooltip("Open it on GitHub")
+                    .debug_selector(|| "issue-github".into())
                     .on_click(move |_, _, cx| cx.open_url(&url))
             }));
         // In a tab, beside the title once there is one.
@@ -1807,7 +1814,15 @@ impl Workspace {
                         .children(details),
                 ),
             };
+            let apart = shown.repository.as_ref().filter(|_| shown.apart);
             body = body
+                .children(apart.map(|repository| {
+                    div()
+                        .debug_selector(|| "issue-apart".into())
+                        .text_xs()
+                        .text_color(muted)
+                        .child(repository.to_string())
+                }))
                 .child(
                     h_flex()
                         .items_start()

@@ -1023,9 +1023,11 @@ marked in the conversation or the issue's tab and held at the top until the user
 
 `Workspace::follow_link` opens it in the window from the first folder with a remote of the
 repository: the one shown, for `detente LINK` the one it is run in (`Command::Start`'s `from`), those
-opened lately, then the clone (REVIEW-11). With none the notice
-bar offers to clone it or to open its page; nothing is cloned without that click. For one clicked in
-a text (`links::OpenPage`) the page opens in the browser instead. OpenLink
+opened lately, then the clone (REVIEW-11). With none, an issue and a run open of a stand-in for it: an
+empty repository with only its remote, in the cache directory (`detente_core::stand_in`). Their tabs
+work as others do, are not of the repository the window shows, and an issue's names its repository.
+For anything else the notice bar offers to clone it or to open its page; nothing is cloned without
+that click. For one clicked in a text (`links::OpenPage`) the page opens in the browser instead. OpenLink
 (secondary-k secondary-l) and the command palette list a typed link as `Open o/n#12`. The macOS
 bundle registers the scheme (`CFBundleURLTypes`), `detente install-desktop` does on Linux (CLI-15), and `detente LINK` hands one to the running
 app; both use the window in front (`crates/detente-gui/src/links.rs`,

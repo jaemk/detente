@@ -1938,6 +1938,7 @@ fn ready(cx: &mut App) {
     watch_settings(cx);
     lsp::init(cx);
     hidden::init(cx);
+    cx.set_global(links::StandIns(detente_core::stand_in::dir()));
     start::init_recent(cx);
     layout::init(cx);
     restore::init(cx);
