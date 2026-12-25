@@ -313,6 +313,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Lines that start with `#` in the message the conflict view's Continue shows were dropped, so a merge with the
   subject `#12 fix the parser` lost it or was refused. All of what is typed is committed, and such lines of a
   picked commit's own message are shown and kept.
+- Staging or discarding some lines of a file committed with CRLF made LF of it, with `* text=auto` in
+  `.gitattributes` or git's `core.autocrlf` set to `input`.
 
 ## [0.16.0] - 2026-12-24
 
