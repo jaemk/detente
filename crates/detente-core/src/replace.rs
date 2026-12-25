@@ -1,9 +1,13 @@
 //! Replacing text in every tracked file of the work tree (NAVIGA-13): the lines holding it, and
 //! the patch that replaces it, to be shown and applied as a proposed one is (`crate::patch`).
+//! Also the patch that makes an agent's edits (AGENT-7).
 
-use std::collections::HashSet;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write;
 use std::path::PathBuf;
+
+use similar::TextDiff;
 
 use crate::git::{Error, Repo};
 use crate::matching::{Matcher, Matching};
@@ -28,12 +32,31 @@ pub struct Replacement {
     pub skipped: Vec<PathBuf>,
 }
 
+/// An edit to a file of the work tree: `old`, which it holds once, becomes `new`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edit {
+    /// From the repository's root.
+    pub path: PathBuf,
+    pub old: String,
+    pub new: String,
+}
+
+/// Whether git writes the name of file `path` in a patch as it is, not quoted.
+fn plain(path: &str) -> bool {
+    !path.contains(|c: char| c.is_control() || matches!(c, '"' | '\\'))
+}
+
+/// How the patch of file `path` starts.
+fn patch_header(path: &str) -> String {
+    // Git ends a name holding a space with a tab.
+    let tab = if path.contains(' ') { "\t" } else { "" };
+    format!("diff --git a/{path} b/{path}\n--- a/{path}{tab}\n+++ b/{path}{tab}\n")
+}
+
 /// The patch of file `path` from the lines of `text` to those in `changed` (their 0-based
 /// number, and what they become), in order.
 fn file_patch(path: &str, text: &str, changed: &[(usize, String)]) -> String {
-    // Git ends a name holding a space with a tab.
-    let tab = if path.contains(' ') { "\t" } else { "" };
-    let mut patch = format!("diff --git a/{path} b/{path}\n--- a/{path}{tab}\n+++ b/{path}{tab}\n");
+    let mut patch = patch_header(path);
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let line = |patch: &mut String, sign: char, line: &str| {
         patch.push(sign);
@@ -87,10 +110,8 @@ impl Repo {
         let mut files = Vec::new();
         for path in paths {
             let name = path.to_string_lossy().into_owned();
-            // Git would quote its name in a patch.
-            let plain = !name.contains(|c: char| c.is_control() || matches!(c, '"' | '\\'));
             let text = match self.read(None, &path) {
-                Ok(text) if plain => text,
+                Ok(text) if plain(&name) => text,
                 _ => {
                     skipped.push(path);
                     continue;
@@ -133,6 +154,59 @@ impl Repo {
             places,
             skipped,
         })
+    }
+
+    /// The patch that makes `edits` in the work tree, those of one file in turn; nothing is
+    /// written. An edit whose old text is not there, or more than once, is an error.
+    pub fn edited(&self, edits: &[Edit]) -> Result<String, String> {
+        let mut files: BTreeMap<&PathBuf, (String, String)> = BTreeMap::new();
+        for (i, Edit { path, old, new }) in edits.iter().enumerate() {
+            let shown = path.display();
+            let (_, text) = match files.entry(path) {
+                Entry::Occupied(file) => file.into_mut(),
+                Entry::Vacant(file) => {
+                    let text = (self.read(None, path)).map_err(|e| format!("edit {i}: {e}"))?;
+                    file.insert((text.clone(), text))
+                }
+            };
+            // Those that overlap too: which one is meant would not be clear.
+            let holds = (text.char_indices())
+                .filter(|(at, _)| text[*at..].starts_with(old.as_str()))
+                .count();
+            match holds {
+                1 => *text = text.replacen(old.as_str(), new, 1),
+                0 => return Err(format!("edit {i}: {shown} does not have the old text")),
+                n => {
+                    return Err(format!(
+                        "edit {i}: {shown} has the old text {n} times; give more of what is \
+                         around it"
+                    ));
+                }
+            }
+        }
+        files.retain(|_, (before, after)| before != after);
+        if files.is_empty() {
+            return Err("the edits change nothing".into());
+        }
+        let converted = (self.converted(files.keys().copied())).map_err(|e| e.to_string())?;
+        let mut patch = String::new();
+        for (path, (before, after)) in &files {
+            let name = path.to_string_lossy();
+            if converted.contains(*path) || !plain(&name) {
+                return Err(format!(
+                    "{name}: git has its name or its line ends otherwise than the work tree; \
+                     give a patch as `git diff` prints it"
+                ));
+            }
+            let lines = |text| -> Vec<&str> { str::split_inclusive(text, '\n').collect() };
+            let (before, after) = (lines(before), lines(after));
+            let diff = TextDiff::configure()
+                .newline_terminated(true)
+                .diff_slices(&before, &after);
+            patch.push_str(&patch_header(&name));
+            let _ = write!(patch, "{}", diff.unified_diff().context_radius(CONTEXT));
+        }
+        Ok(patch)
     }
 
     /// Those of `paths` whose content git stores otherwise than the work tree has it.
@@ -260,6 +334,66 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    #[test]
+    fn edits_make_a_patch_when_their_old_text_is_there_once() {
+        let long: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+        let (dir, repo) = repo(&[
+            (".gitattributes", b"*.bat text eol=crlf\n"),
+            ("run.bat", b"old\r\n"),
+            ("long.txt", long.as_bytes()),
+            ("src/my file.txt", b"one\ntwo\nthree"),
+        ]);
+        let edit = |path: &str, old: &str, new: &str| Edit {
+            path: path.into(),
+            old: old.into(),
+            new: new.into(),
+        };
+        let edits = [
+            edit("src/my file.txt", "two\nthree", "2\n3\n4"),
+            edit("long.txt", "line 3\nline 4\n", ""),
+            edit("long.txt", "line 28", "line 28 and more\nline 28b"),
+            // What the edit before made.
+            edit("src/my file.txt", "3\n4", "3"),
+        ];
+        let patch = repo.edited(&edits).unwrap();
+        let hunks = patch.lines().filter(|l| l.starts_with("@@"));
+        assert_eq!(
+            hunks.collect::<Vec<_>>(),
+            ["@@ -1,7 +1,5 @@", "@@ -25,6 +23,7 @@", "@@ -1,3 +1,3 @@"]
+        );
+        let read = |path: &str| std::fs::read_to_string(dir.path().join(path)).unwrap();
+        assert_eq!(read("long.txt"), long, "nothing is written");
+        repo.patch_trees(&patch).unwrap();
+        repo.apply_patch(&patch, None).unwrap();
+        assert_eq!(
+            read("long.txt"),
+            (long.replace("line 3\nline 4\n", ""))
+                .replace("line 28\n", "line 28 and more\nline 28b\n")
+        );
+        assert_eq!(read("src/my file.txt"), "one\n2\n3");
+
+        let refused = |edits: &[Edit]| repo.edited(edits).unwrap_err();
+        let twice = [
+            edit("src/my file.txt", "one", "1"),
+            edit("long.txt", "line 2", "x"),
+        ];
+        assert_eq!(
+            refused(&twice),
+            "edit 1: long.txt has the old text 12 times; give more of what is around it"
+        );
+        let none = [edit("src/my file.txt", "two", "2")];
+        assert_eq!(
+            refused(&none),
+            "edit 0: src/my file.txt does not have the old text"
+        );
+        assert_eq!(
+            refused(&[edit("src/my file.txt", "one", "one")]),
+            "the edits change nothing"
+        );
+        assert!(refused(&[edit("gone.txt", "a", "b")]).starts_with("edit 0: gone.txt: "));
+        assert!(refused(&[edit("run.bat", "old", "new")]).starts_with("run.bat: git has "));
     }
 
     #[test]

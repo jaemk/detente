@@ -103,7 +103,7 @@ Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
 | `ask`, `await_answer`, `cancel_question` | Ask a question with options anchored to code. |
 | `tour`, `await_tour`, `cancel_tour` | Walk through ordered steps, each a place with a note. |
 | `add_findings`, `update_finding`, `list_findings`, `tour_findings`, `review_findings` | A list of findings you triage. |
-| `propose_patch`, `await_patch`, `cancel_patch` | Show a unified diff without applying it. |
+| `propose_patch`, `await_patch`, `cancel_patch` | Show changes to files, as edits or a unified diff, without applying them. |
 | `draft_pull_request` | Fill the New Pull Request form from the branch checked out. You edit it and open the pull request. |
 | `add_review_comments`, `get_review`, `remove_review_comment`, `submit_review` | Comments of a pull request's pending review, on new lines or removed ones. |
 | `get_threads`, `reply_to_thread`, `resolve_thread` | Read a pull request's unresolved review threads (or all), reply in the pending review, and resolve them. |
@@ -151,7 +151,7 @@ With a pull request shown, "Add N chosen to the review" adds the ticked ones on 
 
 ## Patches
 
-`propose_patch` shows a unified diff in a tab without applying it. Accept applies it with `git apply`, Reject drops it, and Edit lets you change it first. A patch of several files has a checkbox for each, with All and None: Accept applies the ticked ones. Reject asks why first; type a reason for the agent or not, then press Enter or Reject again. The patch you accepted last has Undo in the side panel, which takes its changes out of the work tree again and tells the agent; each file of several has one too. Save a file's unsaved edits first: a patch is neither applied to it nor taken back from it while it has some. With several patches pending, the panel is about the one whose diff is in front, and `<` and `>` in it step to the others and their diffs.
+`propose_patch` shows changes in a tab without applying them. The agent gives a unified diff, or edits: a text a file has once, and what it becomes. Accept applies it with `git apply`, Reject drops it, and Edit lets you change it first. A patch of several files has a checkbox for each, with All and None: Accept applies the ticked ones. Reject asks why first; type a reason for the agent or not, then press Enter or Reject again. The patch you accepted last has Undo in the side panel, which takes its changes out of the work tree again and tells the agent; each file of several has one too. Save a file's unsaved edits first: a patch is neither applied to it nor taken back from it while it has some. With several patches pending, the panel is about the one whose diff is in front, and `<` and `>` in it step to the others and their diffs.
 
 ![A proposed patch as a diff, with Accept, Reject, Edit, and Show in the side panel](images/patch.png)
 

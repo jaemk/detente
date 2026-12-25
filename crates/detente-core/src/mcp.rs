@@ -1482,12 +1482,14 @@ impl<'a> Server<'a> {
     }
 
     fn propose_patch(&mut self, args: &Value) -> Result<Value, String> {
-        let patch = string(args, "patch")?.ok_or("propose_patch needs a patch")?;
-        let dir = match string(args, "repo")? {
-            Some(repo) => self.dir.join(repo),
-            None => self.dir.clone(),
-        };
+        let dir = self.repo_dir(args)?;
         let repo = crate::git::Repo::discover(&dir).map_err(|e| e.to_string())?;
+        let edits = edits(args, &repo, &dir)?;
+        let patch = match (string(args, "patch")?, edits.is_empty()) {
+            (Some(patch), true) => patch,
+            (None, false) => repo.edited(&edits)?,
+            _ => return Err("propose_patch needs one of patch and edits".into()),
+        };
         let timeout = timeout(args, 0)?;
         let propose = Command::ProposePatch {
             repo: repo.root().to_path_buf(),
@@ -1859,6 +1861,29 @@ fn given(name: &str, within: &str, schema: &Value, args: &Value) -> Result<Value
         kept.insert(key.clone(), value);
     }
     Ok(Value::Object(kept))
+}
+
+/// The `edits` argument of `propose_patch` for `dir` in `repo`.
+fn edits(
+    args: &Value,
+    repo: &crate::git::Repo,
+    dir: &Path,
+) -> Result<Vec<crate::replace::Edit>, String> {
+    let edits = args.get("edits").and_then(Value::as_array);
+    (edits.into_iter().flatten().enumerate())
+        .map(|(i, item)| {
+            let given = |key: &str| {
+                (string(item, key).map_err(|e| format!("edit {i}: {e}"))?)
+                    .ok_or_else(|| format!("edit {i} needs {key}"))
+            };
+            let (path, old, new) = (given("path")?, given("old")?, given("new")?);
+            if old.is_empty() {
+                return Err(format!("edit {i} needs old text to replace"));
+            }
+            let path = in_repo(repo, dir, &path)?;
+            Ok(crate::replace::Edit { path, old, new })
+        })
+        .collect()
 }
 
 fn string(args: &Value, key: &str) -> Result<Option<String>, String> {
@@ -2538,16 +2563,28 @@ pub fn tools() -> Value {
         {
             "name": "propose_patch",
             "title": "Propose a patch",
-            "description": "Show a unified diff (as git diff prints it, against the work tree) to the user as a diff view without applying it, with Accept and Reject in the window's side panel. Accepting applies it with git apply. Returns at once with status pending, the proposal id, and `wait`: a shell command that exits when the user accepts or rejects it, printing the result as JSON. Run `wait` as a background shell command, never in the foreground and without polling, so the user can keep talking to you and you are told when they are done; if they answer in the chat instead, call cancel_patch. With timeout_seconds the call itself waits that long first, which blocks the chat. Statuses: accepted, rejected, cancelled, pending; error says why applying it failed (the user may try again); edited is the patch as the user edited it before deciding, when they did (an accepted patch was applied as edited); files lists the files of an accepted patch the user chose to apply, when not all of them (the others were not changed); note is what they said rejecting it. Fails when the patch does not apply to the work tree.",
+            "description": "Show changes to files to the user as a diff view without applying them, with Accept and Reject in the window's side panel. Give edits, each the text of a file to replace and what it becomes, or a unified diff (as git diff prints it, against the work tree), which can also make, delete, and rename files. Accepting applies it with git apply. Returns at once with status pending, the proposal id, and `wait`: a shell command that exits when the user accepts or rejects it, printing the result as JSON. Run `wait` as a background shell command, never in the foreground and without polling, so the user can keep talking to you and you are told when they are done; if they answer in the chat instead, call cancel_patch. With timeout_seconds the call itself waits that long first, which blocks the chat. Statuses: accepted, rejected, cancelled, pending; error says why applying it failed (the user may try again); edited is the patch as the user edited it before deciding, when they did (an accepted patch was applied as edited); files lists the files of an accepted patch the user chose to apply, when not all of them (the others were not changed); note is what they said rejecting it. Fails when the patch does not apply to the work tree.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "patch": { "type": "string", "description": "A unified diff with a/ and b/ prefixes, relative to the repository root." },
+                    "edits": {
+                        "type": "array",
+                        "description": "The changes, those of one file made in turn; in place of patch.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "path": { "type": "string" },
+                                "old": { "type": "string", "description": "Text of the file, also of several lines, exactly as it is there. The file must have it once: give more of what is around it otherwise." },
+                                "new": { "type": "string", "description": "What it becomes; empty to remove it." },
+                            },
+                            "required": ["path", "old", "new"],
+                        },
+                    },
+                    "patch": { "type": "string", "description": "A unified diff with a/ and b/ prefixes, relative to the repository root; in place of edits." },
                     "title": { "type": "string", "description": "What the patch does, shown above Accept." },
                     "repo": { "type": "string", "description": "The repository directory; the server's working directory when omitted." },
                     "timeout_seconds": { "type": "integer", "minimum": 0 },
                 },
-                "required": ["patch"],
             },
         },
         {
@@ -4612,8 +4649,60 @@ mod tests {
             sent.borrow().last().unwrap(),
             &(Target::Window(5), Command::CancelProposal { proposal: 4 })
         );
-        let bare = call(&mut server, 4, "propose_patch", json!({}));
-        assert_eq!(bare["content"][0]["text"], "propose_patch needs a patch");
+        let edit = json!({"path": "a.rs", "old": "a", "new": "b"});
+        for args in [json!({}), json!({"patch": "", "edits": [edit]})] {
+            let refused = call(&mut server, 4, "propose_patch", args);
+            assert_eq!(
+                refused["content"][0]["text"],
+                "propose_patch needs one of patch and edits"
+            );
+        }
+    }
+
+    #[test]
+    fn propose_patch_takes_edits() {
+        let dir = repo();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/a.rs"), "one\ntwo\n").unwrap();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().join("src"), app(&sent));
+        server.poll = Duration::from_millis(1);
+        let mut propose = |edits: Value| {
+            call(
+                &mut server,
+                1,
+                "propose_patch",
+                json!({"edits": edits, "timeout_seconds": 5}),
+            )
+        };
+        let shown = propose(json!([{"path": "a.rs", "old": "two", "new": "2"}]));
+        assert_eq!(shown["structuredContent"]["status"], "accepted");
+        for (edits, refusal) in [
+            (
+                json!([{"path": "a.rs", "old": "o", "new": ""}]),
+                "edit 0: src/a.rs has the old text 2 times; give more of what is around it",
+            ),
+            (json!([{"path": "a.rs", "old": "one"}]), "edit 0 needs new"),
+            (
+                json!([{"path": "a.rs", "old": "", "new": "x"}]),
+                "edit 0 needs old text to replace",
+            ),
+        ] {
+            assert_eq!(propose(edits)["content"][0]["text"], refusal);
+        }
+        let sent = sent.borrow();
+        let patches: Vec<&str> = (sent.iter())
+            .filter_map(|(_, command)| match command {
+                Command::ProposePatch { patch, .. } => Some(patch.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            patches,
+            [
+                "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@\n one\n-two\n+2\n"
+            ]
+        );
     }
 
     #[test]

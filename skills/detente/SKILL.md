@@ -184,10 +184,14 @@ The pending result repeats this in its `next` field.
   10}]}` walks the user through places; with `"diff": true` a step shows the file's changes. The
   result has the user's reaction to each step. The user can end a tour early: `step` is the one
   shown when it ended, and a step without a reaction may not have been seen.
-- `propose_patch`: a unified diff against the work tree, as `git diff` prints it. The user
-  accepts (detente applies it), edits, or rejects it. Do not apply it yourself as well. `files`
-  in the result means they applied only those, and `note` says why they rejected it. They
-  can take an accepted one back; a `get_messages` note then says its changes are gone.
+- `propose_patch`: `{"title": "Handle the empty list", "edits": [{"path": "src/list.rs", "old":
+  "items[0]", "new": "items.first()"}]}` shows changes to files, those of one file made in turn.
+  The file must have `old` exactly once: give more of what is around it otherwise. To make,
+  delete, or rename a file, pass a unified diff against the work tree in `patch` instead, as
+  `git diff` prints it. The user accepts (detente applies it), edits, or rejects it. Do not apply
+  it yourself as well. `files` in the result means they applied only those, and `note` says why
+  they rejected it. They can take an accepted one back; a `get_messages` note then says its
+  changes are gone.
 
 ## Findings and pull request reviews
 

@@ -125,6 +125,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A pull request can be checked out in a folder of its own beside the repository (Actions > In a new
   folder, a `git worktree`), which opens in a window. Switch Branch goes to the folder of a branch that has
   one, and deleting such a branch removes the folder, once asked.
+- An agent can propose a patch as edits, a text of a file and what it becomes, in place of a diff.
 
 ### Changed
 
