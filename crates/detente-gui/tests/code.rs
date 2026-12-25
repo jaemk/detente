@@ -764,7 +764,7 @@ fn long_lines_leave_the_picker_s_preview_its_room(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_long_picker_scrolls_inside_its_box(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
-    std::fs::write(dir.path().join("many.rs"), "helper();\n".repeat(200)).unwrap();
+    std::fs::write(dir.path().join("many.rs"), "helper();\n".repeat(600)).unwrap();
     git(dir.path(), &["add", "many.rs"]);
     let (view, cx) = open(cx, repo, None, at("main.rs", 1, 4));
     let key: &'static str = format!("{}-shift-f", detente_gui::SECONDARY).leak();
@@ -772,7 +772,10 @@ fn a_long_picker_scrolls_inside_its_box(cx: &mut TestAppContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(300));
     cx.run_until_parked();
-    view.read_with(cx, |v, _| assert_eq!(v.choices.len(), 100));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.choices.len(), 500);
+        assert_eq!(v.choices_title, "500+ lines in 3 files");
+    });
     let body = cx.debug_bounds("code-body").expect("the editor");
     let picker = cx.debug_bounds("picker").expect("the picker");
     let list = cx.debug_bounds("picker-list").expect("the list");
@@ -887,10 +890,11 @@ fn many_files_named_leave_the_lines_in_view(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| {
         assert_eq!((v.name_matches, v.names_left()), (8, 12));
         assert_eq!(v.choices_title, "20 files named, 2 lines in 2 files");
-        assert_eq!(v.choices[8], at("lib.rs", 0, 7));
-        assert_eq!(v.previews[8], "pub fn helper() {}");
+        // The shown file's first.
+        assert_eq!(v.choices[8], at("main.rs", 1, 4));
+        assert_eq!(v.previews[9], "pub fn helper() {}");
     });
-    view.update(cx, |v, cx| v.move_choice(9, cx));
+    view.update(cx, |v, cx| v.move_choice(8, cx));
     let all = cx.debug_bounds("all-names").expect("the button");
     cx.simulate_click(all.center(), gpui::Modifiers::none());
     cx.run_until_parked();
@@ -951,8 +955,8 @@ fn find_everywhere_lists_files_and_lines_as_typed(cx: &mut TestAppContext) {
             v.choices,
             [
                 at("helper_notes.md", 0, 0),
-                at("lib.rs", 0, 7),
-                at("main.rs", 1, 4)
+                at("main.rs", 1, 4),
+                at("lib.rs", 0, 7)
             ]
         );
         assert_eq!(v.choices_title, "1 file named, 2 lines in 2 files");
@@ -1083,11 +1087,11 @@ fn find_everywhere_matches_as_chosen(cx: &mut TestAppContext) {
         "cmd" => ("cmd-alt-c", "cmd-alt-w", "cmd-alt-r"),
         _ => ("alt-c", "alt-w", "alt-r"),
     };
-    let all = ["lib.rs:1", "main.rs:2", "notes.md:1", "notes.md:2"];
+    let all = ["main.rs:2", "lib.rs:1", "notes.md:1", "notes.md:2"];
     assert_eq!(found(&find, "", cx), all);
-    assert_eq!(found(case, "", cx), ["lib.rs:1", "main.rs:2", "notes.md:2"]);
-    assert_eq!(found(word, "", cx), ["lib.rs:1", "main.rs:2"]);
-    assert_eq!(found(case, "", cx), ["lib.rs:1", "main.rs:2", "notes.md:1"]);
+    assert_eq!(found(case, "", cx), ["main.rs:2", "lib.rs:1", "notes.md:2"]);
+    assert_eq!(found(word, "", cx), ["main.rs:2", "lib.rs:1"]);
+    assert_eq!(found(case, "", cx), ["main.rs:2", "lib.rs:1", "notes.md:1"]);
     cx.simulate_keystrokes(word);
 
     // An expression, of paths too; what it matches is filled.

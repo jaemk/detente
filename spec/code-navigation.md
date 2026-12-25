@@ -102,11 +102,12 @@ typed (those whose name does first, then shorter paths), then those holding each
 characters in order but apart, near each other or at the starts of the path's parts (in the name
 first, then by how far they spread; `lxr` finds `lexer.rs`, and `cdgm`
 `crates/detente-gui/src/menu_bar.rs`), under a Files heading, then the lines holding what was typed,
-grouped by file with the preview of NAVIGA-2. With lines below, the first 8 files are listed until
-Show all is clicked.
+grouped by file with the preview of NAVIGA-2: those of the file it is searched from first, then of the
+others in its folder, then of the folder that is in, and so on, each by path with what a dot hides last
+(`Within::near`). With lines below, the first 8 files are listed until Show all is clicked.
 Matching ignores case unless the query has an uppercase letter; one character matches paths
 only. It searches the view's revision, or the work tree's tracked files for lines and its
-tracked and untracked (not ignored) files for paths, with 100 results of each kind at most
+tracked and untracked (not ignored) files for paths, with 500 results of each kind at most
 (`Repo::find`, `git grep -F`). Searching starts 150 ms after typing pauses, off the UI thread;
 a search another replaced is dropped. Up and down choose, enter goes there and closes the
 picker, clicking a row goes there and keeps it open, escape or Close closes it. In a diff view
@@ -345,7 +346,7 @@ tree for a first commit. A repository without commits says "no commits yet".
 
 Built: secondary-shift-h (`ReplaceEverywhere`, Edit > Replace Everywhere...) opens the picker of
 NAVIGA-5 with a box more, "Replace with", from the same places, in the files its other box names. It lists the lines of the work
-tree's tracked files holding the text, 100 at most, matched as there, but the same case at first.
+tree's tracked files holding the text, 500 at most, matched and in order as there, but the same case at first.
 Tab goes between the boxes; with text selected the keys start in the second. Other revisions say
 that replacing is for the work tree.
 

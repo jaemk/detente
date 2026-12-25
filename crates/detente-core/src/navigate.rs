@@ -443,7 +443,7 @@ impl Repo {
     /// `None`, for a search everywhere: the files whose path holds every word of `query` (those
     /// whose name does first), then the lines matching `query`. Case is ignored unless `matching`
     /// or an uppercase letter of `query` minds it; for a whole word or an expression, paths match
-    /// as lines do. Each is cut to `limit` entries; a `query` of one character matches only paths.
+    /// as lines do. The lines are in the order of `within`. Each is cut to `limit` entries; a `query` of one character matches only paths.
     pub fn find(
         &self,
         rev: Option<&str>,

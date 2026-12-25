@@ -70,6 +70,8 @@ pub(super) struct Searched {
 pub(super) struct Files {
     repo: Repo,
     rev: Option<String>,
+    /// The file shown.
+    shown: PathBuf,
     edited: HashMap<PathBuf, String>,
 }
 
@@ -110,7 +112,8 @@ impl Files {
         Texts { previews, texts }
     }
 
-    /// Runs a search for `query` in the files of `within`, reading the files it lists.
+    /// Runs a search for `query` in the files of `within`, reading the files it lists: lines of
+    /// the files nearest to the shown one come first.
     pub(super) fn find(
         self,
         query: &str,
@@ -118,7 +121,8 @@ impl Files {
         within: &Within,
     ) -> Result<Searched, Error> {
         let rev = self.rev.as_deref();
-        let mut found = (self.repo).find(rev, query, matching, within, FIND_LIMIT)?;
+        let within = within.clone().near(&self.shown);
+        let mut found = (self.repo).find(rev, query, matching, &within, FIND_LIMIT)?;
         // Many names would leave the lines out of view.
         let left = match found.text.is_empty() || found.files.len() <= NAMES + 2 {
             true => Vec::new(),
@@ -128,7 +132,7 @@ impl Files {
     }
 
     /// Finds the lines holding `query` as `matching` has it in the files of `within`, reading
-    /// them.
+    /// them, in the order of [`Self::find`].
     pub(super) fn find_lines(
         self,
         query: &str,
@@ -138,7 +142,8 @@ impl Files {
         let matcher = Matcher::new(query, matching)?;
         let lines = matcher.map(|matcher| {
             let rev = self.rev.as_deref();
-            (self.repo).lines_matching(rev, &matcher, within, FIND_LIMIT)
+            let within = within.clone().near(&self.shown);
+            (self.repo).lines_matching(rev, &matcher, &within, FIND_LIMIT)
         });
         let found = detente_core::navigate::Found {
             text: lines.transpose()?.unwrap_or_default(),
@@ -267,6 +272,7 @@ impl CodeView {
         Files {
             repo: self.repo.clone(),
             rev: self.rev.clone(),
+            shown: self.location.path.clone(),
             edited,
         }
     }

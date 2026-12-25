@@ -140,7 +140,8 @@ impl Matcher {
 
 impl Repo {
     /// The lines of the tracked files of `within` that `matcher` matches, in revision `rev` or in
-    /// the work tree when `None`: each at its first match, cut to `limit`.
+    /// the work tree when `None`: each at its first match, in the order of `within`, cut to
+    /// `limit`.
     pub fn lines_matching(
         &self,
         rev: Option<&str>,
@@ -160,6 +161,7 @@ impl Repo {
                 Err(_) if matcher.matching.regex => {}
                 found => {
                     return found.map(|mut found| {
+                        within.order(&mut found, |at| &at.path);
                         found.truncate(limit);
                         found
                     });
@@ -210,7 +212,7 @@ impl Repo {
         self.files_holding(None, &["-F", "-e", ""], within)
     }
 
-    /// The tracked text files of `within` that `git grep` with `pattern_args` finds, in order.
+    /// The tracked text files of `within` that `git grep` with `pattern_args` finds, in its order.
     fn files_holding(
         &self,
         rev: Option<&str>,
@@ -223,8 +225,8 @@ impl Repo {
         args.extend(pattern_args);
         args.extend(rev);
         args.push("--");
-        let within = within.pathspecs();
-        args.extend(within.iter().map(String::as_str));
+        let specs = within.pathspecs();
+        args.extend(specs.iter().map(String::as_str));
         let prefix = rev.map(|rev| format!("{rev}:")).unwrap_or_default();
         let out = self.grep(&args)?;
         let mut paths: Vec<PathBuf> = (String::from_utf8_lossy(&out).split('\0'))
@@ -234,6 +236,7 @@ impl Repo {
             .collect();
         paths.sort();
         paths.dedup();
+        within.order(&mut paths, |path| path);
         Ok(paths)
     }
 }
@@ -241,6 +244,7 @@ impl Repo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
     use std::process::Command;
 
     const ANY: Matching = Matching {
@@ -355,6 +359,16 @@ mod tests {
         );
         // Read here rather than by git: its word boundaries differ.
         let bounds = "\\<run\\>";
+        let near = |rev, query| {
+            let matcher = Matcher::new(query, REGEX).unwrap().unwrap();
+            let within = Within::default().near(Path::new("src/c.txt"));
+            let found = repo.lines_matching(rev, &matcher, &within, 1).unwrap();
+            found.into_iter().map(|at| at.path).collect::<Vec<_>>()
+        };
+        // The nearest are kept, by git's search and by the one here.
+        for query in ["run", bounds] {
+            assert_eq!(near(Some("HEAD"), query), [Path::new("src/b.txt")]);
+        }
         assert_eq!(listed(None, bounds, REGEX, 9), ["a.txt:0:0", "a.txt:1:7"]);
         assert_eq!(
             listed(Some("HEAD"), bounds, REGEX, 9),

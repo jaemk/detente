@@ -269,7 +269,7 @@ pub type CameFrom = Rc<dyn Fn(gpui::AnyWindowHandle, &mut App)>;
 const CONTEXT_BELOW: usize = 10;
 
 /// How many files and how many lines a search everywhere lists at most.
-const FIND_LIMIT: usize = 100;
+const FIND_LIMIT: usize = 500;
 
 /// How long typing in a search everywhere waits before searching.
 const FIND_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
