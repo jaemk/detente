@@ -350,12 +350,16 @@ impl ConflictView {
             })
     }
 
-    /// Conflicts left, across files ([`Session::left`]).
+    /// Conflicts left, across files ([`Session::left`]). With no files, as when git resolved them
+    /// as they were before, the operation is only to be continued.
     pub fn summary(&self) -> String {
-        match self.session.left() {
-            0 => "no conflicts left".into(),
-            1 => "1 conflict left".into(),
-            n => format!("{n} conflicts left"),
+        match (self.session.left(), self.operation) {
+            (0, Some(op)) if self.session.files.is_empty() => {
+                format!("no conflicts left: continue the {op}")
+            }
+            (0, _) => "no conflicts left".into(),
+            (1, _) => "1 conflict left".into(),
+            (n, _) => format!("{n} conflicts left"),
         }
     }
 
@@ -1183,7 +1187,7 @@ impl ConflictView {
             _ => "finished",
         };
         self.status = match (done, now) {
-            (Err(_), Some(_)) if conflicts && moved => {
+            (Err(error), Some(_)) if conflicts && moved || error.resolved_as_before() => {
                 format!("the {op} stopped again; {}", self.summary())
             }
             // Where it was: git refused, and says why.

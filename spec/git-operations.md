@@ -127,6 +127,9 @@ cherry-pick that changes nothing, is aborted, so nothing is left in progress, an
 while another is. Of a merge commit, cherry-pick and revert take what it changed in the branch it
 was merged into.
 
+With `rerere.autoupdate` git resolves conflicts it saw before and stages them, and still stops. That is
+left in progress too, to be looked at and continued: the conflict view opens with no files and says so.
+
 With `rebase.autoStash` or `merge.autoStash` git stashes the changes that are not committed and puts
 them back at the end. When they conflict then, git says so only on its standard error and exits 0:
 the unmerged files tell (`Started::StashConflicts`). The conflict view opens on them, and the notice, or

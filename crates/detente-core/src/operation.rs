@@ -64,7 +64,8 @@ impl fmt::Display for Operation {
 pub enum Started {
     /// It went through; said in a line.
     Done(String),
-    /// It stopped for conflicts, to be resolved and continued.
+    /// It stopped for conflicts, to be resolved and continued. git resolved and staged them all
+    /// when they are as before and `rerere.autoupdate` is set.
     Conflicts,
     /// It went through, said in a line, but the changes git had stashed for it
     /// (`rebase.autoStash`, `merge.autoStash`) conflicted when it put them back: their files are
@@ -109,11 +110,7 @@ impl Repo {
                 false => op.done(shown),
             }));
         };
-        // Not one that changed something and could not be committed, as when signing it failed.
-        let picks = matches!(op, Operation::CherryPick | Operation::Revert);
-        let empty = picks
-            && self.operation() == Some(op)
-            && self.git(&["diff", "--cached", "--quiet"]).is_ok();
+        let empty = self.operation() == Some(op) && self.picks_nothing(op);
         self.stopped(error).map_err(|why| {
             failed(match empty {
                 true => "that changes nothing here".into(),
@@ -139,12 +136,24 @@ impl Repo {
     /// else why, once what it left in progress is aborted.
     pub(crate) fn stopped(&self, error: Error) -> Result<Started, String> {
         if let Some(op) = self.operation() {
-            if self.has_unmerged() {
+            if self.conflicted(op, &error) {
                 return Ok(Started::Conflicts);
             }
             self.abort_operation(op).map_err(|e| e.message)?;
         }
         Err(error.message.trim().to_owned())
+    }
+
+    /// Whether `op`, in progress, failed with `error` for conflicts, which git may have resolved.
+    pub(crate) fn conflicted(&self, op: Operation, error: &Error) -> bool {
+        self.has_unmerged() || error.resolved_as_before() && !self.picks_nothing(op)
+    }
+
+    /// Whether the commit `op` stopped on changes nothing, which a cherry-pick or revert does not
+    /// go on with. Not one that could not be committed, as when signing it failed.
+    fn picks_nothing(&self, op: Operation) -> bool {
+        matches!(op, Operation::CherryPick | Operation::Revert)
+            && self.git(&["diff", "--cached", "--quiet"]).is_ok()
     }
 
     /// The operation in progress, if any. A rebase (or `git am`) is checked first, since its
@@ -408,6 +417,42 @@ mod tests {
             let why = format!("could not merge topic: a {op} is in progress");
             assert_eq!(refused, Err(why));
         }
+    }
+
+    /// [`diverged`], where git resolves the conflict in `f` as `text` and stages it.
+    fn resolved_before(text: &str) -> (tempfile::TempDir, Repo) {
+        let (dir, repo) = diverged();
+        let d = dir.path();
+        git(d, &["config", "rerere.enabled", "true"]);
+        git(d, &["config", "rerere.autoupdate", "true"]);
+        assert!(!try_git(d, &["merge", "-q", "topic"]), "conflicts");
+        std::fs::write(d.join("f"), text).unwrap();
+        git(d, &["commit", "-qam", "merged"]);
+        git(d, &["reset", "-q", "--hard", "HEAD~"]);
+        (dir, repo)
+    }
+
+    #[test]
+    fn conflicts_resolved_as_before_are_left_to_continue() {
+        for (op, rev) in [
+            (Operation::Merge, "topic"),
+            (Operation::Rebase, "topic"),
+            (Operation::CherryPick, "topic~1"),
+        ] {
+            let (dir, repo) = resolved_before("both\n");
+            assert_eq!(repo.start_operation(op, rev), Ok(Started::Conflicts));
+            assert_eq!(repo.operation(), Some(op));
+            assert!(repo.unmerged().unwrap().is_empty());
+            repo.continue_operation(op).unwrap();
+            assert_eq!(repo.operation(), None);
+            let text = std::fs::read_to_string(dir.path().join("f")).unwrap();
+            assert_eq!(text, "both\n", "{op}");
+        }
+
+        let (_dir, repo) = resolved_before("main\n");
+        let nothing = repo.start_operation(Operation::CherryPick, "topic~1");
+        assert!(nothing.unwrap_err().ends_with("that changes nothing here"));
+        assert_eq!(repo.operation(), None);
     }
 
     #[test]

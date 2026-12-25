@@ -308,6 +308,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   conflict, was reported as done. The conflicts open, saying that the changes are kept in the stash too.
 - With conflicts, an issue, or the settings in front, the Git menu and the arrows beside the branch acted on
   the repository of another tab. They act on the one the file tree shows. Push with Force names the branch.
+- A merge, rebase, cherry-pick, or pull whose conflicts git resolved as they were before (`rerere.autoupdate`)
+  was aborted, each time. It is left to look at and continue.
 
 ## [0.16.0] - 2026-12-24
 

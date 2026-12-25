@@ -105,7 +105,7 @@ impl Repo {
         let before = self.head_id();
         if let Err(error) = self.git_transfer(&["pull", "--quiet"]) {
             // What git says of conflicts is not on its standard error.
-            if self.operation().is_some() && self.has_unmerged() {
+            if (self.operation()).is_some_and(|op| self.conflicted(op, &error)) {
                 return Ok(Started::Conflicts);
             }
             let now = self.head()?;
@@ -409,6 +409,17 @@ mod tests {
         assert_eq!(ours.unmerged().unwrap(), [Path::new("a")]);
         // Again, while it is in progress.
         assert_eq!(ours.pull(), Ok(Started::Conflicts));
+
+        // Resolved by git, as they were before.
+        git(d, &["config", "rerere.enabled", "true"]);
+        git(d, &["config", "rerere.autoupdate", "true"]);
+        git(d, &["merge", "--abort"]);
+        assert_eq!(ours.pull(), Ok(Started::Conflicts));
+        commit(d, "a", "both\n");
+        git(d, &["reset", "-q", "--hard", "HEAD~"]);
+        assert_eq!(ours.pull(), Ok(Started::Conflicts));
+        assert!(ours.unmerged().unwrap().is_empty());
+        assert_eq!(ours.operation(), Some(crate::operation::Operation::Merge));
     }
 
     #[test]

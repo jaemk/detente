@@ -1687,6 +1687,36 @@ fn rebase_continues_into_the_next_conflict(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn conflicts_git_resolves_as_before_are_continued(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["config", "rerere.enabled", "true"]);
+    git(d, &["config", "rerere.autoupdate", "true"]);
+    git(d, &["merge", "-q", "topic"]);
+    std::fs::write(d.join("g"), "both\n").unwrap();
+    git(d, &["add", "g"]);
+    git(d, &["rerere"]);
+    git(d, &["merge", "--abort"]);
+    // Another conflict than the one in `g`, which git would resolve too.
+    std::fs::write(d.join("f"), "main's f\n").unwrap();
+    git(d, &["commit", "-qam", "main f"]);
+    git(d, &["checkout", "-q", "topic"]);
+    git(d, &["rebase", "-q", "main"]);
+
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.simulate_keystrokes("alt-right");
+    go_on(cx);
+    assert_eq!(
+        status(&view, cx),
+        "the rebase stopped again; no conflicts left: continue the rebase"
+    );
+    go_on(cx);
+    assert_eq!(status(&view, cx), "rebase finished");
+    assert_eq!(git(d, &["show", "HEAD:g"]), "both\n");
+}
+
+#[gpui::test]
 fn a_finished_rebase_shows_the_conflicts_of_stashed_changes(cx: &mut TestAppContext) {
     let dir = two_conflicting_commits();
     let d = dir.path();
