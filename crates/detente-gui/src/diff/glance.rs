@@ -11,11 +11,12 @@ use detente_core::navigate::{Location, word_at};
 use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::{
     Anchor, App, AppContext, Bounds, Context, FocusHandle, InteractiveElement, IntoElement,
-    MouseMoveEvent, ParentElement, Pixels, Point, StatefulInteractiveElement, Styled, Task,
-    TextLayout, Window, anchored, canvas, deferred, div, point, prelude::FluentBuilder, px, size,
+    MouseMoveEvent, ParentElement, Pixels, Point, StatefulInteractiveElement, Styled, Task, Window,
+    anchored, canvas, deferred, div, point, prelude::FluentBuilder, px, size,
 };
 use lsp_types::DiagnosticSeverity;
 
+use super::drawn::Drawn;
 use super::{DiffView, ServerPlace, tab_stops};
 use crate::lsp::Ask;
 use crate::peek::Peek;
@@ -93,7 +94,7 @@ impl Glance {
 }
 
 /// Where `columns` of a text are drawn: of one that wraps, its first line's.
-fn drawn_at(layout: &TextLayout, columns: &Range<usize>) -> Option<Bounds<Pixels>> {
+fn drawn_at(layout: &Drawn, columns: &Range<usize>) -> Option<Bounds<Pixels>> {
     let start = layout.position_for_index(columns.start)?;
     let end = (layout.position_for_index(columns.end)).filter(|end| end.y == start.y);
     let right = end.map_or(layout.bounds().right(), |end| end.x);
@@ -145,7 +146,7 @@ impl DiffView {
     pub(super) fn point_at(
         &mut self,
         (of, row): (usize, usize),
-        layout: &TextLayout,
+        layout: &Drawn,
         event: &MouseMoveEvent,
         cx: &mut Context<Self>,
     ) {
@@ -343,7 +344,7 @@ impl DiffView {
     pub(super) fn caret_note(
         &self,
         row: usize,
-        layout: &TextLayout,
+        layout: &Drawn,
     ) -> Option<impl IntoElement + use<>> {
         let (line, at) = self.caret().filter(|_| row == self.cursor)?;
         let start = self.shown_offset(line, at);
