@@ -100,6 +100,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Long issues and pull request conversations scroll smoothly: only the comments in view are laid out and
+  drawn.
 - A wrapped line in a diff goes on set in from the line's indent, as in files.
 - The list of a stack's pull requests, by its place in the header, says which are drafts, approved, or
   held up, and shows code in titles as code.

@@ -1342,6 +1342,12 @@ impl DiffView {
                 _ => None,
             };
             let asked = review.is_some() && self.pr.dismissing == review;
+            // A box in it has the keys, also out of view.
+            let edited = self.pr.editing.as_ref().map(|(id, _)| id.as_str());
+            let typed = asked || (comment.as_ref()).is_some_and(|said| edited == Some(said.id));
+            let led_to = self.pr.led_to.as_ref();
+            let kept = typed || !carded || crate::comments::LedTo::is(led_to, item);
+            let height = item.body().map(str::to_owned);
             let why = asked.then(|| self.dismiss_box(cx));
             let dismiss = review.filter(|_| !asked).map(|id| {
                 Button::new(("dismiss", i))
@@ -1354,7 +1360,7 @@ impl DiffView {
                         this.ask_dismiss(Some(&id), window, cx);
                     }))
             });
-            v_flex()
+            let drawn = v_flex()
                 .id(("timeline-item", i))
                 .gap_1()
                 .when(joined, |d| d.mt(px(-8.)))
@@ -1398,7 +1404,7 @@ impl DiffView {
                 })
                 .map(|d| {
                     let scroll = &self.pr.timeline_scroll;
-                    crate::comments::LedTo::mark(self.pr.led_to.as_ref(), item, d, scroll, cx)
+                    crate::comments::LedTo::mark(led_to, item, d, scroll, cx)
                 })
                 .child(
                     h_flex()
@@ -1455,7 +1461,11 @@ impl DiffView {
                         let buttons = h_flex().pl(px(20.)).children(quote).children(dismiss);
                         d.children(any.then_some(buttons)).children(why)
                     }
-                })
+                });
+            match kept {
+                true => drawn.into_any_element(),
+                false => crate::in_view::in_view(("in-view", i), height, drawn).into_any_element(),
+            }
         });
         let sending = self.sending;
         let post = Button::new("post-comment")
