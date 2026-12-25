@@ -1057,6 +1057,7 @@ impl DiffView {
                             job,
                             name: check.name.clone(),
                             step: None,
+                            failed: false,
                         };
                         Button::new(("check-log", i))
                             .ghost()

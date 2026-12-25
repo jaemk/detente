@@ -583,15 +583,17 @@ impl RunTab {
         let id = job.id;
         // One that ran has a log once it ended.
         let ran = job.completed_at.is_some() && job.state != "skipped";
-        let show = |step: Option<String>| crate::ShowCheckLog {
+        let failed = |step: &Step| matches!(step.state.as_str(), "failure" | "timed_out");
+        let show = |step: Option<&Step>| crate::ShowCheckLog {
             root: self.repo.root().to_path_buf(),
             repository: self.repository.clone(),
             job: job.id,
             name: job.name.clone(),
-            step,
+            step: step.and_then(|step| step.started_at.clone()),
+            failed: step.is_some_and(failed),
         };
         let log = ran.then(|| {
-            let show = show(None);
+            let show = show(job.steps.iter().find(|step| failed(step)));
             Button::new(("job-log", at))
                 .ghost()
                 .xsmall()
@@ -662,8 +664,12 @@ impl RunTab {
                     "queued" | "pending" => (IconName::Circle, muted),
                     state => (check_icon(state), state_color(state, cx)),
                 };
-                let since = (step.started_at.clone()).filter(|_| ran && step.state != "skipped");
-                let show = since.map(|since| show(Some(since)));
+                let logged = ran && step.state != "skipped" && step.started_at.is_some();
+                let show = logged.then(|| show(Some(step)));
+                let what = match failed(step) {
+                    true => "Show the log at its error",
+                    false => "Show the log from here",
+                };
                 h_flex()
                     .id(SharedString::from(format!("step-{id}-{nth}")))
                     .debug_selector(move || format!("step-{id}-{nth}"))
@@ -677,9 +683,7 @@ impl RunTab {
                     .when_some(show, |d, show| {
                         d.cursor_pointer()
                             .hover(move |d| d.bg(hover))
-                            .tooltip(|window, cx| {
-                                Tooltip::new("Show the log from here").build(window, cx)
-                            })
+                            .tooltip(move |window, cx| Tooltip::new(what).build(window, cx))
                             .on_click(move |_, window, cx| {
                                 window.dispatch_action(Box::new(show.clone()), cx)
                             })

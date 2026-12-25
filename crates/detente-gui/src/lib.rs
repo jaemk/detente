@@ -716,6 +716,8 @@ pub struct ShowCheckLog {
     pub name: String,
     /// When the step to show it at started, else it is shown at its first error.
     pub step: Option<String>,
+    /// Whether that step failed: it is shown at the step's first error, not where it began.
+    pub failed: bool,
 }
 
 /// Show GitHub Actions run `id` in its tab (REVIEW-14).

@@ -108,6 +108,7 @@ impl Hub {
                         {"id": 2, "name": "publish", "status": "waiting"}]}),
                     "jobs/1/logs" => {
                         let log = "2026-01-02T00:00:01.1Z ##[group]Run fetch\n\
+                                   2026-01-02T00:00:01.2Z ##[error]tried again\n\
                                    2026-01-02T00:00:03.1Z fetched\n\
                                    2026-01-02T00:00:03.2Z ##[group]Run compile\n\
                                    2026-01-02T00:01:05.1Z ##[error]no\n";
@@ -264,7 +265,8 @@ fn a_run_leads_to_its_commit_its_steps_logs_and_what_it_left(cx: &mut TestAppCon
     click(vcx, "artifact-5");
     assert_eq!(vcx.opened_url(), opened, "expired");
 
-    // A step of the failed job, whose steps show, opens the log where it begins.
+    // A step of the failed job, whose steps show, opens the log where it begins, or at its error
+    // when it failed.
     click(vcx, "step-1-2");
     assert!(
         hub.read
@@ -283,8 +285,8 @@ fn a_run_leads_to_its_commit_its_steps_logs_and_what_it_left(cx: &mut TestAppCon
         line
     };
     assert_eq!(at(vcx, "step-1-0"), 0);
-    assert_eq!(at(vcx, "step-1-1"), 2);
-    assert_eq!(at(vcx, "job-log-1"), 3, "the first error");
+    assert_eq!(at(vcx, "step-1-1"), 4);
+    assert_eq!(at(vcx, "job-log-1"), 4, "that of the step that failed");
 }
 
 #[gpui::test]

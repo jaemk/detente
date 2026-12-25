@@ -67,7 +67,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - During a merge, cherry-pick, or revert the commit message starts as the one git prepared, and a merge
   that keeps your side of everything can be committed.
 - The tab of an Actions run links to its workflow file, its pull request, and its commit, says how long the
-  run and each step took, and lists its artifacts. A click on a step shows the log from where it begins.
+  run and each step took, and lists its artifacts. A click on a step shows the log from where it begins, or at its error when it
+  failed.
 - An issue shows what happened between its comments: labels, assignments, what closed it, and what
   mentions it, which a click opens. The `get_issue` tool gives agents the same, a line each.
 - An issue can be closed as a duplicate of another, and closed or reopened with the comment written.
