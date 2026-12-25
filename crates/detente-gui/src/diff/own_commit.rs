@@ -222,7 +222,7 @@ impl DiffView {
                 div()
                     .min_w_0()
                     .truncate()
-                    .child(commit.subject().to_owned()),
+                    .child(crate::chrome::title(commit.subject(), cx)),
             )
             // There is more to read.
             .when(has_body(commit) && !self.message_shown, |d| {

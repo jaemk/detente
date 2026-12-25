@@ -1275,7 +1275,8 @@ impl DiffView {
             let committed = match &item.event {
                 Event::Commit { oid, headline } => {
                     let (short, headline) = (crate::short_rev(oid), headline.clone());
-                    let title = move |_: &App| div().truncate().child(headline.clone());
+                    let title =
+                        move |cx: &App| div().truncate().child(crate::chrome::title(&headline, cx));
                     let line = h_flex()
                         .debug_selector(move || format!("commit-{i}"))
                         .gap_2()

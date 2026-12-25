@@ -333,7 +333,7 @@ impl CodeView {
                         let muted = cx.theme().muted_foreground;
                         gpui::component::v_flex().children(tip.map(|(subject, made)| {
                             gpui::component::v_flex()
-                                .child(subject)
+                                .child(crate::chrome::title(&subject, cx))
                                 .children(made.map(|made| div().text_color(muted).child(made)))
                         }))
                     })
