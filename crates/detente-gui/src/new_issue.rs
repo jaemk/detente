@@ -410,7 +410,7 @@ impl Workspace {
         let list = self.pull_list.as_mut();
         let waiting = list.filter(|l| l.writing_issue && l.repo.root() == root);
         let Some(list) = waiting else {
-            self.tell(format!("Opened issue #{number}."), cx);
+            self.tell_done(format!("Opened issue #{number}."), cx);
             return;
         };
         list.writing_issue = false;

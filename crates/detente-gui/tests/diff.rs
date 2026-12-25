@@ -5,6 +5,7 @@
 
 use std::path::Path;
 use std::process::Command as Std;
+use std::time::Duration;
 
 use detente_core::command::{Command, Lines, Outcome, Request, Style, Target};
 use detente_core::diff::{Change, Row, Status};
@@ -2111,36 +2112,48 @@ fn diffs_from_the_last_review_snapshot(cx: &mut TestAppContext) {
         .filter(|row| !matches!(row, Row::Same { .. }))
         .collect();
     assert_eq!(changed, [&Row::Added { new: 5 }]);
-    let base = cx.update(|cx| {
-        let ws = cx.global::<Instance>().windows[0].workspace.read(cx);
-        ws.diff(1).unwrap().read(cx).revs()
-    });
-    assert!(
-        base.contains(&first[..7]),
-        "the view names the snapshot's commit: {base}"
-    );
+    let revs = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let ws = cx.global::<Instance>().windows[0].workspace.read(cx);
+            let diff = ws.diff(1).unwrap().read(cx);
+            (diff.revs(), diff.base.clone())
+        })
+    };
+    let name = "last review..work tree".to_owned();
+    assert_eq!(revs(cx), (name.clone(), first.clone()));
 
     let Ok(Outcome::Snapshot { commit, previous }) = mark(cx) else {
         panic!("no snapshot");
     };
     assert_ne!(commit, first);
     assert_eq!(previous, Some(first));
+    let nothing = |within: &str| format!("nothing changed{within} since the last review");
     assert_eq!(
         run(cx, diff(d, "a.rs", Some("reviewed"), None)),
-        Err(format!(
-            "nothing changed from {} to the work tree in a.rs",
-            &commit[..7]
-        ))
+        Err(nothing(" in a.rs"))
     );
+
+    // The diff open since before starts over from the new snapshot.
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.executor().advance_clock(Duration::from_secs(5));
+    vcx.run_until_parked();
+    assert_eq!(revs(vcx), (name, commit.clone()));
+    assert!(vcx.debug_bounds("nothing-changed").is_some());
 
     // The window's action records a snapshot of the shown view's repository and lists it.
     // An untracked file is in it, so only its later changes show.
     std::fs::write(d.join("a.rs"), "one\nTWO\nthree\nfour\nfive\nsix\n").unwrap();
     std::fs::write(d.join("new.rs"), "fn new() {}\n").unwrap();
-    let w = window(cx);
-    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.executor().advance_clock(Duration::from_secs(5));
     vcx.run_until_parked();
+    assert_eq!(shown(vcx, 1).1.last(), Some(&Row::Added { new: 6 }));
     vcx.dispatch_action(detente_gui::MarkReviewed);
+    let said = vcx.update(|_, cx| w.workspace.read(cx).notice.clone().unwrap());
+    assert!(said.starts_with("Marked the work tree reviewed."), "{said}");
+    assert!(vcx.update(|_, cx| w.workspace.read(cx).notice_is_good()));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("nothing-changed").is_some(), "at once");
     let marked = detente_core::git::Repo::discover(d)
         .unwrap()
         .last_reviewed()
@@ -2150,10 +2163,7 @@ fn diffs_from_the_last_review_snapshot(cx: &mut TestAppContext) {
     assert_eq!(listed, format!("mark reviewed {}", &marked[..7]));
     assert_eq!(
         run(cx, diff(d, "new.rs", Some("reviewed"), None)),
-        Err(format!(
-            "nothing changed from {} to the work tree in new.rs",
-            &marked[..7]
-        ))
+        Err(nothing(" in new.rs"))
     );
     std::fs::write(d.join("new.rs"), "fn new() {}\nfn more() {}\n").unwrap();
     let Ok(Outcome::Opened { view, .. }) = run(cx, diff(d, "new.rs", Some("reviewed"), None))
@@ -2200,17 +2210,8 @@ fn diffs_from_the_last_review_snapshot(cx: &mut TestAppContext) {
     vcx.dispatch_action(detente_gui::ChangesSinceReviewed);
     vcx.run_until_parked();
     let notice = vcx.update(|_, cx| w.workspace.read(cx).notice.clone());
-    let marked = detente_core::git::Repo::discover(d)
-        .unwrap()
-        .last_reviewed()
-        .unwrap();
-    assert_eq!(
-        notice,
-        Some(format!(
-            "nothing changed from {} to the work tree",
-            &marked[..7]
-        ))
-    );
+    assert_eq!(notice, Some(nothing("")));
+    assert!(!vcx.update(|_, cx| w.workspace.read(cx).notice_is_good()));
 }
 
 #[gpui::test]
@@ -2264,10 +2265,23 @@ fn compare_with_lists_branches_and_commits_and_diffs_from_the_merge_base(cx: &mu
     assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
     let w = window(cx);
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
-    vcx.dispatch_action(detente_gui::CompareWith);
+    vcx.dispatch_action(detente_gui::MarkReviewed);
+    vcx.run_until_parked();
+    // The revisions in the diff's header lead to it.
+    let revs = vcx.debug_bounds("revs").unwrap().center();
+    vcx.simulate_click(revs, gpui::Modifiers::none());
     vcx.run_until_parked();
     let titles = vcx.update(|_, cx| {
         let palette = w.workspace.read(cx).palette.as_ref().unwrap();
+        let first = palette.entries.iter().take(3).map(|e| {
+            let doc = e.doc.clone().unwrap();
+            (e.title.clone(), doc, e.keys.is_some())
+        });
+        let first: Vec<_> = first.collect();
+        assert_eq!(first[0].0, "Last commit");
+        assert!(first[0].2, "the one shown");
+        let review = ("Last review".to_owned(), "just now".to_owned(), false);
+        assert_eq!(first[1], review);
         let titles: Vec<String> = palette.entries.iter().map(|e| e.title.clone()).collect();
         titles
     });

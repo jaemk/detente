@@ -591,7 +591,12 @@ impl DiffView {
                         let _ = this.update_in(cx, |this, window, cx| {
                             this.show_overview(&base, read, window, cx)
                         });
-                        Ok((base, Read { files, first: None }))
+                        let read = Read {
+                            files,
+                            since_reviewed: false,
+                            first: None,
+                        };
+                        Ok((base, read))
                     })
                 });
                 match fetching {

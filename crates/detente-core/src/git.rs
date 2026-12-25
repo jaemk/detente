@@ -729,6 +729,16 @@ impl Repo {
         Some(String::from_utf8_lossy(&out).trim().to_owned())
     }
 
+    /// When the work tree was last marked reviewed, in seconds since the epoch: a snapshot that
+    /// is an older commit was made later than it.
+    pub fn last_reviewed_at(&self) -> Option<i64> {
+        let shown = ["reflog", "show", "-1", "--date=unix", "--format=%gd"];
+        let out = self.git(&[&shown[..], &[REVIEWED_REF]].concat()).ok()?;
+        let out = String::from_utf8_lossy(&out);
+        let (_, at) = out.trim().rsplit_once("@{")?;
+        at.strip_suffix('}')?.parse().ok()
+    }
+
     /// The absolute path of the repository's index file (of this work tree's, in a linked
     /// work tree).
     pub fn index_path(&self) -> Result<PathBuf, Error> {
@@ -1853,9 +1863,13 @@ mod tests {
         let text = |out: Vec<u8>| String::from_utf8(out).unwrap();
         let head = text(repo.git(&["rev-parse", "HEAD"]).unwrap());
         assert_eq!(repo.last_reviewed(), None);
+        assert_eq!(repo.last_reviewed_at(), None);
 
         // A clean work tree's snapshot is HEAD.
         let clean = repo.mark_reviewed().unwrap();
+        let since = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64;
+        let at = repo.last_reviewed_at().unwrap();
+        assert!((since - 60..=since).contains(&at), "{at} is not now");
         assert_eq!(clean, head.trim());
         assert_eq!(repo.last_reviewed(), Some(clean.clone()));
 

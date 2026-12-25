@@ -506,13 +506,31 @@ impl Workspace {
 
     /// Records the work tree of the shown view's repository as reviewed (WORKSP-9), off the UI
     /// thread, then lists that in the activity list; a snapshot that fails says why.
-    pub fn mark_reviewed(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+    pub fn mark_reviewed(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let repo = self.shown_repo(cx).ok_or("no repository is shown")?;
+        let root = repo.root().to_path_buf();
         let marking = cx.background_spawn(async move { repo.mark_reviewed() });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let marked = marking.await;
-            let _ = this.update(cx, |this, cx| match marked {
-                Ok(commit) => this.marked_reviewed(commit, cx),
+            let _ = this.update_in(cx, |this, window, cx| match marked {
+                Ok(commit) => {
+                    this.marked_reviewed(commit, cx);
+                    let since = "Changes Since Reviewed shows what changes from here on";
+                    this.tell_done(format!("Marked the work tree reviewed. {since}."), cx);
+                    // The diffs from the last review start over now, not when next polled.
+                    let views = this.tabs().filter_map(|tab| tab.view.diff().cloned());
+                    for view in views.collect::<Vec<_>>() {
+                        view.update(cx, |view, cx| {
+                            if view.since_reviewed && view.repo().root() == root {
+                                view.check_work_tree(window, cx);
+                            }
+                        });
+                    }
+                }
                 Err(error) => this.tell(error, cx),
             });
         })

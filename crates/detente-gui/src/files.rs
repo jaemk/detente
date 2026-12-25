@@ -333,7 +333,7 @@ impl Workspace {
                 match made {
                     Ok(said) => {
                         this.files_changed(&change, &root, window, cx);
-                        this.tell(said, cx);
+                        this.tell_done(said, cx);
                     }
                     Err(error) => this.tell(error, cx),
                 };

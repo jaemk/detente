@@ -439,6 +439,9 @@ pub struct DiffView {
     pub commit: Option<detente_core::git::Commit>,
     /// Whether the commit's message is shown above its diff.
     message_shown: bool,
+    /// Whether `base` is the snapshot the work tree was last marked reviewed as, which it then
+    /// follows ([`Read::since_reviewed`]).
+    pub since_reviewed: bool,
     /// What the last definition search found (REVIEW-8), shown in the status bar.
     pub status: Option<String>,
     /// The name being searched for, while a definition or reference search runs.
@@ -792,6 +795,8 @@ fn folds_unseen(file: &Changed, shown: &HashSet<PathBuf>) -> bool {
 /// A diff's changed files and its first file's diff, read before it shows, off the UI thread.
 pub struct Read {
     pub files: Vec<Changed>,
+    /// Whether they are the work tree's changes since it was last marked reviewed.
+    pub since_reviewed: bool,
     /// `None` when only the files were listed.
     first: Option<Computed>,
 }
@@ -804,8 +809,13 @@ impl Read {
         rev: Option<&str>,
         scope: Option<&Path>,
     ) -> Result<Read, String> {
-        let files = changed(repo, base, rev, scope)?;
-        Ok(Read { files, first: None })
+        let since_reviewed = is_last_review(repo, base, rev);
+        let files = changed_since(repo, base, rev, scope, since_reviewed)?;
+        Ok(Read {
+            files,
+            since_reviewed,
+            first: None,
+        })
     }
 
     /// Lists the files changed from `base` to `rev` within `scope`, refusing when there are
@@ -816,7 +826,8 @@ impl Read {
         rev: Option<&str>,
         scope: Option<&Path>,
     ) -> Result<Read, String> {
-        let files = changed(repo, base, rev, scope)?;
+        let since_reviewed = is_last_review(repo, base, rev);
+        let files = changed_since(repo, base, rev, scope, since_reviewed)?;
         let first = match files.first() {
             Some(file) if !folds_unseen(file, &HashSet::new()) => {
                 let how = Compute {
@@ -830,9 +841,20 @@ impl Read {
         };
         Ok(Read {
             files,
+            since_reviewed,
             first: Some(first),
         })
     }
+}
+
+/// Whether a diff from `base` to `rev` is of the work tree since it was last marked reviewed
+/// (WORKSP-9).
+fn is_last_review(repo: &Repo, base: &str, rev: Option<&str>) -> bool {
+    // Only a whole hash is one, so other diffs do not ask git.
+    rev.is_none()
+        && base.len() >= 40
+        && base.bytes().all(|b| b.is_ascii_hexdigit())
+        && repo.last_reviewed().as_deref() == Some(base)
 }
 
 /// The files changed from `base` to `rev` within `scope`, refusing when there are none.
@@ -842,11 +864,25 @@ pub fn changed(
     rev: Option<&str>,
     scope: Option<&Path>,
 ) -> Result<Vec<Changed>, String> {
+    changed_since(repo, base, rev, scope, false)
+}
+
+/// [`changed`], saying that `base` is the last review when it is (`reviewed`).
+fn changed_since(
+    repo: &Repo,
+    base: &str,
+    rev: Option<&str>,
+    scope: Option<&Path>,
+    reviewed: bool,
+) -> Result<Vec<Changed>, String> {
     let files = repo.changed(base, rev, scope).map_err(|e| e.to_string())?;
     if files.is_empty() {
         let within = scope
             .map(|s| format!(" in {}", s.display()))
             .unwrap_or_default();
+        if reviewed {
+            return Err(format!("nothing changed{within} since the last review"));
+        }
         return Err(format!(
             "nothing changed from {} to {}{within}",
             crate::short_rev(base),
@@ -881,7 +917,10 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(repo, scope, base, rev, read.files, read.first, window, cx)
+        let since_reviewed = read.since_reviewed;
+        let mut view = Self::build(repo, scope, base, rev, read.files, read.first, window, cx);
+        view.since_reviewed = since_reviewed;
+        view
     }
 
     /// A view of `files`, showing the first file at its first change: `first`, its diff, when
@@ -911,6 +950,7 @@ impl DiffView {
         let mut view = DiffView {
             commit,
             message_shown: false,
+            since_reviewed: false,
             repo,
             in_front: std::cell::Cell::new(true),
             scope,
@@ -1438,23 +1478,29 @@ impl DiffView {
         }
         self.checking = true;
         let (repo, base, scope) = (self.repo.clone(), self.base.clone(), self.scope.clone());
+        let follows = self.since_reviewed;
         let shown = self.path().to_path_buf();
         let marked = self.marked_viewed();
         let others = self.other_stamps();
         let staging = self.staging_wanted();
         let read = cx.background_spawn(async move {
             let staged = staging.map(|wanted| staging::read(&repo, &wanted));
-            let files = changed(&repo, &base, None, scope.as_deref());
+            // Marked reviewed again, here or by an agent: the diff starts over from there.
+            let again = (follows.then(|| repo.last_reviewed()).flatten()).filter(|at| *at != base);
+            let files = match &again {
+                Some(at) => (repo.changed(at, None, scope.as_deref())).map_err(|e| e.to_string()),
+                None => changed_since(&repo, &base, None, scope.as_deref(), follows),
+            };
             let found = local_viewed::compare(repo.root(), marked);
             let edited: Vec<PathBuf> = (others.into_iter())
                 .filter(|(path, was)| stamp(&repo.root().join(path)) != *was)
                 .map(|(path, _)| path)
                 .collect();
             let stamp = stamp(&repo.root().join(&shown));
-            (files, stamp, shown, found, edited, staged)
+            (again, files, stamp, shown, found, edited, staged)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (files, stamp, shown, found, edited, staged) = read.await;
+            let (again, files, stamp, shown, found, edited, staged) = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.checking = false;
                 this.others_edited(&edited, cx);
@@ -1462,10 +1508,46 @@ impl DiffView {
                 if let Some(staged) = staged {
                     this.took_staging(staged, window, cx);
                 }
+                if let Some(base) = again {
+                    return this.start_from_review(base, files, window, cx);
+                }
                 this.took_work_tree(files, stamp, &shown, window, cx);
             });
         })
         .detach();
+    }
+
+    /// Shows `files`, what changed since the work tree was marked reviewed again, as snapshot
+    /// `base`.
+    pub(crate) fn start_from_review(
+        &mut self,
+        base: String,
+        files: Result<Vec<Changed>, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let files = match files {
+            Ok(files) => files,
+            Err(error) => return self.report(Err(error), cx),
+        };
+        self.viewed_marks = local_viewed::marks(self.repo.root(), &base, cx);
+        self.read_marks = read_hunks::of_tree(self.repo.root(), &base, cx);
+        self.base = base;
+        self.show_files(files, window, cx);
+    }
+
+    /// Shows `files`, the changed files listed again, or that nothing changed.
+    fn show_files(&mut self, files: Vec<Changed>, window: &mut Window, cx: &mut Context<Self>) {
+        if !files.is_empty() {
+            return self.reload_with(files, window, cx);
+        }
+        self.loading = None;
+        self.files = files;
+        self.selected = 0;
+        self.files_listed(cx);
+        self.take_prepared(Prepared::or_empty(Ok(None)).0, None, false);
+        self.lay_out_from_top();
+        cx.notify();
     }
 
     fn took_work_tree(
@@ -2740,6 +2822,9 @@ impl DiffView {
         if let Some(commit) = self.commit.as_ref().filter(|_| self.pull.is_none()) {
             return format!("{} {}", commit.hash, crate::truncate(commit.subject(), 50));
         }
+        if self.since_reviewed {
+            return "last review..work tree".into();
+        }
         format!(
             "{}..{}",
             crate::short_rev(&self.base),
@@ -2850,7 +2935,8 @@ impl DiffView {
     }
 
     /// A strip beside the rows marking where the changes, the review threads, and the cursor
-    /// are, in proportion to the file; clicking a change or a thread goes to it.
+    /// are, in proportion to the file, or beside them in a file shorter than the view; clicking
+    /// a change or a thread goes to it.
     fn ruler(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (open, resolved, behind) = (theme.warning, theme.muted_foreground, theme.background);
@@ -2910,16 +2996,24 @@ impl DiffView {
             })
             .collect();
         let cursor = self.cursor;
-        div()
+        // As tall as the rows are drawn, at most the view.
+        let row = (theme.mono_font_size * std::f32::consts::GOLDEN_RATIO).round();
+        let marks = div()
             .relative()
+            .w_full()
+            .h(row * total)
+            .max_h_full()
+            .children(changes)
+            .child(mark(&(cursor..cursor + 1)).h(px(2.)).bg(info))
+            .children(threads);
+        div()
             .w(px(8.))
             .h_full()
+            .py_1()
             .flex_none()
             .border_l_1()
             .border_color(theme.border)
-            .children(changes)
-            .child(mark(&(cursor..cursor + 1)).h(px(2.)).bg(info))
-            .children(threads)
+            .child(marks)
             .into_any_element()
     }
 
@@ -4223,7 +4317,10 @@ impl Render for DiffView {
                 .items_center()
                 .justify_center()
                 .text_color(muted)
-                .child("Nothing changed since the last commit.")
+                .child(match self.since_reviewed {
+                    true => "Nothing changed since the last review.",
+                    false => "Nothing changed since the last commit.",
+                })
                 .into_any_element()
         } else if all {
             body.into_any_element()
@@ -4315,6 +4412,7 @@ impl Render for DiffView {
                             .filter(|_| self.label.is_none())
                             .map(|c| SharedString::from(c.message.clone()));
                         let commits = self.commits().len();
+                        let work_tree = self.local();
                         let view = cx.entity().downgrade();
                         div()
                             .id("revs")
@@ -4333,6 +4431,18 @@ impl Render for DiffView {
                                             false => message.clone(),
                                         };
                                         gpui::component::tooltip::Tooltip::new(text)
+                                            .build(window, cx)
+                                    })
+                            })
+                            .when(work_tree, |d| {
+                                d.cursor_pointer()
+                                    .on_click(|_, window, cx| {
+                                        window.dispatch_action(Box::new(crate::CompareWith), cx)
+                                    })
+                                    .tooltip(|window, cx| {
+                                        let said = "Compare the work tree with something else";
+                                        gpui::component::tooltip::Tooltip::new(said)
+                                            .action(&crate::CompareWith, None)
                                             .build(window, cx)
                                     })
                             })

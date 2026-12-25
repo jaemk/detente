@@ -567,7 +567,7 @@ impl Workspace {
     /// Says what was done, and reads what is checked out again.
     fn did(&mut self, said: String, _: Repo, _: &mut Window, cx: &mut Context<Self>) {
         self.read_marks_now(cx);
-        self.tell(said, cx);
+        self.tell_done(said, cx);
     }
 
     /// Says what a switch did, or when changes stand in its way, offers to stash them first.
@@ -582,7 +582,7 @@ impl Workspace {
         match done {
             Switched::Done(said) => {
                 self.read_marks_now(cx);
-                self.tell(said, cx)
+                self.tell_done(said, cx)
             }
             Switched::WouldLose => {
                 let to = match &choice {

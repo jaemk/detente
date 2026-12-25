@@ -43,6 +43,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Find Everywhere and Replace Everywhere match the same case, whole words, or a regular expression, by
   buttons after the box or `alt-c`, `alt-w`, and `alt-r` (with `cmd` on macOS). What replaces an expression
   can have its groups, as `$1` or `${name}`.
+- A click on the revisions in the header of a work tree diff lists what else to compare it with, the last
+  commit and the last review first.
 - Assigned over the pull requests and issues searched lists those assigned to you.
 - Copy GitHub Link copies the link to the selected lines, and the file tree's right-click menu opens a file
   or folder on GitHub.
@@ -95,6 +97,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   theme, nor white ones on a light one.
 - The side panel's button that hides it is in the line of its tabs when it has some, and what they show
   has the panel's whole width.
+- The changes since the work tree was marked reviewed are named as that, in place of a hash, and start over
+  when it is marked again. Each mark opened one more tab.
+- What was done (a push, a branch switched to, an issue opened) is said in green with a check. It looked like
+  a warning.
+- The marks beside a diff shorter than the window are level with the lines they mark.
 - The settings tab lists its sections beside them, says what each setting does, and has the theme and font
   sizes as buttons in place of lists.
 - The side panel's tab with the pull requests, issues, and runs is named GitHub.
