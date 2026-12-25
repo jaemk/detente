@@ -58,13 +58,7 @@ impl CodeView {
             self.lsp_synced = true;
             self.diagnostics_stale = true;
             let text = self.editor.read(cx).text().to_string();
-            let (client, path) = (client.clone(), path.clone());
-            cx.background_spawn(async move {
-                if let Err(error) = client.sync(&path, &text) {
-                    log::debug!("language server: {error}");
-                }
-            })
-            .detach();
+            crate::lsp::give(client.clone(), path.clone(), text, cx);
         }
         let shown = Some((path.clone(), client.published()));
         if self.diagnostics_shown == shown && !self.diagnostics_stale {

@@ -2974,7 +2974,7 @@ impl CodeView {
                 self.status = "unsaved edits: :w saves them, :q! drops them".into();
                 return;
             }
-            self.unsaved.clear();
+            self.drop_unsaved(cx);
             let saved = self.saved.clone();
             self.editor
                 .update(cx, |state, cx| state.set_value(saved, window, cx));

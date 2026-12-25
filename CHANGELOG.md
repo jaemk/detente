@@ -351,6 +351,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An agent's question with a text box no longer takes the focus while you type in a file or another box: the
   rest of what you typed went into the answer.
 - Marking the work tree reviewed is listed as yours in the activity panel, not as the agent's.
+- Rename Symbol and code actions put their edits in the wrong places of a file left with unsaved edits, and
+  wrote over one with unsaved edits in another tab. The first gets them where they belong, and the second
+  is named, with nothing changed. A code action is not made once the files changed after it was listed.
 
 ## [0.16.0] - 2026-12-24
 

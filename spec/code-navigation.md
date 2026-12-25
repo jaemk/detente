@@ -312,9 +312,13 @@ keeps its line.
 
 The edits are made in the shown text as one edit (undone at once, the cursor kept among them),
 in the unsaved text of a file the view navigated away from, else in the work tree's file,
-written. Nothing is changed when one cannot be made: edits that overlap, a file outside the
-work tree, or one to create, rename, or delete. An answer to text that changed since it was
-asked is dropped, and the status bar says so. Other revisions, and files without a running
+written. The server keeps a file left with unsaved edits open with them until they are saved, as
+its positions are of the text it has (`CodeView::leave_in_server`). Nothing is changed when one
+cannot be made: edits that overlap, a file outside the work tree, one to create, rename, or
+delete, one with unsaved edits in another view, one the server has another text of, or one that
+cannot be written. An answer to text that changed since it was asked is dropped, as is a code
+action once the shown file, or another it edits, changed after it was listed, and the status bar
+says so. Other revisions, and files without a running
 server, say so in the status bar (`detente_gui::code::refactor`,
 `crates/detente-gui/tests/lsp.rs`).
 

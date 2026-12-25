@@ -413,20 +413,27 @@ pub fn showing(root: &Path, path: &Path, cx: &mut App) {
     *cx.default_global::<Showing>().0.entry(key).or_default() += 1;
 }
 
-/// Closes `path` in the running server of the work tree at `root`, when it was opened there
-/// and no other view still gives it the file ([`showing`]), off the UI thread.
-pub fn close(root: &Path, path: &Path, cx: &mut App) {
+/// Notes that a view no longer gives `path` to its server. True when no other does.
+fn shown_no_more(root: &Path, path: &Path, cx: &mut App) -> bool {
     let key = (root.to_owned(), path.to_owned());
     let showing = &mut cx.default_global::<Showing>().0;
     match showing.get_mut(&key) {
         Some(views) if *views > 1 => {
             *views -= 1;
-            return;
+            false
         }
-        Some(_) => {
+        _ => {
             showing.remove(&key);
+            true
         }
-        None => {}
+    }
+}
+
+/// Closes `path` in the running server of the work tree at `root`, when it was opened there
+/// and no other view still gives it the file ([`showing`]), off the UI thread.
+pub fn close(root: &Path, path: &Path, cx: &mut App) {
+    if !shown_no_more(root, path, cx) {
+        return;
     }
     let Some(client) = running(root, path, cx) else {
         return;
@@ -434,6 +441,41 @@ pub fn close(root: &Path, path: &Path, cx: &mut App) {
     let path = path.to_owned();
     cx.background_spawn(async move {
         if let Err(error) = client.close(&path) {
+            log::debug!("language server: {error}");
+        }
+    })
+    .detach();
+}
+
+/// Gives `client` the `text` of `path`, off the UI thread.
+pub(crate) fn give(client: Arc<Client>, path: PathBuf, text: String, cx: &App) {
+    cx.background_spawn(async move {
+        if let Err(error) = client.sync(&path, &text) {
+            log::debug!("language server: {error}");
+        }
+    })
+    .detach();
+}
+
+/// Tells the running server of the work tree at `root` that `path` was saved holding `text`,
+/// off the UI thread. A view that `left` the file no longer gives it to the server, which then
+/// closes it as [`close`] does.
+pub(crate) fn saved(root: &Path, path: &Path, text: &str, left: bool, cx: &mut App) {
+    let closes = left && shown_no_more(root, path, cx);
+    let Some(client) = running(root, path, cx) else {
+        return;
+    };
+    let (path, text) = (path.to_owned(), text.to_owned());
+    cx.background_spawn(async move {
+        let told = client.sync(&path, &text).and_then(|()| {
+            // Some check the work tree when a file is saved (NAVIGA-10).
+            client.saved(&path)?;
+            match closes {
+                true => client.close(&path),
+                false => Ok(()),
+            }
+        });
+        if let Err(error) = told {
             log::debug!("language server: {error}");
         }
     })

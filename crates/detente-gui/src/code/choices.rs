@@ -292,7 +292,7 @@ impl CodeView {
         self.choices.clear();
         self.previews.clear();
         self.actions.clear();
-        self.acting_with = None;
+        self.offered = None;
         self.chosen = 0;
         self.name_matches = 0;
         self.listed.rows.clear();
