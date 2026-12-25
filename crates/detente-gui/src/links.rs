@@ -117,7 +117,7 @@ pub(crate) fn find(
                 Ok(text) => Some(text),
                 // An image, or a file that says why it is not shown.
                 Err(_) if repo.size(place.rev.as_deref(), &place.path).is_some() => None,
-                Err(error) => return Err(format!("{}: {error}", place.path.display())),
+                Err(error) => return Err(error.to_string()),
             };
             Found::File(repo, place, text)
         }

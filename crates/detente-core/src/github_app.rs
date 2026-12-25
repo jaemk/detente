@@ -89,7 +89,7 @@ fn post(host: &str, path: &str, form: &[(&str, &str)]) -> Result<Value, String> 
         .header("Accept", "application/json")
         .header("User-Agent", concat!("detente/", env!("CARGO_PKG_VERSION")))
         .send_form(form.iter().copied())
-        .map_err(|e| format!("{}: {e}", crate::github::UNREACHED))?;
+        .map_err(|e| crate::github::unreached_for(&e))?;
     let status = response.status();
     response
         .body_mut()

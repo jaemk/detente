@@ -419,7 +419,7 @@ fn read(command: &Command) -> Result<Read, String> {
                 {
                     None
                 }
-                Err(error) => return Err(format!("{}: {error}", path.display())),
+                Err(error) => return Err(error.to_string()),
             };
             Ok(Read::File(repo, path, text))
         }
@@ -1375,7 +1375,7 @@ fn check_place(mut place: Place) -> Result<Place, String> {
         place.base = Some(base);
     } else {
         repo.read(place.rev.as_deref(), &place.path)
-            .map_err(|e| format!("{}: {e}", place.path.display()))?;
+            .map_err(|e| e.to_string())?;
     }
     place.repo = repo.root().to_path_buf();
     Ok(place)

@@ -10,14 +10,20 @@ tree's changes, else the README or first file, and lists the repository's pull r
 GitHub remote (WORKSP-14). Without PATH, outside a repository (as when started from its
 icon), it shows the welcome page (WORKSP-14). When an app already answers on the socket, it asks that app to
 open the window (the `start` command, `crates/detente-gui/tests/workspace.rs`) and returns;
-else it runs the app until its windows close. A build without the `gui` feature prints an
-error and exits 2.
+else it runs the app until its windows close. With nothing at PATH it opens no window: it prints
+an error, naming the command most like PATH when that is one word, and exits 2
+(`crates/detente/tests/cli.rs`). A build without the `gui` feature prints an error and exits 2.
+
+`detente help` lists the commands with those a person runs first, and ends with examples. The help
+of a command, an argument, and an option says what it is and cites no part of this spec, as the man
+pages and completions are made from it.
 
 ## CLI-2 `detente conflicts [FILE...]`
 
 Prints each conflict hunk in the files as `PATH:START-END: OURS <-> THEIRS` (CONFLI-8). Without
 files, reads the repository's unmerged text files, with paths from its root; one that is not a
-text merge is named on stderr and counts as a conflict. Exits 0 when there are none, 1 when
+text merge is named on stderr and counts as a conflict, and `no unmerged files` is said there when
+there is none. Exits 0 when there are none, 1 when
 there are, 2 when a file can't be read or its markers are malformed
 (`crates/detente/tests/cli.rs`, `resolve.rs`).
 
@@ -25,7 +31,7 @@ there are, 2 when a file can't be read or its markers are malformed
 
 Applies the magic wand (CONFLI-3) to the repository's unmerged files, or the given ones, from
 their index stages (a conflicted symbolic link or submodule is an error and is left as it is). A file with no conflicts left is written and staged and prints
-`PATH: resolved`; any other prints `PATH: N conflicts left` and, when the wand settled any of
+`PATH: resolved`; any other prints `PATH: N conflicts left` (`1 conflict left`) and, when the wand settled any of
 its conflicts, is rewritten with the rest as diff3-style markers (one it settled nothing in keeps
 git's markers, labels, and style). `--dry-run` writes and stages nothing. Exits 0 when everything
 resolved, 1 when conflicts remain, 2 on errors (including a FILE that is not unmerged).
@@ -55,7 +61,9 @@ lines get a focus highlight (WORKSP-4). A link (`links::is_url`) is followed ins
 app answers on the socket, runs `detente serve` (hidden: the app with no window) and waits up to
 10s for it. Prints `PATH: window W, view V` per file opened, with `, highlight H` when it
 has lines. Exits 0 when every file opened, 2
-otherwise (a path outside a repository, a file missing at the revision, no app). Tests:
+otherwise (a path outside a repository, a file missing at the revision, no app), with an error
+that names the file once and what is missing: `PATH: no such file`, `PATH: no such file in REV`,
+`PATH: no revision REV` (`git::Error::unread`). Tests:
 `crates/detente/tests/open.rs`, `crates/detente-gui/tests/workspace.rs`.
 
 ## CLI-6 `detente mcp`
@@ -103,7 +111,7 @@ editor can't run, or the socket path can't be used (`crates/detente/tests/config
 
 Prints the issues of the current repository's GitHub remote that are open (closed with
 `--closed`, either with `--all`) and match QUERY, in GitHub's search syntax, as
-`#N TITLE (AUTHOR) [LABEL]... N comments` lines, most recently updated first, up to 100
+`#N TITLE (LOGIN) [LABEL]... N comments` lines, most recently updated first, up to 100
 (`Client::items`, `Item::line`); `no issues` when none match. Exits 2 when they can't be read.
 
 ## CLI-11 `detente completions SHELL`, `detente man [--dir DIR]`

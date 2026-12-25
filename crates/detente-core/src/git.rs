@@ -6,17 +6,56 @@ use std::process::Command;
 
 use crate::wait::{CANCELLED, Wait, is_progress, transferred};
 
-/// A failed `git` command.
+/// A failed `git` command, or a file that was not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
-    /// The arguments after `git`.
+    /// The arguments after `git`; `read FILE` for a file ([`Error::unread`]), and empty when the
+    /// message says it all.
     pub command: String,
     pub message: String,
 }
 
+impl Error {
+    /// The error for `file`, which was not read.
+    pub(crate) fn unread(file: impl fmt::Display, message: impl Into<String>) -> Error {
+        Error {
+            command: format!("read {file}"),
+            message: message.into(),
+        }
+    }
+
+    /// [`Error::unread`] for what the system said.
+    pub(crate) fn unread_as(file: impl fmt::Display, error: &std::io::Error) -> Error {
+        use std::io::ErrorKind;
+
+        let message = match error.kind() {
+            ErrorKind::NotFound => "no such file".into(),
+            ErrorKind::IsADirectory => "a folder, not a file".into(),
+            _ => crate::files::said(error),
+        };
+        Error::unread(file, message)
+    }
+
+    /// The error `git show REV:FILE` gave, naming `file` and `rev` plainly when one is missing.
+    pub(crate) fn unread_at(self, rev: &str, file: impl fmt::Display) -> Error {
+        let is = |what: &str| self.message.contains(what);
+        if is("invalid object name") {
+            Error::unread(file, format!("no revision {rev}"))
+        } else if is("does not exist in") || is("exists on disk, but not in") {
+            Error::unread(file, format!("no such file in {rev}"))
+        } else {
+            self
+        }
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "git {}: {}", self.command, self.message)
+        match self.command.strip_prefix("read ") {
+            _ if self.command.is_empty() => f.write_str(&self.message),
+            Some(file) => write!(f, "{file}: {}", self.message),
+            None => write!(f, "git {}: {}", self.command, self.message),
+        }
     }
 }
 
@@ -177,7 +216,15 @@ pub fn is_parent_of(base: &str, rev: &str) -> bool {
 impl Repo {
     /// The work tree containing `dir`.
     pub fn discover(dir: &Path) -> Result<Repo, Error> {
-        let out = run(dir, &["rev-parse", "--show-toplevel"])?;
+        let out = run(dir, &["rev-parse", "--show-toplevel"]).map_err(|error| {
+            match error.message.contains("not a git repository") {
+                true => Error {
+                    command: String::new(),
+                    message: "not in a git repository".into(),
+                },
+                false => error,
+            }
+        })?;
         let root = String::from_utf8_lossy(&out).trim_end().to_owned();
         Ok(Repo {
             root: PathBuf::from(root),
@@ -971,11 +1018,27 @@ fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
         .current_dir(dir)
         .stdin(std::process::Stdio::null())
         .output()
-        .map_err(|e| Error {
-            command: command.clone(),
-            message: e.to_string(),
-        })?;
+        .map_err(|e| not_run(dir, &command, &e))?;
     finish(command, out)
+}
+
+/// The error for `git command`, which could not be started in `dir`: the folder may be gone, or
+/// git not installed.
+fn not_run(dir: &Path, command: &str, error: &std::io::Error) -> Error {
+    let plain = |message: String| Error {
+        command: String::new(),
+        message,
+    };
+    match error.kind() {
+        std::io::ErrorKind::NotFound if !dir.is_dir() => {
+            plain(format!("{}: no such folder", dir.display()))
+        }
+        std::io::ErrorKind::NotFound => plain("git is not installed, or not on the `PATH`".into()),
+        _ => Error {
+            command: command.to_owned(),
+            message: crate::files::said(error),
+        },
+    }
 }
 
 /// The output of `git command`, or its error when it failed.
@@ -993,6 +1056,38 @@ fn finish(command: String, out: std::process::Output) -> Result<Vec<u8>, Error> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_missing_is_said_once_and_plainly() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let said = |e: Error| e.to_string();
+        let none = Repo::discover(d).map(drop).map_err(said);
+        assert_eq!(none, Err("not in a git repository".into()));
+        let gone = d.join("gone");
+        let none = Repo::discover(&gone).map(drop).map_err(said);
+        assert_eq!(none, Err(format!("{}: no such folder", gone.display())));
+
+        run(d, &["init", "-q", "-b", "main"]).unwrap();
+        std::fs::create_dir(d.join("src")).unwrap();
+        std::fs::write(d.join("new"), "one\n").unwrap();
+        let repo = Repo::discover(d).unwrap();
+        let me = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        let commit = ["commit", "-q", "--allow-empty", "-m", "one"];
+        repo.git(&[&me[..], &commit].concat()).unwrap();
+        let read = |rev, path: &str| repo.read(rev, Path::new(path)).map(drop).map_err(said);
+        assert_eq!(read(None, "none.rs"), Err("none.rs: no such file".into()));
+        assert_eq!(read(None, "src"), Err("src: a folder, not a file".into()));
+        for file in ["none.rs", "new"] {
+            let error = format!("{file}: no such file in HEAD");
+            assert_eq!(read(Some("HEAD"), file), Err(error));
+        }
+        let error = "new: no revision nope";
+        assert_eq!(read(Some("nope"), "new"), Err(error.into()));
+        // What git says of anything else stays, with the command.
+        let error = said(repo.git(&["switch", "nope"]).unwrap_err());
+        assert!(error.starts_with("git switch nope: fatal: "), "{error}");
+    }
 
     #[test]
     fn a_transfer_says_how_far_it_is_and_ends_when_cancelled() {

@@ -49,6 +49,48 @@ fn conflicts_reports_malformed_and_missing_files() {
 }
 
 #[test]
+fn a_path_with_nothing_there_is_an_error_here_not_a_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut command = detente();
+    // An app that is reached would open a window.
+    command
+        .arg("status")
+        .current_dir(dir.path())
+        .env("DETENTE_SOCKET", dir.path().join("none.sock"))
+        .assert()
+        .code(2)
+        .stdout("")
+        .stderr(predicate::str::contains("status: no such file, folder,"));
+}
+
+#[test]
+fn commands_of_a_repository_say_when_there_is_none() {
+    let dir = tempfile::tempdir().unwrap();
+    for command in [&["conflicts"][..], &["resolve"], &["review"], &["issues"]] {
+        detente()
+            .args(command)
+            .current_dir(dir.path())
+            .assert()
+            .code(2)
+            .stderr("error: not in a git repository\n");
+    }
+    let init = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(dir.path())
+        .status();
+    assert!(init.unwrap().success());
+    for command in ["conflicts", "resolve"] {
+        detente()
+            .arg(command)
+            .current_dir(dir.path())
+            .assert()
+            .success()
+            .stdout("")
+            .stderr("no unmerged files\n");
+    }
+}
+
+#[test]
 fn completions_and_man_pages_cover_the_commands() {
     for shell in ["bash", "zsh", "fish", "elvish", "powershell"] {
         detente()

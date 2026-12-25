@@ -21,6 +21,18 @@ use clap::{Parser, Subcommand};
 use detente_core::command::Target;
 use detente_core::conflict;
 
+/// What `detente --help` ends with.
+const EXAMPLES: &str = "\
+Examples:
+  detente                       Open the repository here
+  detente review                List the pull requests to review, and your own
+  detente review 34             Show a pull request
+  detente diff main             Show what changed since main
+  detente open src/lib.rs:40    Show a file at a line
+  detente auth login            Sign in to GitHub
+  claude mcp add detente -- detente mcp
+                                Let Claude Code drive the window";
+
 /// GitHub PR review, git merge conflict resolution, and code navigation.
 ///
 /// With no command, opens the GUI on the repository containing PATH (the current directory
@@ -30,7 +42,8 @@ use detente_core::conflict;
     name = "detente",
     version,
     about,
-    args_conflicts_with_subcommands = true
+    args_conflicts_with_subcommands = true,
+    after_help = EXAMPLES
 )]
 struct Cli {
     /// A directory or file in the repository to open: a file is shown when there are no
@@ -42,37 +55,48 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// List the conflict hunks in files with git conflict markers.
+    /// Show a GitHub pull request in the detente window, or list those to review and your own.
     ///
-    /// Exits 1 when any file has a conflict, 2 when a file can't be read or has malformed
-    /// markers.
-    Conflicts {
-        /// Files to read; the repository's unmerged text files when omitted.
-        files: Vec<PathBuf>,
+    /// Reads it with the GitHub token (see `detente auth`), fetches its commits
+    /// into the current repository when they are missing, and prints `#N TITLE: window W, view
+    /// V`. Without a pull request, prints the open ones that ask for your review and your own.
+    /// Exits 2 when it can't be read or shown.
+    Review {
+        /// `N` or `#N` (of the repository's GitHub remote, upstream first),
+        /// `OWNER/NAME#N`, or a URL.
+        pull: Option<String>,
+        /// Open in the window with this id.
+        #[arg(long, conflicts_with = "new_window", requires = "pull")]
+        window: Option<u64>,
+        /// Open in a new window.
+        #[arg(long, requires = "pull")]
+        new_window: bool,
     },
-    /// Apply every obvious resolution to the unmerged files of the current merge, rebase, or
-    /// cherry-pick (the magic wand, CONFLI-3).
+    /// Show the work tree's changes, or those between two revisions, in the detente window.
     ///
-    /// A file that resolves fully is written and staged. Any other is rewritten with only its
-    /// remaining conflicts, as diff3-style markers, when anything in it was resolved; one with
-    /// nothing resolved keeps git's markers. A file edited by hand since the merge wrote
-    /// it is left as it is, unless --force. Exits 1 when conflicts remain, 2 on errors.
-    Resolve {
-        /// Unmerged files to resolve; all of them when omitted.
-        files: Vec<PathBuf>,
-        /// Print what would be resolved without writing or staging anything.
+    /// With no revisions, shows the work tree's changes from `HEAD`; with BASE only, from BASE
+    /// to the work tree. BASE may be a range as git writes it: `A..B` is from A to B, and
+    /// `A...B` from their merge base to B, an empty side being `HEAD`. BASE `reviewed` is the
+    /// last review snapshot, which Mark Work Tree Reviewed in the app makes. Prints
+    /// `window W, view V`. Exits 2 when nothing changed or the app can't be reached.
+    Diff {
+        /// The revision to compare from: `HEAD` by default.
+        base: Option<String>,
+        /// The revision to compare to: the work tree by default.
+        rev: Option<String>,
+        /// Only the changes within this file or directory.
+        #[arg(last = true)]
+        path: Option<PathBuf>,
+        /// Open in the window with this id.
+        #[arg(long, conflicts_with = "new_window")]
+        window: Option<u64>,
+        /// Open in a new window.
         #[arg(long)]
-        dry_run: bool,
-        /// Resolve files edited by hand too, overwriting the edits.
-        #[arg(long)]
-        force: bool,
-        /// Keep one side of files that are not text merges (deleted on a side, binary, a link,
-        /// or a submodule): its version, or no file when that side deleted it.
-        #[arg(long, value_enum, requires = "files")]
-        keep: Option<KeepSide>,
+        new_window: bool,
     },
-    /// Show files in the detente window, starting the app when it is not running (CLI-5).
+    /// Show files in the detente window.
     ///
+    /// Starts the app when it is not running, as every command that shows something does.
     /// Prints `PATH: window W, view V` for each file opened, and `, highlight H` for the focus
     /// highlight of its lines. Exits 2 when a file can't be
     /// opened or the app can't be reached.
@@ -90,47 +114,21 @@ enum Command {
         #[arg(long)]
         new_window: bool,
     },
-    /// Show the files changed between two revisions, or a revision and the work tree, in the
-    /// detente window (CLI-13, WORKSP-8).
+    /// List the issues of the current repository's GitHub remote.
     ///
-    /// With no revisions, shows the work tree's changes from `HEAD`; with BASE only, from BASE
-    /// to the work tree. BASE may be a range as git writes it: `A..B` is from A to B, and
-    /// `A...B` from their merge base to B, an empty side being `HEAD`. BASE `reviewed` is the
-    /// last review snapshot (WORKSP-9). Prints
-    /// `window W, view V`. Exits 2 when nothing changed or the app can't be reached.
-    Diff {
-        /// The revision to compare from: `HEAD` by default.
-        base: Option<String>,
-        /// The revision to compare to: the work tree by default.
-        rev: Option<String>,
-        /// Only the changes within this file or directory.
-        #[arg(last = true)]
-        path: Option<PathBuf>,
-        /// Open in the window with this id.
-        #[arg(long, conflicts_with = "new_window")]
-        window: Option<u64>,
-        /// Open in a new window.
+    /// Prints `#N TITLE (AUTHOR) [LABEL]... N comments` lines, most recently updated first (up to 100).
+    /// Exits 2 when they can't be read.
+    Issues {
+        /// Words to search for, in GitHub's search syntax, e.g. `label:bug crash`.
+        query: Vec<String>,
+        /// List closed issues instead of open ones.
+        #[arg(long, conflicts_with = "all")]
+        closed: bool,
+        /// List open and closed issues.
         #[arg(long)]
-        new_window: bool,
+        all: bool,
     },
-    /// Show a GitHub pull request in the detente window (CLI-4, REVIEW-1).
-    ///
-    /// Reads it with the GitHub token (see `detente auth`), fetches its commits
-    /// into the current repository when they are missing, and prints `#N TITLE: window W, view
-    /// V`. Without a pull request, prints the open ones that ask for your review and your own.
-    /// Exits 2 when it can't be read or shown.
-    Review {
-        /// `N` or `#N` (of the repository's GitHub remote, upstream first),
-        /// `OWNER/NAME#N`, or a URL.
-        pull: Option<String>,
-        /// Open in the window with this id.
-        #[arg(long, conflicts_with = "new_window", requires = "pull")]
-        window: Option<u64>,
-        /// Open in a new window.
-        #[arg(long, requires = "pull")]
-        new_window: bool,
-    },
-    /// Clone a GitHub repository, or find its clone, and print the folder (CLI-14).
+    /// Clone a GitHub repository, or find its clone, and print the folder.
     ///
     /// The folder is `OWNER/NAME` under `[clone] dir` (`~/src` by default) unless FOLDER is
     /// given. The clone has every commit, and gets a file's contents when they are first read.
@@ -144,27 +142,66 @@ enum Command {
         #[arg(long)]
         open: bool,
     },
-    /// List the issues of the current repository's GitHub remote (CLI-10, REVIEW-1).
+    /// List the conflict hunks in files with git conflict markers.
     ///
-    /// Prints `#N TITLE (AUTHOR) [LABEL]...` lines, most recently updated first (up to 100).
-    /// Exits 2 when they can't be read.
-    Issues {
-        /// Words to search for, in GitHub's search syntax, e.g. `label:bug crash`.
-        query: Vec<String>,
-        /// List closed issues instead of open ones.
-        #[arg(long, conflicts_with = "all")]
-        closed: bool,
-        /// List open and closed issues.
-        #[arg(long)]
-        all: bool,
+    /// Exits 1 when any file has a conflict, 2 when a file can't be read or has malformed
+    /// markers.
+    Conflicts {
+        /// Files to read; the repository's unmerged text files when omitted.
+        files: Vec<PathBuf>,
     },
-    /// Serve the agent API over MCP on stdin and stdout (CLI-6, AGENT-1).
+    /// Settle the obvious conflicts of the current merge, rebase, or cherry-pick.
     ///
-    /// Each server is one agent session with its own window, opened on its first `open`.
-    /// Connects to the app on the first tool call, starting it when it is not running. Set
-    /// up Claude Code with `claude mcp add detente -- detente mcp`.
-    Mcp,
-    /// Call an agent tool from the shell, for agents without MCP (CLI-12, AGENT-10).
+    /// Does what the app's magic wand does to each unmerged file. A file that resolves fully is
+    /// written and staged. Any other is rewritten with only its remaining conflicts, as
+    /// diff3-style markers, when anything in it was resolved; one with nothing resolved keeps
+    /// git's markers. A file edited by hand since the merge wrote it is left as it is, unless
+    /// --force. Exits 1 when conflicts remain, 2 on errors.
+    Resolve {
+        /// Unmerged files to resolve; all of them when omitted.
+        files: Vec<PathBuf>,
+        /// Print what would be resolved without writing or staging anything.
+        #[arg(long)]
+        dry_run: bool,
+        /// Resolve files edited by hand too, overwriting the edits.
+        #[arg(long)]
+        force: bool,
+        /// Keep one side of files that are not text merges (deleted on a side, binary, a link,
+        /// or a submodule): its version, or no file when that side deleted it.
+        #[arg(long, value_enum, requires = "files")]
+        keep: Option<KeepSide>,
+    },
+    /// Sign in to GitHub, and check the token used.
+    ///
+    /// The settings file's `[github]` table picks where the token comes from: `token = "auto"`
+    /// (the default: the keychain, else `gh auth token`, else the variable `token_env` names,
+    /// `GITHUB_TOKEN` by default), `"gh"`, `"env"`, or `"keychain"`.
+    Auth {
+        #[command(subcommand)]
+        action: Auth,
+    },
+    /// Print, edit, or check the settings file.
+    ///
+    /// Without an action, prints the file. The file is `~/.config/detente/config.toml`, or the
+    /// one `DETENTE_CONFIG` names.
+    Config {
+        #[command(subcommand)]
+        action: Option<Config>,
+    },
+    /// Print the link to give someone for a page on GitHub: GitHub's, the site's, or the app's.
+    ///
+    /// The setting `[agent] links` says which. `github` (the default) prints it as it is, `web` its page on the site `[web] url` names,
+    /// and `desktop` a `detente://` link, which opens it in the app. A page the site or the app
+    /// does not show keeps its GitHub link. Agents run it before giving the user a link.
+    Link {
+        /// Links to pull requests, issues, commits, files, or runs on GitHub.
+        #[arg(required = true)]
+        urls: Vec<String>,
+        /// Where they lead, whatever the setting says.
+        #[arg(long, value_enum)]
+        to: Option<LinksTo>,
+    },
+    /// Call an agent tool from the shell, for agents without MCP.
     ///
     /// Runs one tool of `detente mcp` with ARGS, a JSON object (`-` reads it from standard
     /// input), and prints its result as JSON, e.g.
@@ -182,15 +219,22 @@ enum Command {
         #[arg(long)]
         session: Option<String>,
     },
-    /// Wait for the user to answer a question, finish a tour, or decide on a proposed patch
-    /// in the detente window, then print the result as JSON (AGENT-4), or for a message they
-    /// send from it (AGENT-9).
+    /// Serve the agent tools over MCP, on standard input and output.
     ///
+    /// Each server is one agent session with its own window, opened on its first `open`.
+    /// Connects to the app on the first tool call, starting it when it is not running. Set
+    /// up Claude Code with `claude mcp add detente -- detente mcp`.
+    Mcp,
+    /// Wait for an answer to an agent's question, tour, or patch, or for a message.
+    ///
+    /// Waits until the user answers the question, finishes the tour, or decides on the patch in
+    /// the detente window, then prints the result as JSON; or until they send a message from it.
     /// The MCP tools `ask`, `tour`, and `propose_patch` return this command for an agent to
     /// run in the background. `detente wait message` leaves the messages for `get_messages`
     /// to read. Exits 1 when `--timeout` passes first (printing the pending result), 2 when
     /// the app can't be reached or has no such item.
     Wait {
+        /// What to wait for.
         what: Waited,
         /// The question, tour, or proposal id; none for a message.
         id: Option<u64>,
@@ -201,48 +245,22 @@ enum Command {
         #[arg(long)]
         timeout: Option<u64>,
     },
-    /// Set and check the GitHub token (ARCH-3).
+    /// Print a completion script for a shell.
     ///
-    /// The settings file's `[github]` table picks where the token comes from: `token = "auto"`
-    /// (the default: the keychain, else `gh auth token`, else the variable `token_env` names,
-    /// `GITHUB_TOKEN` by default), `"gh"`, `"env"`, or `"keychain"`.
-    Auth {
-        #[command(subcommand)]
-        action: Auth,
+    /// E.g. `detente completions bash > ~/.local/share/bash-completion/completions/detente`.
+    Completions {
+        /// The shell to complete in.
+        shell: clap_complete::Shell,
     },
-    /// Print the link to give for each page on GitHub, as the setting `[agent] links` says
-    /// (AGENT-12).
+    /// Print the man page, or write one per command to a directory.
     ///
-    /// `github` (the default) prints it as it is, `web` its page on the site `[web] url` names,
-    /// and `desktop` a `detente://` link, which opens it in the app. A page the site or the app
-    /// does not show keeps its GitHub link. Agents run it before giving the user a link.
-    Link {
-        #[arg(required = true)]
-        urls: Vec<String>,
-        /// Where they lead, whatever the setting says.
-        #[arg(long, value_enum)]
-        to: Option<LinksTo>,
-    },
-    /// Print the settings file, open it in an editor, or print where it is (WORKSP-12).
-    ///
-    /// Without an action, prints the file. The file is `~/.config/detente/config.toml`, or the
-    /// one `DETENTE_CONFIG` names.
-    Config {
-        #[command(subcommand)]
-        action: Option<Config>,
-    },
-    /// Print a completion script for a shell (CLI-11), e.g.
-    /// `detente completions bash > ~/.local/share/bash-completion/completions/detente`.
-    Completions { shell: clap_complete::Shell },
-    /// Print the man page, as roff, or write it and one page per command to a directory (CLI-11),
-    /// e.g. `detente man --dir ~/.local/share/man/man1`.
+    /// E.g. `detente man --dir ~/.local/share/man/man1`. A page is printed as roff.
     Man {
         /// Write `detente.1` and a `detente-COMMAND.1` for each command into this directory.
         #[arg(long)]
         dir: Option<PathBuf>,
     },
-    /// Put detente among the desktop's applications, and open `detente://` links with it
-    /// (Linux, CLI-15).
+    /// Put detente among the desktop's applications, and open `detente://` links with it.
     ///
     /// Writes `detente.desktop` and its icon under `~/.local/share` and prints their paths. Run it
     /// again when detente is moved. `Detente.app` does the same on macOS by being installed.
@@ -252,13 +270,14 @@ enum Command {
         #[arg(long)]
         remove: bool,
     },
-    /// Run the app with no window, serving `detente open` and agents (ARCH-6).
+    /// Run the app with no window, serving `detente open` and agents.
     #[command(hide = true)]
     Serve,
-    /// Send one command to the app as JSON (ARCH-6), e.g. `{"command":"get_layout"}`, and
-    /// print its outcome as JSON. For scripts and the acceptance suite.
+    /// Send one command to the app as JSON, e.g. `{"command":"get_layout"}`, and print its
+    /// outcome as JSON. For scripts and the acceptance suite.
     #[command(hide = true)]
     Send {
+        /// The command, as a JSON object.
         command: String,
         /// Send to the window with this id.
         #[arg(long, conflicts_with = "new_window")]
@@ -266,7 +285,7 @@ enum Command {
         /// Send to a new window.
         #[arg(long)]
         new_window: bool,
-        /// Send as the agent session with this label (AGENT-1).
+        /// Send as the agent session with this label.
         #[arg(long)]
         session: Option<String>,
     },
@@ -337,7 +356,7 @@ enum Config {
     /// Print the default key bindings on this platform (context, keys, action), then the
     /// settings file's `[keys]`.
     Keys,
-    /// Print the path of the app's socket (ARCH-6): `DETENTE_SOCKET`, else the setting
+    /// Print the path of the app's socket: `DETENTE_SOCKET`, else the setting
     /// `socket`, else the default place. Exits 2 when it can't be made.
     Socket,
 }
@@ -545,6 +564,9 @@ fn resolve(files: &[PathBuf], dry_run: bool, force: bool, side: Option<KeepSide>
         }
     };
     let mut failed = false;
+    if files.is_empty() && session.files.is_empty() && session.other.is_empty() {
+        eprintln!("no unmerged files");
+    }
     if !files.is_empty() {
         let root = std::fs::canonicalize(repo.root()).unwrap_or_else(|_| repo.root().into());
         let mut wanted = Vec::new();
@@ -630,7 +652,8 @@ fn resolve(files: &[PathBuf], dry_run: bool, force: bool, side: Option<KeepSide>
             }
             Ok(left) => {
                 remaining = true;
-                let _ = writeln!(out, "{}: {left} conflicts left", path.display());
+                let s = if left == 1 { "" } else { "s" };
+                let _ = writeln!(out, "{}: {left} conflict{s} left", path.display());
             }
             Err(error) => {
                 eprintln!("error: {}: {error}", path.display());
@@ -674,6 +697,9 @@ fn conflicts(files: &[PathBuf]) -> ExitCode {
         false => files.iter().map(named).collect(),
         true => match unmerged_texts() {
             Ok((texts, others)) => {
+                if texts.is_empty() && !others {
+                    eprintln!("no unmerged files");
+                }
                 any = others;
                 texts
             }
@@ -686,7 +712,7 @@ fn conflicts(files: &[PathBuf]) -> ExitCode {
     for (name, path) in &files {
         let shown = name.display();
         let parsed = std::fs::read_to_string(path)
-            .map_err(|e| e.to_string())
+            .map_err(|e| detente_core::files::said(&e))
             .and_then(|text| conflict::parse(&text).map_err(|e| e.to_string()));
         match parsed {
             Ok(found) => {
@@ -1235,8 +1261,9 @@ fn say_kept(host: &str, token: &str, offline: bool) {
                     github::OTHER_TOKENS
                 ),
                 Ok(installed) => {
+                    let s = if installed.count == 1 { "" } else { "s" };
                     println!(
-                        "the GitHub App is installed for {} account(s)",
+                        "the GitHub App is installed for {} account{s}",
                         installed.count
                     );
                     for lacking in installed.lacking {
@@ -1327,6 +1354,19 @@ fn read_token() -> Result<String, String> {
     }
 }
 
+/// `error`, of opening `arg`, with `arg` before it unless it starts with the file's own path.
+#[cfg(unix)]
+fn naming(arg: &str, error: &str) -> String {
+    let (path, _) = detente_core::command::parse_location(arg);
+    let named = error
+        .split_once(": ")
+        .map(|(of, _)| std::path::Path::new(of));
+    match path.file_name().is_some() && named.and_then(|of| of.file_name()) == path.file_name() {
+        true => error.to_owned(),
+        false => format!("{arg}: {error}"),
+    }
+}
+
 #[cfg(unix)]
 fn open(paths: &[String], rev: Option<String>, mut target: Target) -> ExitCode {
     use detente_core::command::{self, Outcome};
@@ -1348,6 +1388,9 @@ fn open(paths: &[String], rev: Option<String>, mut target: Target) -> ExitCode {
                 repo: cwd.clone(),
                 link: arg.clone(),
             }),
+            false if rev.is_none() && cwd.join(command::parse_location(arg).0).is_dir() => {
+                Err(format!("{arg}: a folder; `detente {arg}` opens it"))
+            }
             false => command::open_command(&cwd, arg, rev.clone(), None),
         };
         let open = match open {
@@ -1376,7 +1419,7 @@ fn open(paths: &[String], rev: Option<String>, mut target: Target) -> ExitCode {
                 failed = true;
             }
             Ok(Err(error)) => {
-                eprintln!("error: {arg}: {error}");
+                eprintln!("error: {}", naming(arg, &error));
                 failed = true;
             }
             Err(error) => {
@@ -2153,6 +2196,29 @@ fn serve() -> ExitCode {
     ExitCode::from(2)
 }
 
+/// Says that nothing is at `path`, given as `detente PATH`: a single word may have been meant as
+/// a command, and the one most like it is named.
+fn nothing_at(path: &std::path::Path) -> String {
+    use clap::CommandFactory;
+
+    let shown = path.display().to_string();
+    if path.components().count() > 1 {
+        return format!("{shown}: no such file or folder");
+    }
+    let mut command = Cli::command();
+    command.build();
+    let like = (command.get_subcommands().filter(|c| !c.is_hide_set()))
+        .map(|c| (strsim::jaro(c.get_name(), &shown), c.get_name()))
+        // As clap has it for the names it corrects itself.
+        .filter(|(likeness, _)| *likeness > 0.7)
+        .max_by(|(a, _), (b, _)| a.total_cmp(b));
+    let commands = match like {
+        Some((_, name)) => format!("did you mean `detente {name}`?"),
+        None => "`detente help` lists the commands".to_owned(),
+    };
+    format!("{shown}: no such file, folder, or command; {commands}")
+}
+
 #[cfg(feature = "gui")]
 fn open_gui(path: Option<PathBuf>) -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -2160,7 +2226,14 @@ fn open_gui(path: Option<PathBuf>) -> ExitCode {
     let path = match path {
         // A link is no path from here.
         Some(path) if (path.to_str()).is_some_and(detente_core::links::is_url) => Some(path),
-        Some(path) => Some(cwd.join(path)),
+        Some(path) => {
+            let there = cwd.join(&path);
+            if there.symlink_metadata().is_err() {
+                eprintln!("error: {}", nothing_at(&path));
+                return ExitCode::from(2);
+            }
+            Some(there)
+        }
         None => (!detente_core::git::Repo::is_outside(&cwd)).then_some(cwd),
     };
     // An app already running opens the window, and this returns (CLI-1).
@@ -2196,8 +2269,16 @@ fn hand_off(path: Option<PathBuf>) -> Option<Result<(), String>> {
 }
 
 #[cfg(not(feature = "gui"))]
-fn open_gui(_path: Option<PathBuf>) -> ExitCode {
-    eprintln!("error: this build has no GUI; see `detente --help` for the CLI commands");
+fn open_gui(path: Option<PathBuf>) -> ExitCode {
+    let missing = path.filter(|path| {
+        let link = (path.to_str()).is_some_and(detente_core::links::is_url);
+        !link && path.symlink_metadata().is_err()
+    });
+    let said = match missing {
+        Some(path) => nothing_at(&path),
+        None => "this build has no GUI; see `detente --help` for the CLI commands".to_owned(),
+    };
+    eprintln!("error: {said}");
     ExitCode::from(2)
 }
 
@@ -2295,6 +2376,70 @@ mod tests {
             assert!(reads_only(tool), "{tool}");
         }
         assert!(!reads_only("open_pr"));
+    }
+
+    #[test]
+    fn the_help_says_what_everything_is_and_cites_no_spec() {
+        use clap::CommandFactory;
+
+        fn check(command: &mut clap::Command) {
+            let name = command.get_name().to_owned();
+            let help = command.render_long_help().to_string();
+            for word in help.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')) {
+                let cites = word.split_once('-').is_some_and(|(topic, number)| {
+                    topic.len() >= 3
+                        && topic.chars().all(|c| c.is_ascii_uppercase())
+                        && number.parse::<u32>().is_ok()
+                });
+                assert!(!cites, "{name} cites {word}");
+            }
+            let about = command.get_about().map(ToString::to_string);
+            let about = about.unwrap_or_default();
+            assert!(!about.is_empty(), "{name} says nothing");
+            for argument in command.get_arguments() {
+                let said = argument.get_help().is_some() || argument.is_hide_set();
+                assert!(said, "{name}: {}", argument.get_id());
+            }
+            for command in command.get_subcommands_mut() {
+                check(command);
+            }
+        }
+        let mut command = Cli::command();
+        command.build();
+        check(&mut command);
+
+        // Each line of the list fits a wide terminal.
+        for listed in command.get_subcommands().filter(|c| !c.is_hide_set()) {
+            let about = listed.get_about().map(ToString::to_string);
+            let about = about.unwrap_or_default();
+            assert!(about.len() <= 100, "{}: {about}", listed.get_name());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_open_names_its_file_once() {
+        assert_eq!(
+            naming("a.rs:3", "src/a.rs: no such file"),
+            "src/a.rs: no such file"
+        );
+        assert_eq!(naming("a.rs", "no such window"), "a.rs: no such window");
+        assert_eq!(naming("..", "src: x"), "..: src: x");
+    }
+
+    #[test]
+    fn a_path_with_nothing_there_may_be_a_mistyped_command() {
+        let said = |path: &str| nothing_at(std::path::Path::new(path));
+        assert_eq!(
+            said("status"),
+            "status: no such file, folder, or command; `detente help` lists the commands"
+        );
+        assert_eq!(
+            said("reveiw"),
+            "reveiw: no such file, folder, or command; did you mean `detente review`?"
+        );
+        assert!(!said("serv").contains("`detente serve`"), "a hidden one");
+        assert_eq!(said("src/gone.rs"), "src/gone.rs: no such file or folder");
     }
 
     #[test]

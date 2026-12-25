@@ -88,7 +88,7 @@ fn leaves_real_conflicts_as_diff3_markers() {
         .args(["resolve", "file"])
         .assert()
         .code(1)
-        .stdout("file: 1 conflicts left\n");
+        .stdout("file: 1 conflict left\n");
     assert_eq!(
         std::fs::read_to_string(d.join("file")).unwrap(),
         "A b C\nkeep\n<<<<<<< ours\nx = 2\n||||||| base\nx = 1\n=======\nx = 3\n>>>>>>> theirs\n"
@@ -109,7 +109,7 @@ fn a_file_with_nothing_resolved_keeps_gits_markers() {
         .args(["resolve", "file"])
         .assert()
         .code(1)
-        .stdout("file: 1 conflicts left\n");
+        .stdout("file: 1 conflict left\n");
     assert_eq!(std::fs::read_to_string(d.join("file")).unwrap(), before);
     assert_eq!(
         git(d, &["diff", "--name-only", "--diff-filter=U"]),
@@ -315,7 +315,7 @@ fn takes_files_added_on_both_sides_as_git_wrote_them() {
         .arg("resolve")
         .assert()
         .code(1)
-        .stdout("file: 1 conflicts left\n");
+        .stdout("file: 1 conflict left\n");
 }
 
 #[cfg(unix)]

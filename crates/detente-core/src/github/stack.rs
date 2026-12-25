@@ -26,11 +26,11 @@ impl StackPlace {
     /// The fields of a pull request [`StackPlace::read`] reads.
     const FIELDS: &str = "stackEntry { position stack { number size } }";
 
-    /// ` 2 of 3 in stack 9`, or nothing for one in none.
+    /// `2 of 3 in stack 9`, or nothing for one in none.
     pub(super) fn text(place: Option<StackPlace>) -> String {
         place.map_or(String::new(), |place| {
             let (at, size, stack) = (place.position, place.size, place.stack);
-            format!(" {at} of {size} in stack {stack}")
+            format!("{at} of {size} in stack {stack}")
         })
     }
 

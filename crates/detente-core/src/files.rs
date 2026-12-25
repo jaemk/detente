@@ -28,7 +28,16 @@ fn is_there(path: &Path) -> bool {
 }
 
 fn failed(what: &str, path: &Path, error: std::io::Error) -> String {
-    format!("could not {what} {}: {error}", path.display())
+    format!("could not {what} {}: {}", path.display(), said(&error))
+}
+
+/// What `error` says, without the system's number for it (`(os error 2)`).
+pub fn said(error: &std::io::Error) -> String {
+    let said = error.to_string();
+    match said.rfind(" (os error ") {
+        Some(at) => said[..at].to_owned(),
+        None => said,
+    }
 }
 
 /// Makes the directories `path` is to be in.
