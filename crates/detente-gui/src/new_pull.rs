@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use detente_core::git::{Commit, Repo};
 use detente_core::github::{
-    self, Brings, Client, HeadBranch, OpenBranch, PullRequest, PullState, PullTarget,
+    self, Brings, Client, HeadBranch, OpenBranch, PullRequest, PullState, PullTarget, PullTemplate,
 };
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
@@ -16,6 +16,7 @@ use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*, px};
 
 use crate::diff::GitHub;
 use crate::picker::{self, Choice, Choose, Chosen, Pick, Picking, Toggle};
+use crate::templates::Start;
 use crate::tree::Checkout;
 use crate::workspace::Workspace;
 
@@ -86,6 +87,12 @@ pub struct NewPullForm {
     pub sending: bool,
     /// Why the branch could not be read, or the pull request not opened.
     pub error: Option<String>,
+    /// What the user chose for the description to start from: a template by its name, or
+    /// `None` for the commits.
+    start: Option<Option<String>>,
+    /// What was asked about, by its place among them, as choosing it would replace what is
+    /// written.
+    replacing: Option<usize>,
     /// The title and description last suggested: replaced by the next suggestion while the
     /// boxes hold them.
     suggested: (String, String),
@@ -132,6 +139,23 @@ impl NewPullForm {
         };
         typed(&title, &self.suggested.0, &self.drafted.0)
             || typed(&body, &self.suggested.1, &self.drafted.1)
+    }
+
+    /// The template the description starts from; `None` for the commits.
+    fn template(&self) -> Option<&PullTemplate> {
+        let target = self.target.as_ref()?;
+        match &self.start {
+            None => target.usual_template(),
+            Some(name) => {
+                let name = name.as_ref()?;
+                target.templates.iter().find(|t| t.name == *name)
+            }
+        }
+    }
+
+    /// The title and description to start from.
+    fn suggestion(&self) -> (String, String) {
+        github::suggest(&self.commits, self.template().map(|t| &*t.body))
     }
 
     /// The open pull request whose branch it is opened into.
@@ -455,6 +479,8 @@ impl Workspace {
                 loading: false,
                 sending: false,
                 error: None,
+                start: None,
+                replacing: None,
                 suggested: Default::default(),
                 drafted: Default::default(),
                 seen: None,
@@ -550,14 +576,87 @@ impl Workspace {
         }
     }
 
+    /// Starts the description from the commits, `at` 0, or from one of the repository's templates
+    /// after them, asking first when that would replace what is written; `replace` is the answer
+    /// to having been asked.
+    pub fn use_pull_template(
+        &mut self,
+        at: usize,
+        replace: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((_, form)) = self.new_pull_shown() else {
+            return;
+        };
+        let templates = form.target.as_ref().map_or(&[][..], |t| &t.templates[..]);
+        let name = at.checked_sub(1).map(|at| templates.get(at));
+        let name = match name {
+            Some(None) => return,
+            Some(Some(template)) => Some(template.name.clone()),
+            None => None,
+        };
+        if form.sending {
+            return;
+        }
+        cx.notify();
+        let last = form.start.replace(name);
+        let next = form.suggestion().1;
+        let body = form.body.read(cx).value();
+        if !replace && differs(&body, &form.suggested.1) && body.trim() != next.trim() {
+            form.start = last;
+            form.replacing = Some(at);
+            return;
+        }
+        form.replacing = None;
+        form.suggested.1 = next.clone();
+        let body_box = form.body.clone();
+        body_box.update(cx, |state, cx| state.set_value(next, window, cx));
+    }
+
+    /// Drops the question whether to replace the description.
+    pub fn keep_pull_text(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, form)) = self.new_pull_shown() {
+            form.replacing = None;
+            cx.notify();
+        }
+    }
+
+    /// What the description can start from, when the repository has templates.
+    fn new_pull_starts(&self, form: &NewPullForm, cx: &Context<Self>) -> Option<AnyElement> {
+        let templates = &form.target.as_ref()?.templates;
+        if templates.is_empty() {
+            return None;
+        }
+        let commits = Start {
+            name: "Commits".into(),
+            about: "Describe it by its commits".into(),
+        };
+        let named = templates.iter().map(|template| Start {
+            name: template.name.clone().into(),
+            about: "Start from this template".into(),
+        });
+        let starts: Vec<Start> = std::iter::once(commits).chain(named).collect();
+        let used = form.template();
+        let used = used.and_then(|used| templates.iter().position(|t| t == used));
+        crate::templates::choices(
+            "new-pull",
+            &starts,
+            Some(used.map_or(0, |at| at + 1)),
+            form.replacing,
+            form.sending,
+            (Self::use_pull_template, Self::keep_pull_text),
+            cx,
+        )
+    }
+
     /// Fills the form's boxes with what the commits or the repository's template suggest, where
     /// nothing else was typed.
     fn suggest_new_pull(&mut self, root: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = self.new_pulls.get_mut(root) else {
             return;
         };
-        let template = form.target.as_ref().and_then(|t| t.template.as_deref());
-        let (title, body) = github::suggest(&form.commits, template);
+        let (title, body) = form.suggestion();
         let (old_title, old_body) =
             std::mem::replace(&mut form.suggested, (title.clone(), body.clone()));
         let (title_box, body_box) = (form.title.clone(), form.body.clone());
@@ -1012,7 +1111,9 @@ impl Workspace {
             (false, None) => "Open",
         };
         let people = (form.head.as_ref()).and_then(|_| self.new_pull_people(form, cx));
+        let starts = (form.head.as_ref()).and_then(|_| self.new_pull_starts(form, cx));
         panel
+            .children(starts)
             .child(Input::new(&form.title).disabled(form.sending))
             .child(
                 crate::comments::markdown_box("new-pull", &form.body, forms_page(&form.head))

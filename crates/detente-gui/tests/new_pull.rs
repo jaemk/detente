@@ -618,3 +618,67 @@ fn what_it_changes_is_shown_before_it_is_opened(cx: &mut TestAppContext) {
     let url = "https://github.com/o/n/compare/main...fix?expand=1";
     assert_eq!(vcx.opened_url().as_deref(), Some(url));
 }
+
+#[gpui::test]
+fn the_description_starts_from_a_template_or_the_commits(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let (_bare, work) = work_tree(dir.path());
+    let d = work.as_path();
+    git(d, &["switch", "-q", "-c", "fix"]);
+    commit(d, "fix it\n\nIt was broken.");
+    cx.update(|cx| {
+        cx.set_global(Recent(None));
+        cx.set_global(GitHub(Arc::new(|_: &str| {
+            Ok(Client::new(Box::new(|_: Value| {
+                Ok(json!({"data": {
+                    "viewer": {"id": "U_me", "login": "me"},
+                    "repository": {
+                        "id": "R", "viewerPermission": "WRITE",
+                        "defaultBranchRef": {"name": "main"},
+                        "pullRequestTemplates": [
+                            {"filename": "bug.md", "body": "## Bug"},
+                            {"filename": "PULL_REQUEST_TEMPLATE.md", "body": "## What"}],
+                        "pullRequests": {"nodes": []}, "others": {"nodes": []}}}}))
+            })))
+        })));
+    });
+    let (vcx, ws) = opened(d, cx);
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        vcx.run_until_parked();
+        let bounds = vcx.debug_bounds(selector).expect(selector);
+        vcx.simulate_click(bounds.center(), Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let body = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| form(&ws, cx).body.read(cx).value().to_string())
+    };
+    vcx.dispatch_action(detente_gui::NewPull);
+    vcx.run_until_parked();
+    assert_eq!(
+        body(vcx),
+        "## What",
+        "GitHub's choice, though not the first"
+    );
+    click(vcx, "new-pull-template-1");
+    assert_eq!(body(vcx), "## Bug");
+    click(vcx, "new-pull-template-0");
+    assert_eq!(body(vcx), "It was broken.");
+    // What was chosen stays when the branch is read again.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.read_new_pull(window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(body(vcx), "It was broken.");
+
+    // What was typed is replaced only once that is said.
+    let typed = vcx.update(|_, cx| form(&ws, cx).body.clone());
+    typed.update_in(vcx, |state, window, cx| state.set_value("Mine", window, cx));
+    click(vcx, "new-pull-template-2");
+    assert_eq!(body(vcx), "Mine");
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.keep_pull_text(cx)));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("new-pull-replace").is_none());
+    click(vcx, "new-pull-template-2");
+    click(vcx, "new-pull-replace");
+    assert_eq!(body(vcx), "## What");
+    assert!(vcx.debug_bounds("new-pull-replace").is_none());
+}

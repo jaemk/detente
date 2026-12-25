@@ -8,12 +8,13 @@ use detente_core::github::{IssueTarget, IssueTemplate, Label, NewIssue, Person, 
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
-use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, StyledExt, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*};
 
 use crate::diff::GitHub;
 use crate::new_pull::differs;
 use crate::picker::{self, Choice, Choose, Chosen, Pick, Picking, Toggle};
+use crate::templates::Start;
 use crate::workspace::Workspace;
 
 /// An issue being written for a work tree's repository.
@@ -420,7 +421,7 @@ impl Workspace {
     /// The form, drawn in the list panel.
     pub(crate) fn new_issue_panel(&self, root: &Path, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (muted, danger, warning) = (theme.muted_foreground, theme.danger, theme.warning);
+        let (muted, danger) = (theme.muted_foreground, theme.danger);
         let Some(form) = self.new_issues.get(root) else {
             return div().into_any_element();
         };
@@ -465,58 +466,24 @@ impl Workspace {
             None => "New issue".into(),
         };
         let templates = form.target.as_ref().map_or(&[][..], |t| &t.templates[..]);
-        let buttons = templates.iter().enumerate().map(|(i, template)| {
-            let button = Button::new(("new-issue-template", i))
-                .outline()
-                .xsmall()
-                .label(template.name.clone())
-                .selected(form.template.as_ref() == Some(&template.name))
-                .disabled(form.sending)
-                .when(!template.about.is_empty(), |b| {
-                    b.tooltip(template.about.clone())
-                })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.use_issue_template(i, false, window, cx)
-                }));
-            div()
-                .debug_selector(move || format!("new-issue-template-{i}"))
-                .child(button)
-        });
-        let choose = (!templates.is_empty()).then(|| {
-            h_flex()
-                .flex_wrap()
-                .gap_1()
-                .children(buttons.collect::<Vec<_>>())
-        });
-        let asked = form.replacing.and_then(|at| {
-            let name = templates.get(at)?.name.clone();
-            let replace = Button::new("new-issue-replace")
-                .xsmall()
-                .label("Replace")
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.use_issue_template(at, true, window, cx)
-                }));
-            let keep = Button::new("new-issue-keep")
-                .xsmall()
-                .ghost()
-                .label("Not yet")
-                .on_click(cx.listener(|this, _, _, cx| this.keep_issue_text(cx)));
-            Some(
-                h_flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .items_center()
-                    .text_xs()
-                    .text_color(warning)
-                    .child(format!("Replace what is written with {name}?"))
-                    .child(
-                        div()
-                            .debug_selector(|| "new-issue-replace".into())
-                            .child(replace),
-                    )
-                    .child(keep),
-            )
-        });
+        let starts: Vec<Start> = (templates.iter())
+            .map(|template| Start {
+                name: template.name.clone().into(),
+                about: template.about.clone().into(),
+            })
+            .collect();
+        let used = templates
+            .iter()
+            .position(|template| form.template.as_ref() == Some(&template.name));
+        let choose = crate::templates::choices(
+            "new-issue",
+            &starts,
+            used,
+            form.replacing,
+            form.sending,
+            (Self::use_issue_template, Self::keep_issue_text),
+            cx,
+        );
         let gets = form.target.as_ref().and_then(|target| {
             if !target.may_triage() {
                 let template = form.written_from()?;
@@ -546,7 +513,6 @@ impl Workspace {
             .child(header)
             .child(div().text_sm().font_semibold().child(heading))
             .children(choose)
-            .children(asked)
             .child(Input::new(&form.title).disabled(form.sending))
             .child(
                 crate::comments::markdown_box("new-issue", &form.body, page).disabled(form.sending),

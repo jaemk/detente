@@ -69,6 +69,7 @@ pub mod sign_in;
 pub mod start;
 pub mod start_agent;
 pub mod tab_stops;
+mod templates;
 pub mod test_run;
 pub mod tours;
 pub mod tree;
