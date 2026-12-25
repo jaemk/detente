@@ -10,7 +10,7 @@ use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
 
 use crate::chrome::PathText;
@@ -194,7 +194,9 @@ impl Workspace {
         if let Some(diff) = self.diff(view) {
             let label = match (title, replaces) {
                 (Some(title), Some(_)) => format!("replace {title}"),
-                (Some(title), None) => format!("proposed: {title}"),
+                (Some(title), None) => {
+                    format!("proposed: {}", crate::chrome::plain_title(title))
+                }
                 (None, _) => "proposed patch".into(),
             };
             diff.update(cx, |diff, cx| {
@@ -541,6 +543,20 @@ impl Workspace {
         Ok(())
     }
 
+    /// Chooses every file of proposal `id`, or none.
+    pub fn choose_patch_files(
+        &mut self,
+        id: u64,
+        all: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let paths = self.proposing(id)?.paths.clone();
+        for path in paths {
+            self.choose_patch_file(id, &path, all, cx)?;
+        }
+        Ok(())
+    }
+
     /// A checkbox for each file of a proposal that changes more than one.
     fn patch_files(&self, p: &Proposing, cx: &mut Context<Self>) -> Option<AnyElement> {
         if p.paths.len() < 2 {
@@ -567,10 +583,7 @@ impl Workspace {
                 )
         });
         Some(
-            v_flex()
-                .id("patch-files")
-                .max_h_40()
-                .overflow_y_scroll()
+            crate::chrome::section_body(("patch-files", id))
                 .gap_1()
                 .children(rows)
                 .into_any_element(),
@@ -701,6 +714,7 @@ impl Workspace {
         let taken = self.taken.as_ref()?;
         let muted = cx.theme().muted_foreground;
         let what = taken.title.clone().unwrap_or_else(|| "patch".into());
+        let pending = self.shown_proposal().is_some();
         let undo = Button::new("undo-patch")
             .ghost()
             .xsmall()
@@ -724,8 +738,8 @@ impl Workspace {
                 cx.notify();
             }));
         let said = match taken.own {
-            true => format!("Replaced {what}"),
-            false => format!("Accepted {what}"),
+            true => format!("Replaced {what}").into_any_element(),
+            false => crate::chrome::title_line(&format!("Accepted {what}"), cx).into_any_element(),
         };
         let line = h_flex()
             .gap_2()
@@ -741,10 +755,9 @@ impl Workspace {
             .child(undo)
             .child(dismiss);
         let files = (taken.files.len() > 1).then(|| {
-            v_flex()
-                .id("taken-files")
-                .max_h_40()
-                .overflow_y_scroll()
+            crate::chrome::section_body("taken-files")
+                // A pending one has the rest of the panel.
+                .when(pending, |d| d.max_h_40())
                 .children(
                     (taken.files.iter().enumerate())
                         .map(|(i, path)| self.taken_file(i, path, taken.undoing, cx)),
@@ -752,6 +765,7 @@ impl Workspace {
         });
         Some(
             v_flex()
+                .min_h_0()
                 .px_3()
                 .py_2()
                 .gap_1()
@@ -829,7 +843,8 @@ impl Workspace {
         }
         Some(
             v_flex()
-                .flex_none()
+                .flex_1()
+                .min_h_0()
                 .children(taken)
                 .children(pending)
                 .into_any_element(),
@@ -913,7 +928,7 @@ impl Workspace {
                     .flex_none()
                     .gap_2()
                     .p_3()
-                    .child(div().text_sm().text_color(muted).child("Edit the patch"))
+                    .child(div().text_sm().font_semibold().child("Edit the patch"))
                     .child(
                         Textarea::new(&editor)
                             .font_family(cx.theme().mono_font_family.clone())
@@ -970,28 +985,52 @@ impl Workspace {
                 this.tell(error, cx);
             }
         });
+        let choose = |name: &'static str, label: &'static str, all: bool| {
+            (Button::new(name).ghost().xsmall())
+                .label(label)
+                .disabled(deciding)
+                .debug_selector(move || name.into())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Err(error) = this.choose_patch_files(id, all, cx) {
+                        this.tell(error, cx);
+                    }
+                }))
+        };
+        let choices = (all > 2).then(|| {
+            (h_flex().flex_none())
+                .child(choose("choose-all-files", "All", true))
+                .child(choose("choose-no-files", "None", false))
+        });
         Some(
             v_flex()
                 .id("proposal")
-                .flex_none()
+                .flex_1()
+                .min_h_0()
                 .gap_2()
                 .p_3()
                 .child(
                     h_flex()
                         .justify_between()
                         .text_sm()
-                        .text_color(muted)
-                        .child(if own { "Replace" } else { "Proposed patch" })
+                        .child(div().font_semibold().child(if own {
+                            "Replace"
+                        } else {
+                            "Proposed patch"
+                        }))
                         .when(pending > 1, |d| {
                             d.child(crate::chrome::pager("patch", at, pending, previous, next))
                         }),
                 )
-                .children(p.title.clone().map(|t| div().child(t)))
-                .child(div().text_xs().text_color(muted).child(if edited {
-                    format!("{files}, edited")
-                } else {
-                    files
-                }))
+                .children((p.title.as_ref()).map(|t| div().child(crate::chrome::title(t, cx))))
+                .child(
+                    (h_flex().justify_between())
+                        .child(div().text_xs().text_color(muted).child(if edited {
+                            format!("{files}, edited")
+                        } else {
+                            files
+                        }))
+                        .children(choices),
+                )
                 .children(self.patch_files(p, cx))
                 .children(
                     p.error

@@ -1803,11 +1803,7 @@ impl DiffView {
             .filter(|m| ids.contains(&m.id))
             .map(|m| {
                 let (id, lines) = (m.id as usize, m.lines);
-                let at = if lines.start == lines.end {
-                    format!("{}", lines.start)
-                } else {
-                    format!("{}-{}", lines.start, lines.end)
-                };
+                let at = lines.to_string();
                 h_flex()
                     .id(("note", id))
                     .items_start()

@@ -132,8 +132,8 @@ the line in the new version); steps are checked before the tour starts. The wind
 oldest open tour below any question: the step number, its place, its note, Agree and Dismiss
 toggles, a comment box, and Back and Next (Done on the last step); f9 and shift-f9 also move.
 A line under the heading has a part for each step, colored by what the user made of it, that shows
-the step when clicked (`Workspace::step_line`). The step number opens a list of the steps, each with its finding's title or its place and what
-the user made of it, and clicking one shows it. End tour, on every step, finishes the tour with
+the step when clicked (`Workspace::step_line`). The step number opens a list of the steps, each with its finding's title, the first line of its
+note, or its place, and what the user made of it, and clicking one shows it. End tour, on every step, finishes the tour with
 what was judged so far.
 When that tour ends, the next open one's step is shown.
 The result is the status (`pending`, `done`, or `cancelled`), the current step, and each step's
@@ -162,7 +162,7 @@ the same names. A finding's place is as for a tour step (AGENT-5) and is checked
 severities are `high`, `medium` (the default), and `low`. The window lists findings by severity
 in the side column, each with a checkbox that chooses it to act on (accepts it; unticked, it
 is open again), and All and None above the list, which choose every finding but the dismissed
-and those in a review, or none (`Workspace::choose_all`). Selecting one shows its code, its body
+and those in a review, or none (`Workspace::choose_all`); a click on the count of a severity does so for those of it. Selecting one shows its code, its body
 (Markdown), a "Not an issue" toggle (dismissed), and a box for a note to the agent (its
 comment) (`crates/detente-gui/tests/findings.rs`, `crates/detente-core/src/mcp.rs`). F10 and
 shift-F10 select the next and previous finding in the list's order, and secondary-alt-a and
@@ -197,7 +197,7 @@ written through a temporary index, so nothing changes) in a tab named after the 
 The side panel shows one pending patch, the oldest at first, with buttons stepping to the others
 when several are pending: its title, how many files it changes, and Accept,
 Reject, and Show; Accept applies it, and if that fails it stays pending with the error. A patch of several files
-lists them with checkboxes, all ticked; Accept applies the ticked ones
+lists them with checkboxes, all ticked, and All and None over them; Accept applies the ticked ones
 (`git apply --include`), is disabled with none, and the result names them in `files` when not
 all. Reject opens a box for a note; Enter, or Reject again, rejects with what it holds, which
 may be nothing, and the result carries it as `note`. Checking,
@@ -305,7 +305,8 @@ support resource subscriptions.
 
 Built: the command `get_messages` and the MCP tool of the same name, which reads the session's
 window (before it has one, the window the user focused last). Send selection in the side
-panel's Message the agent section (shown in a session's window, or while messages wait), or
+panel's Message the agent section (shown in a session's window, or while messages wait, and
+brought to the front to write one), or
 secondary-alt-m, starts a message with the focused view's selection (the cursor's line when
 nothing is selected); Send queues it with the note, and the panel counts those waiting until
 the agent reads them (`crates/detente-gui/tests/workspace.rs`,

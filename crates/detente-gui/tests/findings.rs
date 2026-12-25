@@ -249,7 +249,7 @@ fn findings_are_chosen_and_sent_to_the_agent_to_fix(cx: &mut TestAppContext) {
         ws.update(cx, |ws, cx| {
             ws.triage(3, Triage::Dismissed, cx).unwrap();
             assert_eq!(ws.ask_to_fix(cx), Err("no findings are chosen".into()));
-            ws.choose_all(true, cx);
+            ws.choose_all(true, None, cx);
         })
     });
     assert_eq!(
@@ -257,7 +257,7 @@ fn findings_are_chosen_and_sent_to_the_agent_to_fix(cx: &mut TestAppContext) {
         [Triage::Accepted, Triage::Accepted, Triage::Dismissed],
         "all but those not an issue"
     );
-    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.choose_all(false, cx)));
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.choose_all(false, None, cx)));
     assert_eq!(triage(vcx), [Triage::Open, Triage::Open, Triage::Dismissed]);
 
     // Choose two and note one; the message names them most severe first, with the note.
@@ -289,7 +289,7 @@ fn findings_are_chosen_and_sent_to_the_agent_to_fix(cx: &mut TestAppContext) {
     let sent =
         |vcx: &mut VisualTestContext| -> Vec<bool> { listed(vcx).iter().map(|s| s.sent).collect() };
     vcx.run_until_parked();
-    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.choose_all(true, cx)));
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.choose_all(true, None, cx)));
     assert_eq!(triage(vcx), [Triage::Open, Triage::Open, Triage::Dismissed]);
     assert_eq!(sent(vcx), [true, true, false]);
     // Rewriting the selected one's note, or triaging one, takes the mark off.
@@ -515,4 +515,48 @@ fn open_findings_are_toured_and_triaged_by_the_tour(cx: &mut TestAppContext) {
         run(vcx, Command::TourFindings),
         Err("no findings are open".into())
     );
+}
+
+#[gpui::test]
+fn a_severity_is_chosen_at_once_and_the_actions_stay_in_view(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let mut findings: Vec<_> = (0..40)
+        .map(|_| finding(d, Severity::Low, "b.rs", 1, false))
+        .collect();
+    findings.push(finding(d, Severity::High, "b.rs", 2, false));
+    findings.push(finding(d, Severity::High, "a.rs", 1, false));
+    run(cx, Command::AddFindings { findings }).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let accepted = |vcx: &mut VisualTestContext| -> Vec<u64> {
+        (listed(vcx).iter())
+            .filter(|s| s.status == Triage::Accepted)
+            .map(|s| s.id)
+            .collect()
+    };
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        let at = vcx.debug_bounds(selector).expect(selector).center();
+        vcx.simulate_click(at, gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    // Again, it chooses none of them.
+    click(vcx, "choose-high");
+    assert_eq!(accepted(vcx), [41, 42]);
+    let window = vcx.update(|window, _| window.viewport_size().height);
+    let fix = vcx.debug_bounds("fix-findings").unwrap();
+    assert!(fix.bottom() <= window, "{fix:?} in {window:?}");
+    click(vcx, "choose-high");
+    assert_eq!(accepted(vcx), [0u64; 0]);
+
+    // The one stepped to is scrolled into view, the last in the list here.
+    let top =
+        |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).finding_scroll.offset().y);
+    assert_eq!(top(vcx), gpui::px(0.));
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.step_finding(-1, window, cx)));
+    vcx.run_until_parked();
+    assert!(top(vcx) < gpui::px(0.));
 }

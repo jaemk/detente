@@ -27,7 +27,7 @@ A new window opens with the size and place of the window that was last moved or 
 and right by 28 pixels for each window open, and centered when that place is off every display;
 a workspace window's side panel and file tree open at the widths they were last dragged to,
 and hidden when they were last hidden (a side panel with something waiting for the user still
-shows). A window that was maximized opens maximized, and goes back to the size and place it had
+shows, WORKSP-10). A window that was maximized opens maximized, and goes back to the size and place it had
 before. They are kept in `layout.json` beside `recent.json` (REVIEW-1), written half a second after the
 last change (`detente_gui::layout`, `detente_core::recent::Layout`), with the sections of a pull
 request's conversation that were folded (REVIEW-5). Without the file, windows
@@ -312,10 +312,15 @@ as its edge is dragged to, from 200 pixels to 70% of the window, 360 until then.
 section at a time, with tabs over it when it has more than one (`SideTab`): a section that
 comes takes the front, as does a question, patch, tour, or finding the agent adds, but new
 activity does not; a tab whose section waits on the user and is not shown has a dot
-(`Workspace::side_front`, `crates/detente-gui/tests/questions.rs`). Hide (or secondary-alt-b)
+(`Workspace::side_front`, `crates/detente-gui/tests/questions.rs`). A section's heading and what
+can be done in it stay in view, and what is between them scrolls (`chrome::section_body`,
+`chrome::section_foot`). Hide (or secondary-alt-b)
 folds it to a strip with a button to show it; it starts so while it holds only the activity.
-It shows regardless while the agent waits on something in it, so a question is not missed,
-and while a conversation is open, which leaves no Hide button and no strip for it. Asking for
+Kept hidden from another window, it shows regardless while something in it waits for the user (what the
+agent asks or adds, or a message being written), so a question is not missed; Hide then folds it until the
+agent adds something or the user starts a message, with a dot on the strip while something waits
+(`Workspace::side_waits`, `crates/detente-gui/tests/questions.rs`). It shows regardless
+while a conversation is open, which leaves no Hide button and no strip for it. Asking for
 one of its sections (a tab, the pull request list, a new pull request or issue) shows it in
 that window; the choice kept for the next windows stays (`Workspace::show_side_tab`,
 `crates/detente-gui/tests/pull_list.rs`). (`Workspace::set_side_width`, `Workspace::toggle_side_panel`,

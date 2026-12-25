@@ -7,9 +7,10 @@ use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::radio::Radio;
-use gpui::component::{ActiveTheme, Disableable, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Disableable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
 
+use crate::chrome::PathText;
 use crate::workspace::Workspace;
 
 /// A question asked in a window, and where it stands.
@@ -437,17 +438,12 @@ impl Workspace {
                         .into_any_element(),
                 };
                 let place = option.anchor.as_ref().map(|a| {
-                    let lines = a
-                        .lines
-                        .map(|l| format!(":{}-{}", l.start, l.end))
-                        .unwrap_or_default();
                     let rev = a
                         .rev
                         .as_deref()
                         .map(|r| format!(" @ {}", crate::short_rev(r)))
                         .unwrap_or_default();
-                    let diff = if a.diff { " (changes)" } else { "" };
-                    format!("{}{lines}{rev}{diff}", a.path.display())
+                    format!("{}{rev}", a.describe())
                 });
                 let place = place.or(option.patch.as_ref().map(|_| "a patch".to_string()));
                 h_flex()
@@ -469,8 +465,10 @@ impl Workspace {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(option.label.clone())
-                            .children(place.map(|p| div().text_xs().text_color(muted).child(p))),
+                            .child(crate::chrome::title(&option.label, cx))
+                            .children(place.map(|p| {
+                                (div().truncate_path().text_xs().text_color(muted)).child(p)
+                            })),
                     )
                     .children(keys.get(i).cloned().flatten().map(|keys| {
                         div()
@@ -498,44 +496,50 @@ impl Workspace {
                 .min_h_0()
                 .gap_3()
                 .p_3()
-                .overflow_y_scroll()
                 .child(
                     h_flex()
                         .justify_between()
                         .text_sm()
-                        .text_color(muted)
-                        .child("Question")
+                        .child(div().font_semibold().child("Question"))
                         .when(open > 1, |d| {
                             d.child(crate::chrome::pager("question", at, open, previous, next))
                         }),
                 )
-                .child(crate::markdown::text(
-                    ("question-text", id),
-                    &asked.question.text,
-                ))
-                .child(v_flex().gap_1().children(options))
-                .children(asked.text.as_ref().map(Textarea::new))
                 .child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            Button::new("answer")
-                                .primary()
-                                .label("Answer")
-                                .disabled(!ready)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    match this.submit(id, cx) {
-                                        Ok(_) => this.focus_after_question(window, cx),
-                                        Err(error) => this.tell(error, cx),
-                                    }
-                                })),
-                        )
-                        .child(Button::new("dismiss").ghost().label("Dismiss").on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                this.dismiss_and_refocus(id, window, cx)
-                            }),
+                    crate::chrome::section_body(("question-body", id))
+                        .gap_3()
+                        .child(crate::markdown::text(
+                            ("question-text", id),
+                            &asked.question.text,
                         ))
-                        .child(crate::chrome::send_hint(cx)),
+                        .child(v_flex().gap_1().children(options)),
+                )
+                .child(
+                    crate::chrome::section_foot(cx)
+                        .children(asked.text.as_ref().map(Textarea::new))
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    Button::new("answer")
+                                        .primary()
+                                        .label("Answer")
+                                        .disabled(!ready)
+                                        .debug_selector(|| "answer".into())
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            match this.submit(id, cx) {
+                                                Ok(_) => this.focus_after_question(window, cx),
+                                                Err(error) => this.tell(error, cx),
+                                            }
+                                        })),
+                                )
+                                .child(Button::new("dismiss").ghost().label("Dismiss").on_click(
+                                    cx.listener(move |this, _, window, cx| {
+                                        this.dismiss_and_refocus(id, window, cx)
+                                    }),
+                                ))
+                                .child(crate::chrome::send_hint(cx)),
+                        ),
                 )
                 .into_any_element(),
         )

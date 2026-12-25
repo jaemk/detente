@@ -91,18 +91,6 @@ impl SideTab {
             _ => self.label().to_lowercase(),
         }
     }
-
-    /// Whether the agent waits on the user in it.
-    pub fn waits(self) -> bool {
-        matches!(
-            self,
-            SideTab::Question
-                | SideTab::Patch
-                | SideTab::Tour
-                | SideTab::Findings
-                | SideTab::Messages
-        )
-    }
 }
 
 impl Render for DraggedSide {
@@ -357,6 +345,8 @@ pub struct Workspace {
     pub(crate) removing_findings: Option<crate::findings::Removing>,
     /// The comment box of the finding selected, made with the first findings.
     pub finding_comment: Option<Entity<gpui::component::input::TextareaState>>,
+    /// Where the list of findings is scrolled to.
+    pub finding_scroll: gpui::ScrollHandle,
     /// The agent session the window belongs to (AGENT-1), once one sent it a command.
     pub session: Option<AgentSession>,
     /// What commands did in the window (WORKSP-10), oldest first.
@@ -371,9 +361,12 @@ pub struct Workspace {
     pub activity_collapsed: bool,
     /// The side panel's width in pixels, set by dragging its edge.
     pub side_width: f32,
-    /// Whether the side panel is hidden to a strip. It shows regardless while the agent waits
-    /// on something in it: a question, a proposal, a tour, a finding, or a message.
+    /// Whether the side panel is hidden to a strip. It shows regardless while something in it
+    /// waits for the user, until they put it away.
     pub side_hidden: bool,
+    /// Whether the user hid the side panel while something in it waited for them, which holds
+    /// until the agent adds something.
+    side_put_away: bool,
     /// Whether the user showed the side panel while it held only the activity, which starts
     /// hidden.
     pub side_shown: bool,
@@ -527,6 +520,7 @@ impl Workspace {
             selected_finding: None,
             removing_findings: None,
             finding_comment: None,
+            finding_scroll: gpui::ScrollHandle::new(),
             session: None,
             activity: Vec::new(),
             activity_at: None,
@@ -535,6 +529,7 @@ impl Workspace {
             activity_collapsed: false,
             side_width: SIDE_WIDTH,
             side_hidden: false,
+            side_put_away: false,
             side_shown: false,
             side_tab: None,
             side_present: Vec::new(),
@@ -1700,12 +1695,15 @@ impl Workspace {
 
     /// Hides the side panel to a strip, or shows it again.
     pub fn toggle_side_panel(&mut self, cx: &mut Context<Self>) {
-        if self.side_panel_hidden() {
+        if self.side_folded {
             self.side_hidden = false;
             self.side_shown = true;
         } else {
             self.side_hidden = true;
+            self.side_put_away = true;
         }
+        // Until it is drawn again.
+        self.side_folded = self.side_hidden;
         crate::layout::side_hidden_changed(self.side_hidden, cx);
         cx.notify();
     }
@@ -1714,6 +1712,26 @@ impl Workspace {
     /// hidden by the user, or holding only the activity, which starts hidden.
     pub fn side_panel_hidden(&self) -> bool {
         self.side_hidden || (self.side_present == [SideTab::Activity] && !self.side_shown)
+    }
+
+    /// Whether something in side panel section `tab` waits for the user: what the agent asks or
+    /// proposes, or a message they are writing.
+    fn side_waits(&self, tab: SideTab) -> bool {
+        match tab {
+            SideTab::Question | SideTab::Tour | SideTab::Findings => true,
+            // It also holds the last accepted one, which waits for no one.
+            SideTab::Patch => (self.proposals.iter())
+                .any(|p| p.status == detente_core::command::ProposalStatus::Pending),
+            SideTab::Messages => self.composing.is_some(),
+            _ => false,
+        }
+    }
+
+    /// Brings side panel section `tab`, which waits for the user, to the front, and the panel
+    /// back when they had put it away.
+    pub(crate) fn bring_side_tab(&mut self, tab: SideTab) {
+        self.side_tab = Some(tab);
+        self.side_put_away = false;
     }
 
     /// What the side panel shows, for a client to read.
@@ -4882,11 +4900,10 @@ impl Render for Workspace {
         .flatten()
         .collect();
         let present: Vec<SideTab> = sections.iter().map(|(tab, _)| *tab).collect();
-        // The patch section also holds the last accepted one, which waits for no one.
-        let patch_waits = (self.proposals.iter())
-            .any(|p| p.status == detente_core::command::ProposalStatus::Pending);
-        let waits = move |tab: SideTab| tab.waits() && (tab != SideTab::Patch || patch_waits);
-        let attention = present.iter().any(|&tab| waits(tab));
+        let waiting: Vec<SideTab> = (present.iter().copied())
+            .filter(|&tab| self.side_waits(tab))
+            .collect();
+        let attention = !waiting.is_empty();
         // A section that comes takes the front, as does one the agent adds to; the activity's
         // entries do not.
         let seen = [
@@ -4911,13 +4928,16 @@ impl Render for Workspace {
             .filter(|tab| *tab != SideTab::Activity && !self.side_present.contains(tab));
         if let Some(tab) = added.chain(came).find(|tab| present.contains(tab)) {
             self.side_tab = Some(tab);
+            if waiting.contains(&tab) {
+                self.side_put_away = false;
+            }
         }
         self.side_seen = seen;
         self.side_present = present;
         let front = self.side_front();
         self.sync_file_tree(cx);
         let tree = self.file_tree_panel(window, cx);
-        let hidden = self.side_panel_hidden() && !attention && !open;
+        let hidden = self.side_panel_hidden() && (!attention || self.side_put_away) && !open;
         self.side_folded = hidden;
         let muted = cx.theme().muted_foreground;
         // Tabs over the sections when there is more than one; a waiting one behind another is
@@ -4947,7 +4967,7 @@ impl Render for Workspace {
                         .when(shown, |d| d.bg(active))
                         .hover(|d| d.bg(active))
                         .child(tab.label())
-                        .when(waits(tab) && !shown, |d| {
+                        .when(waiting.contains(&tab) && !shown, |d| {
                             d.child(div().size(px(6.)).rounded_full().bg(warning))
                         })
                         .on_click(cx.listener(move |this, _, _, cx| this.show_side_tab(tab, cx)))
@@ -4970,14 +4990,31 @@ impl Render for Workspace {
                 .border_l_1()
                 .border_color(border);
             if hidden {
-                return column.pt_2().child(
-                    Button::new("show-side")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::PanelRightOpen)
-                        .tooltip("Show the side panel")
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_side_panel(cx))),
-                );
+                let tip = match attention {
+                    true => "Show the side panel, where something waits for you",
+                    false => "Show the side panel",
+                };
+                let dot = attention.then(|| {
+                    div()
+                        .debug_selector(|| "side-waits".into())
+                        .size(px(6.))
+                        .rounded_full()
+                        .bg(cx.theme().warning)
+                });
+                return column
+                    .pt_2()
+                    .gap_1()
+                    .items_center()
+                    .child(
+                        Button::new("show-side")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::PanelRightOpen)
+                            .tooltip(tip)
+                            .debug_selector(|| "show-side".into())
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_side_panel(cx))),
+                    )
+                    .children(dot);
             }
             column = column.child(
                 div()
@@ -5013,6 +5050,7 @@ impl Render for Workspace {
                             .xsmall()
                             .icon(IconName::PanelRightClose)
                             .tooltip("Hide the side panel")
+                            .debug_selector(|| "hide-side".into())
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_side_panel(cx))),
                     )
             });

@@ -30,6 +30,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - During a merge or rebase the changed files that conflict are marked, and lead to the conflicts, as does
   Resolve over the commit message and `merge` beside the branch in the file tree.
 - `detente config check` exits 1 with what is wrong in the settings file.
+- A click on a severity's count over the findings chooses every finding of it, or none.
+- A patch of several files has All and None over its files.
 
 ### Changed
 
@@ -52,6 +54,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Of a long word that changed a little (encoded data, a minified line), a diff fills only what differs.
 - The changed files list says `empty` or `renamed` beside a file with no changed lines.
 - A long name in the file tree keeps its extension in view, and shows whole on hover.
+- What can be done with a question, a tour's step, a patch, and the findings stays in view under what
+  scrolls. A patch's files take the panel's height.
+- The list of a tour's steps gives the first line of each note in place of its file and lines.
+- The titles of findings, patches, and a question's options show code between backticks as code, and a
+  place of one line is `a.rs:20`.
+- `f10` and `shift-f10` scroll the finding they select into view.
 
 ### Fixed
 
@@ -64,6 +72,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   list behind, so `escape` did not close them.
 - What settled a region of a conflicted file no longer covers the end of its result.
 - Conflicts show tabs with their width.
+- Hide folds the side panel whatever is in it, until the agent asks or adds something, with a dot on
+  the strip while something waits. It did nothing in an agent's window, or with a finding, a question, a
+  patch, or a tour open.
+- `ctrl-alt-m` (`alt-cmd-m` on macOS) shows the box it puts the cursor in. With findings or another
+  section in front, the box was behind them.
 - A reviewer who asked for changes and is asked to review again still counts as asking for changes, as on
   GitHub, in the header, the reviewers, what merging waits on, and `get_pull_request` (`blocks`).
 - A change made in the settings tab replaces the settings file in one step, so a full disk or a crash

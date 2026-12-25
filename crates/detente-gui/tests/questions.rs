@@ -686,3 +686,69 @@ fn a_question_in_a_window_not_in_front_is_notified(cx: &mut TestAppContext) {
     run(vcx, ask(vec![choice("yes", None)], false, false)).unwrap();
     assert_eq!(shown(vcx).len(), count, "turned off");
 }
+
+#[gpui::test]
+fn the_side_panel_is_put_away_until_the_agent_adds_something(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    run(cx, ask(vec![choice("yes", None)], false, false)).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let hidden = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        let folded = vcx.update(|_, cx| ws.read(cx).side().unwrap().hidden);
+        assert_eq!(folded, vcx.debug_bounds("show-side").is_some());
+        folded
+    };
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        let at = vcx.debug_bounds(selector).expect(selector).center();
+        vcx.simulate_click(at, gpui::Modifiers::none());
+    };
+    assert!(!hidden(vcx));
+    // Hidden with its question open, the strip marks that something waits.
+    click(vcx, "hide-side");
+    assert!(hidden(vcx));
+    assert!(vcx.debug_bounds("side-waits").is_some());
+    click(vcx, "show-side");
+    assert!(!hidden(vcx));
+
+    // Another question brings it back.
+    click(vcx, "hide-side");
+    assert!(hidden(vcx));
+    run(vcx, ask(vec![choice("yes", None)], false, false)).unwrap();
+    assert!(!hidden(vcx));
+
+    // As does a message the user starts, in front of the questions.
+    click(vcx, "hide-side");
+    assert!(hidden(vcx));
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.compose_message(window, cx)));
+    assert!(!hidden(vcx));
+    let front = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).side_front());
+    assert_eq!(front(vcx), Some(SideTab::Messages));
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.show_side_tab(SideTab::Question, cx)));
+    vcx.run_until_parked();
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.compose_message(window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(front(vcx), Some(SideTab::Messages));
+}
+
+#[gpui::test]
+fn a_long_question_leaves_its_buttons_in_view(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let options = (0..60).map(|i| choice(&format!("option {i}"), None));
+    let question = detente_core::command::Question {
+        text: "It is long.\n\n".repeat(60),
+        options: options.collect(),
+        multiple: false,
+        free_text: true,
+    };
+    run(cx, Command::Ask { question }).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let bottom = vcx.update(|window, _| window.viewport_size().height);
+    let answer = vcx.debug_bounds("answer").unwrap();
+    assert!(answer.bottom() <= bottom, "{answer:?} in {bottom:?}");
+    let last = vcx.debug_bounds("option-mark-59").unwrap();
+    assert!(last.top() > bottom, "{last:?} is scrolled to");
+}

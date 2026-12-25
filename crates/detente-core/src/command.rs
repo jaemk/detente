@@ -18,6 +18,16 @@ pub struct Lines {
     pub end: usize,
 }
 
+/// `3-5`, or `3` for one line.
+impl std::fmt::Display for Lines {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.start == self.end {
+            true => write!(f, "{}", self.start),
+            false => write!(f, "{}-{}", self.start, self.end),
+        }
+    }
+}
+
 impl Lines {
     /// The byte range of these lines in `text`, without the last line's line break: the end
     /// is clamped to the last line, and `None` when `start` is past it or `end < start`.
@@ -340,11 +350,12 @@ pub struct Place {
 }
 
 impl Place {
-    /// `path:start-end`, with ` (changes)` for a diff and ` (#N)` for a pull request.
+    /// `path:start-end` (`path:line` for one), with ` (changes)` for a diff and ` (#N)` for a
+    /// pull request.
     pub fn describe(&self) -> String {
         let lines = self
             .lines
-            .map(|l| format!(":{}-{}", l.start, l.end))
+            .map(|lines| format!(":{lines}"))
             .unwrap_or_default();
         let kind = match self.pull {
             Some(number) => format!(" (#{number})"),
@@ -1246,6 +1257,11 @@ mod tests {
             parse_location("src/lib.rs:12-40"),
             ("src/lib.rs".into(), at(12, 40))
         );
+        // Written as they are read.
+        for lines in ["12", "12-40"] {
+            let (_, read) = parse_location(&format!("src/lib.rs:{lines}"));
+            assert_eq!(read.unwrap().to_string(), lines);
+        }
         assert_eq!(parse_location("a:b"), ("a:b".into(), None), "not a line");
         assert_eq!(
             parse_location("f:0"),

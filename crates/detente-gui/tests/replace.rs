@@ -167,7 +167,11 @@ fn text_is_replaced_in_the_files_chosen_and_taken_back_one_by_one(cx: &mut TestA
     });
     assert_eq!(s.read("a.rs"), "old one\nOld older\n", "not made yet");
 
-    // Only in the files left checked.
+    // Only in the files left checked, of which none is not accepted.
+    s.click("choose-no-files");
+    s.click("accept-patch");
+    assert!(s.pending().is_some());
+    s.click("choose-all-files");
     s.click("patch-file-1");
     s.click("accept-patch");
     assert_eq!(s.read("a.rs"), "new one\nnew older\n");
