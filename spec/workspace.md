@@ -338,7 +338,7 @@ highlight was cleared; those stay listed, dimmed (`crates/detente-gui/tests/work
 list is virtualized, follows what is added unless scrolled up, scrolls to the entry shown, keeps the
 latest 1,000 entries (`ACTIVITY_LIMIT`), and is drawn again every
 30 seconds while it has entries, so the ages move. It also lists the user's own actions, marked
-"you": a highlight made with alt-h, and, in a pull request once GitHub has taken them, a comment
+"you": a highlight made with alt-h, marking the work tree reviewed, and, in a pull request once GitHub has taken them, a comment
 (on lines, in the pending review, or in the conversation), a reply, resolving or unresolving a
 thread, marking a file viewed or unviewed, and submitting or discarding the pending review
 (`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/pulls.rs`). An entry on a

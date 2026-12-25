@@ -2263,8 +2263,12 @@ fn diffs_from_the_last_review_snapshot(cx: &mut TestAppContext) {
         .last_reviewed()
         .unwrap();
     assert_ne!(marked, commit);
-    let listed = vcx.update(|_, cx| w.workspace.read(cx).activity.last().unwrap().summary());
-    assert_eq!(listed, format!("mark reviewed {}", &marked[..7]));
+    let listed = vcx.update(|_, cx| {
+        let entry = w.workspace.read(cx).activity.last().unwrap();
+        (entry.owner, entry.summary())
+    });
+    let own = detente_core::command::Owner::User;
+    assert_eq!(listed, (own, format!("mark reviewed {}", &marked[..7])));
     assert_eq!(
         run(cx, diff(d, "new.rs", Some("reviewed"), None)),
         Err(nothing(" in new.rs"))

@@ -350,6 +350,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   were named after `--`. Pressed a second time it ran the tests of the first time too.
 - An agent's question with a text box no longer takes the focus while you type in a file or another box: the
   rest of what you typed went into the answer.
+- Marking the work tree reviewed is listed as yours in the activity panel, not as the agent's.
 
 ## [0.16.0] - 2026-12-24
 

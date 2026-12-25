@@ -549,7 +549,7 @@ impl Workspace {
         Ok(())
     }
 
-    /// Lists snapshot `commit` in the activity list.
+    /// Lists snapshot `commit`, the user's, in the activity list.
     fn marked_reviewed(&mut self, commit: String, cx: &mut Context<Self>) {
         let shown = self
             .panes()
@@ -558,7 +558,8 @@ impl Workspace {
             .and_then(|pane| pane.tabs.get(pane.active))
             .map(|tab| tab.id);
         let view = shown.or(self.tabs().next().map(|tab| tab.id)).unwrap_or(0);
-        self.record(view, None, Did::Marked { commit }, cx);
+        let did = Did::Marked { commit };
+        self.record_user(view, UserDid { path: None, did }, cx);
     }
 
     /// Whether entry `entry` can still be shown: its view is open or can be opened again, and
