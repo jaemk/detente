@@ -12,7 +12,7 @@ set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
-bash scripts/acceptance.sh open diff pull tour patch settings session docs
+bash scripts/acceptance.sh open diff pull tour patch tests settings session docs
 
 shots="local/acceptance"
 dest="docs/src/images"
@@ -32,6 +32,7 @@ crop docs-question question
 crop tour-step1 tour
 crop docs-findings findings
 crop patch-proposed patch
+crop tests-all tests
 crop session-message message
 crop docs-vim vim
 crop docs-conflicts conflicts

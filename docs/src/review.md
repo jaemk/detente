@@ -61,6 +61,8 @@ Run tests, in Actions (or Review > Run Tests), runs the tests of the pull reques
 
 How many tests failed and passed is said over the output as it is written, and those that failed are listed: a click goes to why. Run failed (or Review > Run Failed Tests Again) runs only those again, for `cargo test`, `cargo nextest run`, `go test`, `pytest`, and `mix test`. Tests of Jest, Vitest, Mocha, Node, and RSpec are counted and listed too. The tab's icon turns green or red, and a window behind others [notifies](settings.md#notifications) when they finish.
 
+![A run of tests: the command, "1 failed, 2 passed", the failed test, and the output with a link to its line](images/tests.png)
+
 The command is in a box at the top of the tab, to edit and run again with enter; it is kept until detente quits. It starts as `[tests]` in the [settings](settings.md) says, or as the usual one for the repository's files: `cargo test`, `go test ./...`, `npm test`, `pytest`, and so on. The copy stays until the tab is closed, so a second run builds only what changed.
 
 With no pull request in front, Run Tests runs the tests of the work tree.

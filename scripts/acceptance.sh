@@ -5,7 +5,8 @@
 # only; needs the packages in .claude/skills/gui/SKILL.md. Nothing reaches GitHub.
 #
 # Usage: scripts/acceptance.sh [SCENARIO...]   (default: all)
-# Scenarios: open diff staging pull list question tour findings patch settings session agent docs
+# Scenarios: open diff staging graph pull list question tour findings patch tests settings session
+# agent docs
 #
 # Writes local/acceptance/: report.md (each screenshot and what it should show), the
 # screenshots, and each scenario's app log. Exits 1 when a check fails.
@@ -23,7 +24,10 @@ export DISPLAY=$GUI_DISPLAY
 # The suite's own settings file, so the user's does not change what it shows, pinned to the
 # light theme so shots do not follow the display's appearance. No language servers: the
 # fixture is inside detente's own workspace, which rust-analyzer would index for each scenario.
-export DETENTE_CONFIG="$out/config.toml"
+# It is where the user's is in a home of the suite's own, as the settings tab shows its path.
+export GUI_HOME="$out/home"
+export DETENTE_CONFIG="$GUI_HOME/.config/detente/config.toml"
+mkdir -p "$GUI_HOME/.config/detente"
 settings() { printf "$1"'\n[lsp]\nenabled = false\n[update]\ncheck = false\n' >"$DETENTE_CONFIG"; }
 settings_light() { settings 'theme = "light"\n'; }
 settings_light
@@ -545,6 +549,88 @@ scenario_patch() {
   check "the work tree is unchanged" "\"$(grep -c 'x \* 3' "$repo/src/lib.rs")\"" '. == "1"'
 }
 
+# A repository of Python with a program that answers as pytest does, one of its tests failing.
+make_shop() { # make_shop DIR
+  mkdir -p "$1/tools"
+  cat >"$1/tools/pytest" <<'PYTEST'
+case "$*" in
+*::test_total*) dots=. ;;
+*::*) dots=F ;;
+*) dots=..F ;;
+esac
+echo "============================= test session starts =============================="
+echo "collected ${#dots} items"
+echo
+printf 'test_shop.py %-60s[100%%]\n\n' "$dots"
+if [ "$dots" = . ]; then
+  echo "============================== 1 passed in 0.01s ==============================="
+  exit
+fi
+cat <<'WHY'
+=================================== FAILURES ===================================
+________________________________ test_discount _________________________________
+
+    def test_discount():
+>       assert total([10, 10], off=2) == 18
+E       assert 20 == 18
+
+test_shop.py:13: AssertionError
+=========================== short test summary info ============================
+FAILED test_shop.py::test_discount - assert 20 == 18
+WHY
+[ "$dots" = F ] || passed=", 2 passed"
+echo "========================= 1 failed$passed in 0.02s =========================="
+exit 1
+PYTEST
+  cat >"$1/shop.py" <<'CODE'
+def total(prices, off=0):
+    """What the prices come to."""
+    return sum(prices)
+CODE
+  cat >"$1/test_shop.py" <<'CODE'
+from shop import total
+
+
+def test_nothing():
+    assert total([]) == 0
+
+
+def test_total():
+    assert total([2, 3]) == 5
+
+
+def test_discount():
+    assert total([10, 10], off=2) == 18
+CODE
+  git -C "$1" init -q -b main
+}
+
+scenario_tests() {
+  local r own="$out/shop"
+  make_shop "$own"
+  settings 'theme = "light"\n[tests]\ncommand = "sh tools/pytest"\n'
+  sleep 1.5
+  r=$(gui send "$(jq -nc --arg repo "$own" '{command:"open", repo:$repo, path:"test_shop.py"}')")
+  check "open opens the tests" "$r" '.outcome == "opened"'
+  shot marks "test_shop.py with a small gray triangle left of the line numbers 4, 8, and 12, where a test starts"
+  focus
+  key ctrl+Home Down Down Down Down Down Down Down
+  key ctrl+shift+R
+  sleep 2
+  shot one "a tab 'Tests: shop' with a green icon: 'sh tools/pytest' in the command box, a dark 'Run again' and a pale 'Run all' beside it, under it '1 passed in' some time, 'in the work tree, only test_total', and the output, its last line green"
+  key ctrl+shift+P
+  gui type "run tests"
+  sleep 0.5
+  key Return
+  sleep 2
+  shot all "the same tab with a red icon and no 'Run again': 'Run failed' and a dark 'Run' instead, '1 failed, 2 passed in' some time, 'in the work tree', test_shop.py::test_discount listed under it with a red cross, and in the output test_shop.py:13 underlined as a link on a filled line"
+  key Return
+  sleep 1
+  reaches "enter opens the failure's file" '.focused == 1'
+  shot failure "test_shop.py with the cursor on line 13, the assert of test_discount"
+  settings_light
+}
+
 scenario_settings() {
   local r
   r=$(gui send "$(jq -nc --arg repo "$repo" --arg base "$fork" --arg rev "$head" \
@@ -714,7 +800,7 @@ scenario_docs() {
   kill "$app" 2>/dev/null || true
 }
 
-all=(open diff staging graph pull list question tour findings patch settings session agent docs)
+all=(open diff staging graph pull list question tour findings patch tests settings session agent docs)
 wanted=("$@")
 [ ${#wanted[@]} -gt 0 ] || wanted=("${all[@]}")
 
