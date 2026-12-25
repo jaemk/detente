@@ -640,12 +640,34 @@ pub(super) fn reviewers(node: &Value) -> Vec<Reviewer> {
     all
 }
 
-/// The head commit's combined check state and its first page of checks, as GitHub has them (see
-/// [`latest_checks`]).
+/// The head commit's combined check state, and its first page of checks as GitHub has them (see
+/// [`latest_checks`]). GitHub's state counts the checks a later run has again, cancelled ones as
+/// failed: with such ones, and all checks on the page, it is of the others.
 pub(super) fn checks(node: &Value) -> (Option<String>, Vec<Value>) {
     let rollup = &node["commits"]["nodes"][0]["commit"]["statusCheckRollup"];
-    let contexts = nodes(&rollup["contexts"]).cloned().collect();
-    (lower(&rollup["state"]), contexts)
+    let contexts: Vec<Value> = nodes(&rollup["contexts"]).cloned().collect();
+    let whole = rollup["contexts"]["pageInfo"]["hasNextPage"].as_bool() == Some(false);
+    let latest = latest(&contexts);
+    let state = match whole && latest.len() < contexts.len() {
+        true => {
+            let checks: Vec<Check> = latest.into_iter().filter_map(check).collect();
+            Some(combined(&checks).to_owned())
+        }
+        false => lower(&rollup["state"]),
+    };
+    (state, contexts)
+}
+
+/// What `checks` come to: `failure` when one failed, else `pending` while one runs.
+fn combined(checks: &[Check]) -> &'static str {
+    let worst = (checks.iter())
+        .map(|check| match &*check.state {
+            "success" | "neutral" | "skipped" => 0,
+            "pending" | "expected" => 1,
+            _ => 2,
+        })
+        .max();
+    ["success", "pending", "failure"][worst.unwrap_or(0)]
 }
 
 /// The head commit's oid and the cursor after the first page of its checks, when it has more.
@@ -659,6 +681,11 @@ pub(super) fn more_checks(node: &Value) -> Option<(&Value, &Value)> {
 /// the same workflow has again, for the same event, is left out, as on GitHub: a push cancels the
 /// runs of the last one, which stay on the commit when it did not change (a new base, say).
 pub(super) fn latest_checks(contexts: &[Value]) -> Vec<Check> {
+    latest(contexts).into_iter().filter_map(check).collect()
+}
+
+/// Those of `contexts` that no later run of the same workflow has again (see [`latest_checks`]).
+fn latest(contexts: &[Value]) -> Vec<&Value> {
     let run = |c: &Value| {
         let run = &c["checkSuite"]["workflowRun"];
         let of = (
@@ -675,28 +702,32 @@ pub(super) fn latest_checks(contexts: &[Value]) -> Vec<Check> {
     }
     (contexts.iter())
         .filter(|c| run(c).is_none_or(|(of, id)| latest.get(&of) == Some(&id)))
-        .filter_map(|c| match c["__typename"].as_str()? {
-            "CheckRun" => Some(Check {
-                name: c["name"].as_str()?.to_owned(),
-                // A run without a conclusion has not finished.
-                state: lower(&c["conclusion"]).unwrap_or("pending".into()),
-                url: c["detailsUrl"].as_str().map(str::to_owned),
-                // Only Actions' checks are of a workflow's run.
-                job: (c["checkSuite"]["workflowRun"].is_object())
-                    .then(|| c["databaseId"].as_u64())
-                    .flatten(),
-                run: c["checkSuite"]["workflowRun"]["databaseId"].as_u64(),
-            }),
-            "StatusContext" => Some(Check {
-                name: c["context"].as_str()?.to_owned(),
-                state: lower(&c["state"])?,
-                url: c["targetUrl"].as_str().map(str::to_owned),
-                job: None,
-                run: None,
-            }),
-            _ => None,
-        })
         .collect()
+}
+
+/// The check of a node of [`CHECK_FIELDS`].
+fn check(c: &Value) -> Option<Check> {
+    match c["__typename"].as_str()? {
+        "CheckRun" => Some(Check {
+            name: c["name"].as_str()?.to_owned(),
+            // A run without a conclusion has not finished.
+            state: lower(&c["conclusion"]).unwrap_or("pending".into()),
+            url: c["detailsUrl"].as_str().map(str::to_owned),
+            // Only Actions' checks are of a workflow's run.
+            job: (c["checkSuite"]["workflowRun"].is_object())
+                .then(|| c["databaseId"].as_u64())
+                .flatten(),
+            run: c["checkSuite"]["workflowRun"]["databaseId"].as_u64(),
+        }),
+        "StatusContext" => Some(Check {
+            name: c["context"].as_str()?.to_owned(),
+            state: lower(&c["state"])?,
+            url: c["targetUrl"].as_str().map(str::to_owned),
+            job: None,
+            run: None,
+        }),
+        _ => None,
+    }
 }
 
 /// The timeline items of a page, skipping ones it does not know (and pending reviews).

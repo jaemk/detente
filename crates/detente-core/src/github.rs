@@ -2428,7 +2428,8 @@ pub struct PullRequest {
     #[serde(default)]
     pub reviewers: Vec<Reviewer>,
     /// The head commit's combined check state (`success`, `failure`, `pending`, ...), if it has
-    /// checks.
+    /// checks: GitHub's, unless a workflow ran more than once for it (then that of `checks`,
+    /// when there are no more than 100).
     #[serde(default)]
     pub checks_state: Option<String>,
     #[serde(default)]
@@ -3745,9 +3746,11 @@ impl Client {
     pub fn pull_status(&mut self, pull: &str) -> Result<PullStatus, String> {
         let query = format!(
             "query($id: ID!) {{ node(id: $id) {{ ... on PullRequest {{ updatedAt {MERGE_FIELDS} \
-             commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ state }} }} }} }} }} }} }}"
+             commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ state \
+             contexts(first: 100) {{ pageInfo {{ hasNextPage }} nodes {{ {} }} }} }} }} }} }} }} }} }}",
+            timeline::CHECK_FIELDS
         );
-        let data = self.graphql(&query, json!({ "id": pull }))?;
+        let data = self.graphql_skipping(&query, json!({ "id": pull }), UNREADABLE)?;
         let node = &data["node"];
         Ok(PullStatus {
             updated_at: node["updatedAt"]
@@ -5258,6 +5261,45 @@ mod tests {
         );
         assert_eq!(client.pull_status("PR_1"), Err("no pull request".into()));
         assert_eq!(sent.lock().unwrap()[0]["variables"]["id"], "PR_1");
+    }
+
+    #[test]
+    fn the_state_of_the_checks_is_of_each_workflows_last_run() {
+        let check = |run: u64, conclusion: &str| {
+            let run = json!({"databaseId": run, "event": "push", "workflow": {"name": "ci"}});
+            let conclusion = (!conclusion.is_empty()).then_some(conclusion);
+            json!({"__typename": "CheckRun", "name": "test", "conclusion": conclusion,
+                "checkSuite": {"workflowRun": run}})
+        };
+        let status =
+            |state: &str| json!({"__typename": "StatusContext", "context": "x", "state": state});
+        let read = |more: bool, nodes: &[Value]| {
+            let sent = Arc::new(Mutex::new(Vec::new()));
+            let rollup = json!({"state": "FAILURE",
+                "contexts": {"pageInfo": {"hasNextPage": more}, "nodes": nodes}});
+            let page = json!({"data": {"node": {"updatedAt": "", "state": "OPEN",
+                "commits": {"nodes": [{"commit": {"statusCheckRollup": rollup}}]}}}});
+            let read = Client::new(transport(vec![page], sent)).pull_status("PR_1");
+            read.unwrap().checks_state.unwrap()
+        };
+        let replaced = check(1, "CANCELLED");
+        for (last, other, state) in [
+            ("SUCCESS", "SUCCESS", "success"),
+            ("SKIPPED", "SUCCESS", "success"),
+            ("", "SUCCESS", "pending"),
+            ("SUCCESS", "EXPECTED", "pending"),
+            ("TIMED_OUT", "PENDING", "failure"),
+            ("", "ERROR", "failure"),
+        ] {
+            let nodes = [replaced.clone(), check(2, last), status(other)];
+            assert_eq!(read(false, &nodes), state, "{last} {other}");
+        }
+        // GitHub's, with more checks than these, or none that another replaces.
+        assert_eq!(
+            read(true, &[replaced.clone(), check(2, "SUCCESS")]),
+            "failure"
+        );
+        assert_eq!(read(false, &[check(2, "SUCCESS")]), "failure");
     }
 
     #[test]

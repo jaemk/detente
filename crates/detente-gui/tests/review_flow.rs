@@ -253,7 +253,7 @@ fn what_is_approved_is_merged_when_github_says_it_can_be(cx: &mut TestAppContext
     let states = Arc::new(Mutex::new(Vec::<&str>::new()));
     let said = states.clone();
     let sent = github(cx, move |query, _| {
-        if !query.contains("statusCheckRollup { state } } } } } }") {
+        if !query.contains("{ ... on PullRequest { updatedAt ") {
             return None;
         }
         let mut states = said.lock().unwrap();
