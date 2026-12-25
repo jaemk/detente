@@ -298,6 +298,20 @@ struct Views(Vec<WeakEntity<CodeView>>);
 
 impl gpui::Global for Views {}
 
+/// Saves the files of the work tree at `root` with unsaved edits, in every window, as
+/// [`CodeView::save_all`] does those of a view: what runs there reads the disk. Returns the first
+/// refusal, after trying them all.
+pub(crate) fn save_work_tree(root: &Path, window: &mut Window, cx: &mut App) -> Result<(), String> {
+    let views = (cx.try_global::<Views>()).map_or_else(Vec::new, |views| views.0.clone());
+    let mut saved = Ok(());
+    for view in views.iter().filter_map(WeakEntity::upgrade) {
+        if view.read(cx).repo.root() == root {
+            saved = saved.and(view.update(cx, |view, cx| view.save_all(window, cx)));
+        }
+    }
+    saved
+}
+
 /// The last search everywhere, which the next one starts with when nothing is selected.
 struct LastFind(String, Matching);
 

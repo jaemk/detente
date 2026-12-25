@@ -752,7 +752,10 @@ Built: `RunTests` (Actions > Run tests, Review > Run Tests) opens a tab
 (`crates/detente-gui/src/test_run.rs`), one for each work tree and pull request in a window. For the
 pull request in front it runs in a hidden work tree at its head (NAVIGA-8), shared with the language
 server on it, and held until the tab closes, so what was built is used again; else in the shown
-repository's work tree. Code that is not the viewer's is asked about first, unless a language server
+repository's work tree, once its files with unsaved edits, in any window, are saved
+(`code::save_work_tree`). With one changed on disk since, nothing runs and the tab says so. Another run
+asked for while one is going is not started, and the notice bar says which is. Code that is not the
+viewer's is asked about first, unless a language server
 was allowed on it. The command is the one in the tab's box, else the last typed for the repository
 in this run of the app, else the `[tests]` settings' for it, else theirs for any, else the usual one
 for the files at the root (`detente_core::runs::command`); with none it asks for one. It is run by
