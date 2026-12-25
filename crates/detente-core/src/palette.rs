@@ -1,6 +1,8 @@
 //! The command palette's names and matching (WORKSP-12): actions by title, filtered as one
 //! types.
 
+use crate::navigate::{apart, part_starts};
+
 /// The title an action named `name` (`namespace::CamelCase`) is listed by: its words, with the
 /// small words lowercase and the namespace before them unless it is the app's own, e.g. `detente::SplitRight` is
 /// `Split Right` and `vim::NextWord` is `Vim: Next Word`.
@@ -58,8 +60,9 @@ fn object(title: &str) -> &str {
 
 /// The indices of `titles` that match `query`, best first: the title it is, or is of (`blame`
 /// for `Toggle Blame`), then titles starting with it, those having each of its words, those
-/// with words starting with them, those holding them within others, then those with each word's characters in order, the closest
-/// first; ties keep their order. Case is ignored. Every title, in order, for an empty query.
+/// with words starting with them, those holding them within others, then those with each word's
+/// characters in order, near each other or at the starts of words, the closest first; ties keep
+/// their order. Case is ignored. Every title, in order, for an empty query.
 pub fn rank(query: &str, titles: &[String]) -> Vec<usize> {
     rank_also(query, titles, &[])
 }
@@ -68,7 +71,8 @@ pub fn rank(query: &str, titles: &[String]) -> Vec<usize> {
 /// finds comes after the titles found the same way, and one that is the text, or starts with it,
 /// is as good as one with its words.
 pub fn rank_also(query: &str, titles: &[String], also: &[Vec<String>]) -> Vec<usize> {
-    let query = query.trim().to_lowercase();
+    // As a menu ends the name of what asks for more.
+    let query = query.trim().trim_end_matches("...").to_lowercase();
     let words: Vec<&str> = query.split_whitespace().collect();
     if words.is_empty() {
         return (0..titles.len()).collect();
@@ -76,8 +80,8 @@ pub fn rank_also(query: &str, titles: &[String], also: &[Vec<String>]) -> Vec<us
     let mut ranked: Vec<((u8, bool, usize), usize)> = titles
         .iter()
         .enumerate()
-        .filter_map(|(i, title)| {
-            let title = title.to_lowercase();
+        .filter_map(|(i, named)| {
+            let title = named.to_lowercase();
             let own = by_words(&query, &words, &title).map(|tier| (tier, false, 0));
             let other = also.get(i).into_iter().flatten();
             let other = other.filter_map(|name| by_words(&query, &words, &name.to_lowercase()));
@@ -85,7 +89,8 @@ pub fn rank_also(query: &str, titles: &[String], also: &[Vec<String>]) -> Vec<us
             if let Some(found) = own.into_iter().chain(other).min() {
                 return Some((found, i));
             }
-            let letters = |word: &&str| crate::navigate::subsequence_spread(&title, word);
+            let starts = part_starts(named);
+            let letters = |word: &&str| apart(&title, &starts, word);
             let spread = words.iter().map(letters).sum::<Option<usize>>()?;
             Some(((LETTERS, false, spread), i))
         })
@@ -196,6 +201,7 @@ mod tests {
         };
         assert_eq!(ranked("").len(), 6);
         assert_eq!(ranked("split r"), ["Split Right"]);
+        assert_eq!(ranked("split right..."), ["Split Right"]);
         assert_eq!(
             ranked("s"),
             ["Split Right", "Show Tab 1", "Toggle Split", "Close Tab"]
@@ -203,6 +209,12 @@ mod tests {
         assert_eq!(ranked("tab next"), ["Next Tab"]);
         assert_eq!(ranked("NXT"), ["Next Tab", "Next Pane"]);
         assert_eq!(ranked("zzz"), Vec::<&str>::new());
+        let commits = [
+            "Bump the codeql-actions group across".to_owned(),
+            "Fix it".to_owned(),
+        ];
+        assert_eq!(rank("script", &commits), [0; 0], "only somewhere in it");
+        assert_eq!(rank("btca", &commits), [0], "the starts of its words");
     }
 
     #[test]
@@ -261,7 +273,7 @@ mod tests {
         ];
         assert_eq!(rank_also("git", &titles, &menus), [1, 0]);
         // Letters in order are those of the title.
-        assert_eq!(ranked("sdsd"), ["Side by Side"]);
+        assert_eq!(ranked("sbs"), ["Side by Side"]);
         assert_eq!(ranked("tglspl"), Vec::<&str>::new());
     }
 

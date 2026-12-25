@@ -570,8 +570,10 @@ Reviewed) diffs that repository's work tree from the last snapshot and `ShowChan
 Changes) from `HEAD`, read off the UI thread and listed in the activity list; nothing changed
 shows in the notice bar (`Workspace::show_changes`). `detente diff` (CLI-13) does the same from
 the shell. `CompareWith` (Compare With...) lists the repository's branches, most recently
-committed to first, and `HEAD`'s last 50 commits in the palette's picker (`Repo::branches`,
-`Repo::log`), read off the UI thread; choosing one diffs the work tree from its merge base with
+committed to first, and `HEAD`'s last 50 commits, each with its date and author, in the palette's
+picker (`Repo::branches`, `Repo::history`), which opens at once and says `reading...` until they are
+read off the UI thread (`Workspace::palette_read`, as the lists of History, branches, and stashes);
+what is typed meanwhile narrows them. Choosing one diffs the work tree from its merge base with
 `HEAD` (`Repo::merge_base`).
 
 ## WORKSP-11 Appearance
@@ -675,7 +677,8 @@ documentation is below the list.
 Typing ranks them: the title that is the text or acts on it ("Toggle Blame" for `blame`), then
 titles starting with it, having each of its words, having words that start with them, holding them
 within others, and last with each
-word's characters in order, closest first; the ones used lately lead among equals. An action's own
+word's characters in order, near each other or at the starts of words, closest first; the ones used
+lately lead among equals. An action's own
 name and its menu's are searched too, after titles that match as well (`rank_also`). Enter or a
 click gives the keys back and runs the action there; escape or a click outside gives them back.
 

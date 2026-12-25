@@ -6,7 +6,7 @@ use detente_core::git::Repo;
 use detente_core::operation::{Operation, Started};
 use gpui::{Context, PromptLevel, SharedString, Window};
 
-use crate::palette::Entry;
+use crate::palette::{Entry, Typed};
 use crate::workspace::Workspace;
 
 /// What to do with the branches or stashes of this repository, which another may be shown in
@@ -171,15 +171,19 @@ impl Workspace {
         let Some(repo) = self.git_repo(cx) else {
             return;
         };
-        let list = |repo: &Repo| repo.branch_list().map_err(|e| e.to_string());
-        let label = "Reading the branches...";
-        self.with_repo(
-            repo,
-            label,
-            window,
-            cx,
-            list,
-            move |this, all, repo, window, cx| {
+        let placeholder = match pick {
+            Pick::Switch => "Switch to a branch, or type a new one's name",
+            Pick::Rename => "The branch to rename",
+            Pick::Delete => "The branch to delete",
+            Pick::Merge => "The branch to merge into the one checked out",
+            Pick::Rebase => "The branch to rebase the one checked out onto",
+        };
+        let from = repo.clone();
+        self.palette_read(
+            placeholder,
+            "no branches match",
+            move || from.branch_list().map_err(|e| e.to_string()),
+            move |all| {
                 let names: Vec<String> = all.iter().map(|b| b.name.clone()).collect();
                 let entries = (all.into_iter())
                     .filter(|b| match pick {
@@ -200,30 +204,19 @@ impl Workspace {
                         entry(&repo, choice, rev, doc)
                     })
                     .collect();
-                let placeholder = match pick {
-                    Pick::Switch => "Switch to a branch, or type a new one's name",
-                    Pick::Rename => "The branch to rename",
-                    Pick::Delete => "The branch to delete",
-                    Pick::Merge => "The branch to merge into the one checked out",
-                    Pick::Rebase => "The branch to rebase the one checked out onto",
+                let make = move |name: &str| {
+                    let new = !names.iter().any(|n| n == name);
+                    new.then(|| {
+                        let create = Choice::Create(name.into(), None);
+                        let title = format!("New branch {name}");
+                        entry(&repo, create, title, "from what is checked out")
+                    })
                 };
-                this.palette_show(entries, placeholder, "no branches match", window, cx);
-                if pick == Pick::Switch {
-                    let make = move |name: &str| {
-                        let new = !names.iter().any(|n| n == name);
-                        new.then(|| {
-                            let create = Choice::Create(name.into(), None);
-                            entry(
-                                &repo,
-                                create,
-                                format!("New branch {name}"),
-                                "from what is checked out",
-                            )
-                        })
-                    };
-                    this.palette_types("", Box::new(make), window, cx);
-                }
+                let make: Option<Typed> = (pick == Pick::Switch).then(|| Box::new(make) as _);
+                Ok((entries, make))
             },
+            window,
+            cx,
         );
     }
 
@@ -298,26 +291,25 @@ impl Workspace {
         let Some(repo) = self.git_repo(cx) else {
             return;
         };
-        let list = |repo: &Repo| match repo.stashes() {
-            Ok(all) if all.is_empty() => Err("there are no stashes".into()),
-            all => all.map_err(|e| e.to_string()),
-        };
-        let label = "Reading the stashes...";
-        self.with_repo(
-            repo,
-            label,
-            window,
-            cx,
-            list,
-            |this, all, repo, window, cx| {
+        let from = repo.clone();
+        self.palette_read(
+            "A stash",
+            "no stashes match",
+            move || from.stashes().map_err(|e| e.to_string()),
+            move |all| {
+                if all.is_empty() {
+                    return Err("there are no stashes".into());
+                }
                 let entries = (all.into_iter())
                     .map(|stash| {
                         let (title, age) = (stash.message.clone(), stash.age.clone());
                         entry(&repo, Choice::Stashed(stash), title, age)
                     })
                     .collect();
-                this.palette_show(entries, "A stash", "no stashes match", window, cx);
+                Ok((entries, None))
             },
+            window,
+            cx,
         );
     }
 

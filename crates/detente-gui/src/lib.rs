@@ -26,6 +26,7 @@ mod comments;
 mod complete;
 pub mod conflicts;
 pub mod diff;
+mod excerpt;
 pub mod files;
 pub mod findings;
 pub mod first_run;

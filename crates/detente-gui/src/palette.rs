@@ -4,9 +4,10 @@
 
 use detente_core::palette;
 use gpui::component::input::{Input, InputEvent, InputState};
+use gpui::component::spinner::Spinner;
 use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui::{
-    Action, AnyElement, Context, Entity, FocusHandle, KeyBinding, ScrollHandle, SharedString,
+    Action, AnyElement, Context, Entity, FocusHandle, KeyBinding, ScrollHandle, SharedString, Task,
     Window, div, prelude::*, px,
 };
 
@@ -47,12 +48,17 @@ pub struct Palette {
     typed_empty: bool,
     /// Whether the last of `entries` is one it made.
     made: bool,
+    /// Reads what it lists: until it ends there is nothing to choose.
+    reading: Option<Task<()>>,
     scroll: ScrollHandle,
     _typed: gpui::Subscription,
 }
 
 /// Makes an entry of the text typed, when it is one that can be chosen.
 pub type Typed = Box<dyn Fn(&str) -> Option<Entry>>;
+
+/// What a palette lists once it is read, or why it has nothing to list.
+pub type Listed = Result<(Vec<Entry>, Option<Typed>), String>;
 
 pub struct Entry {
     pub action: Box<dyn Action>,
@@ -107,6 +113,11 @@ impl Palette {
     /// The text typed.
     pub fn text(&self, cx: &gpui::App) -> String {
         self.input.read(cx).value().to_string()
+    }
+
+    /// Whether what it lists is still read.
+    pub fn is_reading(&self) -> bool {
+        self.reading.is_some()
     }
 
     /// Highlights the entry shown at `index`, scrolled to.
@@ -256,10 +267,50 @@ impl Workspace {
             typed: None,
             typed_empty: false,
             made: false,
+            reading: None,
             scroll: ScrollHandle::new(),
             _typed: typed,
         });
         cx.notify();
+    }
+
+    /// Opens the palette to pick something `read` finds off the UI thread, which `list` then makes
+    /// entries of. What is typed meanwhile narrows them, and closing it drops them.
+    pub(crate) fn palette_read<T: Send + 'static>(
+        &mut self,
+        placeholder: &'static str,
+        empty: &'static str,
+        read: impl FnOnce() -> Result<T, String> + Send + 'static,
+        list: impl FnOnce(T) -> Listed + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.palette_show(Vec::new(), placeholder, empty, window, cx);
+        let read = cx.background_spawn(async move { read() });
+        let reading = cx.spawn_in(window, async move |this, cx| {
+            let read = read.await;
+            let _ = this.update_in(cx, |this, window, cx| match read.map(list) {
+                Ok(Ok((entries, typed))) => {
+                    if let Some(palette) = this.palette.as_mut() {
+                        palette.reading = None;
+                        palette.entries = entries;
+                        palette.typed = typed;
+                    }
+                    this.palette_filter(cx);
+                }
+                Ok(Err(nothing)) => {
+                    this.palette_close(window, cx);
+                    this.tell(nothing, cx);
+                }
+                Err(error) => {
+                    this.palette_close(window, cx);
+                    this.tell_failed(error, cx);
+                }
+            });
+        });
+        if let Some(palette) = self.palette.as_mut() {
+            palette.reading = Some(reading);
+        }
     }
 
     /// Lists the entries matching what is typed, highlighting the best.
@@ -357,7 +408,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(palette) = self.palette.take() else {
+        let Some(palette) = self.palette.take_if(|palette| !palette.is_reading()) else {
             return;
         };
         // The entry run writes its choice, which then shows.
@@ -432,7 +483,7 @@ impl Workspace {
                                 .when_some(entry.font.clone().filter(|_| chosen), |d, font| {
                                     d.font_family(font)
                                 })
-                                .when(palette.commands, |d| d.truncate())
+                                .truncate()
                                 .child(entry.title.clone()),
                         )
                         .children(
@@ -461,10 +512,19 @@ impl Workspace {
                 .line_clamp(2)
                 .children(palette.entries[at].doc.clone())
         });
-        let empty = palette
-            .shown
-            .is_empty()
-            .then(|| div().px_2().py_1().text_color(muted).child(palette.empty));
+        // With nothing typed yet, a list of what is typed has nothing to say.
+        let waits = palette.entries.is_empty() && palette.input.read(cx).value().trim().is_empty();
+        let empty = match palette.is_reading() {
+            true => Some(
+                h_flex()
+                    .debug_selector(|| "palette-reading".into())
+                    .gap_2()
+                    .child(Spinner::new().xsmall().color(muted))
+                    .child("reading..."),
+            ),
+            false => (palette.shown.is_empty() && !waits).then(|| div().child(palette.empty)),
+        };
+        let empty = empty.map(|says| says.px_2().py_1().text_color(muted));
         let panel = v_flex()
             .id("palette")
             .debug_selector(|| "palette".into())

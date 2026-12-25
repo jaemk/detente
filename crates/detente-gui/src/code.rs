@@ -30,6 +30,7 @@ use gpui::{
 use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
 
 mod changes;
+mod choices;
 pub mod history;
 mod notes;
 pub(crate) mod occurrences;
@@ -265,9 +266,6 @@ pub type CameFrom = Rc<dyn Fn(gpui::AnyWindowHandle, &mut App)>;
 /// Lines kept in view below a location the view goes to.
 const CONTEXT_BELOW: usize = 10;
 
-/// How many lines the picker's preview shows before and after the chosen line.
-const PREVIEW_AROUND: usize = 3;
-
 /// How many files and how many lines a search everywhere lists at most.
 const FIND_LIMIT: usize = 100;
 
@@ -454,10 +452,9 @@ pub struct CodeView {
     pub choices: Vec<Location>,
     /// The highlighted choice.
     pub chosen: usize,
-    /// Each choice's line, trimmed.
+    /// Each choice's line, trimmed, or its label.
     pub previews: Vec<String>,
-    /// The lines around each choice, with their numbers (from 1), for the picker's preview.
-    pub surroundings: Vec<Vec<(usize, String)>>,
+    listed: choices::Listed,
     /// What the choices are, shown over them.
     pub choices_title: String,
     /// The name being searched for, while a search runs.
@@ -801,7 +798,7 @@ impl CodeView {
             choices: Vec::new(),
             chosen: 0,
             previews: Vec::new(),
-            surroundings: Vec::new(),
+            listed: Default::default(),
             choices_title: String::new(),
             searching: None,
             search_id: 0,
@@ -1026,46 +1023,6 @@ impl CodeView {
         self.repo.read(self.rev.as_deref(), path).ok()
     }
 
-    /// Lists `choices` in the picker with each one's line and the lines around it, highlighting
-    /// the first.
-    fn load_choices(&mut self, choices: Vec<Location>, cx: &App) {
-        self.actions.clear();
-        self.acting_with = None;
-        let mut files: HashMap<PathBuf, Option<String>> = HashMap::new();
-        self.previews = choices
-            .iter()
-            .map(|l| {
-                let text = files
-                    .entry(l.path.clone())
-                    .or_insert_with(|| self.text_of(&l.path, cx));
-                text.as_deref()
-                    .and_then(|t| t.lines().nth(l.line))
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned()
-            })
-            .collect();
-        let tab_width = crate::settings::tab_width(cx);
-        self.surroundings = choices
-            .iter()
-            .map(|l| {
-                let text = files.get(&l.path).and_then(|t| t.as_deref());
-                let from = l.line.saturating_sub(PREVIEW_AROUND);
-                text.map(|t| {
-                    t.lines()
-                        .enumerate()
-                        .skip(from)
-                        .take(l.line - from + 1 + PREVIEW_AROUND)
-                        .map(|(n, line)| (n + 1, crate::tab_stops::expand(line, tab_width)))
-                        .collect()
-                })
-                .unwrap_or_default()
-            })
-            .collect();
-        self.choices = choices;
-        self.chosen = 0;
-    }
-
     /// Shows `choices` to pick a definition from.
     pub fn choose(&mut self, choices: Vec<Location>, window: &mut Window, cx: &mut Context<Self>) {
         self.list_choices(choices, cx);
@@ -1074,12 +1031,11 @@ impl CodeView {
 
     /// Lists `choices` to pick a definition from, leaving the focus where it is.
     fn list_choices(&mut self, choices: Vec<Location>, cx: &mut Context<Self>) {
-        self.finding = false;
-        self.name_matches = 0;
+        self.close_find();
         self.status = format!("{} definitions", choices.len());
         self.choices_title = self.status.clone();
         self.found_query.clear();
-        self.load_choices(choices, cx);
+        self.list(choices, None, cx);
     }
 
     /// Lists the diagnostics the revision's language servers published in the picker, each
@@ -1102,12 +1058,11 @@ impl CodeView {
         }
         let labels: Vec<String> = problems.iter().map(crate::lsp::problem_label).collect();
         let title = crate::lsp::problem_counts(&problems);
-        self.choose(
-            problems.into_iter().map(|p| p.location).collect(),
-            window,
-            cx,
-        );
-        self.previews = labels;
+        self.close_find();
+        self.found_query.clear();
+        let places = problems.into_iter().map(|p| p.location).collect();
+        self.list(places, Some(labels), cx);
+        window.focus(&self.picker, cx);
         self.status = title.clone();
         self.choices_title = title;
         cx.notify();
@@ -1410,10 +1365,7 @@ impl CodeView {
         self.symboling = false;
         self.replacing = false;
         self.outline.clear();
-        self.name_matches = 0;
-        self.choices.clear();
-        self.previews.clear();
-        self.surroundings.clear();
+        self.clear_choices();
         self.choices_title = "Find everywhere".into();
         // The selected text, else the last search (in any view), else the word at the cursor.
         let word = self
@@ -1437,11 +1389,10 @@ impl CodeView {
         let editor = self.editor.read(cx);
         let line = editor.cursor_position().line as usize;
         let text = editor.text().to_string();
+        self.close_find();
         self.outline = detente_core::declarations::outline(&self.shown.borrow(), &text);
         self.finding = true;
         self.outlining = true;
-        self.symboling = false;
-        self.replacing = false;
         self.find_box.update(cx, |input, cx| {
             input.set_placeholder("Filter declarations", window, cx);
             input.set_value("", window, cx);
@@ -1449,8 +1400,9 @@ impl CodeView {
         });
         self.find_run(window, cx);
         // The last declaration starting at or before the cursor.
-        let at = self.choices.iter().rposition(|c| c.line <= line);
-        self.chosen = at.unwrap_or(0);
+        if let Some(at) = self.choices.iter().rposition(|c| c.line <= line) {
+            self.show_choice(at, gpui::ScrollStrategy::Center, cx);
+        }
         cx.notify();
     }
 
@@ -1462,10 +1414,7 @@ impl CodeView {
         self.symboling = true;
         self.replacing = false;
         self.outline.clear();
-        self.name_matches = 0;
-        self.choices.clear();
-        self.previews.clear();
-        self.surroundings.clear();
+        self.clear_choices();
         self.choices_title = "Go to symbol".into();
         let word = (self.selected_line(cx))
             .or_else(|| self.word_at_cursor(cx))
@@ -1539,7 +1488,7 @@ impl CodeView {
                         };
                         this.found_query = query.clone();
                         this.found_word = false;
-                        this.load_symbols(found, cx);
+                        this.list_symbols(found, cx);
                         if pick && !this.choices.is_empty() {
                             this.pick(0, window, cx);
                         }
@@ -1552,71 +1501,13 @@ impl CodeView {
         .detach();
     }
 
-    /// Lists `found` in the picker, each file's under it in the order of its best, each with
-    /// its kind and name and the lines around.
-    fn load_symbols(&mut self, found: Vec<Declared>, cx: &App) {
-        let mut first: HashMap<PathBuf, usize> = HashMap::new();
-        for (i, d) in found.iter().enumerate() {
-            first.entry(d.at.path.clone()).or_insert(i);
-        }
-        let mut found = found;
-        found.sort_by_key(|d| first.get(&d.at.path).copied().unwrap_or(0));
-        let labels: Vec<String> = (found.iter())
-            .map(|d| format!("{} {}", d.kind, d.name))
-            .collect();
-        self.load_choices(found.into_iter().map(|d| d.at).collect(), cx);
-        self.previews = labels;
-    }
-
-    /// Lists the outline's declarations whose name holds `query` (each character in order,
-    /// case ignored), each with its kind and name indented by its depth, and the lines around.
-    fn outline_filter(&mut self, query: &str, cx: &App) {
-        let query = query.to_lowercase();
-        let text = self.editor.read(cx).text().to_string();
-        let lines: Vec<&str> = text.lines().collect();
-        let path = self.location.path.clone();
-        let shown: Vec<&detente_core::navigate::Symbol> = (self.outline.iter())
-            .filter(|s| {
-                query.is_empty()
-                    || detente_core::navigate::subsequence_spread(&s.name.to_lowercase(), &query)
-                        .is_some()
-            })
-            .collect();
-        self.previews = (shown.iter())
-            .map(|s| format!("{}{} {}", "  ".repeat(s.depth), s.kind, s.name))
-            .collect();
-        let tab_width = crate::settings::tab_width(cx);
-        self.surroundings = (shown.iter())
-            .map(|s| {
-                let from = s.line.saturating_sub(PREVIEW_AROUND);
-                (lines.iter().enumerate())
-                    .skip(from)
-                    .take(s.line - from + 1 + PREVIEW_AROUND)
-                    .map(|(n, line)| (n + 1, crate::tab_stops::expand(line, tab_width)))
-                    .collect()
-            })
-            .collect();
-        self.choices = (shown.iter())
-            .map(|s| Location {
-                path: path.clone(),
-                line: s.line,
-                column: s.column,
-            })
-            .collect();
-        self.chosen = 0;
-        self.choices_title = match (self.choices.len(), self.outline.len()) {
-            (n, all) if n == all => format!("Outline: {n} declarations"),
-            (n, all) => format!("Outline: {n} of {all} declarations"),
-        };
-    }
-
     /// Searches for what is typed in the search everywhere's box, off the UI thread once typing
     /// pauses; a search another one replaced is dropped when it finishes. While outlining, it
     /// filters the outline at once instead.
     fn find_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.find_box.read(cx).value().trim().to_owned();
         if self.outlining {
-            self.outline_filter(&query, cx);
+            self.list_outline(&query, cx);
             cx.notify();
             return;
         }
@@ -1625,8 +1516,7 @@ impl CodeView {
         self.pick_found = false;
         if query.is_empty() {
             self.searching = None;
-            self.name_matches = 0;
-            self.choices.clear();
+            self.clear_choices();
             self.choices_title = match (self.symboling, self.replacing) {
                 (true, _) => "Go to symbol",
                 (_, true) => "Replace everywhere",
@@ -1642,7 +1532,7 @@ impl CodeView {
             self.symbols_run(query, id, window, cx);
             return;
         }
-        let (repo, rev) = (self.repo.clone(), self.rev.clone());
+        let files = self.files(cx);
         let replacing = self.replacing.then_some(self.matching);
         self.searching = Some(query.clone());
         cx.set_global(LastFind(query.clone()));
@@ -1660,14 +1550,8 @@ impl CodeView {
                 .background_executor()
                 .spawn(async move {
                     match replacing {
-                        Some(matching) => {
-                            let text = repo.lines_holding(&asked, matching, FIND_LIMIT)?;
-                            Ok(detente_core::navigate::Found {
-                                text,
-                                ..Default::default()
-                            })
-                        }
-                        None => repo.find(rev.as_deref(), &asked, FIND_LIMIT),
+                        Some(matching) => files.find_lines(&asked, matching),
+                        None => files.find(&asked),
                     }
                 })
                 .await;
@@ -1679,27 +1563,7 @@ impl CodeView {
                 let pick = std::mem::take(&mut this.pick_found);
                 match found {
                     Ok(found) => {
-                        this.name_matches = found.files.len();
-                        let in_files = found
-                            .text
-                            .iter()
-                            .map(|l| &l.path)
-                            .collect::<std::collections::HashSet<_>>()
-                            .len();
-                        let (files, lines) = (found.files.len(), found.text.len());
-                        this.choices_title = match replacing {
-                            Some(_) => replace::summary(lines, in_files, FIND_LIMIT),
-                            None => find_summary(files, lines, in_files, FIND_LIMIT),
-                        };
-                        this.found_query = query.clone();
-                        this.found_word = false;
-                        let places = found.files.into_iter().map(|path| Location {
-                            path,
-                            line: 0,
-                            column: 0,
-                        });
-                        let all: Vec<Location> = places.chain(found.text).collect();
-                        this.load_choices(all, cx);
+                        this.list_found(found, &query, cx);
                         if pick && !this.choices.is_empty() {
                             this.pick(0, window, cx);
                         }
@@ -1725,27 +1589,17 @@ impl CodeView {
         self.pick(self.chosen, window, cx);
     }
 
-    /// Moves the highlighted choice by `by`, wrapping around.
-    pub fn move_choice(&mut self, by: isize) {
-        let n = self.choices.len() as isize;
-        if n > 0 {
-            self.chosen = (self.chosen as isize + by).rem_euclid(n) as usize;
-        }
-    }
-
-    /// Ends a search everywhere, dropping a search still running.
+    /// Ends a search everywhere, dropping a search still running, so what it finds does not
+    /// replace what the picker lists next.
     fn close_find(&mut self) {
-        if self.finding {
-            self.finding = false;
-            self.outlining = false;
-            self.symboling = false;
-            self.replacing = false;
-            self.outline.clear();
-            self.name_matches = 0;
-            self.searching = None;
-            self.pick_found = false;
-            self.search_id += 1;
-        }
+        self.finding = false;
+        self.outlining = false;
+        self.symboling = false;
+        self.replacing = false;
+        self.outline.clear();
+        self.searching = None;
+        self.pick_found = false;
+        self.search_id += 1;
     }
 
     /// Goes to choice `ix` and closes the picker.
@@ -1756,7 +1610,7 @@ impl CodeView {
         let Some(to) = self.choices.get(ix).cloned() else {
             return;
         };
-        self.choices.clear();
+        self.clear_choices();
         self.close_find();
         self.navigate(to, window, cx);
     }
@@ -1781,286 +1635,11 @@ impl CodeView {
 
     /// Closes the picker without moving.
     pub fn cancel_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.choices.clear();
-        self.actions.clear();
-        self.acting_with = None;
+        self.clear_choices();
         self.close_find();
         self.status.clear();
         let editor = self.editor.focus_handle(cx);
         window.focus(&editor, cx);
-    }
-
-    fn picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let (border, active, muted) = (theme.border, theme.list_active, theme.muted_foreground);
-        let (fg, warning) = (theme.foreground, theme.warning);
-        let fill = gpui::HighlightStyle {
-            color: Some(fg),
-            background_color: Some(warning.opacity(0.25)),
-            ..Default::default()
-        };
-        // Each file's choices under its path, with how many there are.
-        let mut rows = Vec::new();
-        let mut file: Option<&std::path::Path> = None;
-        let mono = theme.mono_font_family.clone();
-        // A line with more than one choice shows each one's column too.
-        let shared = |i: usize| {
-            let at = |j: usize| self.choices.get(j).map(|c| (&c.path, c.line));
-            let here = at(i);
-            (i > self.name_matches && at(i - 1) == here) || at(i + 1) == here
-        };
-        let labels: Vec<String> = (0..self.choices.len())
-            .map(|i| {
-                let l = &self.choices[i];
-                if shared(i) {
-                    format!("{}:{}", l.line + 1, l.column + 1)
-                } else {
-                    (l.line + 1).to_string()
-                }
-            })
-            .collect();
-        // Wide enough for the longest, so the numbers line up.
-        let digits = labels[self.name_matches.min(labels.len())..]
-            .iter()
-            .map(String::len)
-            .max()
-            .unwrap_or(1);
-        let heading = |text: &str, n: usize| {
-            h_flex()
-                .gap_2()
-                .px_2()
-                .pt_1()
-                .text_sm()
-                .font_semibold()
-                .child(div().flex_1().child(text.to_owned()))
-                .child(div().text_color(muted).child(n.to_string()))
-                .into_any_element()
-        };
-        for (i, l) in self.choices.iter().enumerate() {
-            if i < self.name_matches {
-                // A file whose path matched: the path is the whole row.
-                if i == 0 {
-                    rows.push(heading("File names", self.name_matches));
-                }
-                rows.push(
-                    h_flex()
-                        .id(("choice", i))
-                        .pl_4()
-                        .pr_2()
-                        .when(i == self.chosen, |d| d.bg(active))
-                        .child(l.path.display().to_string())
-                        .cursor_pointer()
-                        .hover(|d| d.bg(active))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.open_choice(i, window, cx);
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                );
-                continue;
-            }
-            if file != Some(l.path.as_path()) {
-                file = Some(l.path.as_path());
-                let n = self.choices[self.name_matches..]
-                    .iter()
-                    .filter(|c| c.path == l.path)
-                    .count();
-                rows.push(
-                    h_flex()
-                        .gap_2()
-                        .px_2()
-                        .pt_1()
-                        .text_sm()
-                        .font_semibold()
-                        .child(div().flex_1().child(l.path.display().to_string()))
-                        .child(div().text_color(muted).child(n.to_string()))
-                        .into_any_element(),
-                );
-            }
-            rows.push(
-                h_flex()
-                    .id(("choice", i))
-                    .gap_2()
-                    .pl_4()
-                    .pr_2()
-                    .when(i == self.chosen, |d| d.bg(active))
-                    .child(
-                        div()
-                            .flex_none()
-                            .min_w(gpui::rems(0.65 * digits as f32))
-                            .text_right()
-                            .font_family(mono.clone())
-                            .child(labels[i].clone()),
-                    )
-                    .child({
-                        let preview = self.previews.get(i).cloned().unwrap_or_default();
-                        let found = match self.outlining {
-                            true => Vec::new(),
-                            false => self.picker_fills(&preview),
-                        };
-                        div()
-                            .text_color(muted)
-                            .min_w_0()
-                            .truncate()
-                            .font_family(mono.clone())
-                            .child(
-                                gpui::StyledText::new(preview)
-                                    .with_highlights(found.into_iter().map(|r| (r, fill))),
-                            )
-                    })
-                    .cursor_pointer()
-                    .hover(|d| d.bg(active))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_choice(i, window, cx);
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            );
-        }
-        // The lines around the highlighted choice, beside the list.
-        let chosen_line = self.choices.get(self.chosen).map(|l| l.line + 1);
-        let preview = v_flex()
-            .id("picker-preview")
-            .debug_selector(|| "picker-preview".into())
-            .w(px(420.0))
-            .flex_none()
-            .overflow_hidden()
-            .border_l_1()
-            .border_color(border)
-            .px_2()
-            .font_family(cx.theme().mono_font_family.clone())
-            .children(
-                self.surroundings
-                    .get(self.chosen)
-                    .into_iter()
-                    .flatten()
-                    .map(|(n, text)| {
-                        h_flex()
-                            .gap_2()
-                            .when(Some(*n) == chosen_line, |d| d.bg(active))
-                            .child(
-                                div()
-                                    .w(px(32.0))
-                                    .flex_none()
-                                    .text_color(muted)
-                                    .child(n.to_string()),
-                            )
-                            .child(div().whitespace_nowrap().child({
-                                let found = match Some(*n) == chosen_line && !self.outlining {
-                                    true => self.picker_fills(text),
-                                    false => Vec::new(),
-                                };
-                                gpui::StyledText::new(text.clone())
-                                    .with_highlights(found.into_iter().map(|r| (r, fill)))
-                            }))
-                    }),
-            );
-        if self.finding && self.choices.is_empty() && self.searching.is_none() {
-            let typed = !self.find_box.read(cx).value().trim().is_empty();
-            rows.push(
-                div()
-                    .px_2()
-                    .py_1()
-                    .text_color(muted)
-                    .child(match (typed, self.outlining) {
-                        (true, _) => "no matches",
-                        (false, true) => "no declarations found",
-                        (false, false) => "type to search",
-                    })
-                    .into_any_element(),
-            );
-        }
-        let header = h_flex()
-            .gap_2()
-            .px_2()
-            .py_1()
-            .text_xs()
-            .text_color(muted)
-            .child(div().flex_1().child(self.choices_title.clone()))
-            .child(if self.is_replacing() {
-                "tab to the other box, enter there to preview, esc to close"
-            } else if self.finding {
-                "type to search, up and down to choose, enter to open, esc to close"
-            } else {
-                "click to open, enter to open and close, esc to close"
-            })
-            .child(
-                Button::new("picker-close")
-                    .ghost()
-                    .xsmall()
-                    .label("Close")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.cancel_pick(window, cx);
-                        cx.notify();
-                    })),
-            );
-        // Over the top of the editor, so the text does not move when it opens or closes.
-        let ground = cx.theme().popover;
-        v_flex()
-            .id("picker")
-            .debug_selector(|| "picker".into())
-            .key_context(crate::PICKER_CONTEXT)
-            .track_focus(&self.picker)
-            .occlude()
-            .absolute()
-            .top_0()
-            .left(px(8.))
-            .right(px(8.))
-            .max_h(gpui::relative(0.6))
-            .overflow_hidden()
-            .bg(ground)
-            .border_1()
-            .border_t_0()
-            .rounded_b_md()
-            .shadow_lg()
-            .border_color(border)
-            .child(header)
-            .when(self.finding, |d| {
-                d.child(
-                    div()
-                        .px_2()
-                        .pb_1()
-                        .child(Input::new(&self.find_box).small().cleanable(true)),
-                )
-            })
-            .when(self.is_replacing(), |d| d.child(self.replace_row(cx)))
-            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {
-                this.move_choice(-1);
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
-                this.move_choice(1);
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &Confirm, window, cx| {
-                match this.finding {
-                    _ if this.enter_previews(window, cx) => this.preview_replace(window, cx),
-                    true => this.find_pick(window, cx),
-                    false => this.pick(this.chosen, window, cx),
-                }
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &Cancel, window, cx| {
-                this.cancel_pick(window, cx);
-                cx.notify();
-            }))
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_stretch()
-                    .child(
-                        v_flex()
-                            .id("picker-list")
-                            .debug_selector(|| "picker-list".into())
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .children(rows),
-                    )
-                    .child(preview),
-            )
     }
 
     /// Highlights `lines` of the shown file, with `note` drawn below them.

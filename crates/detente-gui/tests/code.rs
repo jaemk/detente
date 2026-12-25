@@ -646,19 +646,16 @@ fn references_open_in_the_picker(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| {
         assert_eq!(v.choices, vec![at("lib.rs", 0, 7), at("main.rs", 1, 4)]);
         assert_eq!(v.previews, ["pub fn helper() {}", "helper();"]);
-        // The preview shows the lines around each, numbered from 1.
-        assert_eq!(v.surroundings[0], [(1, "pub fn helper() {}".to_owned())]);
-        assert_eq!(
-            v.surroundings[1],
-            [
-                (1, "fn main() {".to_owned()),
-                (2, "    helper();".to_owned()),
-                (3, "}".to_owned()),
-            ]
-        );
+        // The preview shows the lines around the highlighted one, numbered from 1.
+        assert_eq!(v.choice_lines(), [(1, "pub fn helper() {}")]);
         assert_eq!(v.status, "2 references to helper");
     });
-    cx.simulate_keystrokes("down enter");
+    cx.simulate_keystrokes("down");
+    view.read_with(cx, |v, _| {
+        let lines = [(1, "fn main() {"), (2, "    helper();"), (3, "}")];
+        assert_eq!(v.choice_lines(), lines);
+    });
+    cx.simulate_keystrokes("enter");
     view.read_with(cx, |v, _| assert_eq!(v.location, at("main.rs", 1, 4)));
 }
 
@@ -752,17 +749,15 @@ fn long_lines_leave_the_picker_s_preview_its_room(cx: &mut TestAppContext) {
     cx.run_until_parked();
     view.read_with(cx, |v, _| {
         assert_eq!(v.choices.len(), 5);
-        let shown = v.surroundings.iter().flatten().map(|(_, line)| line);
         assert!(
-            shown
-                .clone()
-                .any(|line| line.starts_with("    helper(); // long"))
+            v.previews
+                .iter()
+                .any(|line| line.starts_with("helper(); // long"))
         );
-        assert!(shown.clone().all(|line| !line.contains('\t')));
     });
     let picker = cx.debug_bounds("picker").expect("the picker");
     let preview = cx.debug_bounds("picker-preview").expect("the preview");
-    assert_eq!(preview.size.width, gpui::px(420.));
+    assert!((preview.size.width - picker.size.width / 2.).abs() < gpui::px(2.));
     assert!(preview.right() <= picker.right(), "{preview:?} {picker:?}");
 }
 
@@ -786,6 +781,126 @@ fn a_long_picker_scrolls_inside_its_box(cx: &mut TestAppContext) {
         list.bottom() <= picker.bottom(),
         "{body:?} {picker:?} {list:?}"
     );
+}
+
+/// Whether the picker draws choice `ix` within its list.
+fn in_view(ix: usize, cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    let row: &'static str = format!("choice-{ix}").leak();
+    let list = cx.debug_bounds("picker-list").expect("the list");
+    let shown = |row: gpui::Bounds<gpui::Pixels>| {
+        row.top() >= list.top() - gpui::px(1.) && row.bottom() <= list.bottom() + gpui::px(1.)
+    };
+    cx.debug_bounds(row).is_some_and(shown)
+}
+
+#[gpui::test]
+fn the_highlighted_choice_stays_in_view(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("many.rs"), "helper();\n".repeat(3000)).unwrap();
+    git(dir.path(), &["add", "many.rs"]);
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 4));
+    cx.simulate_keystrokes("shift-f12");
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.choices.len(), 3002);
+        assert_eq!(v.previews.len(), 3002);
+    });
+    assert!(in_view(0, cx));
+    assert!(!in_view(100, cx));
+    assert!(cx.debug_bounds("choice-100").is_none(), "drawn out of view");
+    view.update(cx, |v, cx| v.move_choice(100, cx));
+    assert!(in_view(100, cx));
+    // Around the end, and back to the start with the heading over the first.
+    view.update(cx, |v, cx| v.move_choice(-101, cx));
+    view.read_with(cx, |v, _| assert_eq!(v.chosen, 3001));
+    assert!(in_view(3001, cx));
+    view.update(cx, |v, cx| v.move_choice(1, cx));
+    assert!(in_view(0, cx));
+    let list = cx.debug_bounds("picker-list").expect("the list");
+    let first = cx.debug_bounds("choice-0").expect("the first");
+    assert!(
+        first.top() > list.top() + first.size.height / 2.,
+        "its heading shows"
+    );
+}
+
+#[gpui::test]
+fn the_outline_opens_with_the_cursor_s_declaration_in_view(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let code: String = (0..200).map(|n| format!("fn f{n}() {{}}\n")).collect();
+    std::fs::write(dir.path().join("many.rs"), code).unwrap();
+    let (view, cx) = open(cx, repo, None, at("many.rs", 150, 3));
+    let key: &'static str = format!("{}-shift-o", detente_gui::SECONDARY).leak();
+    cx.simulate_keystrokes(key);
+    view.read_with(cx, |v, _| {
+        assert_eq!((v.choices.len(), v.chosen), (200, 150));
+    });
+    assert!(
+        in_view(150, cx) && in_view(153, cx) && in_view(147, cx),
+        "in the middle"
+    );
+    cx.simulate_input("f7");
+    assert!(in_view(0, cx), "from the top again");
+}
+
+#[gpui::test]
+fn what_a_search_finds_late_does_not_replace_another_list(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 4));
+    let press = |cx: &mut VisualTestContext, key: &str| {
+        cx.simulate_keystrokes(&format!("{}-{key}", detente_gui::SECONDARY));
+    };
+    let settle = |cx: &mut VisualTestContext| {
+        (cx.executor()).advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+    };
+    press(cx, "t");
+    press(cx, "shift-o");
+    settle(cx);
+    view.read_with(cx, |v, _| {
+        assert!(v.finding && v.outlining && !v.symboling);
+        assert_eq!(v.choices_title, "Outline: 1 declaration");
+        assert_eq!(v.searching, None);
+    });
+
+    // References after a search are not drawn as its results are.
+    press(cx, "t");
+    settle(cx);
+    view.update_in(cx, |v, window, cx| {
+        v.choose(vec![at("lib.rs", 0, 7), at("main.rs", 1, 4)], window, cx);
+        assert!(!v.finding && !v.symboling && !v.outlining);
+    });
+}
+
+#[gpui::test]
+fn many_files_named_leave_the_lines_in_view(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    for n in 10..30 {
+        std::fs::write(dir.path().join(format!("helper_{n}.md")), "").unwrap();
+    }
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 4));
+    let key: &'static str = format!("{}-shift-f", detente_gui::SECONDARY).leak();
+    cx.simulate_keystrokes(key);
+    (cx.executor()).advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!((v.name_matches, v.names_left()), (8, 12));
+        assert_eq!(v.choices_title, "20 files named, 2 lines in 2 files");
+        assert_eq!(v.choices[8], at("lib.rs", 0, 7));
+        assert_eq!(v.previews[8], "pub fn helper() {}");
+    });
+    view.update(cx, |v, cx| v.move_choice(9, cx));
+    let all = cx.debug_bounds("all-names").expect("the button");
+    cx.simulate_click(all.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!((v.name_matches, v.names_left()), (20, 0));
+        assert_eq!(v.choices.len(), 22);
+        assert_eq!(v.choices[v.chosen], at("main.rs", 1, 4), "the same one");
+        assert_eq!(v.previews[v.chosen], "helper();");
+    });
+    assert!(cx.debug_bounds("all-names").is_none());
 }
 
 #[gpui::test]
@@ -965,8 +1080,7 @@ fn go_to_symbol_lists_the_repository_s_declarations_by_name(cx: &mut TestAppCont
         cx.run_until_parked();
     };
 
-    // No language server runs: found by name, the exact name first, each file's under it in
-    // the order of its best.
+    // No language server runs: found by name, the exact name first, then the shorter ones.
     cx.simulate_keystrokes(&format!("{}-t", detente_gui::SECONDARY));
     settle(cx);
     view.read_with(cx, |v, cx| {
@@ -978,8 +1092,8 @@ fn go_to_symbol_lists_the_repository_s_declarations_by_name(cx: &mut TestAppCont
             [
                 "fn helper",
                 "fn helperz",
-                "fn helper_long_name",
-                "fn helper_x"
+                "fn helper_x",
+                "fn helper_long_name"
             ]
         );
         assert_eq!(
@@ -987,8 +1101,8 @@ fn go_to_symbol_lists_the_repository_s_declarations_by_name(cx: &mut TestAppCont
             [
                 at("lib.rs", 0, 7),
                 at("helpers.rs", 0, 3),
-                at("helpers.rs", 1, 3),
-                at("other.rs", 0, 3)
+                at("other.rs", 0, 3),
+                at("helpers.rs", 1, 3)
             ]
         );
     });
