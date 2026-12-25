@@ -517,3 +517,104 @@ fn a_pull_request_is_stacked_on_the_one_it_is_opened_into(cx: &mut TestAppContex
     assert_eq!(*linked.lock().unwrap(), [json!({"pull_requests": [7, 12]})]);
     assert_eq!(vcx.update(|_, cx| ws.read(cx).notice.clone()), None);
 }
+
+#[gpui::test]
+fn what_it_changes_is_shown_before_it_is_opened(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let (_bare, work) = work_tree(dir.path());
+    let d = work.as_path();
+    let write = |name: &str, text: &str| {
+        std::fs::write(d.join(name), text).unwrap();
+        git(d, &["add", "."]);
+        commit(d, name);
+    };
+    // Ten commits over the base, which then changes the line the last one does.
+    git(d, &["switch", "-q", "-c", "fix"]);
+    for i in 0..9 {
+        write(&format!("new{i}.rs"), "a\nb\n");
+    }
+    write("a.rs", "two\n");
+    let ids = git(d, &["log", "--format=%H", "main..fix"]);
+    let ids: Vec<&str> = ids.lines().collect();
+    let from = git(d, &["rev-parse", "main"]);
+    git(d, &["switch", "-q", "main"]);
+    write("a.rs", "three\n");
+    git(d, &["push", "-q", "origin", "main"]);
+    git(d, &["switch", "-q", "fix"]);
+    cx.update(|cx| {
+        cx.set_global(Recent(None));
+        cx.set_global(GitHub(Arc::new(|_: &str| Err("offline".into()))));
+    });
+    let (vcx, ws) = opened(d, cx);
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        vcx.run_until_parked();
+        let bounds = vcx.debug_bounds(selector).expect(selector);
+        vcx.simulate_click(bounds.center(), Modifiers::none());
+        vcx.run_until_parked();
+    };
+    // The base, the revision, and the number of files of the diff in front.
+    let diff = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let diff = ws.read(cx).active_view().unwrap().diff().unwrap().read(cx);
+            let rev = diff.rev.clone().unwrap();
+            (diff.base.clone(), rev, diff.files.len())
+        })
+    };
+
+    // Also without GitHub: it is read of the clone.
+    vcx.dispatch_action(detente_gui::NewPull);
+    vcx.run_until_parked();
+    let brings = vcx.update(|_, cx| form(&ws, cx).brings.clone().unwrap());
+    assert_eq!(
+        (brings.files, brings.additions, brings.deletions),
+        (10, 19, 1)
+    );
+    assert_eq!(brings.conflicts, ["a.rs"]);
+    assert!(vcx.debug_bounds("new-pull-conflicts").is_some());
+    let there = vcx.debug_bounds("new-pull-on-github");
+    assert!(there.is_none(), "GitHub does not have the branch");
+
+    click(vcx, "new-pull-changes");
+    assert_eq!(diff(vcx), (from, ids[0].to_owned(), 10));
+    click(vcx, "new-pull-commit-1");
+    assert_eq!(diff(vcx).1, ids[1]);
+    assert_eq!(diff(vcx).2, 1);
+    // The commits past the first few are a click away.
+    assert!(vcx.debug_bounds("new-pull-commit-9").is_none());
+    click(vcx, "new-pull-more");
+    assert!(vcx.debug_bounds("new-pull-commit-9").is_some());
+    assert!(vcx.debug_bounds("new-pull-more").is_none());
+
+    // What is not committed shows in a diff, and the form reads the branch again once it is.
+    let later = |vcx: &mut VisualTestContext| {
+        for _ in 0..2 {
+            vcx.executor()
+                .advance_clock(detente_gui::tree::MARKS_EVERY * 2);
+            ws.update(vcx, |_, cx| cx.notify());
+            vcx.run_until_parked();
+        }
+    };
+    assert!(vcx.debug_bounds("new-pull-uncommitted").is_none());
+    std::fs::write(d.join("a.rs"), "four\n").unwrap();
+    later(vcx);
+    click(vcx, "new-pull-uncommitted");
+    let shown = vcx.update(|_, cx| {
+        let diff = ws.read(cx).active_view().unwrap().diff().unwrap().read(cx);
+        (diff.base.clone(), diff.rev.clone())
+    });
+    assert_eq!(shown, ("HEAD".to_owned(), None));
+    commit(d, "nothing");
+    git(d, &["commit", "-qam", "again"]);
+    later(vcx);
+    let read = vcx.update(|_, cx| form(&ws, cx).commits.len());
+    assert_eq!(read, 12);
+    assert!(vcx.debug_bounds("new-pull-uncommitted").is_none());
+
+    // Once pushed it can be opened on GitHub instead.
+    git(d, &["push", "-q", "origin", "fix"]);
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.read_new_pull(window, cx)));
+    click(vcx, "new-pull-on-github");
+    let url = "https://github.com/o/n/compare/main...fix?expand=1";
+    assert_eq!(vcx.opened_url().as_deref(), Some(url));
+}

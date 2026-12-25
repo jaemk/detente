@@ -619,14 +619,22 @@ From the branch checked out, with a title and description, after pushing it.
 Built: the plus in the list panel's header, or Review > New Pull Request... (`NewPull`), shows a
 form in place of the lists (`crates/detente-gui/src/new_pull.rs`) for the work tree the panel
 lists. It has the branch (`owner:branch` from a fork), a button choosing the branch it is opened
-into from those fetched (the repository's default until one is chosen), and the first 8 commits
-the base does not have, as last fetched (`Repo::head_branch`, `Repo::commits_over`,
+into from those fetched (the repository's default until one is chosen), and the commits
+the base does not have, the first 8 until the rest are asked for, as last fetched (`Repo::head_branch`, `Repo::commits_over`,
 `Client::pull_target`, read off the UI thread). The title and description start as a single
 commit's message, else the first commit's subject and a list of them; the repository's pull
 request template takes the description's place (`github::suggest`). Reading the branch again, or
 choosing another base, replaces them only while nothing else is typed. It says when changes are
-not committed, when the branch has nothing the base lacks or is the base, and when a pull
-request is open from the branch, with a button showing that one.
+not committed, with a button showing them, when the branch has nothing the base lacks or is the
+base, and when a pull request is open from the branch, with a button showing that one.
+
+Over the commits it says how many there are, the files they change and the lines added and deleted
+since the branch left the base (`Repo::brings`), and Changes shows that diff in a tab, as a click on
+a commit shows the commit's (`Workspace::show_new_pull_changes`). It names the files that conflict
+with the base (`Repo::conflicting`, `git merge-tree`, git 2.38 or later). The branch is read again
+when another is checked out, it moves, or its changes are committed (`Workspace::follow_new_pull`).
+Once GitHub has the branch, a button opens GitHub's page comparing the two
+(`HeadBranch::compare_url`).
 
 When the branch is on top of another open pull request's, as last fetched, a button opens it into
 that one's (`Repo::pull_under`, the nearest). Opened into one's branch, the form names that one, and

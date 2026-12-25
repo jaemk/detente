@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use detente_core::git::{Commit, Repo};
 use detente_core::github::{
-    self, Client, HeadBranch, OpenBranch, PullRequest, PullState, PullTarget,
+    self, Brings, Client, HeadBranch, OpenBranch, PullRequest, PullState, PullTarget,
 };
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
@@ -16,6 +16,7 @@ use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*, px};
 
 use crate::diff::GitHub;
 use crate::picker::{self, Choice, Choose, Chosen, Pick, Picking, Toggle};
+use crate::tree::Checkout;
 use crate::workspace::Workspace;
 
 /// How many of the branch's commits the form names.
@@ -68,6 +69,10 @@ pub struct NewPullForm {
     stack: Option<bool>,
     /// The commits it would have, newest first.
     pub commits: Vec<Commit>,
+    /// Whether all of them are listed.
+    all_commits: bool,
+    /// What it would change in the base, once read.
+    pub brings: Option<Brings>,
     pub title: Entity<InputState>,
     pub body: Entity<TextareaState>,
     pub draft: bool,
@@ -86,6 +91,8 @@ pub struct NewPullForm {
     suggested: (String, String),
     /// The title and description an agent last filled in, which another draft replaces.
     drafted: (String, String),
+    /// What was checked out, and whether changes were not committed, when it was last drawn.
+    seen: Option<(Checkout, bool)>,
     /// Counts reads, so a read another one replaced is dropped.
     read_id: u64,
 }
@@ -106,6 +113,7 @@ struct Read {
     base: String,
     near: Option<OpenBranch>,
     commits: Result<Vec<Commit>, String>,
+    brings: Option<Brings>,
 }
 
 impl NewPullForm {
@@ -170,6 +178,114 @@ fn forms_page(head: &Option<HeadBranch>) -> String {
     })
 }
 
+/// The first `count` of `names`, and how many more there are.
+fn first_of(names: &[String], count: usize) -> String {
+    let shown = names[..names.len().min(count)].join(", ");
+    match names.len().saturating_sub(count) {
+        0 => shown,
+        more => format!("{shown}, and {more} more"),
+    }
+}
+
+/// The commits the pull request would have, each showing its changes when clicked, under how
+/// many there are and what they change together.
+fn new_pull_commits(form: &NewPullForm, cx: &Context<Workspace>) -> AnyElement {
+    let theme = cx.theme();
+    let (muted, hover, border) = (theme.muted_foreground, theme.list_hover, theme.border);
+    let count = form.commits.len();
+    let listed = if form.all_commits { count } else { LISTED };
+    let changes = form.brings.as_ref().filter(|brings| brings.files > 0);
+    let changes = changes.map(|brings| {
+        let (added, deleted) = (theme.success, theme.red);
+        h_flex()
+            .gap_2()
+            .child(crate::activity::counted(brings.files, "file"))
+            .child(
+                div()
+                    .text_color(added)
+                    .child(format!("+{}", brings.additions)),
+            )
+            .child(
+                div()
+                    .text_color(deleted)
+                    .child(format!("-{}", brings.deletions)),
+            )
+    });
+    let show = changes.is_some().then(|| {
+        let button = Button::new("new-pull-changes")
+            .ghost()
+            .xsmall()
+            .icon(IconName::GitCompare)
+            .label("Changes")
+            .tooltip("Show what it changes")
+            .on_click(
+                cx.listener(|this, _, window, cx| this.show_new_pull_changes(None, window, cx)),
+            );
+        div()
+            .debug_selector(|| "new-pull-changes".into())
+            .child(button)
+    });
+    let summary = h_flex()
+        .justify_between()
+        .child(
+            h_flex()
+                .gap_2()
+                .text_color(muted)
+                .child(crate::activity::counted(count, "commit"))
+                .children(changes),
+        )
+        .children(show);
+    let rows = form.commits.iter().take(listed).enumerate().map(|(i, c)| {
+        let (id, selector) = (c.id.clone(), format!("new-pull-commit-{i}"));
+        h_flex()
+            .id(("new-pull-commit", i))
+            .debug_selector(move || selector)
+            .gap_2()
+            .min_w_0()
+            .rounded_sm()
+            .cursor_pointer()
+            .hover(move |d| d.bg(hover))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.show_new_pull_changes(Some(id.clone()), window, cx)
+            }))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(muted)
+                    .font_family(theme.mono_font_family.clone())
+                    .child(c.hash.clone()),
+            )
+            .child(crate::chrome::title_line(c.subject(), cx))
+    });
+    let more = (count > listed).then(|| {
+        let button = Button::new("new-pull-more")
+            .ghost()
+            .xsmall()
+            .label(format!("Show {} more", count - listed))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some((_, form)) = this.new_pull_shown() {
+                    form.all_commits = true;
+                    cx.notify();
+                }
+            }));
+        let named = div().debug_selector(|| "new-pull-more".into());
+        h_flex().child(named.child(button))
+    });
+    v_flex()
+        .debug_selector(|| "new-pull-commits".into())
+        .px_2()
+        .py_1()
+        .gap_0p5()
+        .border_1()
+        .border_color(border)
+        .rounded_md()
+        .text_xs()
+        .child(summary)
+        .children(rows)
+        .children(more)
+        .into_any_element()
+}
+
 /// Whether a box holds text other than `other`.
 pub(crate) fn differs(text: &str, other: &str) -> bool {
     !text.trim().is_empty() && text.trim() != other.trim()
@@ -194,8 +310,11 @@ fn read(repo: &Repo, wanted: Option<String>, connect: &GitHub) -> Result<Read, S
     let near = pulls
         .and_then(|target| repo.pull_under(&head, &base, &target.pulls))
         .cloned();
+    // The commits say why when the base cannot be compared with.
+    let brings = repo.brings(&head, &base).ok();
     Ok(Read {
         near,
+        brings,
         head,
         target,
         base,
@@ -326,6 +445,8 @@ impl Workspace {
                 near: None,
                 stack: None,
                 commits: Vec::new(),
+                all_commits: false,
+                brings: None,
                 title,
                 body,
                 draft: false,
@@ -336,6 +457,7 @@ impl Workspace {
                 error: None,
                 suggested: Default::default(),
                 drafted: Default::default(),
+                seen: None,
                 read_id: 0,
             };
             self.new_pulls.insert(root.to_path_buf(), form);
@@ -380,6 +502,7 @@ impl Workspace {
                         form.head = Some(read.head);
                         form.base = read.base;
                         form.near = read.near;
+                        form.brings = read.brings;
                         (form.target, form.error) = match read.target {
                             Ok(target) => (Some(target), None),
                             Err(error) => (None, Some(error)),
@@ -394,7 +517,7 @@ impl Workspace {
                         this.suggest_new_pull(&root, window, cx);
                     }
                     Err(error) => {
-                        (form.head, form.target) = (None, None);
+                        (form.head, form.target, form.brings) = (None, None, None);
                         form.commits.clear();
                         form.error = Some(error);
                     }
@@ -403,6 +526,28 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Reads the branch of the form shown again when another is checked out, it has moved, or its
+    /// changes were committed.
+    pub(crate) fn follow_new_pull(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((repo, form)) = self.new_pull_shown() else {
+            return;
+        };
+        if form.loading || form.sending {
+            return;
+        }
+        let root = repo.root().to_path_buf();
+        let Some(now) = self.standing(&root) else {
+            return;
+        };
+        let Some((_, form)) = self.new_pull_shown() else {
+            return;
+        };
+        let seen = form.seen.replace(now.clone());
+        if seen.is_some_and(|seen| seen != now) {
+            cx.defer_in(window, |this, window, cx| this.read_new_pull(window, cx));
+        }
     }
 
     /// Fills the form's boxes with what the commits or the repository's template suggest, where
@@ -527,6 +672,26 @@ impl Workspace {
             form.chosen_people.choose(of, choice, add);
             cx.notify();
         }
+    }
+
+    /// Shows what the pull request would change in a diff tab, or what its commit `commit` does.
+    pub fn show_new_pull_changes(
+        &mut self,
+        commit: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((repo, form)) = self.new_pull_shown() else {
+            return;
+        };
+        let (Some(head), Some(brings)) = (&form.head, &form.brings) else {
+            return;
+        };
+        let (base, rev) = match commit {
+            Some(commit) => (None, commit),
+            None => (Some(brings.from.clone()), head.oid.clone()),
+        };
+        self.show_diff_in(repo, base, Some(rev), None, window, cx);
     }
 
     /// Goes back from the form to the list, keeping what is written.
@@ -664,15 +829,23 @@ impl Workspace {
     /// The form, drawn in the list panel.
     pub(crate) fn new_pull_panel(&self, root: &PathBuf, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (muted, danger, warning, border) = (
-            theme.muted_foreground,
-            theme.danger,
-            theme.warning,
-            theme.border,
-        );
+        let (muted, danger, warning) = (theme.muted_foreground, theme.danger, theme.warning);
         let Some(form) = self.new_pulls.get(root) else {
             return div().into_any_element();
         };
+        // GitHub's own page for it, once GitHub has the branch.
+        let there = form.head.as_ref().filter(|head| head.pushed).map(|head| {
+            let url = head.compare_url(&form.base);
+            let button = Button::new("new-pull-on-github")
+                .ghost()
+                .xsmall()
+                .icon(IconName::ExternalLink)
+                .tooltip("Compare the branches on GitHub, and open it there")
+                .on_click(move |_, _, cx| cx.open_url(&url));
+            div()
+                .debug_selector(|| "new-pull-on-github".into())
+                .child(button)
+        });
         let header = h_flex()
             .justify_between()
             .child(
@@ -685,13 +858,17 @@ impl Workspace {
                     .on_click(cx.listener(|this, _, window, cx| this.leave_new_pull(window, cx))),
             )
             .child(
-                Button::new("new-pull-refresh")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::RefreshCw)
-                    .loading(form.loading)
-                    .tooltip("Read the branch again")
-                    .on_click(cx.listener(|this, _, window, cx| this.read_new_pull(window, cx))),
+                h_flex().children(there).child(
+                    Button::new("new-pull-refresh")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::RefreshCw)
+                        .loading(form.loading)
+                        .tooltip("Read the branch again")
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.read_new_pull(window, cx)),
+                        ),
+                ),
             );
         let small = |text: String| div().text_xs().text_color(muted).child(text);
         let mut panel =
@@ -768,42 +945,37 @@ impl Workspace {
                 }
                 (None, None) => None,
             };
-            let count = form.commits.len();
-            let commits = (count > 0).then(|| {
-                v_flex()
-                    .debug_selector(|| "new-pull-commits".into())
-                    .px_2()
-                    .py_1()
-                    .gap_0p5()
-                    .border_1()
-                    .border_color(border)
-                    .rounded_md()
-                    .text_xs()
-                    .children(form.commits.iter().take(LISTED).map(|c| {
-                        h_flex()
-                            .gap_2()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_color(muted)
-                                    .font_family(theme.mono_font_family.clone())
-                                    .child(c.hash.clone()),
-                            )
-                            .child(div().min_w_0().truncate().child(c.subject().to_owned()))
-                    }))
-                    .when(count > LISTED, |d| {
-                        d.child(small(format!("and {} more", count - LISTED)))
-                    })
-            });
             let noted = |text: String| div().text_xs().text_color(warning).child(text);
+            let conflicts = (form.brings.as_ref())
+                .filter(|brings| !form.loading && !brings.conflicts.is_empty())
+                .map(|brings| {
+                    let files = first_of(&brings.conflicts, 3);
+                    format!("Conflicts with {} in {files}.", form.base)
+                });
             panel = panel
                 .child(branches)
                 .children(stacked.filter(|_| !form.loading))
-                .children(commits)
+                .children((!form.commits.is_empty()).then(|| new_pull_commits(form, cx)))
                 .when(!form.loading, |d| d.children(form.obstacle().map(noted)))
+                .children(
+                    conflicts
+                        .map(|text| noted(text).debug_selector(|| "new-pull-conflicts".into())),
+                )
                 .when(head.uncommitted, |d| {
-                    d.child(noted("Changes not committed are left out.".into()))
+                    let show = Button::new("new-pull-uncommitted")
+                        .outline()
+                        .xsmall()
+                        .label("Show them")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if let Some((repo, _)) = this.new_pull_shown() {
+                                this.show_diff_in(repo, None, None, None, window, cx);
+                            }
+                        }));
+                    let show = div()
+                        .debug_selector(|| "new-pull-uncommitted".into())
+                        .child(show);
+                    let said = noted("Changes not committed are left out.".into());
+                    d.child(h_flex().flex_wrap().gap_2().child(said).child(show))
                 });
         }
         if let Some(number) = form.target.as_ref().and_then(|t| t.open) {

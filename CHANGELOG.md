@@ -59,6 +59,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A new issue takes assignees, and the labels and assignees of the template it is written from. A button
   opens GitHub's page for one, which has the repository's issue forms.
 - Assign yourself, on an issue or a pull request nobody is assigned to, and on a new one.
+- The form for a new pull request says how many files and lines it changes and which files conflict with
+  the base, shows its changes or one commit's in a diff, and reads the branch again when it moves. A button
+  opens GitHub's page for it.
 
 ### Changed
 

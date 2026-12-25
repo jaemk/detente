@@ -130,6 +130,8 @@ pub const MARKS_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Checkout {
     pub head: Head,
+    /// The whole hash of the commit it is at; none before the first.
+    pub commit: Option<String>,
     /// A merge, rebase, cherry-pick, revert, or `git am` in progress.
     pub operation: Option<Operation>,
     /// Whether the branch has no upstream and there is a remote to push it to.
@@ -176,12 +178,14 @@ fn read_status(
 ) -> Result<(BTreeMap<PathBuf, char>, Checkout), detente_core::git::Error> {
     let (marks, head) = repo.status_and_head()?;
     let operation = repo.operation();
+    let commit = repo.head_id();
     let unpublished = head.branch.is_some()
         && head.upstream.is_none()
-        && repo.head_id().is_some()
+        && commit.is_some()
         && repo.remotes().is_ok_and(|remotes| !remotes.is_empty());
     let checkout = Checkout {
         head,
+        commit,
         operation,
         unpublished,
     };
@@ -598,6 +602,15 @@ impl Workspace {
     pub(crate) fn tree_repo(&self) -> Option<Repo> {
         let (root, rev) = self.tree.shown.as_ref()?;
         rev.is_none().then(|| Repo::at(root.clone()))
+    }
+
+    /// What the work tree at `root` has checked out, and whether changes to tracked files are not
+    /// committed, as last read; `None` when another is listed.
+    pub(crate) fn standing(&self, root: &Path) -> Option<(Checkout, bool)> {
+        let listed = matches!(&self.tree.shown, Some((shown, None)) if shown == root);
+        let checkout = self.tree.checkout.clone().filter(|_| listed)?;
+        let changed = self.tree.marks.values().any(|mark| *mark != '?');
+        Some((checkout, changed))
     }
 
     /// Lists the commits that changed what the file tree has at `of.path`: a file's in the palette,

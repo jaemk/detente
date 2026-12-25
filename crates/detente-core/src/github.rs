@@ -30,7 +30,7 @@ pub use actions::{ActionRun, Artifact, Gate, Job, RunFilter, RunPage, Runs, Step
 pub use details::{DETAILS, Details, fold_details};
 pub use inbox::{Notice, Subject};
 pub use installed::{Installed, Lacking};
-pub use new_pull::{HeadBranch, OpenBranch, PullTarget, suggest};
+pub use new_pull::{Brings, HeadBranch, OpenBranch, PullTarget, suggest};
 pub use news::{News, Told, What};
 pub use references::{link_references, with_emoji};
 pub use rules::Rules;
