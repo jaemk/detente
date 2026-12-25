@@ -2,7 +2,7 @@
 //! edited.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::git::Repo;
 use crate::operation::Started;
@@ -274,6 +274,19 @@ impl Repo {
             Err(error) => self.stopped(error).map_err(failed),
         }
     }
+
+    /// The file with the message of the commit the rebase stopped on, when [`Self::rebase`]
+    /// rewords it: what git does next is to give the commit that message.
+    pub(crate) fn planned_message(&self) -> Option<PathBuf> {
+        let left = self.git_path("rebase-merge/git-rebase-todo").ok()?;
+        let left = std::fs::read_to_string(left).ok()?;
+        let next = left.lines().next()?;
+        let dir = self.git_path("detente/rebase").ok()?.canonicalize().ok()?;
+        let reads =
+            |file: &PathBuf| next.ends_with(&format!(" -F {}", quoted(&file.to_string_lossy())));
+        let mut files = (dir.read_dir().ok()?).filter_map(|entry| Some(entry.ok()?.path()));
+        files.find(reads)
+    }
 }
 
 #[cfg(test)]
@@ -458,12 +471,39 @@ mod tests {
         assert_eq!(repo.rebase(&plan), Ok(Started::Conflicts));
         std::fs::write(d.join("same"), "b\n").unwrap();
         git(&d, &["add", "same"]);
+        let shown = repo.operation_message(Operation::Rebase);
+        assert_eq!(shown, Ok(Some("b again".into())));
         repo.continue_operation(Operation::Rebase).unwrap();
         assert_eq!(repo.operation(), None);
         assert_eq!(
             subjects(&d),
             ["zero", "one", "two", "three", "b again", "c"]
         );
+    }
+
+    #[test]
+    fn a_message_typed_at_a_conflict_replaces_the_planned_one() {
+        let (_dir, d, repo) = repo();
+        let mut plan = conflicting(&d, &repo);
+        plan.steps[2].action = Action::Reword("c again\n\n# Conflicts:\nnone".into());
+        assert_eq!(repo.rebase(&plan), Ok(Started::Conflicts));
+        std::fs::write(d.join("same"), "resolved\n").unwrap();
+        git(&d, &["add", "same"]);
+        let typed = "#1 typed\n\n# why";
+        // "c" conflicts too, and has its own message.
+        let stopped = repo.continue_with(Operation::Rebase, typed);
+        assert!(stopped.is_err() && repo.operation() == Some(Operation::Rebase));
+        assert_eq!(git(&d, &["log", "-1", "--format=%B"]), typed);
+        let shown = repo.operation_message(Operation::Rebase);
+        assert_eq!(shown, Ok(Some("c again\n\n# Conflicts:\nnone".into())));
+        git(&d, &["add", "same"]);
+        repo.continue_operation(Operation::Rebase).unwrap();
+        assert_eq!(repo.operation(), None);
+        assert_eq!(
+            git(&d, &["log", "-1", "--format=%B"]),
+            "c again\n\n# Conflicts:\nnone"
+        );
+        assert_eq!(git(&d, &["log", "-1", "--format=%s", "HEAD~"]), "#1 typed");
     }
 
     #[test]

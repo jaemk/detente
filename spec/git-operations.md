@@ -147,7 +147,8 @@ place of the graph, oldest first. Commits with a merge among them are refused.
   at a commit. Those move along only with `rebase.updateRefs`.
 - Rebase starts it, off the UI thread. git is given the list as its todo (`GIT_SEQUENCE_EDITOR`
   copies it), with each new message in a file of `.git/detente/rebase/`, read by an `exec` after
-  the commit's `pick`, which does nothing when that commit was skipped at a conflict.
+  the commit's `pick`, which does nothing when that commit was skipped at a conflict. When the pick
+  conflicts, Continue (GITOPS-6) shows the message in that file and writes the edited one to it.
 - It is refused when the branch moved since the commits were listed. When it stops for conflicts
   the conflict view opens. When it fails otherwise, e.g. a hook refuses a message, the branch is as
   it was, and the edited list stays with the error over it. The notice of one that is done says the

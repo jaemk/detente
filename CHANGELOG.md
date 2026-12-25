@@ -326,6 +326,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the stash's. It is refused, saying so.
 - Continue and Mark resolved in the conflict view held up the window while git staged the files, longer the more
   files there were.
+- When a commit reworded in an interactive rebase conflicted, Continue showed its old message, and what was typed
+  there was replaced by the message chosen before the rebase. That one is shown, and what is typed is committed.
 
 ## [0.16.0] - 2026-12-24
 

@@ -1,7 +1,7 @@
 //! Finishing a merge, rebase, cherry-pick, or revert that stopped for conflicts (GITOPS-6).
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::git::{Error, Repo};
 
@@ -82,6 +82,14 @@ const COMMENT_MARKS: [&str; 10] = ["#", ";", "@", "!", "$", "%", "^", "&", "|", 
 
 /// What follows the mark on the line git cuts a message at (`commit.cleanup=scissors`).
 const SCISSORS: &str = "------------------------ >8 ------------------------";
+
+/// Writes `message` to the file at `path`, for git to read.
+fn write_message(path: &Path, message: &str) -> Result<(), Error> {
+    std::fs::write(path, format!("{}\n", message.trim_end())).map_err(|e| Error {
+        command: "write the commit message".into(),
+        message: e.to_string(),
+    })
+}
 
 impl Repo {
     /// Starts `op` with `rev`: merges it, rebases the branch checked out onto it, or makes what
@@ -242,6 +250,9 @@ impl Repo {
     /// would drop those that start with `#` as comments.
     pub fn continue_with(&self, op: Operation, message: &str) -> Result<(), Error> {
         self.set_message(op, message)?;
+        if let Some(planned) = self.planned_message() {
+            write_message(&planned, message)?;
+        }
         let used = |mark: &str| message.lines().any(|line| line.starts_with(mark));
         let mark = match used(&self.comment_mark()) {
             true => COMMENT_MARKS.into_iter().find(|mark| !used(mark)),
@@ -287,12 +298,16 @@ impl Repo {
         mark.unwrap_or("#").to_owned()
     }
 
-    /// The message git prepared for the commit that continuing `op` makes, without the notes it
-    /// added; `None` when there is none, and for `git am`, whose messages are the patches'.
+    /// The message for the commit that continuing `op` makes: the one an interactive rebase gives
+    /// it, else the one git prepared, without the notes it added. `None` when there is none, and
+    /// for `git am`, whose messages are the patches'.
     pub fn operation_message(&self, op: Operation) -> Result<Option<String>, Error> {
-        match op {
-            Operation::Am => Ok(None),
-            _ => self.without_notes(op, &self.comment_mark()),
+        if op == Operation::Am {
+            return Ok(None);
+        }
+        match (self.planned_message()).and_then(|path| std::fs::read_to_string(path).ok()) {
+            Some(message) => Ok(Some(message.trim().to_owned())),
+            None => self.without_notes(op, &self.comment_mark()),
         }
     }
 
@@ -336,11 +351,7 @@ impl Repo {
 
     /// Makes `message` what continuing `op` reads.
     fn set_message(&self, op: Operation, message: &str) -> Result<(), Error> {
-        let path = self.message_path(op)?;
-        std::fs::write(&path, format!("{}\n", message.trim_end())).map_err(|e| Error {
-            command: "write the commit message".into(),
-            message: e.to_string(),
-        })
+        write_message(&self.message_path(op)?, message)
     }
 
     /// The file continuing `op` reads its message from: a rebase keeps its own, in a place
@@ -381,7 +392,6 @@ impl Repo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
     use std::process::Command;
 
     fn try_git(dir: &Path, args: &[&str]) -> bool {
