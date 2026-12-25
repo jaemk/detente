@@ -492,7 +492,8 @@ Each of the shown file's annotations is drawn below the row of its last line, wi
 style and its lines; its row is not folded.
 `scroll` with a `path` shows that changed file, at `lines` when given.
 Where a run of removed lines is followed by as many added lines, the words that differ between
-each pair are filled more (`Diff::words`); pairs with no word in common are not.
+each pair are filled more (`Diff::words`); pairs with no word in common are not. Of a word of 64 bytes
+or more that is mostly the same in both, only what differs is.
 Unchanged rows more than 3 rows from a change, a review thread, or the comment box are folded
 into one row (`Item::Fold`, runs of 4 or more) that says how many and names the declaration
 the change after it is in (`declarations::in_diff`, NAVIGA-6: the innermost of the new version that

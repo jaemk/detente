@@ -13,10 +13,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ones the settings file changes, shows only those with Changed, and puts one back with Default.
 - Settings `wrap_lines` (whether files open with long lines wrapped) and `diff.all_files` (whether diffs
   open with every file in one scroll).
-- The other places in a file of the name at the cursor are filled.
+- The other places of the name at the cursor are filled, in files and in diffs.
 - Setting `tab_width` (4): the columns between the tab stops of code, in files, diffs, and conflicts.
 - The file tree's right-click menu lists the commits that changed a file or, in the commit graph, a
   folder.
+- A click on the commit in the header of its diff shows its whole message, author, and date above the
+  diff, with buttons that copy the message and the hash.
 - `detente config check` exits 1 with what is wrong in the settings file.
 
 ### Changed
@@ -32,6 +34,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   sizes as buttons in place of lists.
 - The side panel's tab with the pull requests, issues, and runs is named GitHub.
 - Tabs in diffs go to the next tab stop, as in files. Each was shown as 4 spaces.
+- Of a long word that changed a little (encoded data, a minified line), a diff fills only what differs.
+- The changed files list says `empty` or `renamed` beside a file with no changed lines.
 - A long name in the file tree keeps its extension in view, and shows whole on hover.
 
 ### Fixed

@@ -7,7 +7,9 @@ The code view (`detente_gui::code::CodeView`, tests: `crates/detente-gui/tests/c
 one file of a revision in an editor, titled with the path and revision. Full commit ids are shown as their first 7 digits
 throughout the app (titles, tab labels, diff headers). A diff from a commit's first parent
 (`REV^`, `REV~1`) to it is named by the commit's short hash and subject instead of `base..rev`,
-with its message in the header's tooltip (`Repo::commit`, `git::is_parent_of`).
+with its message in the header's tooltip (`Repo::commit`, `git::is_parent_of`). A click on it keeps
+the message above the diff, with the author, the date, and buttons that copy the message and the full
+hash (`DiffView::toggle_message`).
 
 ## NAVIGA-1 Go to definition
 
@@ -139,7 +141,9 @@ Each is its kind and name, each file's under it in the order of its best
 
 Once the cursor rests on a name for 200 ms, its places in the shown file are filled, when there are
 others: whole words, found off the UI thread, in files up to 2 MiB, and not for words that are
-keywords in common languages (`code/occurrences.rs`, `crates/detente-gui/tests/code.rs`).
+keywords in common languages (`code/occurrences.rs`, `crates/detente-gui/tests/code.rs`). A diff
+fills those of the name at the caret in the shown file, both versions, at once
+(`crates/detente-gui/tests/diff.rs`).
 
 ## NAVIGA-7 Hover
 

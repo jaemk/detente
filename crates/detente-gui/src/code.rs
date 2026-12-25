@@ -32,7 +32,7 @@ use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
 mod changes;
 pub mod history;
 mod notes;
-mod occurrences;
+pub(crate) mod occurrences;
 mod preview;
 pub mod refactor;
 pub mod replace;

@@ -212,20 +212,14 @@ impl Repo {
                 &count,
                 "--no-merges",
                 "--no-show-signature",
-                "--format=%h%n%B",
+                Commit::FORMAT,
                 "--end-of-options",
                 &range,
             ])
             .map_err(|e| e.to_string())?;
         let commits = String::from_utf8_lossy(&out)
             .split('\0')
-            .filter_map(|commit| {
-                let (hash, message) = commit.split_once('\n')?;
-                Some(Commit {
-                    hash: hash.to_owned(),
-                    message: message.trim_end().to_owned(),
-                })
-            })
+            .filter_map(Commit::read)
             .collect();
         Ok(commits)
     }
@@ -524,6 +518,9 @@ mod tests {
     fn titles_and_descriptions_come_from_the_commits_or_the_template() {
         let commit = |message: &str| Commit {
             hash: "h".into(),
+            id: "hash".into(),
+            author: "a".into(),
+            time: 0,
             message: message.into(),
         };
         let one = [commit("fix it\n\nIt was\nbroken.")];

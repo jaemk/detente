@@ -111,11 +111,33 @@ impl Head {
 pub struct Commit {
     /// The abbreviated hash.
     pub hash: String,
+    /// The whole hash.
+    pub id: String,
+    pub author: String,
+    /// When it was authored, in seconds since the Unix epoch.
+    pub time: i64,
     /// The whole message, without trailing blank lines.
     pub message: String,
 }
 
 impl Commit {
+    /// The format git is to print a commit in for [`Commit::read`].
+    pub(crate) const FORMAT: &str = "--format=%h%n%H%n%an%n%at%n%B";
+
+    /// The commit git printed as `out`, in [`Commit::FORMAT`].
+    pub(crate) fn read(out: &str) -> Option<Commit> {
+        let mut parts = out.splitn(5, '\n');
+        let (hash, id) = (parts.next()?, parts.next()?);
+        let (author, time) = (parts.next()?, parts.next()?);
+        Some(Commit {
+            hash: hash.to_owned(),
+            id: id.to_owned(),
+            author: author.to_owned(),
+            time: time.parse().ok()?,
+            message: parts.next()?.trim_end().to_owned(),
+        })
+    }
+
     /// The message's first line.
     pub fn subject(&self) -> &str {
         self.message.lines().next().unwrap_or_default()
@@ -256,17 +278,12 @@ impl Repo {
                 "show",
                 "-s",
                 "--no-show-signature",
-                "--format=%h%n%B",
+                Commit::FORMAT,
                 "--end-of-options",
                 rev,
             ])
             .ok()?;
-        let out = String::from_utf8_lossy(&out);
-        let (hash, message) = out.split_once('\n')?;
-        Some(Commit {
-            hash: hash.to_owned(),
-            message: message.trim_end().to_owned(),
-        })
+        Commit::read(&String::from_utf8_lossy(&out))
     }
 
     /// The local and remote-tracking branches, most recently committed to first; a remote's
@@ -1153,6 +1170,10 @@ mod tests {
         assert!(commit.hash.len() >= 7, "{commit:?}");
         assert_eq!(commit.message, "fix the parser\n\nIt skipped blank lines.");
         assert_eq!(commit.subject(), "fix the parser");
+        assert_eq!(commit.id.len(), 40);
+        assert!(commit.id.starts_with(&commit.hash), "{commit:?}");
+        assert_eq!(commit.author, "t");
+        assert!(commit.time > 1_700_000_000, "{commit:?}");
         assert_eq!(repo.commit("nope"), None);
 
         // A signed commit, with its signature shown by `git log` and `git show`.
