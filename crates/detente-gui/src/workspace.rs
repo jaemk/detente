@@ -2288,6 +2288,53 @@ impl Workspace {
         );
     }
 
+    /// Lists the commits of the pull request `diff` shows, oldest first, each to limit the diff
+    /// to (REVIEW-7).
+    pub(crate) fn list_pull_commits(
+        &mut self,
+        diff: &Entity<DiffView>,
+        _: &crate::diff::ListCommits,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (entries, all) = {
+            let diff = diff.read(cx);
+            let (rows, shown) = (diff.commit_rows(), diff.limited_commits());
+            let all = crate::activity::counted(rows.len(), "commit");
+            let whole = crate::LimitToCommit { oid: None };
+            let whole = crate::palette::Entry::new(whole, "All changes", Some(all));
+            let entries = rows.into_iter().map(|(oid, subject, about)| {
+                let is = shown.contains(&oid);
+                let action = crate::LimitToCommit { oid: Some(oid) };
+                crate::palette::Entry::new(action, subject, Some(about)).in_use(is)
+            });
+            let entries: Vec<_> = entries.collect();
+            (entries, whole.in_use(shown.is_empty()))
+        };
+        if entries.is_empty() {
+            self.tell("the pull request's commits are not read yet", cx);
+            return;
+        }
+        let entries = std::iter::once(all).chain(entries).collect();
+        let (asked, none) = ("Show what a commit changes", "no commit matches");
+        self.palette_show(entries, asked, none, window, cx);
+        self.palette_choose_in_use(cx);
+    }
+
+    /// Limits the diff of the pull request shown to commit `oid`, or shows all its changes.
+    fn limit_shown(&mut self, oid: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(diff) = self.active_view().and_then(View::diff).cloned() else {
+            return;
+        };
+        diff.update(cx, |diff, cx| {
+            let result = match oid {
+                Some(oid) => diff.limit_to_commit(oid, false, window, cx),
+                None => diff.limit(None, window, cx),
+            };
+            diff.report(result, cx);
+        });
+    }
+
     /// Lists the shown repository's branches and recent commits to compare the work tree with
     /// (`CompareWith`), read off the UI thread.
     pub fn compare_with(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2894,6 +2941,8 @@ impl Workspace {
             .detach();
         cx.subscribe_in(view, window, Self::choose_changed).detach();
         cx.subscribe_in(view, window, Self::list_stack).detach();
+        cx.subscribe_in(view, window, Self::list_pull_commits)
+            .detach();
         cx.subscribe_in(view, window, Self::open_stacked).detach();
     }
 
@@ -5511,6 +5560,11 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, more: &crate::MoreHistory, window, cx| {
                 this.show_history(more.skip, window, cx)
             }))
+            .on_action(
+                cx.listener(|this, chosen: &crate::LimitToCommit, window, cx| {
+                    this.limit_shown(chosen.oid.as_deref(), window, cx)
+                }),
+            )
             .on_action(
                 cx.listener(|this, chosen: &crate::CompareWithRevision, window, cx| {
                     let rev = chosen.rev.clone();

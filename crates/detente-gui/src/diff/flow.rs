@@ -79,6 +79,12 @@ impl DiffView {
         if pull.draft {
             return Err("the pull request is a draft".into());
         }
+        if !pull.may_merge() {
+            return Err(format!(
+                "only those who can write to {} can merge it",
+                pull.repository
+            ));
+        }
         if pull.merge_state == Some(MergeState::Conflicts) {
             return Err(format!("it conflicts with {}", pull.base_ref));
         }

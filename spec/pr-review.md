@@ -197,12 +197,13 @@ The header's Actions opens a panel under it. Its first line says how an open pul
 each part with an icon: its approvals (of those needed) or who requested changes, how many of its
 checks failed or are to finish, and whether it conflicts with or is behind its base (`stands`,
 `crates/detente-gui/src/diff/actions.rs`). Then come a row to merge it, one to change it (draft,
-base, closed), and one to work on it locally, with what the pull request's state allows: Squash
-and merge, Merge commit, and Rebase and merge for an open one that is not a draft, those its
+base, closed), and one to work on it locally, with what the pull request's state allows: Squash N
+commits and merge, Merge N commits, and Rebase N commits and merge (`merge_button`; N is
+`PullRequest::commits`) for an open one that is not a draft, those its
 repository allows (`PullRequest::merge_methods`), the one the user merged by last first, each
-asking to confirm (`Confirm: ...` or Not yet) and expecting the head shown, so it fails if the
-branch has moved (`Client::merge`). While a merge or squash waits, boxes hold the title and
-message of its commit, filled as GitHub would (`PullRequest::message_for`), and are sent as they
+asking to confirm (`Confirm: squash N commits into BASE` or Not yet) and expecting the head shown,
+so it fails if the branch has moved (`Client::merge`). While a merge or squash waits, boxes hold the
+title and message of its commit, filled as GitHub would (`PullRequest::message_for`), and are sent as they
 then are; a blank title is refused, and edited text counts as not sent (`has_unsent`). Delete the
 branch after merging, unchecked, shows when the viewer can delete the head branch and it is in the
 repository, not a fork: after the merge it is deleted on GitHub (`Client::delete_ref`), and when
@@ -531,8 +532,8 @@ review when there is none, then clears the pending marks; discarding deletes the
 drops its comments, and threads left empty. `secondary-shift-enter` (FinishReview) opens the box,
 and SuggestChange adds a suggestion to the open new comment box. `secondary-enter` in the summary
 submits it as the button that leads: Comment, or Approve when ApprovePull (`a`) opened the box
-(`PullViewState::finish`). Approve and merge (ApproveAndMerge; for an open pull request that is
-no draft, the viewer's own, or in conflict) turns the box's buttons into one that confirms it,
+(`PullViewState::finish`). Approve and merge N commits (ApproveAndMerge; for an open pull request that is
+no draft, the viewer's own, or in conflict, for those who may merge it) turns the box's buttons into one that confirms it,
 naming the way to merge: the first the repository allows. It submits the approval, then asks
 GitHub how the pull request stands (`Client::pull_status`), every 2 s and up to 6 times while
 the approval is not counted. A clean one is merged at the head that was approved; one that waits
@@ -556,32 +557,36 @@ Diffs can be limited to one commit, a commit range, or the changes since my last
 (across force-pushes, by comparing the reviewed head to the current head).
 
 Built: the commit the viewer's latest submitted review was on is read with the pull request
-(`PullRequest::reviewed_oid`). Clicking a commit in the conversation's timeline limits the
-diff to it, and shift-clicking another extends that to the commits between; the header's
-Since my review (when the reviewed commit is not the head) limits it to the reviewed commit
-through the head. Where the user was, the file, the cursor's line, and the head, is kept as a
-pull request's tab closes or the app quits (`detente_core::saved::Left`, `pulls/OWNER/NAME/N.at`
-beside its copy): opened again, also by a command, it shows that file at that line, or its first
-file when that one is no longer changed (`DiffView::note_left`). When its head is another by
-then, "N files changed since you were here" limits the diff to the changes between the two
-heads; when the one left was the reviewed one, Since my review gives the count instead
-(`PullViewState::since_left`). NextCommit and PreviousCommit (f4, shift-f4, arrows beside what is shown, or a click on the revisions
-over the diff) limit it to one commit after the other (`DiffView::step_commit`). While limited, the
-header shows which commits it is limited to (`DiffView::limited_to`) with All changes, the commits
-shown are marked in the timeline. A range that ends at the head (since my review, since
+(`PullRequest::reviewed_oid`). The header says how many commits it has (`PullRequest::commits`),
+with an icon where the word has no room (`DiffView::pull_summary`), and a click there, or
+PullCommits, lists them, newest last, with All changes first and the one shown marked, to limit the
+diff to the one chosen (`Workspace::list_pull_commits`). Clicking a commit in the conversation's
+timeline does the same, and shift-clicking another extends that to the commits between. While one
+commit is shown its whole message is over the diff, until a click on the revisions hides it. The
+header's Since my review (when the reviewed commit is not the head) limits it to the reviewed commit
+through the head. Where the user was, the file, the cursor's line, and the head, is kept as a pull
+request's tab closes or the app quits (`detente_core::saved::Left`, `pulls/OWNER/NAME/N.at` beside
+its copy): opened again, also by a command, it shows that file at that line, or its first file when
+that one is no longer changed (`DiffView::note_left`). When its head is another by then, "N files
+changed since you were here" limits the diff to the changes between the two heads; when the one left
+was the reviewed one, Since my review gives the count instead (`PullViewState::since_left`).
+NextCommit and PreviousCommit (f4, shift-f4, arrows beside what is shown, or a click on the
+revisions over the diff) limit it to one commit after the other (`DiffView::step_commit`). While
+limited, the header shows which commits it is limited to (`DiffView::limited_to`) with All changes,
+the commits shown are marked in the timeline. A range that ends at the head (since my review, since
 you were here, the newest commit) shows the review threads on the file and on its new lines, whose
 numbers are the head's, and takes comments there (`DiffView::takes_thread`). Old lines are those of
 another commit than the base, so theirs are left out and a comment on one is refused, as is one on a
 file that is not among the pull request's changes (a merge of the base brought it). Any other range
 shows no threads and takes no comments. Going to a thread that is not in the range shows all the
-changes again (`crates/detente-gui/tests/pulls.rs`). The
-reviewed commit and the commits before and after each force-push are fetched when missing,
-since a force-push drops them from the branch: after the diff shows, off the UI thread, once
-for each head commit (`Repo::fetch_earlier`; a command fetches them before it opens the pull
-request). They are asked for together; when one of them is no longer served, the reviewed
-commit is asked for alone and the rest by halves, in 8 connections at most. Meanwhile Since my
-review is disabled and a force-push's range says "fetching earlier commits..."; one whose
-commit could not be fetched says "that commit is no longer on GitHub" (`Earlier`).
+changes again (`crates/detente-gui/tests/pulls.rs`). The reviewed commit and the commits before and
+after each force-push are fetched when missing, since a force-push drops them from the branch: after
+the diff shows, off the UI thread, once for each head commit (`Repo::fetch_earlier`; a command
+fetches them before it opens the pull request). They are asked for together; when one of them is no
+longer served, the reviewed commit is asked for alone and the rest by halves, in 8 connections at
+most. Meanwhile Since my review is disabled and a force-push's range says "fetching earlier
+commits..."; one whose commit could not be fetched says "that commit is no longer on GitHub"
+(`Earlier`).
 
 ## REVIEW-8 Code navigation
 

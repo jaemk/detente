@@ -108,6 +108,30 @@ pub(super) fn merge_label(method: MergeMethod) -> &'static str {
     }
 }
 
+/// The button merging `count` commits by `method`; `count` is 0 when it is not known.
+pub(super) fn merge_button(method: MergeMethod, count: usize) -> String {
+    let commits = crate::activity::counted(count, "commit");
+    match method {
+        _ if count == 0 => merge_label(method).to_owned(),
+        MergeMethod::Merge => format!("Merge {commits}"),
+        MergeMethod::Squash => format!("Squash {commits} and merge"),
+        MergeMethod::Rebase => format!("Rebase {commits} and merge"),
+    }
+}
+
+/// What merging `count` commits into `base` by `method` does; `count` is 0 when it is not known.
+pub(super) fn merges(method: MergeMethod, count: usize, base: &str) -> String {
+    let what = match count {
+        0 => "it".to_owned(),
+        count => crate::activity::counted(count, "commit"),
+    };
+    match method {
+        MergeMethod::Merge => format!("merge {what} into {base}"),
+        MergeMethod::Squash => format!("squash {what} into {base}"),
+        MergeMethod::Rebase => format!("rebase {what} onto {base}"),
+    }
+}
+
 /// What GitHub says of merging `pull` when something stands in the way: a word for the header
 /// (`None` when it can be merged anyway) and why. A draft is blocked by being one, which its state
 /// says.
@@ -937,7 +961,10 @@ impl DiffView {
                 .child(
                     act(
                         "confirm-merge",
-                        format!("Confirm: {}", merge_label(method).to_lowercase()),
+                        format!(
+                            "Confirm: {}",
+                            merges(method, self.commit_count(), &pull.base_ref)
+                        ),
                         PullAction::Merge(method),
                         cx,
                     )
@@ -964,7 +991,7 @@ impl DiffView {
                 .children(methods.iter().copied().enumerate().map(|(i, method)| {
                     let button = Button::new(("merge", i))
                         .small()
-                        .label(merge_label(method))
+                        .label(merge_button(method, self.commit_count()))
                         .disabled(acting || conflicts)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.ask_merge(Some(method), window, cx);
@@ -1322,6 +1349,36 @@ impl DiffView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_merge_says_how_many_commits_it_takes() {
+        let buttons = |count| {
+            [MergeMethod::Merge, MergeMethod::Squash, MergeMethod::Rebase]
+                .map(|method| merge_button(method, count))
+        };
+        assert_eq!(
+            buttons(3),
+            [
+                "Merge 3 commits",
+                "Squash 3 commits and merge",
+                "Rebase 3 commits and merge"
+            ]
+        );
+        assert_eq!(buttons(1)[1], "Squash 1 commit and merge");
+        assert_eq!(
+            buttons(0),
+            ["Merge commit", "Squash and merge", "Rebase and merge"]
+        );
+        assert_eq!(
+            merges(MergeMethod::Squash, 3, "main"),
+            "squash 3 commits into main"
+        );
+        assert_eq!(
+            merges(MergeMethod::Rebase, 1, "main"),
+            "rebase 1 commit onto main"
+        );
+        assert_eq!(merges(MergeMethod::Merge, 0, "main"), "merge it into main");
+    }
 
     #[test]
     fn forks_check_out_under_their_owner() {

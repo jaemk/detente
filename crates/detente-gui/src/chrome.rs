@@ -64,7 +64,7 @@ fn that_fit(widths: &[Pixels], more: Pixels, gap: Pixels, room: Pixels) -> usize
 }
 
 /// How wide `part` is with all the room it wants.
-fn width_of(part: impl IntoElement, window: &mut Window, cx: &mut App) -> Pixels {
+pub(crate) fn width_of(part: impl IntoElement, window: &mut Window, cx: &mut App) -> Pixels {
     let space = gpui::size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
     (part.into_any_element().layout_as_root(space, window, cx)).width
 }

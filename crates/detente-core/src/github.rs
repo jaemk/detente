@@ -2473,6 +2473,9 @@ pub struct PullRequest {
     /// The user signed in, when they could be read.
     #[serde(skip)]
     pub viewer: Option<Person>,
+    /// How many commits it has; 0 when it is not known.
+    #[serde(default)]
+    pub commits: u64,
 }
 
 /// A merge GitHub is to make once a pull request's requirements are met.
@@ -2544,6 +2547,7 @@ impl PullRequest {
             rules: Rules::default(),
             permission: String::new(),
             viewer: None,
+            commits: 0,
         }
     }
 }
@@ -4360,6 +4364,7 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         rules: rules::rules(node),
         permission: String::new(),
         viewer: None,
+        commits: node["commits"]["totalCount"].as_u64().unwrap_or(0),
     })
 }
 
@@ -6859,6 +6864,7 @@ mod tests {
             rules: Rules::default(),
             permission: String::new(),
             viewer: None,
+            commits: 0,
         }
     }
 

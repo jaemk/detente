@@ -380,6 +380,12 @@ pub struct ChooseBase(pub Vec<String>);
 
 impl gpui::EventEmitter<ChooseBase> for DiffView {}
 
+/// Asks the window to list the pull request's commits ([`crate::LimitToCommit`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListCommits;
+
+impl gpui::EventEmitter<ListCommits> for DiffView {}
+
 impl gpui::EventEmitter<UserDid> for DiffView {}
 
 /// A review of the view's pull request was submitted, by the user or an agent.
@@ -2720,7 +2726,7 @@ impl DiffView {
         if let Some(label) = &self.label {
             return label.clone();
         }
-        if let Some(commit) = &self.commit {
+        if let Some(commit) = self.commit.as_ref().filter(|_| self.pull.is_none()) {
             return format!("{} {}", commit.hash, crate::truncate(commit.subject(), 50));
         }
         format!(
@@ -4248,6 +4254,9 @@ impl Render for DiffView {
             None => body,
         };
         let searching = cx.theme().info;
+        // A commit shown by itself leads to the pull request it came from.
+        let commit = self.commit.as_ref().filter(|_| self.pull.is_none());
+        let of_commit = commit.and(self.rev.clone());
         // The side panels give way before the diff is too narrow to read.
         let diff = v_flex()
             .flex_1()
@@ -4331,7 +4340,7 @@ impl Render for DiffView {
                                     })
                             })
                     })
-                    .children(self.commit.as_ref().zip(self.rev.clone()).map(|(_, rev)| {
+                    .children(of_commit.map(|rev| {
                         Button::new("pull-of-commit")
                             .debug_selector(|| "pull-of-commit".into())
                             .ghost()
@@ -4553,6 +4562,9 @@ impl Render for DiffView {
                 .on_action(
                     cx.listener(|this, _: &crate::MergePull, _, cx| this.show_actions(true, cx)),
                 )
+            })
+            .when(self.pull.is_some(), |d| {
+                d.on_action(cx.listener(|_, _: &crate::PullCommits, _, cx| cx.emit(ListCommits)))
             })
             .when(self.pull.is_some() && self.drafting.is_some(), |d| {
                 d.on_action(cx.listener(|this, _: &crate::SuggestChange, window, cx| {
