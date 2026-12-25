@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use detente_core::pictures::{Format, Picture};
+use gpui::component::ActiveTheme as _;
 use gpui::{
     App, AppContext as _, Global, Image, ImageCacheError, ImageFormat, ImageSource, RenderImage,
     SharedUri, SvgRenderer,
@@ -56,11 +57,16 @@ pub fn init(read: impl Fn(&str) -> Result<Picture, String> + Send + Sync + 'stat
     });
 }
 
-/// What draws the picture at `url` of a comment.
+/// What draws the picture at `url` of a comment, in its version for the theme.
 pub(crate) fn source(url: &SharedUri) -> ImageSource {
-    let url = url.clone();
+    let (light, dark) = detente_core::pictures::versions(url);
+    let (light, dark) = (light.to_owned().into(), dark.to_owned().into());
     ImageSource::Custom(Arc::new(move |_, cx| {
-        let shown = picture(&url, cx)?;
+        let url = match cx.theme().mode.is_dark() {
+            true => &dark,
+            false => &light,
+        };
+        let shown = picture(url, cx)?;
         Some(shown.map_err(|error| ImageCacheError::Asset(error.into())))
     }))
 }

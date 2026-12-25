@@ -6,6 +6,19 @@ use crate::github::GITHUB;
 /// The largest picture of a comment read, in bytes: what GitHub lets attach.
 const LIMIT: u64 = 10 << 20;
 
+/// What is between the two URLs of a [`themed`] picture: a fragment, which is not asked for.
+const DARK: &str = "#detente-dark=";
+
+/// The URL of a picture that has a version for light themes and one for dark ones.
+pub(crate) fn themed(light: &str, dark: &str) -> String {
+    format!("{light}{DARK}{dark}")
+}
+
+/// The URL of a picture for light themes and for dark ones: twice `url`, unless it is [`themed`].
+pub fn versions(url: &str) -> (&str, &str) {
+    url.split_once(DARK).unwrap_or((url, url))
+}
+
 /// What a picture is encoded as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -81,7 +94,8 @@ fn from(url: &str) -> Option<From> {
         };
     }
     match host.as_str() {
-        "dependabot-badges.githubapp.com" => Some(From::Badge),
+        // The latter has those of Copilot's reviews.
+        "dependabot-badges.githubapp.com" | "github.githubassets.com" => Some(From::Badge),
         // Names without a port or a user, which are no part of these.
         _ if host
             .strip_suffix(".githubusercontent.com")
@@ -201,6 +215,10 @@ mod tests {
                 "https://dependabot-badges.githubapp.com/badges/score?a=b",
                 From::Badge,
             ),
+            (
+                "https://github.githubassets.com/static/images/icons/a-dark.svg",
+                From::Badge,
+            ),
         ] {
             assert_eq!(from(url), Some(is), "{url}");
         }
@@ -224,6 +242,13 @@ mod tests {
             assert!(!is_read(url), "{url}");
         }
         assert!(Pictures::default().read("https://localhost/a.png").is_err());
+    }
+
+    #[test]
+    fn a_picture_has_a_version_for_each_theme() {
+        let (light, dark) = ("https://x.y/l.svg", "https://x.y/d.svg");
+        assert_eq!(versions(&themed(light, dark)), (light, dark));
+        assert_eq!(versions(light), (light, light));
     }
 
     #[test]

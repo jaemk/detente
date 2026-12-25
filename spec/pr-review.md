@@ -115,7 +115,8 @@ false` (WORKSP-12) shows letters only.
 
 Descriptions and comments show their pictures, attached or linked, as Markdown or `<img>`. Only those
 GitHub serves are read: attachments, files in a repository or on `*.githubusercontent.com`, and the
-badges of workflows and Dependabot, the only ones taken as SVG. Any other host would learn who
+badges of workflows, Dependabot, and Copilot's reviews (`github.githubassets.com`), the only ones
+taken as SVG. A `<picture>` shows its version for the theme. Any other host would learn who
 reads the comment, so its pictures show their text. They are read as they are first drawn, 4 at a
 time off the UI thread, up to 10 MB each, and one that fails is asked for again after 5 minutes. An
 attachment that answers 404 (of a private repository) is asked for again with the token, which only

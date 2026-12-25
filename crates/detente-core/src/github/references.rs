@@ -4,6 +4,8 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
+use crate::pictures::themed;
+
 /// HTML elements whose text is left as it is.
 const VERBATIM: [&str; 3] = ["a", "code", "pre"];
 
@@ -142,6 +144,13 @@ fn link_paragraph(paragraph: &mut String, repository: &str, host: &str, out: &mu
             '\\' => 1 + rest[1..].chars().next().map_or(0, char::len_utf8),
             '`' => code_span(rest),
             '[' => link(rest),
+            '<' if let Some((length, drawn, target)) = picture(rest) => {
+                out.push_str(&text[copied..at]);
+                out.push_str(&format!("[{drawn}]({target})"));
+                at += length;
+                copied = at;
+                continue;
+            }
             '!' | '<' => match image(rest) {
                 Some((length, target)) => {
                     out.push_str(&text[copied..at]);
@@ -270,9 +279,41 @@ fn image(rest: &str) -> Option<(usize, &str)> {
         let quote = source.chars().next().filter(|c| matches!(c, '"' | '\''))?;
         (end + 1, source[1..].split_once(quote)?.0)
     };
+    is_web(target).then_some((length, target))
+}
+
+/// Whether `target` is an address on the web that can be the target of a link as it is.
+fn is_web(target: &str) -> bool {
     let plain = |c: char| !c.is_whitespace() && !"()<>[]\\".contains(c);
     let web = target.starts_with("https://") || target.starts_with("http://");
-    (web && target.chars().all(plain)).then_some((length, target))
+    web && target.chars().all(plain)
+}
+
+/// The length of the `picture` element `rest` starts with, when it has a version for dark themes;
+/// its `img` tag, which names both ([`themed`]); and the URL of the one for light themes.
+fn picture(rest: &str) -> Option<(usize, String, &str)> {
+    let name = rest.get(..9)?;
+    if !name[..8].eq_ignore_ascii_case("<picture") || !name.ends_with(['>', ' ']) {
+        return None;
+    }
+    let end = rest.find("</picture>")?;
+    let inside = &rest[..end];
+    let version = |theme: &str| {
+        let media = format!("prefers-color-scheme:{theme}");
+        let mut sources = (inside.split("<source").skip(1)).filter_map(|s| s.split('>').next());
+        let source = sources.find(|s| s.replace(' ', "").contains(&media))?;
+        let set = source.split_once("srcset=")?.1.get(1..)?;
+        let first = set.split(['"', '\'', ',', ' ', '\n']).next()?;
+        is_web(first).then_some(first)
+    };
+    let dark = version("dark")?;
+    let start = inside.find("<img")?;
+    let (length, shown) = image(&inside[start..])?;
+    let light = version("light").unwrap_or(shown);
+    let (before, after) = inside[start..start + length].split_once("src=")?;
+    let (quote, after) = (&after[..1], &after[1 + shown.len()..]);
+    let drawn = format!("{before}src={quote}{}{after}", themed(light, dark));
+    Some((end + "</picture>".len(), drawn, light))
 }
 
 /// How far to go past the `<` `rest` starts with: a comment, an autolink, a tag, or the whole
@@ -627,6 +668,52 @@ mod tests {
             assert_eq!(linked(text), text);
         }
         assert_eq!(with_emoji("a: b: c"), "a: b: c");
+    }
+
+    #[test]
+    fn a_picture_names_its_version_for_dark_themes() {
+        let linked = |markdown: &str| link_references(markdown, PAGE);
+        let source = |theme: &str, set: &str| {
+            format!("<source media=\"(prefers-color-scheme: {theme})\" srcset=\"{set}\">")
+        };
+        let (dark, light) = (
+            source("dark", "https://x.y/d.svg"),
+            source("light", "https://x.y/l.svg"),
+        );
+        let img = "<img src=\"https://x.y/a.png\" alt=\"Low\" width=\"62\">";
+        let drawn = |url: &str| {
+            let both = themed(url, "https://x.y/d.svg");
+            format!("- [<img src=\"{both}\" alt=\"Low\" width=\"62\">]({url}) see")
+        };
+        for (picture, url) in [
+            (
+                format!("<picture>{dark}{light}{img}</picture>"),
+                "https://x.y/l.svg",
+            ),
+            (
+                format!("<picture>\n  {dark}\n  {img}\n</picture>"),
+                "https://x.y/a.png",
+            ),
+        ] {
+            assert_eq!(linked(&format!("- {picture} see")), drawn(url));
+        }
+        let several = source("dark", "https://x.y/d.svg 1x, https://x.y/d2.svg 2x");
+        let several = format!("- <picture>{several}{img}</picture> see");
+        assert_eq!(linked(&several), drawn("https://x.y/a.png"));
+        // One without such a version, or whose version is not on the web, shows its image.
+        let relative = source("dark", "d.svg");
+        for sources in [&light, &relative] {
+            let shown = format!("<picture>{sources}[{img}](https://x.y/a.png)</picture>");
+            assert_eq!(linked(&format!("<picture>{sources}{img}</picture>")), shown);
+        }
+        for left in [
+            format!("`<picture>{dark}{img}</picture>`"),
+            format!("<picture>{dark}</picture>"),
+            "<picture".into(),
+            "<picture>".into(),
+        ] {
+            assert_eq!(linked(&left), left);
+        }
     }
 
     #[test]

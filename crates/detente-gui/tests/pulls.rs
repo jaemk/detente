@@ -1309,6 +1309,9 @@ fn a_description_shows_the_pictures_on_github(cx: &mut TestAppContext) {
                      <img width=\"8\" src=\"https://github.com/user-attachments/assets/a-2\">\n\n\
                      ![again](https://github.com/user-attachments/assets/a-1)\n\n\
                      ![gone](https://github.com/user-attachments/assets/a-3)\n\n\
+                     <picture><source media=\"(prefers-color-scheme: dark)\" \
+                     srcset=\"https://github.com/user-attachments/assets/dark\">\
+                     <img src=\"https://github.com/user-attachments/assets/light\"></picture>\n\n\
                      ![elsewhere](https://evil.example/a.png)"
             .into();
         let repo = d.to_path_buf();
@@ -1341,8 +1344,13 @@ fn a_description_shows_the_pictures_on_github(cx: &mut TestAppContext) {
         show(cx, number);
         let mut asked = asked.lock().unwrap().clone();
         asked.sort();
-        assert_eq!(asked, ["a-1", "a-2", "a-3"]);
+        assert_eq!(asked, ["a-1", "a-2", "a-3", "light"]);
     }
+    let dark = gpui::component::ThemeMode::Dark;
+    cx.update(|cx| gpui::component::Theme::change(dark, None, cx));
+    show(cx, 4);
+    let last = asked.lock().unwrap().last().cloned();
+    assert_eq!(last.as_deref(), Some("dark"));
 }
 
 #[gpui::test]

@@ -205,6 +205,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Copilot's reviews show how severe each of their findings is, and a comment's `<picture>` its
+  version for dark themes in one.
 - `detente LINK` run in a clone opens the link there, also when no window had that folder open before. It
   offered to clone the repository.
 - A pull request whose workflow was run again for the same commit said that its checks failed, for the
