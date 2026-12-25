@@ -238,6 +238,14 @@ fn colors_replace_the_theme_s_own(cx: &mut TestAppContext) {
     set(cx, "theme = \"dark\"\n[colors.dark]\nfocus = \"#0000ff\"\n");
     let theme = cx.update(|cx| Theme::global(cx).clone());
     assert_eq!(theme.primary, color("#0000ff"));
+    let lighter = |theme: &Theme| theme.popover.l > theme.background.l;
+    assert!(lighter(&theme), "a menu is told from what it is over");
+    set(
+        cx,
+        "theme = \"dark\"\n[colors.dark]\nbackground = \"#1e1e2e\"\n",
+    );
+    let theme = cx.update(|cx| Theme::global(cx).clone());
+    assert_eq!(theme.popover, color("#292938"), "over the background given");
 
     set(cx, "theme = \"light\"\n");
     let theme = cx.update(|cx| Theme::global(cx).clone());

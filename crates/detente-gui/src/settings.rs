@@ -435,9 +435,17 @@ pub(crate) fn color_in(theme: &Theme, color: Color) -> Option<Hsla> {
     })
 }
 
+/// The background of what is over other things (menus, hovers, pickers) in a dark theme with
+/// `background`: a little lighter, as a shadow does not show there.
+fn raised(background: &str) -> Option<String> {
+    let color = gpui::Rgba::try_from(background).ok()?;
+    let [r, g, b] = [color.r, color.g, color.b].map(|c| ((c + (1. - c) * 0.05) * 255.).round());
+    Some(format!("#{:02x}{:02x}{:02x}", r as u8, g as u8, b as u8))
+}
+
 /// `config` with the colors of `palette` in place of its own.
 fn themed(config: &Rc<ThemeConfig>, palette: &Palette) -> Rc<ThemeConfig> {
-    if *palette == Palette::default() {
+    if *palette == Palette::default() && !config.mode.is_dark() {
         return config.clone();
     }
     let mut value = match serde_json::to_value(&**config) {
@@ -458,6 +466,11 @@ fn themed(config: &Rc<ThemeConfig>, palette: &Palette) -> Rc<ThemeConfig> {
             other => other,
         };
         value["colors"][key] = color.into();
+    }
+    if config.mode.is_dark() {
+        // The theme's own background is of a named color.
+        let background = palette.background.as_deref().unwrap_or("#0a0a0a");
+        value["colors"]["popover.background"] = raised(background).into();
     }
     for (kind, color) in &palette.syntax_colors() {
         let style = &mut value["highlight"]["syntax"][kind.as_str()];

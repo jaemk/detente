@@ -283,12 +283,12 @@ with CRLF too, in the file and in the editor.
 A work tree file's language server renames symbols, offers edits such as quick fixes, and
 formats the file.
 
-Built: F2 (`Rename`, Edit > Rename Symbol..., and the editor's context menu) opens a box below
-the text holding the identifier at the cursor; enter asks the file's running server to rename
-it (`textDocument/rename`, `detente_core::lsp::Client::rename`), escape closes it. Secondary-.
+Built: F2 (`Rename`, Edit > Rename Symbol..., and the editor's context menu) opens a box by the
+identifier at the cursor, holding it; enter asks the file's running server to rename
+it (`textDocument/rename`, `detente_core::lsp::Client::rename`), escape or a click elsewhere closes it. Secondary-.
 (`CodeActions`, Edit > Code Actions..., and the context menu) asks it for the code actions at
 the cursor or for the selection, with the diagnostics it published there
-(`textDocument/codeAction`, `Client::code_actions`), and lists them in the picker, the server's
+(`textDocument/codeAction`, `Client::code_actions`), and lists them by the cursor's line, the server's
 preferred fixes first; enter or a click makes one. Only actions that are edits are listed: one
 that runs a server command, or that the server marks disabled, is left out.
 

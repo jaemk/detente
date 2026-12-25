@@ -264,6 +264,7 @@ fn renames_and_code_actions_edit_the_text_and_the_work_tree(cx: &mut TestAppCont
             "title": "Add a doc comment",
             "edit": {"changes": {file_uri(&root.join("main.rs")): [text_edit(0, 0, 0, "/// Runs.\n")]}},
         }]),
+        "textDocument/hover" => json!({"contents": "fn helper()"}),
         _ => Value::Null,
     });
     let (view, cx) = open(cx, &servers, repo.clone(), None, at("main.rs", 1, 6));
@@ -272,13 +273,42 @@ fn renames_and_code_actions_edit_the_text_and_the_work_tree(cx: &mut TestAppCont
         view.read_with(cx, |v, cx| v.editor.read(cx).text().to_string())
     };
 
-    // F2 asks for the new name, starting with the old; enter renames it in the shown text and
-    // in the other file on disk, the cursor at the name.
-    cx.simulate_keystrokes("f2");
+    // F2 asks for the new name by the old one, which it starts with, in place of its hover.
+    cx.simulate_keystrokes(&format!("{0}-k {0}-i", detente_gui::SECONDARY));
+    cx.run_until_parked();
     view.read_with(cx, |v, cx| {
-        assert!(v.renaming);
-        assert_eq!(v.rename_box.read(cx).value().as_ref(), "helper");
+        assert!(v.editor.read(cx).hover_popover().is_some())
     });
+    cx.simulate_keystrokes("f2");
+    cx.run_until_parked();
+    let name = view.read_with(cx, |v, cx| {
+        let editor = v.editor.read(cx);
+        assert!(v.renaming && editor.hover_popover().is_none());
+        assert_eq!(v.rename_box.read(cx).value().as_ref(), "helper");
+        let at = editor.text().to_string().find("helper").unwrap();
+        editor.range_to_bounds(&(at..at + 6)).unwrap()
+    });
+    let panel = cx.debug_bounds("rename").expect("the box");
+    assert_eq!(panel.top(), name.bottom(), "under the name");
+    assert!(panel.left() < name.left() && name.left() < panel.right());
+
+    // The same name is nothing to ask for, and a click elsewhere closes the box.
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!((v.renaming, v.status.as_str()), (false, ""))
+    });
+    cx.simulate_keystrokes("f2");
+    cx.run_until_parked();
+    let below = gpui::point(name.left(), panel.bottom() + gpui::px(40.));
+    cx.simulate_click(below, gpui::Modifiers::none());
+    view.update_in(cx, |v, window, cx| {
+        assert!(!v.renaming);
+        v.navigate(at("main.rs", 1, 6), window, cx);
+    });
+
+    // Enter renames it in the shown text and in the other file on disk, the cursor at the name.
+    cx.simulate_keystrokes("f2");
     cx.simulate_input("assist");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
@@ -309,6 +339,8 @@ fn renames_and_code_actions_edit_the_text_and_the_work_tree(cx: &mut TestAppCont
         assert_eq!(v.status, "1 code action");
         assert_eq!(v.previews, ["Add a doc comment"]);
     });
+    let panel = cx.debug_bounds("picker").expect("the list");
+    assert_eq!(panel.top(), name.bottom(), "under the cursor's line");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert!(text(cx).starts_with("/// Runs.\nfn main()"));
