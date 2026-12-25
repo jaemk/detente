@@ -499,6 +499,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An agent's tools answer with less: settling a conflict gives that conflict and how many are left, adding
   findings their ids, and reading a pull request leaves out its conversation, its resolved threads, and
   files after 100 unless asked for them. Places and diagnostics stop at 100, or at `limit`, errors first.
+- An agent connected before an upgrade can still start the app and wait for you afterwards: it looked for
+  `detente (deleted)`. When the app and a command or an agent's server do not understand each other, the
+  error says which of them is older and what to restart.
 
 ## [0.16.0] - 2026-12-24
 

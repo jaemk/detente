@@ -75,8 +75,8 @@ pub struct Server<'a> {
     watched: Option<Value>,
     /// How often `run` checks a watched selection for changes.
     watch_every: Duration,
-    /// The `detente` command pending results say to wait with.
-    exe: String,
+    /// The program pending results say to wait with, asked each time as an upgrade may move it.
+    exe: Box<dyn Fn() -> PathBuf + 'a>,
     /// What `run` reads, so a call that waits can see the messages meanwhile.
     incoming: Option<mpsc::Receiver<io::Result<Vec<u8>>>>,
     /// Messages read while a call waited, for `run` to answer next.
@@ -106,23 +106,28 @@ impl<'a> Server<'a> {
             recent: None,
             watched: None,
             watch_every: Duration::from_millis(500),
-            exe: "detente".into(),
+            exe: Box::new(|| "detente".into()),
             incoming: None,
             backlog: VecDeque::new(),
             current: None,
         }
     }
 
-    /// Names the `detente` command pending results say to wait with, e.g. this program's path
-    /// when it may not be on the agent's `PATH`.
-    pub fn with_exe(mut self, exe: &std::path::Path) -> Self {
-        let exe = exe.display().to_string();
+    /// Has pending results say to wait with the program `exe` gives, e.g. this one's path when
+    /// it may not be on the agent's `PATH`.
+    pub fn with_exe(mut self, exe: impl Fn() -> PathBuf + 'a) -> Self {
+        self.exe = Box::new(exe);
+        self
+    }
+
+    /// The `detente` command pending results say to wait with, as a shell takes it.
+    fn shell_exe(&self) -> String {
+        let exe = (self.exe)().display().to_string();
         let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+".contains(c);
-        self.exe = match exe.chars().all(plain) {
+        match exe.chars().all(plain) {
             true => exe,
             false => format!("'{}'", exe.replace('\'', "'\\''")),
-        };
-        self
+        }
     }
 
     /// The result of asking where question, tour, or patch (`kind`) `id` stands: `outcome`,
@@ -131,7 +136,7 @@ impl<'a> Server<'a> {
         let pending = outcome.pending();
         let mut value = to_value(outcome)?;
         if let (true, Some(window)) = (pending, self.window) {
-            let exe = &self.exe;
+            let exe = self.shell_exe();
             value["wait"] = json!(format!("{exe} wait {kind} {id} --window {window}"));
             value["next"] = json!(format!(
                 "Run `wait` as a background shell command (in Claude Code, Bash with \
@@ -5509,7 +5514,7 @@ mod tests {
         let sent = RefCell::new(Vec::new());
         let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
         server.poll = Duration::from_millis(1);
-        let mut server = server.with_exe(std::path::Path::new("/opt/my apps/detente"));
+        let mut server = server.with_exe(|| "/opt/my apps/detente".into());
         let ask = json!({"question": "Why?", "free_text": true});
         let pending = call(&mut server, 1, "ask", ask);
         assert_eq!(

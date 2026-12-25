@@ -11,6 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::command::{Command, Outcome, Request, Response, Target};
+use crate::update::{RUNNING, Version};
 
 /// Overrides the socket path, e.g. to run an isolated instance in tests.
 pub const SOCKET_ENV: &str = "DETENTE_SOCKET";
@@ -52,6 +53,9 @@ pub fn socket_path() -> io::Result<PathBuf> {
     private_dir(&dir)?;
     Ok(dir.join("detente.sock"))
 }
+
+/// How the app's answer to a line it can not read starts, e.g. a command it does not know.
+const UNREAD: &str = "not a request: ";
 
 /// The user's uid, which the files this process creates get.
 fn current_uid() -> u32 {
@@ -224,7 +228,7 @@ fn connection(
                     .ok()
                     .and_then(|v| v.get("id")?.as_u64())
                     .unwrap_or(0),
-                result: Err(format!("not a request: {err}")),
+                result: Err(format!("{UNREAD}{err}")),
             },
         };
         send(&mut writer, &response)?;
@@ -293,7 +297,26 @@ impl Client {
         command: Command,
     ) -> io::Result<Result<Outcome, String>> {
         let id = self.request(target, command)?;
-        self.response(id)
+        self.answer(id)
+    }
+
+    /// The result of request `id`. When the app could not read the request, or this program can
+    /// not read its result, the error says which of the two is older.
+    fn answer(&mut self, id: u64) -> io::Result<Result<Outcome, String>> {
+        let error = match self.response(id) {
+            Ok(Err(error)) if error.starts_with(UNREAD) => error,
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                format!("the app's answer could not be read: {error}")
+            }
+            answered => return answered,
+        };
+        // Without the names of all the commands there are.
+        let error = error.split(", expected one of").next().unwrap_or_default();
+        let ping = self.request(Target::Focused, Command::Ping);
+        Ok(Err(match ping.and_then(|id| self.response(id)) {
+            Ok(Ok(Outcome::Pong { version })) => format!("{} ({error})", mismatch(&version)),
+            _ => error.to_owned(),
+        }))
     }
 
     /// Sends `command` for `target`, giving the id its response carries. An error means the
@@ -332,7 +355,8 @@ impl Client {
         if self.reader.read_line(&mut line)? == 0 {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        let response: Response = serde_json::from_str(&line).map_err(io::Error::other)?;
+        let response: Response = serde_json::from_str(&line)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         // Id 0 answers a request the app could not read an id from: this one.
         if response.id != id && !(response.id == 0 && response.result.is_err()) {
             return Err(io::Error::other(format!(
@@ -341,6 +365,21 @@ impl Client {
             )));
         }
         Ok(response.result)
+    }
+}
+
+/// Why the app, of version `app`, and this program do not read each other, and what to do.
+fn mismatch(app: &str) -> String {
+    const QUIT: &str = "quit it (detente > Quit) and call again to start this version";
+    match (Version::parse(app), Version::running()) {
+        (Some(theirs), Some(own)) if theirs < own => format!(
+            "the running detente app is version {app}, older than this command ({RUNNING}); {QUIT}"
+        ),
+        (Some(theirs), Some(own)) if theirs > own => format!(
+            "this command is detente {RUNNING}, older than the running app ({app}); start it \
+             again, or what started it (in Claude Code, /mcp reconnects the MCP server)"
+        ),
+        _ => format!("the running detente app is another build of version {app}; {QUIT}"),
     }
 }
 
@@ -374,7 +413,7 @@ impl<F: FnMut() -> io::Result<Client>> Reconnecting<F> {
         if let Some(mut client) = kept {
             client.set_session(session);
             if let Ok(id) = client.request(target, command.clone()) {
-                let result = client.response(id)?;
+                let result = client.answer(id)?;
                 self.client = Some(client);
                 return Ok(result);
             }
@@ -589,6 +628,56 @@ mod tests {
         );
         drop(client);
         assert_eq!(connects, 2);
+    }
+
+    #[test]
+    fn a_request_or_result_of_another_version_names_the_older_side() {
+        // An app of `version` that answers all but a ping with `line`, which has `ID` for the id.
+        let ask = |version: &str, line: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("detente.sock");
+            let listener = UnixListener::bind(&path).unwrap();
+            let (version, line) = (version.to_owned(), line.to_owned());
+            thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                let mut writer = stream.try_clone().unwrap();
+                for request in BufReader::new(stream).lines() {
+                    let request: Request = serde_json::from_str(&request.unwrap()).unwrap();
+                    let id = request.id;
+                    if request.command != Command::Ping {
+                        writeln!(writer, "{}", line.replace("ID", &id.to_string())).unwrap();
+                        continue;
+                    }
+                    let result = Ok(Outcome::Pong {
+                        version: version.clone(),
+                    });
+                    send(&mut writer, &Response { id, result }).unwrap();
+                }
+            });
+            let mut client = Reconnecting::new(|| Client::connect(&path));
+            (client.call("one", Target::Focused, Command::GetLayout))
+                .unwrap()
+                .unwrap_err()
+        };
+        let unknown = r#"{"id":ID,"result":{"Err":"not a request: unknown variant `get_layout`, expected one of `ping`, `open`"}}"#;
+        let own = RUNNING;
+        assert_eq!(
+            ask("0.1.0", unknown),
+            format!(
+                "the running detente app is version 0.1.0, older than this command ({own}); quit it (detente > Quit) and call again to start this version (not a request: unknown variant `get_layout`)"
+            )
+        );
+        let ahead = ask("999.0.0", r#"{"id":ID,"result":{"Ok":{"outcome":"sung"}}}"#);
+        let newer =
+            format!("this command is detente {own}, older than the running app (999.0.0); ");
+        assert!(ahead.starts_with(&newer), "{ahead}");
+        assert!(ahead.contains("unknown variant `sung`"), "{ahead}");
+        let same = ask(own, unknown);
+        let build = format!("the running detente app is another build of version {own}; quit it");
+        assert!(same.starts_with(&build), "{same}");
+        // An app that refuses a command it knows is not told apart from it.
+        let refused = r#"{"id":ID,"result":{"Err":"no window 4"}}"#;
+        assert_eq!(ask("0.1.0", refused), "no window 4");
     }
 
     #[test]

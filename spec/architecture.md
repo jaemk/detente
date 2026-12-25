@@ -220,6 +220,13 @@ session) and which window it targets, then sends commands and receives results a
 `detente` with no command, or a client finding no socket, starts the app. Apps starting at once take turns binding
 the socket, through a lock file beside it, so one app serves it.
 
+An app and a client of different versions may not know all of each other's commands and results.
+The client then asks the app's version (`ping`), and its error says which of the two is older and
+what to restart. A client that runs on after an upgrade starts the app, and names `detente` in what
+it answers, by the path it was started from, or as `detente` on `PATH` when nothing is there
+anymore (`detente_core::update::program`; tests in `crates/detente-core/src/ipc.rs` and
+`crates/detente/tests/mcp.rs`).
+
 Built so far: the command types (`detente_core::command`); the socket, its server, and its
 client (`detente_core::ipc`; tests in `crates/detente-core/src/ipc.rs`); and the app serving it
 (`detente_gui::instance`): connection threads hand requests to the app's thread, which runs

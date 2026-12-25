@@ -802,6 +802,8 @@ fn conflicts(files: &[PathBuf]) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    // Read now: an upgrade may replace the file while this runs.
+    detente_core::update::program();
     let cli = Cli::parse();
     match cli.command {
         Some(Command::Conflicts { files }) => conflicts(&files),
@@ -1823,13 +1825,11 @@ fn mcp() -> ExitCode {
     let mut server = Server::new(cwd, |target, command| client.call(&name, target, command))
         .with_window(window)
         .with_watch(|target, command| watching.call(&name, target, command))
-        .with_recent(detente_core::recent::path());
+        .with_recent(detente_core::recent::path())
+        // Pending results name this program, which may not be on the agent's `PATH`.
+        .with_exe(detente_core::update::program);
     if !named {
         server = server.resuming();
-    }
-    // Pending results name this program, which may not be on the agent's `PATH`.
-    if let Ok(exe) = std::env::current_exe() {
-        server = server.with_exe(&exe);
     }
     let input = std::io::BufReader::new(std::io::stdin());
     let ran = server.run(input, std::io::stdout().lock());
@@ -1965,21 +1965,8 @@ fn agent(tool: &str, args: Option<&str>, session: Option<String>) -> ExitCode {
         };
         client.call(target, command)
     };
-    // An app older than named sessions refuses their commands; say so rather than how.
     let reached = |result: std::io::Result<Result<Outcome, String>>| {
-        let error = match result {
-            Ok(Ok(outcome)) => return Ok(outcome),
-            Ok(Err(error)) => error,
-            Err(error) => format!("could not reach the detente app: {error}"),
-        };
-        Err(match running_version() {
-            Some(version) if version != env!("CARGO_PKG_VERSION") => format!(
-                "the running detente app is version {version}, older than this command ({}); \
-                 quit it (detente > Quit) and call again to start this version",
-                env!("CARGO_PKG_VERSION")
-            ),
-            _ => error,
-        })
+        result.unwrap_or_else(|error| Err(format!("could not reach the detente app: {error}")))
     };
     if tool == "end" {
         // Nothing to end when no app is running, so this does not start one.
@@ -2018,11 +2005,9 @@ fn agent(tool: &str, args: Option<&str>, session: Option<String>) -> ExitCode {
     };
     let mut server = Server::new(cwd, call)
         .with_window(window)
-        .with_recent(detente_core::recent::path());
-    // Pending results name this program, which may not be on the agent's `PATH`.
-    if let Ok(exe) = std::env::current_exe() {
-        server = server.with_exe(&exe);
-    }
+        .with_recent(detente_core::recent::path())
+        // Pending results name this program, which may not be on the agent's `PATH`.
+        .with_exe(detente_core::update::program);
     print_result(server.call(tool, &args))
 }
 
@@ -2037,19 +2022,6 @@ fn reads_only(tool: &str) -> bool {
             | "get_check_log"
             | "get_pull_request"
     )
-}
-
-/// The version of the app answering on the socket, without starting one.
-#[cfg(unix)]
-fn running_version() -> Option<String> {
-    use detente_core::command::{Command as Cmd, Outcome};
-    use detente_core::ipc::{self, Client};
-
-    let mut client = Client::connect(&ipc::socket_path().ok()?).ok()?;
-    match client.call(Target::Focused, Cmd::Ping) {
-        Ok(Ok(Outcome::Pong { version })) => Some(version),
-        _ => None,
-    }
 }
 
 /// Prints a tool's result as JSON and exits 0, or its error and exits 1.
@@ -2216,7 +2188,7 @@ fn start_app(log: &std::path::Path) -> std::io::Result<std::process::Child> {
     use std::process::Stdio;
 
     let log = std::fs::File::create(log)?;
-    std::process::Command::new(std::env::current_exe()?)
+    std::process::Command::new(detente_core::update::program())
         .arg("serve")
         // Its own process group: a ctrl-c in the terminal, or a signal to the agent's process
         // group, ends the command that started the app, not the app and its windows.
