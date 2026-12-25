@@ -1,7 +1,7 @@
 //! Hunks marked read (REVIEW-3), so a large file can be left half done: they are dimmed, and
 //! their lines count in the progress. A hunk is known by its lines, so it stays read when others
 //! change. A pull request's marks are kept beside its copy (`detente_core::saved`), a work tree
-//! diff's for the app's run.
+//! diff's with its files marked viewed.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -34,7 +34,12 @@ impl gpui::Global for Kept {}
 /// The marks of the work tree at `root`, changed from `base`.
 pub(super) fn of_tree(root: &Path, base: &str, cx: &mut App) -> Marks {
     let of = Of::Tree(root.to_path_buf(), base.to_owned());
-    cx.default_global::<Kept>().0.entry(of).or_default().clone()
+    if let Some(marks) = cx.default_global::<Kept>().0.get(&of) {
+        return marks.clone();
+    }
+    let marks = Rc::new(RefCell::new(super::local_viewed::kept(root, base, cx).read));
+    cx.default_global::<Kept>().0.insert(of, marks.clone());
+    marks
 }
 
 /// The marks of pull request `number` of `repository`, read from disk the first time.
@@ -173,8 +178,11 @@ impl DiffView {
         Ok(())
     }
 
-    /// Keeps the marks of a pull request on disk.
-    fn keep_read(&self, cx: &App) {
+    /// Keeps the marks on disk.
+    fn keep_read(&mut self, cx: &mut Context<Self>) {
+        if self.local() {
+            return self.keep_tree_marks(cx);
+        }
         let dir = cx.try_global::<PullCopies>().and_then(|dir| dir.0.as_ref());
         let (Some(dir), Some(pull)) = (dir, &self.pull) else {
             return;

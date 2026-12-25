@@ -547,6 +547,8 @@ pub struct DiffView {
     pub collapsed_dirs: HashSet<PathBuf>,
     /// The files of a work tree diff marked viewed ([`local_viewed`]).
     viewed_marks: local_viewed::Marks,
+    /// The base whose marks, and hunks read, are about to be written to disk.
+    keeping_marks: Option<String>,
     /// The hunks marked read ([`read_hunks`]), and the rows of the shown file's.
     read_marks: read_hunks::Marks,
     read_rows: Vec<Range<usize>>,
@@ -1014,6 +1016,7 @@ impl DiffView {
             polls_server: false,
             pictures: Default::default(),
             viewed_marks,
+            keeping_marks: None,
             read_marks,
             read_rows: Vec::new(),
             moves: Vec::new(),

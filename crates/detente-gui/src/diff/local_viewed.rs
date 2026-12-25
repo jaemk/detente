@@ -1,16 +1,20 @@
-//! Files of a work tree diff marked viewed (WORKSP-8). The marks are kept for the app's run by
-//! repository root and base, so closing and opening the diff keeps them.
+//! Files of a work tree diff marked viewed (WORKSP-8). The marks are kept by repository root and
+//! base, also on disk (`detente_core::saved::TreeMarks`), so opening the diff again has them.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use detente_core::diff::StableHash;
 use detente_core::github::Viewed;
+use detente_core::saved::{self, TreeMarks};
 use gpui::{App, AppContext, Context};
 
-use super::{DiffView, Stamp};
+use super::{DiffView, PullCopies, Stamp};
+
+/// How long after a mark what is marked is written to disk, so many at once are written once.
+const KEPT_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// What is kept of a file marked viewed.
 pub(crate) struct Seen {
@@ -30,10 +34,29 @@ struct LocalViewed(HashMap<(PathBuf, String), Marks>);
 
 impl gpui::Global for LocalViewed {}
 
+/// What was kept on disk of the diff of the work tree at `root` from `base`.
+pub(super) fn kept(root: &Path, base: &str, cx: &mut App) -> TreeMarks {
+    let dir = cx.default_global::<PullCopies>().0.as_ref();
+    dir.and_then(|dir| saved::tree_marks(dir, root, base))
+        .unwrap_or_default()
+}
+
 pub(crate) fn marks(root: &Path, base: &str, cx: &mut App) -> Marks {
-    let all = cx.default_global::<LocalViewed>();
     let key = (root.to_path_buf(), base.to_owned());
-    all.0.entry(key).or_default().clone()
+    if let Some(marks) = cx.default_global::<LocalViewed>().0.get(&key) {
+        return marks.clone();
+    }
+    // Compared with the work tree when it is next read.
+    let seen = |hash| Seen {
+        hash: Some(hash),
+        stamp: None,
+        changed: false,
+    };
+    let kept = kept(root, base, cx).viewed.into_iter();
+    let marks: Marks = Rc::new(RefCell::new(kept.map(|(p, h)| (p, seen(h))).collect()));
+    let all = cx.default_global::<LocalViewed>();
+    all.0.insert(key, marks.clone());
+    marks
 }
 
 /// The stamp of the work tree's file at `path`, a symbolic link's own.
@@ -49,9 +72,13 @@ fn hash_of(path: &Path) -> u64 {
         Ok(target) => Some(target.into_os_string().into_encoded_bytes()),
         Err(_) => std::fs::read(path).ok(),
     };
-    let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
-    hasher.finish()
+    let mut hash = StableHash::default();
+    if let Some(text) = text {
+        // An empty file is not one that is gone.
+        hash.add(&[1]);
+        hash.add(&text);
+    }
+    hash.0
 }
 
 /// A marked file to compare again: its path, and the stamp and hash kept for it.
@@ -99,6 +126,7 @@ impl DiffView {
         cx.notify();
         if !viewed {
             self.viewed_marks.borrow_mut().remove(path);
+            self.keep_tree_marks(cx);
             return Ok(());
         }
         let seen = Seen {
@@ -112,14 +140,48 @@ impl DiffView {
         let at = self.repo.root().join(path);
         let read = cx.background_spawn(async move { (stamp_of(&at), hash_of(&at)) });
         let (marks, path) = (self.viewed_marks.clone(), path.to_path_buf());
-        cx.spawn(async move |_, _| {
+        cx.spawn(async move |this, cx| {
             let (stamp, hash) = read.await;
             if let Some(seen) = marks.borrow_mut().get_mut(&path) {
                 (seen.hash, seen.stamp) = (Some(hash), stamp);
             }
+            let _ = this.update(cx, |this, cx| this.keep_tree_marks(cx));
         })
         .detach();
         Ok(())
+    }
+
+    /// Writes what is marked of the work tree's diff to disk in a moment, also when the view is
+    /// closed by then.
+    pub(super) fn keep_tree_marks(&mut self, cx: &mut Context<Self>) {
+        let dir = cx.try_global::<PullCopies>().and_then(|dir| dir.0.clone());
+        let Some(dir) = dir.filter(|_| self.local()) else {
+            return;
+        };
+        // One write takes what is marked until then.
+        if self.keeping_marks.as_ref() == Some(&self.base) {
+            return;
+        }
+        self.keeping_marks = Some(self.base.clone());
+        let (root, base) = (self.repo.root().to_path_buf(), self.base.clone());
+        let (viewed, read) = (self.viewed_marks.clone(), self.read_marks.clone());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(KEPT_AFTER).await;
+            let _ = this.update(cx, |this, _| this.keeping_marks = None);
+            let hashed = |(path, seen): (&PathBuf, &Seen)| Some((path.clone(), seen.hash?));
+            let marks = TreeMarks {
+                root,
+                base,
+                viewed: viewed.borrow().iter().filter_map(hashed).collect(),
+                read: read.borrow().clone(),
+            };
+            let keeping = async move { saved::keep_tree_marks(&dir, &marks) };
+            // Best effort: without it they are lost when the app quits.
+            if let Err(error) = cx.background_spawn(keeping).await {
+                log::info!("{error}");
+            }
+        })
+        .detach();
     }
 
     /// The marked files, to compare with the work tree.

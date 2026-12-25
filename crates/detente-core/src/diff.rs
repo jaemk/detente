@@ -612,19 +612,15 @@ impl Diff {
             let changed = |row: &Row| !matches!(row, Row::Same { .. });
             let count = self.rows[start..].iter().take_while(|row| changed(row));
             let rows = start..start + count.count();
-            // FNV-1a, which stays the same between versions of Rust.
-            let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-            let mut add = |byte: u8| hash = (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
+            let mut hash = StableHash::default();
             for row in rows.clone() {
-                add(matches!(self.rows[row], Row::Added { .. }).into());
-                self.text[self.spans[row].clone()]
-                    .bytes()
-                    .for_each(&mut add);
-                add(b'\n');
+                hash.add(&[matches!(self.rows[row], Row::Added { .. }).into()]);
+                hash.add(self.text[self.spans[row].clone()].as_bytes());
+                hash.add(b"\n");
             }
-            let same = before.entry(hash).or_default();
+            let same = before.entry(hash.0).or_default();
             *same += 1;
-            (rows, hash.wrapping_add(*same - 1))
+            (rows, hash.0.wrapping_add(*same - 1))
         });
         hunks.collect()
     }
@@ -722,6 +718,25 @@ fn tokens(line: &str) -> Vec<(Range<usize>, &str)> {
         last = Some(kind);
     }
     out
+}
+
+/// The 64-bit FNV-1a hash of the bytes added, for what is kept on disk: it stays the same between
+/// versions of Rust.
+#[derive(Debug, Clone, Copy)]
+pub struct StableHash(pub u64);
+
+impl Default for StableHash {
+    fn default() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl StableHash {
+    pub fn add(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 = (self.0 ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3);
+        }
+    }
 }
 
 #[cfg(test)]

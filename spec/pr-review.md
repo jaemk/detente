@@ -368,7 +368,7 @@ marks off, and the file's viewed mark with them. Read hunks are dimmed, their li
 progress, and a file's row gives the part of it read. A hunk is known by its lines
 (`Diff::numbered_hunks`), so it stays read wherever they are, and is not once they change. The
 marks are of this machine: a pull request's in `N.read` beside its copy (ARCH-5), a work tree
-diff's for the app's run (`diff/read_hunks.rs`). Not while the diff is limited to some commits.
+diff's with its files marked viewed (WORKSP-8, `diff/read_hunks.rs`). Not while the diff is limited to some commits.
 MarkGeneratedViewed marks each generated file, and
 MarkListedViewed each the list shows, that is not viewed yet: here at once, then on GitHub one
 after another in one task, listed as one entry of the activity. The first GitHub refuses ends
