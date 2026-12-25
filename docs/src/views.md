@@ -160,6 +160,8 @@ Typing the start of a key sequence (`secondary-k`, or in vim mode `g`, `ctrl-w`,
 | Move tab to next or previous pane | `secondary-k shift-right`, `secondary-k shift-left` |
 | New window | `secondary-shift-n` |
 
+Splitting a pane moves its shown tab to the new one. A file that is the pane's only tab shows in both, to read two places of it.
+
 Drag a tab onto another tab to put it before that one, or onto a pane to put it last. Drop it on the right or bottom quarter of a pane's view to split that pane, the tab taking the half tinted. Closing the shown tab shows the pane's tab used last. Reopen Closed Tab brings back the last 20, the latest first, each where it was; conflict views and diffs of patches are not kept. A middle click closes a tab, and a right-click offers Close, Close Others, Close to the Right, Close All, and for a file, Copy Path, Copy Relative Path, and Reveal in File Tree, or for a pull request, Copy Link, Copy Number, and Copy Branch. Closing a tab with unsaved edits offers to save or discard them, and one with text written for GitHub and not sent asks whether to discard it. A window also asks about what was written for the agent and has not reached it. Hovering one shows its full path and revision, and tabs of files with the same name show their directories.
 
 Opening a repository again shows the panes and tabs its window had, when it was opened as a folder (not on a file, and not by an agent). Files open on the line the cursor was on; diffs and pull requests are read when their tab is first shown. A file that is gone leaves no tab. Unsaved edits and conflict views are not kept. Set `restore_tabs = false` in the [settings](settings.md) to open on the changes instead.

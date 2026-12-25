@@ -264,9 +264,10 @@ actions!(
         ShowTab8,
         /// Show the focused pane's last tab.
         ShowLastTab,
-        /// Move the focused pane's shown tab into a new pane to the right.
+        /// Move the focused pane's shown tab into a new pane to the right, or show its only file in
+        /// both.
         SplitRight,
-        /// Move the focused pane's shown tab into a new pane below.
+        /// Move the focused pane's shown tab into a new pane below, or show its only file in both.
         SplitDown,
         /// Focus the next pane.
         NextPane,
