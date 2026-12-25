@@ -515,38 +515,72 @@ pub fn severity_color(severity: Option<DiagnosticSeverity>, cx: &App) -> gpui::H
     }
 }
 
-/// How many problems there are, and of them errors and warnings: `3 problems: 1 error, 2
-/// warnings`.
-pub fn problem_counts(problems: &[Problem]) -> String {
-    let count = |severity| {
-        problems
-            .iter()
-            .filter(|p| p.severity == Some(severity))
-            .count()
-    };
-    let plural = |n: usize, what: &str| match n {
+/// `1 error`, `2 errors`.
+pub(crate) fn plural(n: usize, what: &str) -> String {
+    match n {
         1 => format!("1 {what}"),
         n => format!("{n} {what}s"),
+    }
+}
+
+/// How many problems there are, and how many of each severity: `4 problems: 1 error, 2 warnings,
+/// 1 hint`.
+pub fn problem_counts(problems: &[Problem]) -> String {
+    let count = |rank| {
+        let of = problems.iter().map(|p| severity_rank(p.severity));
+        of.filter(|r| *r == rank).count()
     };
-    let (errors, warnings) = (
-        count(DiagnosticSeverity::ERROR),
-        count(DiagnosticSeverity::WARNING),
-    );
-    let mut parts = Vec::new();
-    if errors > 0 {
-        parts.push(plural(errors, "error"));
+    let counts = [
+        (count(0), plural(count(0), "error")),
+        (count(1), plural(count(1), "warning")),
+        (count(2), format!("{} info", count(2))),
+        (count(3), plural(count(3), "hint")),
+    ];
+    let counts: Vec<String> = (counts.into_iter())
+        .filter(|(n, _)| *n > 0)
+        .map(|(_, said)| said)
+        .collect();
+    let all = plural(problems.len(), "problem");
+    match counts.is_empty() {
+        true => all,
+        false => format!("{all}: {}", counts.join(", ")),
     }
-    if warnings > 0 {
-        parts.push(plural(warnings, "warning"));
+}
+
+/// Diagnostics as the editor shows them: those of the same range as one, as severe as the most
+/// severe of them, whose message has the others' below it. The editor underlines a range in the
+/// color of the last of its diagnostics, and shows the first one's message.
+pub(crate) fn joined(found: Vec<lsp_types::Diagnostic>) -> Vec<lsp_types::Diagnostic> {
+    let mut ranges: Vec<Vec<lsp_types::Diagnostic>> = Vec::new();
+    for diagnostic in found {
+        let same = (ranges.iter_mut().rev())
+            .take_while(|same| same[0].range.start == diagnostic.range.start)
+            .find(|same| same[0].range == diagnostic.range);
+        match same {
+            Some(same) => same.push(diagnostic),
+            None => ranges.push(vec![diagnostic]),
+        }
     }
-    match parts.is_empty() {
-        true => plural(problems.len(), "problem"),
-        false => format!(
-            "{}: {}",
-            plural(problems.len(), "problem"),
-            parts.join(", ")
-        ),
-    }
+    (ranges.into_iter())
+        .filter_map(|mut same| {
+            same.sort_by_key(|d| severity_rank(d.severity));
+            let mut same = same.into_iter();
+            let mut worst = same.next()?;
+            let mut said = vec![worst.message.clone()];
+            for other in same {
+                worst.tags = match (worst.tags.take(), other.tags) {
+                    (Some(tags), Some(more)) => Some([tags, more].concat()),
+                    (tags, more) => tags.or(more),
+                };
+                if !said.contains(&other.message) {
+                    let severity = severity_name(other.severity);
+                    worst.message += &format!("\n\n{severity}: {}", other.message);
+                    said.push(other.message);
+                }
+            }
+            Some(worst)
+        })
+        .collect()
 }
 
 /// What to ask a server about a symbol.

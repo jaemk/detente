@@ -857,7 +857,7 @@ These modes have the `VimVisual` key context beside `VimNormal`.
 `m` and a letter set a mark at the cursor; `` ` `` and the letter go to it, and `'` to its line's
 first character that is not blank. Marks belong to the view, name a file and place (so one in
 another file shows that file), and going to one is a jump. `]a` and `[a` step through the
-agent's activity (WORKSP-10).
+agent's activity (WORKSP-10), and `]d` and `[d` through the problems (NAVIGA-10).
 
 In the visual modes `o` moves the cursor to the selection's other end, and `y` copies the
 selection to the clipboard and returns to normal mode; in normal mode `yy` and `Y` copy the
@@ -893,7 +893,7 @@ else put it there since; `"` and a letter pick another for the next command: `a`
 Diff views take vim's keys too, while the view itself has the focus (not its filter or a
 comment box): `j k` move a row, `h l` the caret, `J K` extend the selection, `ctrl-d ctrl-u` a
 page, `gg G` to the first and last row, `]c [c` to the next and previous change, `]f [f` to the
-next and previous file, `]a [a` through the activity, `gd` to the definition, and `y` copies the
+next and previous file, `]d [d` through the problems, `]a [a` through the activity, `gd` to the definition, and `y` copies the
 selected rows. Their key context is `VimDiff` beside `Diff`.
 
 Searches and marks are motions for an operator too: `d/text` deletes up to what the search

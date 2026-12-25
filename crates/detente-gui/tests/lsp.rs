@@ -23,6 +23,7 @@ use detente_gui::diff::RowProblem;
 use detente_gui::hidden::{self, HiddenTrees};
 use detente_gui::instance::Instance;
 use detente_gui::lsp::{Ask, LanguageServers};
+use gpui::base::input::DiagnosticSeverity;
 use gpui::component::input::GoToDefinition;
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -983,6 +984,123 @@ fn problems_list_what_the_servers_published(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn diagnostics_of_the_same_text_show_as_the_most_severe(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    // As rust-analyzer does, a compiler's help comes as a hint where its error is.
+    let (servers, _) = fakes(|root, method| match method {
+        "textDocument/didOpen" => json!({
+            "method": "textDocument/publishDiagnostics",
+            "params": {
+                "uri": file_uri(&root.join("main.rs")),
+                "diagnostics": [
+                    diagnostic(1, 4, 10, 4, "did you mean `helped`"),
+                    diagnostic(1, 4, 10, 1, "no `helper`"),
+                    diagnostic(1, 4, 10, 1, "no `helper`"),
+                    diagnostic(1, 4, 12, 3, "a call"),
+                    diagnostic(0, 3, 7, 2, "unused"),
+                ],
+            },
+        }),
+        _ => Value::Null,
+    });
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    poll(cx, &client, 1);
+    view.read_with(cx, |v, cx| {
+        let shown = v.editor.read(cx).diagnostics().unwrap();
+        let ranges: Vec<_> = shown.iter().map(|d| d.range.clone()).collect();
+        assert_eq!(ranges, [3..7, 16..22, 16..24]);
+        let problem = v.problem(cx).expect("the cursor is on one");
+        assert_eq!(problem.severity, DiagnosticSeverity::Error);
+        assert_eq!(
+            problem.message.as_str(),
+            "no `helper`\n\nhint: did you mean `helped`"
+        );
+        assert_eq!(v.problem_counts(cx), (2, 1));
+        // The errors and the warning are marked beside the scrollbar, the errors last.
+        assert_eq!(v.problems_marked(cx), [3..3, 16..16, 16..16]);
+    });
+
+    // The counts list the problems, how many there are of each severity over them.
+    let counts = cx.debug_bounds("problem-counts").expect("the counts");
+    cx.simulate_click(counts.center(), Default::default());
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.previews.len(), 5);
+        assert_eq!(v.status, "5 problems: 2 errors, 1 warning, 1 info, 1 hint");
+    });
+    cx.simulate_keystrokes("escape");
+
+    // A file without any has no marks.
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("lib.rs", 0, 0), window, cx)
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |v, cx| assert!(v.problems_marked(cx).is_empty()));
+    assert!(cx.debug_bounds("problem-counts").is_none());
+}
+
+#[gpui::test]
+fn stepping_goes_through_the_errors_and_warnings_of_every_file(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    // Opening main.rs reports a hint, a warning, and an error in it; saving it, a warning in
+    // lib.rs.
+    let (servers, _) = fakes(|root, method| {
+        let (file, diagnostics) = match method {
+            "textDocument/didOpen" => (
+                "main.rs",
+                json!([
+                    diagnostic(1, 4, 10, 1, "no `helper`"),
+                    diagnostic(0, 0, 2, 4, "a hint"),
+                    diagnostic(0, 3, 7, 2, "unused"),
+                ]),
+            ),
+            "textDocument/didSave" => ("lib.rs", json!([diagnostic(0, 7, 13, 2, "unused")])),
+            _ => return Value::Null,
+        };
+        json!({
+            "method": "textDocument/publishDiagnostics",
+            "params": {"uri": file_uri(&root.join(file)), "diagnostics": diagnostics},
+        })
+    });
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 0, 0));
+    wait_running(&servers, &root, "main.rs");
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    poll(cx, &client, 1);
+    let step = |cx: &mut VisualTestContext, keys: &str| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| {
+            let to = v.editor.read(cx).cursor_position();
+            let to = at("", to.line as usize, to.character as usize);
+            let path = v.location.path.clone();
+            (Location { path, ..to }, v.status.clone())
+        })
+    };
+    let said = |to: Location, status: &str| (to, status.to_owned());
+    assert_eq!(step(cx, "f8"), said(at("main.rs", 0, 3), "problem 1 of 2"));
+    assert_eq!(step(cx, "f8"), said(at("main.rs", 1, 4), "problem 2 of 2"));
+    // Past the last is the first.
+    assert_eq!(step(cx, "f8"), said(at("main.rs", 0, 3), "problem 1 of 2"));
+
+    view.update_in(cx, |v, window, cx| v.save(window, cx));
+    poll(cx, &client, 2);
+    assert_eq!(
+        step(cx, "shift-f8"),
+        said(at("lib.rs", 0, 7), "problem 1 of 3")
+    );
+    assert_eq!(
+        step(cx, "shift-f8"),
+        said(at("main.rs", 1, 4), "problem 3 of 3")
+    );
+    // Going to another file is remembered; stepping within one is not.
+    cx.dispatch_action(detente_gui::GoBack);
+    view.read_with(cx, |v, _| assert_eq!(v.location, at("lib.rs", 0, 7)));
+}
+
+#[gpui::test]
 fn problems_need_a_running_server(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     std::fs::write(dir.path().join("README"), "notes\n").unwrap();
@@ -992,6 +1110,11 @@ fn problems_need_a_running_server(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(&format!("{}-shift-m", detente_gui::SECONDARY));
     view.read_with(cx, |v, _| {
         assert!(v.choices.is_empty());
+        assert_eq!(v.status, "no language server is running");
+    });
+    view.update(cx, |v, _| v.status.clear());
+    cx.simulate_keystrokes("f8");
+    view.read_with(cx, |v, _| {
         assert_eq!(v.status, "no language server is running");
     });
 }
@@ -1297,6 +1420,18 @@ fn work_tree_diffs_show_diagnostics_on_their_rows(cx: &mut TestAppContext) {
     vcx.update(|window, cx| view.update(cx, |v, cx| v.set_caret(row(3), 6, window, cx)));
     let problem = vcx.update(|_, cx| view.read(cx).problem().cloned());
     assert_eq!(problem.map(|p| p.message), Some("no `hélper`".to_owned()));
+
+    // Stepping goes from one to the next, and around at the ends.
+    let steps = |vcx: &mut VisualTestContext, keys: &str| {
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+        vcx.update(|_, cx| view.read(cx).cursor_row())
+    };
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.set_caret(0, 0, window, cx)));
+    assert_eq!(steps(vcx, "alt-f8"), Some(rows[row(2)]));
+    assert_eq!(steps(vcx, "alt-f8"), Some(rows[row(3)]));
+    assert_eq!(steps(vcx, "alt-f8"), Some(rows[row(2)]));
+    assert_eq!(steps(vcx, "alt-shift-f8"), Some(rows[row(3)]));
 
     // A server that exits is started again while the diff shows its file.
     client.notify("exit", Value::Null).unwrap();
