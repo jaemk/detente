@@ -858,7 +858,8 @@ the file tree does), `sp` and `vs` (the file, or `PATH`, in a new pane below or 
 `PATH` is from the repository's root, else from the shown file's directory, and the result editor
 refuses all three), and
 `[range]s/pattern/replacement/[gi]` (`vim::substitute`; ranges `%`, `.`, `$`, numbers, and
-`'<,'>`, which `:` in a visual mode starts with). `ctrl-o` in insert mode runs one normal mode
+`'<,'>`, which `:` in a visual mode starts with). On such ranges too are `d`, `m` and `t` (`vim::put_lines`),
+`sort[!] [niu]` (`vim::sort_lines`), and `g/pattern/d` and `v/pattern/d` (`vim::delete_matching`). `ctrl-o` in insert mode runs one normal mode
 command and returns to insert mode. `gc` (`gcc`) comments lines out or back in by the file's
 extension (`vim::comment_style`, `vim::toggle_comment`), and `=` (`==`) indents lines from the
 line above and their brackets (`vim::reindent`). `q` and a register records the keys typed in

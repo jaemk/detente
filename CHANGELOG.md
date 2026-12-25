@@ -111,6 +111,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `ctrl-u`, `gg`, and `G` with vim mode.
 - In vim mode `''` and ` `` ` go back to where the last jump was made from, searches take a count
   (`3/foo`, `d2/foo`), and escape leaves a line with nothing but the indentation it began with empty.
+- Vim's ex commands `:d`, `:m`, `:t`, `:sort`, and `:g/pattern/d` with `:v/pattern/d`, on a range of lines.
 
 ### Changed
 

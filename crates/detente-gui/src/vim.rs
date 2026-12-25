@@ -3169,8 +3169,157 @@ impl CodeView {
                 window,
                 cx,
             ),
+            vim::Ex::Delete { .. }
+            | vim::Ex::Put { .. }
+            | vim::Ex::Sort { .. }
+            | vim::Ex::DeleteMatching { .. } => {
+                if let Err(why) = self.vim_line_command(ex, window, cx) {
+                    self.vim_fail(why);
+                }
+            }
         }
         cx.notify();
+    }
+
+    /// `:d`, `:m`, `:t`, `:sort`, and `:g/pattern/d`, or why it cannot be done.
+    fn vim_line_command(
+        &mut self,
+        ex: vim::Ex,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if !self.vim_editable(cx) {
+            return Ok(());
+        }
+        let text = self.editor.read(cx).text().to_string();
+        if text.is_empty() {
+            return Ok(());
+        }
+        let end = last_line(&text);
+        let lines = |range, all| {
+            let (first, last) = self.vim_ex_lines(&text, range, all, cx)?;
+            Ok::<_, String>((first.min(end), last.min(end)))
+        };
+        let mut said = String::new();
+        let (new, line) = match ex {
+            vim::Ex::Delete { range } => {
+                let (first, last) = lines(range, false)?;
+                let start = |line| vim::line_place(&text, line, 0).unwrap_or(text.len());
+                let range = vim::line_range(&text, start(first), start(last), Operator::Delete);
+                // Not a change for `.` to repeat.
+                self.vim.recording.clear();
+                self.vim_operate(Operator::Delete, &text, range, true, window, cx);
+                return Ok(());
+            }
+            vim::Ex::Put { range, to, copy } => {
+                let above = match to.address {
+                    Some(address) => lines(Some((address, address)), false)?.0 + 1,
+                    None => 0,
+                };
+                let above = above.checked_add_signed(to.by).filter(|n| *n <= end + 1);
+                let above = above.ok_or("no such line")?;
+                vim::put_lines(&text, lines(range, false)?, above, copy)?
+            }
+            vim::Ex::Sort { range, by } => {
+                let (first, last) = lines(range, true)?;
+                (vim::sort_lines(&text, (first, last), by), first)
+            }
+            vim::Ex::DeleteMatching {
+                range,
+                pattern,
+                others,
+            } => {
+                let lines = lines(range, true)?;
+                let typed = self
+                    .vim_ex_pattern(&pattern)
+                    .ok_or("no pattern: g/pattern/d")?;
+                let pattern = vim::search_pattern(&typed, false)
+                    .map_err(|why| format!("bad pattern {typed}: {why}"))?
+                    .ok_or("no pattern: g/pattern/d")?;
+                let (new, line, count) = vim::delete_matching(&text, lines, &pattern, others)
+                    .ok_or_else(|| format!("not found: {typed}"))?;
+                said = format!("{} deleted", crate::activity::counted(count, "line"));
+                (new, line)
+            }
+            _ => return Ok(()),
+        };
+        // Not a change for `.` to repeat.
+        self.vim.recording.clear();
+        let start = vim::line_place(&new, line.min(last_line(&new)), 0).unwrap_or(0);
+        let cursor = vim::apply(&new, start, Motion::FirstNonBlank, None);
+        match vim::change(&text, &new) {
+            Some(change) => {
+                let edit = vim::Edit {
+                    range: change.at..change.at + change.old.len(),
+                    cursor,
+                    text: change.new,
+                };
+                self.vim_edit(edit, false, window, cx);
+            }
+            None => self.vim_go(&new, cursor, window, cx),
+        }
+        self.status = said;
+        Ok(())
+    }
+
+    /// The pattern of an ex command, `typed`, or the last search's when that is empty. As in vim it
+    /// is the last search then, for `n`, in the direction that went.
+    fn vim_ex_pattern(&mut self, typed: &str) -> Option<String> {
+        if typed.is_empty() {
+            return self.vim.search.as_ref().map(|last| last.pattern.clone());
+        }
+        let forward = self.vim.search.as_ref().is_none_or(|last| last.forward);
+        self.vim.search = Some(Search {
+            pattern: typed.to_owned(),
+            forward,
+            word: false,
+        });
+        self.vim.highlight = true;
+        Some(typed.to_owned())
+    }
+
+    /// The first and last lines of `text`, the editor's, that `range` names (from 0): the cursor's
+    /// when it is `None`, or every line's when `all`. Or why it names none.
+    fn vim_ex_lines(
+        &self,
+        text: &str,
+        range: Option<vim::LineRange>,
+        all: bool,
+        cx: &App,
+    ) -> Result<(usize, usize), String> {
+        let line_of = |at: usize| text[..at.min(text.len())].matches('\n').count();
+        let cursor = line_of(self.editor.read(cx).cursor());
+        let last = text.matches('\n').count();
+        let Some((a, b)) = range else {
+            return Ok(match all {
+                true => (0, last),
+                false => (cursor, cursor),
+            });
+        };
+        let visual = self.vim.history.last_visual;
+        let first_line = self.first_line;
+        // A conflict's result editor has only its own lines of the file.
+        let outside = |address: vim::Address| match address {
+            vim::Address::Line(line) if line < first_line || line > first_line + last => Some(line),
+            _ => None,
+        };
+        if let Some(line) = outside(a).or(outside(b)).filter(|_| self.scratch) {
+            return Err(format!(
+                "line {} is not in the result being edited",
+                line + 1
+            ));
+        }
+        let resolve = |address: vim::Address| match address {
+            vim::Address::Line(line) => Some(line.saturating_sub(first_line).min(last)),
+            vim::Address::Current => Some(cursor),
+            vim::Address::Last => Some(last),
+            vim::Address::VisualStart => visual.map(|v| line_of(v.anchor.min(v.head))),
+            vim::Address::VisualEnd => visual.map(|v| line_of(v.anchor.max(v.head))),
+        };
+        match (resolve(a), resolve(b)) {
+            (Some(a), Some(b)) => Ok((a.min(b), a.max(b))),
+            _ => Err("no visual selection".into()),
+        }
     }
 
     /// `:e` with no file: reads the shown one from disk again, `:e!` dropping unsaved edits.
@@ -3288,61 +3437,16 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pattern = match (pattern, &self.vim.search) {
-            ("", Some(search)) => search.pattern.clone(),
-            ("", None) => {
-                self.vim_fail("no pattern: s/pattern/replacement/");
-                return;
-            }
-            (pattern, last) => {
-                // The last search, for `n`, as vim has it: in the direction it went.
-                let forward = last.as_ref().is_none_or(|last| last.forward);
-                self.vim.search = Some(Search {
-                    pattern: pattern.to_owned(),
-                    forward,
-                    word: false,
-                });
-                self.vim.highlight = true;
-                pattern.to_owned()
-            }
+        let Some(pattern) = self.vim_ex_pattern(pattern) else {
+            self.vim_fail("no pattern: s/pattern/replacement/");
+            return;
         };
         self.vim.last_substitute =
             Some((pattern.clone(), replacement.to_owned(), global, ignore_case));
         let text = self.editor.read(cx).text().to_string();
-        let line_of = |at: usize| text[..at.min(text.len())].matches('\n').count();
-        let cursor = line_of(self.editor.read(cx).cursor());
-        let last = text.matches('\n').count();
-        let visual = self.vim.history.last_visual;
-        let first_line = self.first_line;
-        // A conflict's result editor has only its own lines of the file.
-        let outside = |address: vim::Address| match address {
-            vim::Address::Line(line) if line < first_line || line > first_line + last => Some(line),
-            _ => None,
-        };
-        let outside = range.and_then(|(a, b)| outside(a).or(outside(b)));
-        if let Some(line) = outside.filter(|_| self.scratch) {
-            self.vim_fail(format!(
-                "line {} is not in the result being edited",
-                line + 1
-            ));
-            return;
-        }
-        let resolve = |address: vim::Address| match address {
-            vim::Address::Line(line) => Some(line.saturating_sub(first_line).min(last)),
-            vim::Address::Current => Some(cursor),
-            vim::Address::Last => Some(last),
-            vim::Address::VisualStart => visual.map(|v| line_of(v.anchor.min(v.head))),
-            vim::Address::VisualEnd => visual.map(|v| line_of(v.anchor.max(v.head))),
-        };
-        let (first, end) = match range {
-            None => (cursor, cursor),
-            Some((a, b)) => match (resolve(a), resolve(b)) {
-                (Some(a), Some(b)) => (a.min(b), a.max(b)),
-                _ => {
-                    self.vim_fail("no visual selection");
-                    return;
-                }
-            },
+        let (first, end) = match self.vim_ex_lines(&text, range, false, cx) {
+            Ok(lines) => lines,
+            Err(why) => return self.vim_fail(why),
         };
         let replaced = vim::substitute(
             &text,

@@ -2695,6 +2695,53 @@ fn vim_leaves_a_line_with_only_its_indentation_empty(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn vim_ex_commands_edit_lines(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "d\n  b\nc\na\n";
+    std::fs::write(dir.path().join("l.txt"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("l.txt", 1, 2));
+    vim(cx);
+    for (command, changed, at) in [
+        ("d", "d\nc\na\n", (1, 0)),
+        ("2,3d", "d\na\n", (1, 0)),
+        ("m0", "  b\nd\nc\na\n", (0, 2)),
+        ("m$", "d\nc\na\n  b\n", (3, 2)),
+        ("1,2m3", "c\nd\n  b\na\n", (2, 2)),
+        ("m-2", "  b\nd\nc\na\n", (0, 2)),
+        ("t.", "d\n  b\n  b\nc\na\n", (2, 2)),
+        ("sort", "  b\na\nc\nd\n", (0, 2)),
+        ("1,3sort!", "d\nc\n  b\na\n", (0, 0)),
+        ("g/[bc]/d", "d\na\n", (1, 0)),
+        ("v/[bc]/d", "  b\nc\n", (1, 0)),
+    ] {
+        cx.simulate_keystrokes(":");
+        cx.simulate_input(command);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let shown = (text(&view, cx), cursor(&view, cx));
+        assert_eq!(shown, (changed.into(), at), ":{command}");
+        cx.simulate_keystrokes("u");
+        cx.run_until_parked();
+        assert_eq!(text(&view, cx), source, ":{command} is one change");
+        cx.simulate_keystrokes("2 shift-g");
+    }
+    let status = |command: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(":");
+        cx.simulate_input(command);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| v.status.clone())
+    };
+    assert_eq!(status("1,3m2", cx), "lines cannot be moved into themselves");
+    assert_eq!(status("m9999", cx), "", "to the last line");
+    assert_eq!(text(&view, cx), "d\nc\na\n  b\n");
+    assert_eq!(status("g/zz/d", cx), "not found: zz");
+    assert_eq!(status("g/[bc]/d", cx), "2 lines deleted");
+    cx.simulate_keystrokes("p");
+    assert_eq!(text(&view, cx), "d\na\n  b\nc\n", "what `:d` deleted");
+}
+
+#[gpui::test]
 fn vim_marks_follow_edits(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     std::fs::write(dir.path().join("m.txt"), "a\nb\nc\nd\n").unwrap();

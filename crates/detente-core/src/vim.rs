@@ -2725,9 +2725,74 @@ mod tests {
         assert_eq!(range("s/a/b/"), None);
         assert_eq!(range("3,$s/a/b/"), Some((Address::Line(2), Address::Last)));
         assert_eq!(range(".s/a/b/"), Some((Address::Current, Address::Current)));
-        assert!(parse_ex("sort").is_err());
+        assert!(parse_ex("retab").is_err());
         assert!(parse_ex("s/a/b/z").is_err());
         assert!(parse_ex("3w").is_err());
+    }
+
+    #[test]
+    fn ex_commands_name_lines_and_where_they_go() {
+        let to = |typed: &str| match parse_ex(typed) {
+            Ok(Ex::Put { to, .. }) => Some((to.address, to.by)),
+            _ => None,
+        };
+        assert_eq!(to("m0"), Some((None, 0)));
+        assert_eq!(to("2,3m 5"), Some((Some(Address::Line(4)), 0)));
+        assert_eq!(to("t$"), Some((Some(Address::Last), 0)));
+        assert_eq!(to("co.+2"), Some((Some(Address::Current), 2)));
+        assert_eq!(to("m-2"), Some((Some(Address::Current), -2)));
+        for bad in ["m", "t x", "m 3 4", "sort x", "d 2 x", "g/a/s/a/b/", "g/a"] {
+            assert!(parse_ex(bad).is_err(), "{bad}");
+        }
+        assert_eq!(parse_ex("d"), Ok(Ex::Delete { range: None }));
+        let by = SortBy {
+            reverse: true,
+            unique: true,
+            number: true,
+            ignore_case: false,
+        };
+        assert_eq!(parse_ex("sort! nu"), Ok(Ex::Sort { range: None, by }));
+        let global = |typed: &str| match parse_ex(typed) {
+            Ok(Ex::DeleteMatching {
+                pattern, others, ..
+            }) => (pattern, others),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(global(r"g/a\/b/d"), ("a/b".into(), false));
+        assert_eq!(global("g!#a#d"), ("a".into(), true));
+        assert_eq!(global("v/a/d"), ("a".into(), true));
+    }
+
+    #[test]
+    fn lines_are_moved_copied_sorted_and_deleted() {
+        let put = |lines, to, copy| put_lines("a\nb\nc\nd", lines, to, copy).unwrap();
+        assert_eq!(put((2, 2), 0, false), ("c\na\nb\nd".into(), 0));
+        assert_eq!(put((0, 1), 3, false), ("c\na\nb\nd".into(), 2));
+        assert_eq!(put((0, 0), 4, false), ("b\nc\nd\na".into(), 3));
+        assert_eq!(put((3, 3), 1, false), ("a\nd\nb\nc".into(), 1));
+        assert_eq!(put((1, 1), 2, false), ("a\nb\nc\nd".into(), 1));
+        assert_eq!(put((0, 1), 1, true), ("a\na\nb\nb\nc\nd".into(), 2));
+        assert_eq!(put((0, 1), 4, true), ("a\nb\nc\nd\na\nb".into(), 5));
+        assert!(put_lines("a\nb\nc\n", (0, 2), 2, false).is_err());
+
+        let sorted = |text: &str, flags| {
+            let last = text.lines().count() - 1;
+            sort_lines(text, (0, last), sort_by(flags, false).unwrap())
+        };
+        assert_eq!(sorted("b\nB\na\n10\n9", ""), "10\n9\nB\na\nb");
+        assert_eq!(sorted("x10\nx9\ny\nx-3\n", "n"), "y\nx-3\nx9\nx10\n");
+        assert_eq!(sorted("b\nA\nB\na\n", "i"), "A\na\nb\nB\n");
+        assert_eq!(sorted("b\r\na\r\nB\r\nb\r\n", "iu"), "a\r\nb\r\n");
+        let down = sort_by("", true).unwrap();
+        assert_eq!(sort_lines("d\na\nc\nb\n", (1, 2), down), "d\nc\na\nb\n");
+
+        let a = search_pattern("^a", false).unwrap().unwrap();
+        let matching = |lines, others| delete_matching("a1\nb\na2\nc\na3", lines, &a, others);
+        assert_eq!(matching((0, 4), false), Some(("b\nc".into(), 2, 3)));
+        assert_eq!(matching((0, 4), true), Some(("a1\na2\na3".into(), 2, 2)));
+        let some = ("a1\nb\nc\na3".into(), 2, 1);
+        assert_eq!(matching((1, 3), false), Some(some));
+        assert_eq!(matching((1, 1), false), None);
     }
 
     #[test]
@@ -3453,6 +3518,27 @@ pub enum Address {
 /// The first and last lines an ex command's range names.
 pub type LineRange = (Address, Address);
 
+/// Where `:m` and `:t` put lines: below the line `by` lines after `address`, or above the first
+/// line when that is `None` (`0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Below {
+    pub address: Option<Address>,
+    pub by: isize,
+}
+
+/// How `:sort` orders lines.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SortBy {
+    /// `!`: from the last to the first.
+    pub reverse: bool,
+    /// `u`: of lines that are alike only the first stays.
+    pub unique: bool,
+    /// `n`: by the first number in each, those without one first.
+    pub number: bool,
+    /// `i`: whatever their case.
+    pub ignore_case: bool,
+}
+
 /// An ex command typed after `:`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ex {
@@ -3486,6 +3572,26 @@ pub enum Ex {
         replacement: String,
         global: bool,
         ignore_case: bool,
+    },
+    /// `d`: deletes the lines (the cursor's when `None`, as for the next one).
+    Delete { range: Option<LineRange> },
+    /// `m`, or `t` and `co` (`copy`): moves the lines, or puts a copy of them.
+    Put {
+        range: Option<LineRange>,
+        to: Below,
+        copy: bool,
+    },
+    /// `sort`: orders the lines, all when `None`.
+    Sort {
+        range: Option<LineRange>,
+        by: SortBy,
+    },
+    /// `g/pattern/d`, or `v` and `g!` (`others`): deletes the lines, of all when `None`, that
+    /// match, or those that do not.
+    DeleteMatching {
+        range: Option<LineRange>,
+        pattern: String,
+        others: bool,
     },
 }
 
@@ -3536,6 +3642,18 @@ pub fn parse_ex(typed: &str) -> Result<Ex, String> {
             down: false,
         }),
         "s" | "substitute" => substitute_command(range, args),
+        "d" | "delete" if args.trim().is_empty() => Ok(Ex::Delete { range }),
+        "m" | "move" | "t" | "co" | "copy" => Ok(Ex::Put {
+            range,
+            to: below(args.trim())?,
+            copy: !command.starts_with('m'),
+        }),
+        "sor" | "sort" => Ok(Ex::Sort {
+            range,
+            by: sort_by(unforced, force)?,
+        }),
+        "g" | "global" => global_command(range, unforced, force),
+        "v" | "vglobal" => global_command(range, args, true),
         "" => Err(format!("not a command: {typed}")),
         _ => Err(format!("not supported: {typed}")),
     }
@@ -3592,16 +3710,85 @@ fn address(typed: &str) -> Result<Option<(Address, &str)>, String> {
     )))
 }
 
+/// The line `:m` or `:t` puts lines below: `0`, `3`, `$`, `.+1`, `-2` (from the cursor's).
+fn below(typed: &str) -> Result<Below, String> {
+    let (address, by) = match address(typed)? {
+        Some((_, by)) if typed.starts_with('0') => (None, by),
+        Some((address, by)) => (Some(address), by),
+        None => (Some(Address::Current), typed),
+    };
+    let by = match by {
+        "" if !typed.is_empty() => Ok(0),
+        by => by.parse(),
+    };
+    match by {
+        Ok(by) => Ok(Below { address, by }),
+        Err(_) => Err(format!("give a line to put them below, not \"{typed}\"")),
+    }
+}
+
+/// The flags of `:sort`.
+fn sort_by(flags: &str, reverse: bool) -> Result<SortBy, String> {
+    let mut by = SortBy {
+        reverse,
+        ..SortBy::default()
+    };
+    for flag in flags.chars().filter(|c| !c.is_whitespace()) {
+        match flag {
+            'u' => by.unique = true,
+            'n' => by.number = true,
+            'i' => by.ignore_case = true,
+            _ => return Err(format!("not a flag: {flag}")),
+        }
+    }
+    Ok(by)
+}
+
+/// `/pattern/d`, any punctuation in place of `/`.
+fn global_command(range: Option<LineRange>, args: &str, others: bool) -> Result<Ex, String> {
+    match split_at_delimiter(args) {
+        Some((_, parts)) if parts.len() == 2 && matches!(parts[1].trim(), "d" | "delete") => {
+            Ok(Ex::DeleteMatching {
+                range,
+                pattern: parts[0].clone(),
+                others,
+            })
+        }
+        _ => Err("only deleting lines is supported: g/pattern/d".into()),
+    }
+}
+
 /// `/pattern/replacement/flags`, any punctuation in place of `/`.
 fn substitute_command(range: Option<LineRange>, args: &str) -> Result<Ex, String> {
-    let mut chars = args.chars();
-    let Some(delimiter) = chars
-        .next()
-        .filter(|c| c.is_ascii_punctuation() && *c != '\\')
-    else {
+    let Some((delimiter, parts)) = split_at_delimiter(args) else {
         return Err("give a pattern: s/pattern/replacement/".into());
     };
-    // The parts, split at delimiters no backslash escapes; an escaped delimiter is itself.
+    if parts.len() > 3 {
+        return Err(format!("too many {delimiter}: s{args}"));
+    }
+    let mut parts = parts.into_iter();
+    let pattern = parts.next().unwrap_or_default();
+    let replacement = parts.next().unwrap_or_default();
+    let flags = parts.next().unwrap_or_default();
+    if let Some(bad) = flags.chars().find(|c| !"gi".contains(*c)) {
+        return Err(format!("not a flag: {bad}"));
+    }
+    Ok(Ex::Substitute {
+        range,
+        pattern,
+        replacement,
+        global: flags.contains('g'),
+        ignore_case: flags.contains('i'),
+    })
+}
+
+/// The punctuation `args` start with, and the parts after it, split at each one no backslash
+/// escapes; an escaped one is itself.
+fn split_at_delimiter(args: &str) -> Option<(char, Vec<String>)> {
+    let mut chars = args.chars();
+    let delimiter = chars
+        .next()
+        .filter(|c| c.is_ascii_punctuation() && *c != '\\')?;
     let mut parts = Vec::new();
     let mut part = String::new();
     let mut escaped = false;
@@ -3622,23 +3809,118 @@ fn substitute_command(range: Option<LineRange>, args: &str) -> Result<Ex, String
         }
     }
     parts.push(part);
-    if parts.len() > 3 {
-        return Err(format!("too many {delimiter}: s{args}"));
+    Some((delimiter, parts))
+}
+
+/// `text` with its lines, each with its line break, as `edit` makes them. Without a break at its
+/// end, the last one has none then either.
+fn edit_lines(text: &str, edit: impl FnOnce(&mut Vec<&str>)) -> String {
+    let newline = newline_at(text, 0);
+    let ended = text.is_empty() || text.ends_with('\n');
+    let whole = match ended {
+        true => text.to_owned(),
+        false => format!("{text}{newline}"),
+    };
+    let mut lines: Vec<&str> = whole.split_inclusive('\n').collect();
+    edit(&mut lines);
+    let new = lines.concat();
+    match new.strip_suffix(newline).filter(|_| !ended) {
+        Some(new) => new.to_owned(),
+        None => new,
     }
-    let mut parts = parts.into_iter();
-    let pattern = parts.next().unwrap_or_default();
-    let replacement = parts.next().unwrap_or_default();
-    let flags = parts.next().unwrap_or_default();
-    if let Some(bad) = flags.chars().find(|c| !"gi".contains(*c)) {
-        return Err(format!("not a flag: {bad}"));
+}
+
+/// `line` without its line break.
+fn line_body(line: &str) -> &str {
+    line.trim_end_matches(['\n', '\r'])
+}
+
+/// `:m`, or `:t` when `copy`: `text` with its lines `first` to `last` (from 0), or a copy of them,
+/// below the first `to` lines, and which line the last of them is then. An error when they would
+/// go within themselves.
+pub fn put_lines(
+    text: &str,
+    (first, last): (usize, usize),
+    to: usize,
+    copy: bool,
+) -> Result<(String, usize), String> {
+    if !copy && (first + 1..=last).contains(&to) {
+        return Err("lines cannot be moved into themselves".into());
     }
-    Ok(Ex::Substitute {
-        range,
-        pattern,
-        replacement,
-        global: flags.contains('g'),
-        ignore_case: flags.contains('i'),
+    let count = last + 1 - first;
+    let at = match !copy && to > last {
+        true => to - count,
+        false => to,
+    };
+    let new = edit_lines(text, |lines| {
+        let put = lines[first..=last].to_vec();
+        if !copy {
+            lines.drain(first..=last);
+        }
+        lines.splice(at..at, put);
+    });
+    Ok((new, at + count - 1))
+}
+
+/// `:sort`: `text` with its lines `first` to `last` (from 0) in order.
+pub fn sort_lines(text: &str, (first, last): (usize, usize), by: SortBy) -> String {
+    let number = |line: &str| -> Option<i128> {
+        let start = line.find(|c: char| c.is_ascii_digit())?;
+        let digits = &line[start..];
+        let end = digits.find(|c: char| !c.is_ascii_digit());
+        let number: i128 = digits[..end.unwrap_or(digits.len())].parse().ok()?;
+        Some(match line[..start].ends_with('-') {
+            true => -number,
+            false => number,
+        })
+    };
+    let order = |a: &str, b: &str| {
+        let (a, b) = (line_body(a), line_body(b));
+        match (by.number, by.ignore_case) {
+            (true, _) => number(a).cmp(&number(b)),
+            (false, true) => a.to_lowercase().cmp(&b.to_lowercase()),
+            (false, false) => a.cmp(b),
+        }
+    };
+    edit_lines(text, |lines| {
+        let mut sorted: Vec<&str> = lines.drain(first..=last).collect();
+        sorted.sort_by(|a, b| match by.reverse {
+            true => order(b, a),
+            false => order(a, b),
+        });
+        if by.unique {
+            sorted.dedup_by(|b, a| order(a, b).is_eq());
+        }
+        lines.splice(first..first, sorted);
     })
+}
+
+/// `:g/pattern/d`, or `:v/pattern/d` with `others`: `text` without those of its lines `first` to
+/// `last` (from 0) that match, or that do not; which line is then where the last of them was; and
+/// how many they were. `None` when there are none.
+pub fn delete_matching(
+    text: &str,
+    (first, last): (usize, usize),
+    pattern: &regex::Regex,
+    others: bool,
+) -> Option<(String, usize, usize)> {
+    let mut deleted = 0;
+    let mut at = None;
+    let new = edit_lines(text, |lines| {
+        let mut next = 0;
+        lines.retain(|line| {
+            let here = next;
+            next += 1;
+            let matches = pattern.is_match(line_body(line));
+            let goes = (first..=last).contains(&here) && matches != others;
+            if goes {
+                at = Some(here - deleted);
+                deleted += 1;
+            }
+            !goes
+        });
+    });
+    at.map(|at| (new, at, deleted))
 }
 
 /// A vim replacement as the `regex` crate's: `&` and `\0` are the match, `\1` to `\9` its
