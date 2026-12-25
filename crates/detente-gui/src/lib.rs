@@ -807,6 +807,16 @@ pub struct CloseTabs {
     pub which: TabsToClose,
 }
 
+/// What vim's `:wa`, `:qa`, and `:wqa` do to the files of the window: save those with unsaved edits
+/// (`write`), and close the window (`quit`), with `force` dropping the edits.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct AllFiles {
+    pub write: bool,
+    pub quit: bool,
+    pub force: bool,
+}
+
 /// Put `text` on the clipboard: a path bar's Copy Path and Copy Relative Path.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]

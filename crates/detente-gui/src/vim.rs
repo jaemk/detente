@@ -2847,22 +2847,34 @@ impl CodeView {
                 self.navigate(to, window, cx);
             }
             // The result editor applies its text, or closes unchanged.
-            vim::Ex::Write | vim::Ex::WriteQuit if self.scratch => {
+            vim::Ex::Write { .. }
+            | vim::Ex::WriteQuit { .. }
+            | vim::Ex::All { write: true, .. }
+                if self.scratch =>
+            {
                 window.dispatch_action(Box::new(crate::ApplyEdit), cx)
             }
-            vim::Ex::Quit { force: false } if self.scratch => {
+            vim::Ex::Quit { force: false } | vim::Ex::All { force: false, .. } if self.scratch => {
                 window.dispatch_action(Box::new(crate::CancelEdit), cx)
             }
-            vim::Ex::Quit { force: true } if self.scratch => {
+            vim::Ex::Quit { force: true } | vim::Ex::All { force: true, .. } if self.scratch => {
                 window.dispatch_action(Box::new(crate::DiscardEdit), cx)
             }
-            vim::Ex::Write => self.save(window, cx),
+            vim::Ex::Write { force: false } => self.save(window, cx),
+            vim::Ex::Write { force: true } => self.save_over(window, cx),
             vim::Ex::Quit { force } => self.vim_quit(force, window, cx),
-            vim::Ex::WriteQuit => {
-                self.save(window, cx);
+            vim::Ex::WriteQuit { force } => {
+                match force {
+                    true => self.save_over(window, cx),
+                    false => self.save(window, cx),
+                }
                 if !self.modified(cx) {
                     self.vim_quit(false, window, cx);
                 }
+            }
+            vim::Ex::All { write, quit, force } => {
+                let all = crate::AllFiles { write, quit, force };
+                window.dispatch_action(Box::new(all), cx);
             }
             vim::Ex::NoHighlight => self.vim.highlight = false,
             vim::Ex::Edit { .. } | vim::Ex::Split { .. } if self.scratch => {
@@ -2904,7 +2916,6 @@ impl CodeView {
         cx.notify();
     }
 
-    /// Closes the tab (`:q`); with unsaved edits only when `force` (`:q!`), dropping them.
     /// `:e` with no file: reads the shown one from disk again, `:e!` dropping unsaved edits.
     fn vim_reload(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.modified(cx) {
@@ -2968,19 +2979,33 @@ impl CodeView {
         .detach();
     }
 
+    /// Closes the tab (`:q`), with unsaved edits to the shown file only when `force` (`:q!`),
+    /// dropping them. With some to a file navigated away from, shows that one instead, as vim
+    /// does before its last window closes.
     fn vim_quit(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.has_unsaved(cx) {
+        if self.modified(cx) {
             if !force {
                 self.status = "unsaved edits: :w saves them, :q! drops them".into();
                 return;
             }
-            self.drop_unsaved(cx);
-            let saved = self.saved.clone();
-            self.editor
-                .update(cx, |state, cx| state.set_value(saved, window, cx));
-            self.vim_text_replaced();
+            self.reload_text(self.saved.clone(), window, cx);
         }
-        window.dispatch_action(Box::new(crate::CloseTab), cx);
+        let Some(path) = self.left_unsaved().into_iter().next() else {
+            window.dispatch_action(Box::new(crate::CloseTab), cx);
+            return;
+        };
+        let unsaved = format!(
+            "{} has unsaved edits: :w saves them, :q! drops them",
+            path.display()
+        );
+        let last = self.back.iter().rev().find(|at| at.path == path).cloned();
+        let to = last.unwrap_or(Location {
+            path,
+            line: 0,
+            column: 0,
+        });
+        self.navigate(to, window, cx);
+        self.status = unsaved;
     }
 
     /// `:s`: replaces `pattern` (the last search's when empty) with `replacement` in the lines

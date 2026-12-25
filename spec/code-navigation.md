@@ -276,7 +276,8 @@ editor provides selection, clipboard, undo/redo (secondary-z, redo cmd-shift-z o
 find (secondary-f), and replace (cmd-shift-f or ctrl-h). Secondary-s writes the shown file,
 and the header marks a file with unsaved edits as modified. Navigating to another file keeps
 the unsaved text and restores it on return; it is only written by saving, and its tab is not
-closed. Saving a file that changed on disk since it was read keeps the disk contents and says
+closed. That tab's label keeps its `*` and its tooltip names the file, and opening the file from
+elsewhere goes to it there (`Workspace::show_text`). Saving a file that changed on disk since it was read keeps the disk contents and says
 so; saving again overwrites them. Closing a tab or window, or quitting, while files have unsaved
 edits asks first: Save, Discard, or Cancel (`crates/detente-gui/src/guard.rs`). Save writes the
 shown files and those navigated away from (`CodeView::save_all`); one changed on disk since it

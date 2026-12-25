@@ -130,9 +130,12 @@ While the view itself has the focus (not its filter or a comment box): `j k` mov
 | Command | Does |
 |---------|------|
 | `42`, `42:5` | go to line 42 (column 5) |
-| `w` | save |
-| `q`, `q!` | close the tab; with unsaved edits only `q!`, which drops them |
+| `w`, `w!` | save; over a change made on disk only with `w!` |
+| `q`, `q!` | close the tab; with unsaved edits only `q!`, which drops them. A file left in the tab with unsaved edits is shown instead |
 | `wq`, `x` | save and close the tab |
+| `wa` | save every file of the window with unsaved edits |
+| `qa`, `qa!` | close the window, asking about unsaved edits; `qa!` drops them |
+| `wqa`, `xa` | save every file and close the window |
 | `s/pattern/replacement/flags` | replace in the cursor's line |
 | `%s/...`, `3,$s/...`, `'<,'>s/...` | replace in every line, in lines 3 to the last, in the last visual selection's lines |
 | `noh` | hide the search matches until the next search or `n` |

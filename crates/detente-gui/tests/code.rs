@@ -3194,7 +3194,7 @@ fn vim_ex_commands_write_and_substitute(cx: &mut TestAppContext) {
     // `:q` keeps unsaved edits; `:w` writes them.
     ex("q", cx);
     view.read_with(cx, |v, _| {
-        assert!(v.status.starts_with("unsaved edits"), "{}", v.status)
+        assert!(v.status.contains("unsaved edits"), "{}", v.status)
     });
     ex("w", cx);
     assert_eq!(

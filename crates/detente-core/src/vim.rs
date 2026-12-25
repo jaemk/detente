@@ -2391,10 +2391,19 @@ mod tests {
     fn reads_ex_commands() {
         assert_eq!(parse_ex("42"), Ok(Ex::Line(41, 0)));
         assert_eq!(parse_ex("42:5"), Ok(Ex::Line(41, 4)));
-        assert_eq!(parse_ex("w"), Ok(Ex::Write));
+        assert_eq!(parse_ex("w"), Ok(Ex::Write { force: false }));
+        assert_eq!(parse_ex("w!"), Ok(Ex::Write { force: true }));
         assert_eq!(parse_ex("q!"), Ok(Ex::Quit { force: true }));
-        assert_eq!(parse_ex(" wq "), Ok(Ex::WriteQuit));
-        assert_eq!(parse_ex("x"), Ok(Ex::WriteQuit));
+        assert_eq!(parse_ex(" wq "), Ok(Ex::WriteQuit { force: false }));
+        assert_eq!(parse_ex("x!"), Ok(Ex::WriteQuit { force: true }));
+        let all = |write, quit, force| Ok(Ex::All { write, quit, force });
+        assert_eq!(parse_ex("wa"), all(true, false, false));
+        assert_eq!(parse_ex("wqa"), all(true, true, false));
+        assert_eq!(parse_ex("xall"), all(true, true, false));
+        assert_eq!(parse_ex("qa"), all(false, true, false));
+        assert_eq!(parse_ex("qa!"), all(false, true, true));
+        assert!(parse_ex("wa!").is_err(), "writes over nothing");
+        assert!(parse_ex("noh!").is_err());
         assert_eq!(parse_ex("noh"), Ok(Ex::NoHighlight));
         let edit = |path: Option<&str>, force| {
             Ok(Ex::Edit {
@@ -3104,12 +3113,18 @@ pub type LineRange = (Address, Address);
 pub enum Ex {
     /// A line number, and a column, e.g. `42` or `42:5`; from 0.
     Line(usize, usize),
-    /// `w`
-    Write,
+    /// `w`, or `w!` (`force`) over a file changed on disk.
+    Write { force: bool },
     /// `q`, or `q!` (`force`).
     Quit { force: bool },
-    /// `wq`, `x`
-    WriteQuit,
+    /// `wq`, `x`, or with `!` as `w!`.
+    WriteQuit { force: bool },
+    /// `wa`, `qa`, `qa!` (`force`), or `wqa` and `xa`: every file of the window.
+    All {
+        write: bool,
+        quit: bool,
+        force: bool,
+    },
     /// `noh`: searches are not highlighted, so this does nothing.
     NoHighlight,
     /// `e [path]`: open a file, or with none read the shown one again, `e!` (`force`)
@@ -3140,7 +3155,11 @@ pub fn parse_ex(typed: &str) -> Result<Ex, String> {
         .find(|c: char| !c.is_ascii_alphabetic())
         .unwrap_or(rest.len());
     let (command, args) = rest.split_at(command_end);
-    let simple = |ex: Ex| match range.is_none() && args.trim().is_empty() {
+    let (force, unforced) = match args.strip_prefix('!') {
+        Some(rest) => (true, rest),
+        None => (false, args),
+    };
+    let simple = |ex: Ex, args: &str| match range.is_none() && args.trim().is_empty() {
         true => Ok(ex),
         false => Err(format!("not supported: {typed}")),
     };
@@ -3150,20 +3169,19 @@ pub fn parse_ex(typed: &str) -> Result<Ex, String> {
             true => Ok(Some(args.trim().to_string()).filter(|path| !path.is_empty())),
             false => Err(format!("not supported: {typed}")),
         };
+    let all = |write, quit| Ex::All { write, quit, force };
     match command {
-        "w" | "write" => simple(Ex::Write),
-        "q" | "quit" if args.trim() == "!" && range.is_none() => Ok(Ex::Quit { force: true }),
-        "q" | "quit" => simple(Ex::Quit { force: false }),
-        "wq" | "x" | "xit" => simple(Ex::WriteQuit),
-        "noh" | "nohlsearch" => simple(Ex::NoHighlight),
-        "e" | "edit" => {
-            let (force, args) = match args.strip_prefix('!') {
-                Some(args) => (true, args),
-                None => (false, args),
-            };
-            let path = file(args)?;
-            Ok(Ex::Edit { path, force })
-        }
+        "w" | "write" => simple(Ex::Write { force }, unforced),
+        "q" | "quit" => simple(Ex::Quit { force }, unforced),
+        "wq" | "x" | "xit" => simple(Ex::WriteQuit { force }, unforced),
+        "wa" | "wall" => simple(all(true, false), args),
+        "wqa" | "wqall" | "xa" | "xall" => simple(all(true, true), args),
+        "qa" | "qall" | "quita" | "quitall" => simple(all(false, true), unforced),
+        "noh" | "nohlsearch" => simple(Ex::NoHighlight, args),
+        "e" | "edit" => Ok(Ex::Edit {
+            path: file(unforced)?,
+            force,
+        }),
         "sp" | "split" => Ok(Ex::Split {
             path: file(args)?,
             down: true,

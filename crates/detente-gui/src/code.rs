@@ -2252,6 +2252,19 @@ impl CodeView {
         self.modified(cx) || !self.unsaved.is_empty()
     }
 
+    /// The files navigated away from with unsaved edits, by path.
+    pub fn left_unsaved(&self) -> Vec<PathBuf> {
+        let mut left: Vec<PathBuf> = self.unsaved.keys().cloned().collect();
+        left.sort();
+        left
+    }
+
+    /// Every file with unsaved edits: the shown one, then those navigated away from.
+    pub(crate) fn unsaved_files(&self, cx: &App) -> Vec<PathBuf> {
+        let shown = self.modified(cx).then(|| self.shown.borrow().clone());
+        shown.into_iter().chain(self.left_unsaved()).collect()
+    }
+
     /// Writes the shown file to the work tree (NAVIGA-9). A file changed on disk since it was
     /// read is only overwritten by saving a second time.
     pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2278,6 +2291,13 @@ impl CodeView {
         }
     }
 
+    /// Saves the shown file over whatever is there on disk.
+    pub(crate) fn save_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // As when saving was refused for what is there now.
+        self.overwrite = std::fs::read(self.repo.root().join(&*self.shown.borrow())).ok();
+        self.save(window, cx);
+    }
+
     /// Writes every file with unsaved edits: the shown one and those navigated away from,
     /// refusing those changed on disk, which only [`CodeView::save`] overwrites. A file
     /// written is no longer unsaved. Returns the first refusal, after trying them all.
@@ -2295,9 +2315,7 @@ impl CodeView {
         {
             refuse(&self.shown.borrow(), error);
         }
-        let mut away: Vec<PathBuf> = self.unsaved.keys().cloned().collect();
-        away.sort();
-        for path in away {
+        for path in self.left_unsaved() {
             let Some((saved, edited)) = self.unsaved.get(&path) else {
                 continue;
             };
@@ -2376,6 +2394,14 @@ impl CodeView {
         let root = self.repo.root().to_owned();
         for (path, _) in self.unsaved.drain() {
             crate::lsp::close(&root, &path, cx);
+        }
+    }
+
+    /// Drops every unsaved edit, the shown file's too.
+    pub(crate) fn drop_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drop_unsaved(cx);
+        if self.modified(cx) {
+            self.reload_text(self.saved.clone(), window, cx);
         }
     }
 
