@@ -1,7 +1,7 @@
 //! Limiting a pull request's diff to one commit, a range of commits, or the changes since the
 //! viewer's last review (REVIEW-7).
 
-use detente_core::github::Event;
+use detente_core::github::{Event, ReviewThread, Side};
 use gpui::{Context, Window};
 
 use super::{DiffView, changed};
@@ -22,8 +22,8 @@ impl DiffView {
     }
 
     /// Limits the pull request's diff to `base..rev`, or with `None` shows all its changes
-    /// again, keeping the shown file when it is still changed. While limited, review threads
-    /// are hidden and new comments refused, since their lines are the full range's.
+    /// again, keeping the shown file when it is still changed. While limited, only the review
+    /// threads [`Self::takes_thread`] says show, and new comments go where they could be.
     pub fn limit(
         &mut self,
         range: Option<(String, String)>,
@@ -57,6 +57,27 @@ impl DiffView {
         self.files_listed(cx);
         self.select(selected, window, cx);
         Ok(())
+    }
+
+    /// Whether the diff shown ends at the head all the pull request's changes do. Its new lines
+    /// then have the numbers they have there, and review threads on them their place.
+    pub(super) fn to_the_head(&self) -> bool {
+        (self.pr.full_range.as_ref()).is_none_or(|(_, rev)| *rev == self.rev)
+    }
+
+    /// Whether review thread `thread` has its place in the range shown: any does in all the
+    /// changes, and in those of part of the pull request, up to its head, one on a file or on
+    /// new lines. Old lines are those of another commit there.
+    pub(super) fn takes_thread(&self, thread: &ReviewThread) -> bool {
+        self.pr.full_range.is_none()
+            || self.to_the_head()
+                && (thread.file || thread.side == Side::Right && thread.line.is_some())
+    }
+
+    /// Whether new comments can be made on what is shown: on any diff but that of a pull
+    /// request's earlier commits, whose lines are not the head's.
+    pub(super) fn takes_comments(&self) -> bool {
+        self.pull.is_none() || self.to_the_head()
     }
 
     /// The commits of the pull request the diff is limited to, oldest first: from the commit

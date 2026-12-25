@@ -46,6 +46,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Assigned over the pull requests and issues searched lists those assigned to you.
 - Copy GitHub Link copies the link to the selected lines, and the file tree's right-click menu opens a file
   or folder on GitHub.
+- The changes since your last review, and the newest commit's, show the review threads on their new lines,
+  and take comments. Only all changes did.
+- During a merge, cherry-pick, or revert the commit message starts as the one git prepared, and a merge
+  that keeps your side of everything can be committed.
 
 ### Changed
 
@@ -77,6 +81,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   those of a peeked definition.
 - The tab of the work tree's changes is named `Changes (NAME)`. It was `NAME (HEAD..work tree)`.
 - Go to Symbol lists the best matches first whatever their file, a line each with its file and line.
+- Find Everywhere and Replace Everywhere list the lines of the shown file first, then those of the files
+  nearest to it, and up to 500. They listed the first 100 by path.
 - Find Everywhere lists the first 8 files over the lines found, and the rest on Show all. Letters apart
   match a path, or an entry of the command palette's lists, only near each other or at the starts of its
   parts: a common word matched most long ones.

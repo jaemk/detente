@@ -806,9 +806,10 @@ impl DiffView {
 
     /// The pull request's review threads on the shown file (REVIEW-4), as indexes into its
     /// `threads` with the diff rows each is on: in row order, then outdated ones (no rows) by
-    /// their original line. None while the diff is limited to part of the pull request.
+    /// their original line. Those [`Self::takes_thread`] says while the diff is limited to part
+    /// of the pull request.
     pub fn threads(&self) -> Vec<(usize, Option<Range<usize>>)> {
-        let Some(pull) = self.pull.as_ref().filter(|_| self.pr.full_range.is_none()) else {
+        let Some(pull) = &self.pull else {
             return Vec::new();
         };
         let path = self.path();
@@ -816,7 +817,7 @@ impl DiffView {
             .threads
             .iter()
             .enumerate()
-            .filter(|(_, t)| Path::new(&t.path) == path)
+            .filter(|(_, t)| Path::new(&t.path) == path && self.takes_thread(t))
             .map(|(i, t)| (i, self.thread_rows(t)))
             .collect();
         threads.sort_by_key(|(i, rows)| {
@@ -841,6 +842,7 @@ impl DiffView {
         // The first line is in the old version when the thread starts on a removed line.
         let start_side = thread.start_side.unwrap_or(thread.side);
         let start = (thread.start_line)
+            .filter(|_| start_side == Side::Right || self.pr.full_range.is_none())
             .and_then(|line| row_of(line, start_side))
             .unwrap_or(end)
             .min(end);
@@ -1010,13 +1012,14 @@ impl DiffView {
         }
     }
 
-    /// How many unresolved and resolved review threads file `path` has; none while the diff is
-    /// limited to part of the pull request, which shows no threads.
+    /// How many unresolved and resolved review threads file `path` has, of those the range shown
+    /// takes.
     pub fn file_threads(&self, path: &Path) -> (usize, usize) {
-        let Some(pull) = self.pull.as_ref().filter(|_| self.pr.full_range.is_none()) else {
+        let Some(pull) = &self.pull else {
             return (0, 0);
         };
-        let on_file = pull.threads.iter().filter(|t| Path::new(&t.path) == path);
+        let on_file =
+            (pull.threads.iter()).filter(|t| Path::new(&t.path) == path && self.takes_thread(t));
         let (resolved, open): (Vec<_>, Vec<_>) = on_file.partition(|t| t.resolved);
         (open.len(), resolved.len())
     }

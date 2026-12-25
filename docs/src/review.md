@@ -112,6 +112,8 @@ A link to a run opens it too ([links](views.md#links)). Approving needs the toke
 
 Click a commit in the timeline to limit the diff to it, and shift-click another to take the range. `f4` and `shift-f4`, or the arrows beside the commit shown, go to the next and the previous one; a click on the revisions over the diff starts at the first. Since my review limits the diff to what changed after the commit you last reviewed, across force-pushes. All changes goes back.
 
+While the diff ends at the newest commit, its threads show and you can comment on its new lines and its files. Comments on removed lines, and on earlier commits, are made in all changes.
+
 ## Agents and pull requests
 
 An agent can open a pull request (`open_pr`), add comments to the pending review (`add_review_comments`), read it back (`get_review`), and submit it (`submit_review`). It can read the review threads (`get_threads`), reply to one in the pending review (`reply_to_thread`), and resolve one (`resolve_thread`). Accepted [findings](agents.md#findings) become comments in the pending review. See [Working with an agent](agents.md).
