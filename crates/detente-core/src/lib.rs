@@ -32,6 +32,7 @@ pub mod hidden_trees;
 pub mod history;
 #[cfg(unix)]
 pub mod ipc;
+pub mod job_log;
 pub mod language;
 pub mod links;
 pub mod lsp;

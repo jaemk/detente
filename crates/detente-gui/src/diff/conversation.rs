@@ -33,7 +33,7 @@ pub(crate) fn state_color(state: &str, cx: &App) -> Hsla {
 }
 
 /// Where a check in `state` is listed: 0 when it failed, 1 while it is to finish, else 2.
-pub(super) fn check_rank(state: &str) -> usize {
+pub(crate) fn check_rank(state: &str) -> usize {
     match state {
         "failure" | "error" | "cancelled" | "timed_out" | "startup_failure" => 0,
         "pending" | "expected" | "queued" | "in_progress" | "waiting" | "requested"

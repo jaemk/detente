@@ -1,6 +1,6 @@
 //! The problems language servers report (NAVIGA-10): the shown file's in the editor, beside its
 //! scrollbar, and in the status bar, the work tree's in the picker, and going from one to the
-//! next.
+//! next. Those of a job's log are its lines that are errors and warnings.
 
 use std::ops::Range;
 
@@ -154,6 +154,9 @@ impl CodeView {
 
     /// The shown file's errors and warnings.
     pub fn problem_counts(&self, cx: &App) -> (usize, usize) {
+        if let Some(counts) = self.log_counts() {
+            return counts;
+        }
         // The editor drops them on an edit, until the server publishes again.
         match self.editor.read(cx).diagnostics() {
             Some(shown) if !shown.is_empty() => self.problem_tally,
@@ -161,18 +164,25 @@ impl CodeView {
         }
     }
 
+    /// The problems of the job's log shown, else those the revision's language servers published.
+    fn problems_here(&self, cx: &App) -> Result<Vec<Problem>, &'static str> {
+        if let Some(problems) = self.log_problems(cx) {
+            return Ok(problems);
+        }
+        let root = (self.server_root(cx)).ok_or("no language server reads this revision")?;
+        crate::lsp::problems(&root, cx).ok_or("no language server is running")
+    }
+
     /// Lists the diagnostics the revision's language servers published in the picker, each
     /// with its severity and message (NAVIGA-10).
     pub fn show_problems(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(root) = self.server_root(cx) else {
-            self.status = "no language server reads this revision".into();
-            cx.notify();
-            return;
-        };
-        let Some(problems) = crate::lsp::problems(&root, cx) else {
-            self.status = "no language server is running".into();
-            cx.notify();
-            return;
+        let problems = match self.problems_here(cx) {
+            Ok(problems) => problems,
+            Err(why) => {
+                self.status = why.into();
+                cx.notify();
+                return;
+            }
         };
         if problems.is_empty() {
             self.status = "no problems".into();
@@ -197,11 +207,13 @@ impl CodeView {
     /// file and place, or to the previous one, and past the last to the first. With neither, to
     /// what else they published.
     pub fn step_problem(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let root = self.server_root(cx);
-        let Some(problems) = root.and_then(|root| crate::lsp::problems(&root, cx)) else {
-            self.status = "no language server is running".into();
-            cx.notify();
-            return;
+        let problems = match self.problems_here(cx) {
+            Ok(problems) => problems,
+            Err(why) => {
+                self.status = why.into();
+                cx.notify();
+                return;
+            }
         };
         let here = self.here(cx);
         let places: Vec<&Location> = worst(&problems).iter().map(|p| &p.location).collect();

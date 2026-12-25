@@ -34,6 +34,7 @@ use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
 mod changes;
 mod choices;
 pub mod history;
+mod job_log;
 mod notes;
 pub(crate) mod occurrences;
 mod place;
@@ -507,6 +508,8 @@ pub struct CodeView {
     /// The code actions the picker lists, while it lists them, and the server offering them.
     pub actions: Vec<detente_core::lsp::CodeAction>,
     acting_with: Option<Arc<detente_core::lsp::Client>>,
+    /// The marks of the job's log shown, when one is.
+    log: Option<Rc<job_log::Marked>>,
     /// How many of the first choices are files whose path matched rather than lines.
     pub name_matches: usize,
     /// What the shown search everywhere results were found for, filled in their lines.
@@ -849,6 +852,7 @@ impl CodeView {
             replace_box: replace::replace_box(window, cx),
             actions: Vec::new(),
             acting_with: None,
+            log: None,
             name_matches: 0,
             found_query: String::new(),
             found_word: false,

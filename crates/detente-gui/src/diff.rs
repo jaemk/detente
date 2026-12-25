@@ -73,7 +73,7 @@ mod waiting_runs;
 
 pub use crate::picker::Pick;
 pub use actions::{PullAction, checkout_branch};
-pub(crate) use conversation::{GoTo, check_icon, fold_heading, state_color};
+pub(crate) use conversation::{GoTo, check_icon, check_rank, fold_heading, state_color};
 pub use declarations::{GoToChanged, ListChanged};
 pub use edit::SetPullBase;
 pub use find::{FIND_CONTEXT, FindState, find_in};

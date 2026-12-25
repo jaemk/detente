@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use detente_core::command::{self, Answer, Direction, Layout, Lines, Owner, Style, ViewInfo};
 use detente_core::git::Repo;
 use detente_core::github::{PullRequest, Repository, Viewed};
+use detente_core::job_log::JobLog;
 use detente_core::navigate::Location;
 use gpui::assets::IconName;
 use gpui::component::Icon;
@@ -2571,7 +2572,8 @@ impl Workspace {
             let repo = Repo::discover(&root).map_err(|e| e.to_string())?;
             let mut client = connect.0(&repository.host)?;
             let (log, line) = client.check_log_since(&repository, job, step.as_deref())?;
-            let line = line.or_else(|| detente_core::github::first_log_error(&log));
+            let log = JobLog::new(&log);
+            let line = line.map(|line| log.row_of(line)).or(log.first_error);
             Ok::<_, String>((repo, log, line))
         });
         self.tell(format!("reading the log of {name}..."), cx);
@@ -2584,7 +2586,11 @@ impl Workspace {
                         line: line.unwrap_or(0),
                         column: 0,
                     };
-                    this.show_text(repo, None, location, Some(log), None, window, cx)
+                    let (text, marks) = (Some(log.text), log.marks);
+                    let id = this.show_text(repo, None, location, text, None, window, cx)?;
+                    let view = this.code_view(id)?;
+                    view.update(cx, |view, cx| view.mark_log(marks, cx));
+                    Ok(id)
                 });
                 match shown {
                     Ok(_) => this.notice = None,

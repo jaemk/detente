@@ -240,8 +240,19 @@ fn a_run_without_jobs_says_so(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_run_leads_to_its_commit_its_steps_logs_and_what_it_left(cx: &mut TestAppContext) {
     let (_dir, hub, ws, vcx) = open(cx);
+    // The jobs still to finish are over those that passed, and the failed ones over both.
+    let jobs = |vcx: &mut VisualTestContext| {
+        let run = shown(&ws, vcx);
+        run.read_with(vcx, |run, _| {
+            let jobs = run.page.iter().flat_map(|page| &page.jobs);
+            jobs.map(|job| job.id).collect::<Vec<_>>()
+        })
+    };
+    follow(&ws, vcx, LINK);
+    assert_eq!(jobs(vcx), [2, 1]);
     hub.stand("completed", Some("failure"));
     follow(&ws, vcx, LINK);
+    assert_eq!(jobs(vcx), [1, 2]);
     for lead in ["run-file", "run-pull-12", "run-commit"] {
         assert!(vcx.debug_bounds(lead).is_some(), "{lead}");
     }

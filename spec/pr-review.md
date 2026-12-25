@@ -309,7 +309,11 @@ tooltip; an approval or request for changes stands when its reviewer only commen
 Threads (unresolved / all), Conversation (its event count), refresh, and GitHub, then Actions
 (REVIEW-1) and Review. A check with a page opens it in the browser when clicked (its run and
 logs). A failed check of GitHub Actions also has Show Log, which opens its log as text in a tab at
-its first error (`Client::check_log`, `first_log_error`; `ShowCheckLog`); agents read it with
+its first error (`Client::check_log`; `ShowCheckLog`). A log reads as GitHub's page shows it, without
+the marks Actions gives a line (`detente_core::job_log`): a group's title, an error (Actions' or a
+tool's, `results::tone`), and a warning fill their line instead, and NextProblem, Problems, the status bar, and the marks
+beside the scrollbar take the errors and warnings for a file's (`crates/detente-gui/src/code/job_log.rs`).
+The first error is the first line that is one in the step Actions says failed. Agents read it with
 `get_check_log` (the lines around the first error and the last ones, 200 unless told otherwise).
 Re-run failed, over the checks, starts the failed jobs of each Actions run with a failed or
 cancelled check again (`PullAction::RerunFailed`, `Client::rerun_failed_jobs`), once per run, then
@@ -776,7 +780,7 @@ A run is read, approved, stopped, and started again without going to GitHub.
 
 Built: a tab of a run (`crates/detente-gui/src/run_page.rs`, read by `Client::action_run` in
 `crates/detente-core/src/github/actions.rs`): how it stands, links to its workflow file, pull
-requests, and commit, how long it ran, its jobs with their steps and logs, its artifacts (which open
+requests, and commit, how long it ran, its jobs, those that failed first, with their steps and logs, its artifacts (which open
 in the browser: GitHub serves them to those signed in), and each environment it waits to deploy to,
 with who can approve it. A step opens the job's log at the line where it began
 (`Client::check_log_since`, by the times of the log's lines), and Show Log at the first error. Buttons approve or reject a
