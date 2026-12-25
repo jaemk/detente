@@ -3787,6 +3787,46 @@ fn a_file_not_in_head_has_no_marks(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_narrow_path_bar_keeps_the_file_and_the_innermost_declaration(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let text = "mod shapes {\n    mod square {\n        fn area_of_it() {\n            side();\n        }\n    }\n}\n";
+    std::fs::create_dir_all(dir.path().join("crates/drawing")).unwrap();
+    std::fs::write(dir.path().join("crates/drawing/shapes.rs"), text).unwrap();
+    let (_view, cx) = open(cx, repo, None, at("crates/drawing/shapes.rs", 3, 12));
+    // The declarations in view, and whether some are left out. Nothing is over another part.
+    let shown = |cx: &mut VisualTestContext, width: f32| {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(300.)));
+        cx.run_until_parked();
+        let file = cx.debug_bounds("breadcrumb-file").unwrap();
+        let more = cx.debug_bounds("symbols-left-out");
+        let named = ["symbol-0", "symbol-1", "symbol-2"].map(|s| cx.debug_bounds(s));
+        let parts = [Some(file), more].into_iter().chain(named).flatten();
+        let parts: Vec<_> = parts.collect();
+        for pair in parts.windows(2) {
+            assert!(pair[0].right() <= pair[1].left(), "{width}: {parts:?}");
+        }
+        assert!(parts.last().unwrap().right() <= gpui::px(width));
+        assert!(file.size.width > gpui::px(20.), "{width}: {file:?}");
+        (named.map(|s| s.is_some()), more.is_some())
+    };
+    let mut seen = Vec::new();
+    for width in (160..=900).rev().step_by(10) {
+        let now = shown(cx, width as f32);
+        if seen.last() != Some(&now) {
+            seen.push(now);
+        }
+    }
+    let less = [
+        ([true, true, true], false),
+        ([false, true, true], true),
+        ([false, false, true], true),
+        ([false, false, true], false),
+    ];
+    assert_eq!(seen[..4], less, "{seen:?}");
+    assert!(seen[4..].iter().all(|(named, _)| *named == [false; 3]));
+}
+
+#[gpui::test]
 fn the_path_bar_names_the_declarations_around_the_cursor(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let text = "mod shapes {\n    struct Square;\n\n    fn area() {\n        side();\n    }\n}\n";

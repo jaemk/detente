@@ -231,6 +231,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   font size changes, or wrapping is turned on or off. The lines wrapped anew and moved it out of view.
 - The status line of a narrow file or diff was cut off at the cursor's position. It leaves out the line ending,
   then the language.
+- The names of the declarations around the cursor, over a file, were cut within a letter when it is narrow,
+  while its folders had room. The file's name and the innermost one stay, and the others go first.
 
 ## [0.16.0] - 2026-12-24
 

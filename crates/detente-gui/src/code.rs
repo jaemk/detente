@@ -3484,40 +3484,7 @@ impl CodeView {
             .px_3()
             .border_b_1()
             .border_color(border)
-            .map(|header| match self.outside() {
-                // Not in the tree, so named in full with nothing to click.
-                Some(path) => header.child(
-                    div()
-                        .debug_selector(|| "outside-path".into())
-                        .min_w_0()
-                        .truncate()
-                        .child(match log_of(path) {
-                            Some(check) => format!("Log of check {check}"),
-                            None => path.display().to_string(),
-                        }),
-                ),
-                None => header.child(crate::chrome::breadcrumb(
-                    self.repo.root(),
-                    &self.location.path,
-                    cx,
-                )),
-            })
-            .child(self.symbol_path(cx))
-            .when(modified, |d| {
-                d.child(
-                    div()
-                        .id("modified")
-                        .flex_none()
-                        .size(px(7.))
-                        .rounded_full()
-                        .bg(muted)
-                        .tooltip(|window, cx| {
-                            gpui::component::tooltip::Tooltip::new("Unsaved edits")
-                                .build(window, cx)
-                        }),
-                )
-            })
-            .child(div().flex_1())
+            .child(self.path_line(modified, cx))
             .when(
                 self.unreadable.is_none()
                     && picture::format_of(&self.location.path) == Some(ImageFormat::Svg),

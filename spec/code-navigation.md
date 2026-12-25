@@ -150,8 +150,10 @@ A collapsible file tree of the current tree and an outline of the current file's
 
 The path bar shows, after the file's path, the declarations around the cursor, outermost
 first: those of the same outline from whose name's line to whose last line the cursor's is. Clicking one is a jump to it. The outline is read off the UI thread when the text is
-shown and 300 ms after the last edit; markdown and plain text have none. A narrow bar cuts the
-outermost first (`crates/detente-gui/tests/code.rs`).
+shown and 300 ms after the last edit; markdown and plain text have none. In a narrow bar the
+file's name and the innermost declaration stay: the directories go first, from the root on, then the
+other declarations, from the outermost on, with `...` in their place (`CodeView::path_line`,
+`crates/detente-gui/tests/code.rs`).
 
 Built: the file tree is WORKSP-13. Secondary-shift-o (`Outline`, and View > Outline) opens the
 picker on the shown file's declarations (`detente_core::declarations::outline`: from

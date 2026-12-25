@@ -3,13 +3,23 @@
 use std::time::Duration;
 
 use detente_core::navigate::{Location, Symbol};
+use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon, IconName, Sizable as _, h_flex};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div,
+    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
+    StatefulInteractiveElement, Styled, div, px,
 };
 
 use super::CodeView;
+use crate::chrome::{that_fit, width_of};
+
+/// Between a chevron and its name, and half of what is between the path's parts.
+const GAP: Pixels = px(4.);
+/// How wide the dot of unsaved edits is.
+const DOT: Pixels = px(7.);
+/// In place of the outer declarations there is no room for.
+const MORE: &str = "\u{2026}";
 
 /// How long after the last edit the declarations are read again.
 const SETTLE: Duration = Duration::from_millis(300);
@@ -82,49 +92,136 @@ impl CodeView {
         .detach();
     }
 
-    /// The declarations around the cursor, each leading to its line. Cut from the left when
-    /// there is no room, so the innermost stays.
-    pub(super) fn symbol_path(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The path of the shown file, the declarations around the cursor, each leading to its line,
+    /// and a dot when it has unsaved edits, in the room there is. The directories go first, then
+    /// the outer declarations, so the file's name and the innermost declaration stay.
+    pub(super) fn path_line(&self, modified: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
+        let (root, path) = (self.repo.root().to_path_buf(), self.location.path.clone());
+        // Not in the tree, so named in full with nothing to click.
+        let outside = self.outside().map(|path| match super::log_of(path) {
+            Some(check) => format!("Log of check {check}"),
+            None => path.display().to_string(),
+        });
         let chain: Vec<Symbol> = (self.declarations_around(cx).into_iter())
             .cloned()
             .collect();
-        h_flex()
-            .id("symbol-path")
-            .min_w_0()
-            .justify_end()
-            .overflow_hidden()
-            .gap_1()
-            .text_color(muted)
-            .children(chain.into_iter().enumerate().map(|(at, symbol)| {
-                let path = self.location.path.clone();
-                let (line, column) = (symbol.line, symbol.column);
+        let view = cx.entity().downgrade();
+        gpui::container_query(move |size, window, cx| {
+            let name = match &outside {
+                Some(name) => name.clone(),
+                None => (path.file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            };
+            let least = width_of(div().child(name), window, cx).min(size.width * 0.6);
+            let file = match outside {
+                Some(name) => div()
+                    .debug_selector(|| "outside-path".into())
+                    .truncate()
+                    .child(name)
+                    .into_any_element(),
+                None => crate::chrome::breadcrumb(&root, &path, cx).into_any_element(),
+            };
+            let part = |symbol: &Symbol| {
                 h_flex()
-                    .flex_none()
-                    .gap_1()
-                    .child(
-                        Icon::from(IconName::ChevronRight)
-                            .xsmall()
-                            .text_color(muted.opacity(0.6)),
-                    )
-                    .child(
+                    .gap(GAP)
+                    .child(chevron(muted))
+                    .child(symbol.name.clone())
+            };
+            // From the innermost out.
+            let widths = chain.iter().rev().map(|s| width_of(part(s), window, cx));
+            let widths: Vec<Pixels> = widths.collect();
+            let more = width_of(
+                h_flex().gap(GAP).child(chevron(muted)).child(MORE),
+                window,
+                cx,
+            );
+            let beside = GAP * 2. + if modified { DOT + GAP * 2. } else { px(0.) };
+            let room = (size.width - least - beside).max(px(0.));
+            let fit = that_fit(&widths, more, GAP, room);
+            // The innermost is cut short rather than left out, but not to next to nothing.
+            let shown = match fit {
+                0 if room > px(60.) => chain.len().min(1),
+                fit => fit,
+            };
+            let left_out = shown < chain.len() && shown > 0 && fit > 0;
+            let wanted = widths.iter().take(shown);
+            let wanted = wanted.fold(px(0.), |all, width| all + *width + GAP);
+            let taken = (wanted + if left_out { more } else { px(0.) }).min(room);
+            let first = chain.len() - shown;
+            let symbols = chain.into_iter().enumerate().skip(first);
+            let symbols = symbols.map(|(at, symbol)| {
+                let to = Location {
+                    path: path.clone(),
+                    line: symbol.line,
+                    column: symbol.column,
+                };
+                let view = view.clone();
+                h_flex().min_w_0().gap(GAP).child(chevron(muted)).child(
+                    div()
+                        .id(("symbol", at))
+                        .debug_selector(move || format!("symbol-{at}"))
+                        .min_w_0()
+                        .truncate()
+                        .cursor_pointer()
+                        .hover(|d| d.underline())
+                        .child(symbol.name)
+                        .on_click(move |_, window, cx| {
+                            let to = to.clone();
+                            let _ = view.update(cx, |this, cx| this.navigate(to, window, cx));
+                        }),
+                )
+            });
+            h_flex()
+                .size_full()
+                .gap(GAP * 2.)
+                .child(div().min_w_0().child(file))
+                .when(shown > 0, |d| {
+                    let more = left_out.then(|| {
+                        h_flex()
+                            .debug_selector(|| "symbols-left-out".into())
+                            .flex_none()
+                            .gap(GAP)
+                            .child(chevron(muted))
+                            .child(MORE)
+                    });
+                    let symbols = h_flex()
+                        .id("symbol-path")
+                        .flex_none()
+                        // Widths are rounded to the display's pixels.
+                        .w(taken + px(1.))
+                        .gap(GAP)
+                        .text_color(muted)
+                        .children(more)
+                        .children(symbols);
+                    d.child(symbols)
+                })
+                .when(modified, |d| {
+                    d.child(
                         div()
-                            .id(("symbol", at))
-                            .debug_selector(move || format!("symbol-{at}"))
-                            .cursor_pointer()
-                            .hover(|d| d.underline())
-                            .child(symbol.name)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                let to = Location {
-                                    path: path.clone(),
-                                    line,
-                                    column,
-                                };
-                                this.navigate(to, window, cx);
-                            })),
+                            .id("modified")
+                            .flex_none()
+                            .size(DOT)
+                            .rounded_full()
+                            .bg(muted)
+                            .tooltip(|window, cx| Tooltip::new("Unsaved edits").build(window, cx)),
                     )
-            }))
+                })
+        })
+        .flex_1()
+        .min_w_0()
+        .h_full()
     }
+}
+
+/// What comes before each declaration.
+fn chevron(color: gpui::Hsla) -> impl IntoElement {
+    div().flex_none().child(
+        Icon::from(IconName::ChevronRight)
+            .xsmall()
+            .text_color(color.opacity(0.6)),
+    )
 }
 
 #[cfg(test)]
