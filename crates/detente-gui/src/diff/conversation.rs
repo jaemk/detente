@@ -1010,8 +1010,10 @@ impl DiffView {
         let stack = self.stack_card(pull, cx).map(&card);
         let waiting = &self.pr.waiting_runs;
         let any_checks = pull.checks_state.is_some() || !pull.checks.is_empty();
-        let checks = (any_checks || !waiting.is_empty()).then(|| {
-            let state = pull.checks_state.clone().unwrap_or("none".into());
+        let unread = pull.checks_unread;
+        let checks = (any_checks || unread || !waiting.is_empty()).then(|| {
+            let state = pull.checks_state.as_deref();
+            let state = state.or((!unread).then_some("none"));
             let rerun = (!super::actions::failed_runs(&pull.checks).is_empty()).then(|| {
                 Button::new("rerun-failed")
                     .ghost()
@@ -1033,13 +1035,39 @@ impl DiffView {
                     h_flex()
                         .gap_2()
                         .child(fold_heading(Section::Checks, folded, cx))
-                        .child(crate::chrome::chip(
-                            detente_core::github::check_word(&state),
-                            state_color(&state, cx),
-                        ))
+                        .children(state.map(|state| {
+                            let word = detente_core::github::check_word(state);
+                            crate::chrome::chip(word, state_color(state, cx))
+                        }))
                         .child(div().flex_1())
                         .children(rerun),
                 )
+                .children((unread && !folded).then(|| {
+                    let page = format!("{}/checks", pull.url);
+                    h_flex()
+                        .debug_selector(|| "checks-unread".into())
+                        .gap_2()
+                        .px_1()
+                        .text_sm()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_color(muted)
+                                .child("The GitHub token may not read them."),
+                        )
+                        .child(
+                            Button::new("checks-page")
+                                .ghost()
+                                .xsmall()
+                                .label("Open on GitHub")
+                                .tooltip(
+                                    "A fine-grained personal access token never may: the GitHub \
+                                     App, gh's token, and a classic one do",
+                                )
+                                .on_click(move |_, _, cx| cx.open_url(&page)),
+                        )
+                }))
                 .children(waiting.iter().map(|run| self.waiting_run(run, cx)))
                 .children(listed.into_iter().flatten().map(|(i, check)| {
                     let color = state_color(&check.state, cx);

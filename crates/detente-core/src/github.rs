@@ -2446,6 +2446,9 @@ pub struct PullRequest {
     pub checks_state: Option<String>,
     #[serde(default)]
     pub checks: Vec<Check>,
+    /// Whether the token may not read them: a fine-grained personal access token never may.
+    #[serde(default)]
+    pub checks_unread: bool,
     /// Events oldest first: commits, force-pushes, reviews, comments, and changes.
     #[serde(default)]
     pub timeline: Vec<TimelineItem>,
@@ -2569,6 +2572,7 @@ impl PullRequest {
             reviewers: Vec::new(),
             checks_state: None,
             checks: Vec::new(),
+            checks_unread: false,
             timeline: Vec::new(),
             updated_at: None,
             merge_state: None,
@@ -2856,7 +2860,14 @@ const UNREADABLE: &[&str] = &[
     "closer",
     "canonical",
     "fromRepository",
+    "statusCheckRollup",
 ];
+
+/// The one of `fields` that `error` is on: the deepest in its path.
+fn field_of<'a>(error: &Value, fields: &[&'a str]) -> Option<&'a str> {
+    let mut path = error["path"].as_array()?.iter().rev();
+    path.find_map(|part| fields.iter().copied().find(|field| part == field))
+}
 
 /// Fields pull requests are listed without when the token may not read them.
 const UNLISTED: &[&str] = &["statusCheckRollup", "defaultBranchRef"];
@@ -3033,14 +3044,38 @@ impl Client {
         variables: Value,
         skipped: &[&str],
     ) -> Result<Value, String> {
+        self.graphql_where(query, variables, |error| field_of(error, skipped).is_some())
+    }
+
+    /// [`Client::graphql`] for a pull request or an issue, without the [`UNREADABLE`] fields the
+    /// token may not read, and whether its checks are one of them: those are left out only when
+    /// the token is refused, not when GitHub failed to answer.
+    fn graphql_on(&mut self, query: &str, variables: Value) -> Result<(Value, bool), String> {
+        let mut unread = false;
+        let data = self.graphql_where(query, variables, |error| {
+            match field_of(error, UNREADABLE) {
+                Some("statusCheckRollup") => {
+                    let why = error["message"].as_str().unwrap_or_default();
+                    let refused = error["type"] == "FORBIDDEN" || why.contains("not accessible");
+                    unread |= refused;
+                    refused
+                }
+                field => field.is_some(),
+            }
+        })?;
+        Ok((data, unread))
+    }
+
+    /// [`Client::graphql`], taking what was read when `skips` each of the errors.
+    fn graphql_where(
+        &mut self,
+        query: &str,
+        variables: Value,
+        skips: impl FnMut(&Value) -> bool,
+    ) -> Result<Value, String> {
         let response = (self.transport)(json!({ "query": query, "variables": variables }))?;
-        let skippable = |e: &Value| {
-            e["path"]
-                .as_array()
-                .is_some_and(|path| path.iter().any(|p| skipped.iter().any(|s| p == s)))
-        };
         if let Some(errors) = response["errors"].as_array().filter(|e| !e.is_empty())
-            && !(response["data"].is_object() && errors.iter().all(skippable))
+            && !(response["data"].is_object() && errors.iter().all(skips))
         {
             let messages: Vec<&str> = errors
                 .iter()
@@ -3110,7 +3145,7 @@ impl Client {
                 let mut variables = of_talk.clone();
                 variables["after"] = Value::Null;
                 let query = later_query(&other.talk_fields());
-                let data = other.graphql_skipping(&query, variables, UNREADABLE)?;
+                let (data, _) = other.graphql_on(&query, variables)?;
                 let node = &data["repository"]["pullRequest"];
                 let head = node["headRefOid"].as_str().unwrap_or_default().to_owned();
                 Ok::<_, Stopped>((other.read_talk(&of_talk, node, &head)?, head))
@@ -3138,7 +3173,7 @@ impl Client {
     ) -> Result<(PullRequest, Value), Stopped> {
         let mut variables = of_pull.clone();
         variables["after"] = Value::Null;
-        let mut data = self.graphql_skipping(&pull_query(talk), variables, UNREADABLE)?;
+        let (mut data, checks_unread) = self.graphql_on(&pull_query(talk), variables)?;
         let node = data["repository"]["pullRequest"].take();
         if node.is_null() {
             let number = &of_pull["number"];
@@ -3163,6 +3198,7 @@ impl Client {
         let (state, checks) = timeline::checks(&node);
         pull.checks_state = state;
         pull.checks = timeline::latest_checks(&checks);
+        pull.checks_unread = checks_unread;
         Ok((pull, node))
     }
 
@@ -3303,7 +3339,7 @@ impl Client {
         while let Some(cursor) = after {
             let mut variables = later.variables.clone();
             variables["after"] = cursor;
-            let data = self.graphql_skipping(&later.query, variables, UNREADABLE)?;
+            let (data, _) = self.graphql_on(&later.query, variables)?;
             let now = &data["repository"]["pullRequest"]["headRefOid"];
             if now.as_str().is_some_and(|now| now != head) {
                 return Err(Stopped::Moved);
@@ -3729,7 +3765,7 @@ impl Client {
                     "moreComments": after.is_some(), "moreEvents": events.is_some() })
         };
         let first = variables(Some(&Value::Null), Some(&Value::Null));
-        let data = self.graphql_skipping(query, first, UNREADABLE)?;
+        let (data, _) = self.graphql_on(query, first)?;
         let node = &data["repository"]["issue"];
         if node.is_null() {
             return Err(format!("no issue {repository}#{number}"));
@@ -3787,7 +3823,7 @@ impl Client {
                 break;
             }
             let next = variables(comments.as_ref(), events.as_ref());
-            let mut data = self.graphql_skipping(query, next, UNREADABLE)?;
+            let (mut data, _) = self.graphql_on(query, next)?;
             page = data["repository"]["issue"].take();
         }
         Ok(issue)
@@ -3802,7 +3838,7 @@ impl Client {
              contexts(first: 100) {{ pageInfo {{ hasNextPage }} nodes {{ {} }} }} }} }} }} }} }} }} }}",
             timeline::CHECK_FIELDS
         );
-        let data = self.graphql_skipping(&query, json!({ "id": pull }), UNREADABLE)?;
+        let (data, _) = self.graphql_on(&query, json!({ "id": pull }))?;
         let node = &data["node"];
         Ok(PullStatus {
             updated_at: node["updatedAt"]
@@ -4433,6 +4469,7 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         reviewers: timeline::reviewers(node),
         checks_state: None,
         checks: Vec::new(),
+        checks_unread: false,
         timeline: Vec::new(),
         updated_at: node["updatedAt"].as_str().map(str::to_owned),
         merge_state: merge_state(node),
@@ -5853,6 +5890,53 @@ mod tests {
     }
 
     #[test]
+    fn checks_the_token_may_not_read_are_said_not_to_be_read() {
+        let read = |rollup: Value, path: Value, message: &str| {
+            let mut path: Vec<Value> = path.as_array().unwrap().clone();
+            let on = [
+                "repository",
+                "pullRequest",
+                "commits",
+                "nodes",
+                "0",
+                "commit",
+            ];
+            path.splice(0..0, on.map(Value::from));
+            let answer = json!({"data": {"repository": {"pullRequest": {
+                "id": "PR_12", "number": 12, "title": "Fix", "body": "", "url": "u",
+                "state": "OPEN", "isDraft": false, "author": {"login": "ann"},
+                "baseRefName": "main", "headRefName": "fix", "baseRefOid": "b0",
+                "headRefOid": "h0", "additions": 1, "deletions": 1,
+                "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+                "commits": {"nodes": [{"commit": {"oid": "h0", "statusCheckRollup": rollup}}]},
+            }}}, "errors": [{"message": message, "path": path}]});
+            let mut client = Client::new(transport(vec![answer], Arc::default()));
+            let pull = client.pull_request(&repository(), 12)?;
+            Ok::<_, String>((pull.checks_unread, pull.checks_state, pull.checks.len()))
+        };
+        let refused = "Resource not accessible by personal access token";
+        let all = json!(["statusCheckRollup"]);
+        assert_eq!(read(Value::Null, all.clone(), refused), Ok((true, None, 0)));
+        // GitHub may give the state, and refuse each check.
+        let checks = json!({"state": "FAILURE", "contexts": {
+            "pageInfo": {"hasNextPage": false}, "nodes": [null]}});
+        let one = json!(["statusCheckRollup", "contexts", "nodes", 0]);
+        let state = Some("failure".to_owned());
+        assert_eq!(read(checks, one, refused), Ok((true, state, 0)));
+        // Only of which run one is.
+        let check = json!({"state": "SUCCESS", "contexts": {
+            "pageInfo": {"hasNextPage": false}, "nodes": [
+                {"__typename": "CheckRun", "name": "test", "status": "COMPLETED",
+                 "conclusion": "SUCCESS", "checkSuite": null}]}});
+        let suite = json!(["statusCheckRollup", "contexts", "nodes", 0, "checkSuite"]);
+        let state = Some("success".to_owned());
+        assert_eq!(read(check, suite, refused), Ok((false, state, 1)));
+        // What GitHub failed to answer is not taken for a refusal.
+        let error = read(Value::Null, all, "Something went wrong").unwrap_err();
+        assert_eq!(error, "Something went wrong");
+    }
+
+    #[test]
     fn team_reviewers_the_token_cannot_read_are_left_out() {
         let page = |errors: Value| {
             json!({"data": {"repository": {"pullRequest": {
@@ -7033,6 +7117,7 @@ mod tests {
             reviewers: Vec::new(),
             checks_state: None,
             checks: Vec::new(),
+            checks_unread: false,
             timeline: Vec::new(),
             updated_at: None,
             merge_state: None,

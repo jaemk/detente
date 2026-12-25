@@ -811,6 +811,7 @@ impl<'a> Server<'a> {
             "head": pull.head_oid,
             "state": pull.checks_state,
             "checks": pull.checks,
+            "checks_unread": pull.checks_unread,
             "merge_state": pull.merge_state,
             "missing": pull.missing(),
         }))
@@ -904,6 +905,7 @@ impl<'a> Server<'a> {
             "labels": labels,
             "checks_state": pull.checks_state,
             "checks": pull.checks,
+            "checks_unread": pull.checks_unread,
             "files": files,
             "threads": pull.threads,
             "conversation": pull.timeline,
@@ -1821,7 +1823,7 @@ pub fn tools() -> Value {
     let get_checks = json!({
         "name": "get_checks",
         "title": "Read a pull request's checks",
-        "description": "Read the checks and commit statuses of a pull request's head commit: the combined state (success, failure, pending, ...) and each check's name, state, and URL of its details. Also whether an open one can be merged (`merge_state`): clean, unstable (checks that are not required fail or have not finished), behind (it needs the base branch's commits first), blocked (a required review or check is missing: `missing` says which, when known), conflicts, or unknown while GitHub works it out; ask again for that. Opens nothing.",
+        "description": "Read the checks and commit statuses of a pull request's head commit: the combined state (success, failure, pending, ...) and each check's name, state, and URL of its details; none when the token may not read them (`checks_unread`). Also whether an open one can be merged (`merge_state`): clean, unstable (checks that are not required fail or have not finished), behind (it needs the base branch's commits first), blocked (a required review or check is missing: `missing` says which, when known), conflicts, or unknown while GitHub works it out; ask again for that. Opens nothing.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -3515,7 +3517,7 @@ mod tests {
         assert_eq!(
             checks["structuredContent"],
             json!({"number": 2, "head": "h", "state": "failure", "merge_state": "blocked",
-                   "missing": ["required check test failed"],
+                   "missing": ["required check test failed"], "checks_unread": false,
                    "checks": [{"name": "test", "state": "failure", "url": "d"}]})
         );
 

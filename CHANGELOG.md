@@ -222,6 +222,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A pull request opens with a token that may not read its checks, as a fine-grained personal access token,
+  and says so in their place. It failed with `Resource not accessible by personal access token`.
 - Comments GitHub does not take into a review are named with their lines and why, e.g. that lines far from
   the changes take none. Only the first refusal was shown, as `no thread sent`.
 - The Inbox, and approving a deployment, say which permission is missing when the GitHub App is refused.

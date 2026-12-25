@@ -97,6 +97,7 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         reviewers: Vec::new(),
         checks_state: None,
         checks: Vec::new(),
+        checks_unread: false,
         timeline: Vec::new(),
         updated_at: None,
         merge_state: None,
