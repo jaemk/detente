@@ -1880,7 +1880,7 @@ fn vim_searches(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     view.read_with(cx, |v, _| {
         assert_eq!(v.vim.typing, None);
-        assert_eq!(v.status, "/help");
+        assert_eq!(v.status, "/help  1 of 3");
     });
     assert_eq!(cursor(&view, cx), (1, 4));
     assert_eq!(text(&view, cx), source);
@@ -1901,6 +1901,7 @@ fn vim_searches(cx: &mut TestAppContext) {
         cx.simulate_keystrokes(keys);
         assert_eq!(cursor(&view, cx), expected, "after {keys}");
     }
+    view.read_with(cx, |v, _| assert_eq!(v.status, "/help  2 of 2"));
 
     // Backward, and escape leaves the box without searching.
     cx.simulate_keystrokes("?");
@@ -1916,6 +1917,9 @@ fn vim_searches(cx: &mut TestAppContext) {
     assert_eq!(cursor(&view, cx), (0, 0));
     cx.simulate_keystrokes("n");
     assert_eq!(cursor(&view, cx), (5, 0), "around the start");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "?fn  2 of 2, around the start")
+    });
 
     cx.simulate_keystrokes("/");
     cx.simulate_input("nope");
@@ -1929,6 +1933,97 @@ fn vim_searches(cx: &mut TestAppContext) {
     assert_eq!(cursor(&view, cx), (0, 0));
     cx.simulate_keystrokes("ctrl-o");
     assert_eq!(cursor(&view, cx), (5, 0));
+}
+
+#[gpui::test]
+fn a_vim_search_shows_what_it_finds_as_it_is_typed(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = (0..200).map(|n| format!("line {n}\n")).collect::<String>();
+    std::fs::write(dir.path().join("b.txt"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("b.txt", 0, 0));
+    vim(cx);
+    let seen = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| {
+            let said = v.vim.trying.as_ref().map(|trying| trying.said.clone());
+            (
+                v.visible_lines(cx).unwrap().start,
+                v.vim_matches(cx).len(),
+                said,
+            )
+        })
+    };
+    let said = |text: &str| Some(text.to_owned());
+    assert_eq!(seen(cx), (1, 0, None));
+    cx.simulate_keystrokes("/");
+    cx.simulate_input("line 15");
+    // In view, and 150 to 159 further on.
+    assert_eq!(seen(cx), (1, 11, said("1 of 11")));
+    cx.simulate_input("0");
+    let (top, matches, at_150) = seen(cx);
+    assert!((100..=151).contains(&top), "{top}");
+    assert_eq!((matches, at_150), (1, said("1 of 1")));
+    assert_eq!(cursor(&view, cx), (0, 0), "the cursor stays");
+
+    // With nothing found, and once it is left, the view is as it was.
+    cx.simulate_input("0");
+    assert_eq!(seen(cx), (1, 0, said("not found")));
+    cx.simulate_keystrokes("backspace");
+    assert!(seen(cx).0 > 100);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(seen(cx), (1, 0, None));
+
+    cx.simulate_keystrokes("/");
+    cx.simulate_input("(");
+    assert!(seen(cx).2.unwrap().contains("unclosed group"));
+    cx.simulate_keystrokes("escape /");
+    cx.simulate_input("line 150");
+    let shown = seen(cx).0;
+    cx.simulate_keystrokes("enter");
+    assert_eq!(cursor(&view, cx), (150, 0));
+    assert_eq!(seen(cx), (shown, 1, None), "it does not scroll again");
+}
+
+#[gpui::test]
+fn vims_visual_modes_scroll_to_the_end_that_moves(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let lines = (0..200).map(|n| format!("line {n}\n")).collect::<String>();
+    let source = format!("{}\n{lines}", "long ".repeat(200));
+    std::fs::write(dir.path().join("b.txt"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("b.txt", 0, 0));
+    vim(cx);
+    let visible = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| v.visible_lines(cx).unwrap())
+    };
+    for mode in ["v", "shift-v", "ctrl-v"] {
+        cx.simulate_keystrokes("g g");
+        assert_eq!(visible(cx).start, 1);
+        cx.simulate_keystrokes(mode);
+        cx.simulate_keystrokes("1 2 0 j");
+        let lines = visible(cx);
+        assert!(
+            (lines.start..=lines.end).contains(&121),
+            "{mode}: {lines:?}"
+        );
+        cx.simulate_keystrokes("1 1 9 k");
+        let lines = visible(cx);
+        assert!((lines.start..=lines.end).contains(&2), "{mode}: {lines:?}");
+        cx.simulate_keystrokes("escape");
+    }
+
+    // Along a line that is not wrapped too.
+    view.update_in(cx, |v, window, cx| v.toggle_wrap(window, cx));
+    let across = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| v.editor.read(cx).scroll_offset().x)
+    };
+    cx.simulate_keystrokes("g g");
+    assert_eq!(across(cx), gpui::px(0.));
+    cx.simulate_keystrokes("v $");
+    assert!(across(cx) < gpui::px(-100.));
+    cx.simulate_keystrokes("0");
+    assert_eq!(across(cx), gpui::px(0.));
 }
 
 #[gpui::test]

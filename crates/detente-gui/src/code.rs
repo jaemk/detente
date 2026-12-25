@@ -1987,9 +1987,14 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         let color = cx.theme().yellow.opacity(0.35);
+        let next = of.as_ref().and_then(|of| of.next.clone());
         let fills = ranges
             .into_iter()
             .map(|range| {
+                let color = match next.as_ref() == Some(&range) {
+                    true => cx.theme().yellow.opacity(0.75),
+                    false => color,
+                };
                 RangeDecoration::new(range)
                     .with_style(RangeDecorationStyle::Fill)
                     .with_color(color)
@@ -3322,7 +3327,7 @@ impl Render for CodeView {
                     .children(picker),
             )
             .children(
-                self.vim_search_prompt()
+                self.vim_search_prompt(cx)
                     .map(|prompt| div().px_2().border_t_1().border_color(border).child(prompt)),
             )
             .children(

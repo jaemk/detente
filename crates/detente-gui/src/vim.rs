@@ -7,8 +7,8 @@ use detente_core::vim::{self, Motion, Operator};
 use gpui::base::input::RopeExt;
 use gpui::component::Sizable;
 use gpui::component::input::{
-    Backspace, DeleteToBeginningOfLine, DeleteToPreviousWordStart, Escape, GoToDefinition, Input,
-    InputEvent, InputState, Position, Rope, ShowHover,
+    Backspace, DeleteToBeginningOfLine, DeleteToPreviousWordStart, EditorState, Escape,
+    GoToDefinition, Input, InputEvent, InputState, Position, Rope, ShowHover,
 };
 use gpui::{App, Context, Entity, KeyBinding, Window, actions, prelude::*};
 use std::path::{Component, Path, PathBuf};
@@ -681,6 +681,21 @@ pub(crate) struct Matched {
     pub search: (String, bool),
     /// The rows searched, in a large file.
     pub rows: Option<std::ops::Range<usize>>,
+    /// The match that the search typed would go to, filled more.
+    pub next: Option<std::ops::Range<usize>>,
+}
+
+/// What a search that is being typed finds, shown before it is entered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trying {
+    /// What is typed so far.
+    pub pattern: String,
+    /// The match it would go to.
+    pub next: Option<std::ops::Range<usize>>,
+    /// What the line it is typed in says: which match that is, or that there is none.
+    pub said: String,
+    /// How far the view was scrolled when the search began.
+    from: gpui::Pixels,
 }
 
 /// `typed`, from the directory `dir` of the repository at `root`, as a path from that root;
@@ -725,6 +740,8 @@ pub struct Vim {
     pub count: Option<usize>,
     /// The direction (forward when true) of the search being typed, while one is.
     pub typing: Option<bool>,
+    /// What the search being typed finds.
+    pub trying: Option<Trying>,
     /// The last search, for `n` and `N`.
     pub search: Option<Search>,
     /// Whether the last search's matches are filled: from a search until `:noh`.
@@ -871,11 +888,15 @@ pub struct Search {
 /// The box a search is typed in, entered with enter.
 pub(crate) fn search_box(window: &mut Window, cx: &mut Context<CodeView>) -> Entity<InputState> {
     let input = cx.new(|cx| InputState::new(window, cx));
-    cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-        if let InputEvent::PressEnter { .. } = event {
-            this.vim_search_entered(window, cx);
-        }
-    })
+    cx.subscribe_in(
+        &input,
+        window,
+        |this, _, event: &InputEvent, window, cx| match event {
+            InputEvent::PressEnter { .. } => this.vim_search_entered(window, cx),
+            InputEvent::Change => this.vim_search_typed(cx),
+            _ => {}
+        },
+    )
     .detach();
     input
 }
@@ -1063,10 +1084,15 @@ impl CodeView {
     /// file those around the rows in view and the cursor's. Called as the view renders, and
     /// sets the fills only when the search, the text, or those rows change.
     pub(crate) fn vim_paint_matches(&mut self, cx: &mut Context<Self>) {
-        let search = (self.vim.highlight && self.vim_on(cx))
-            .then_some(self.vim.search.as_ref())
-            .flatten()
-            .map(|s| (s.pattern.clone(), s.word));
+        let typed = (self.vim.trying.as_ref()).filter(|trying| !trying.pattern.is_empty());
+        let next = typed.and_then(|typed| typed.next.clone());
+        let search = match typed {
+            Some(typed) => Some((typed.pattern.clone(), false)),
+            None => (self.vim.highlight && self.vim_on(cx))
+                .then_some(self.vim.search.as_ref())
+                .flatten()
+                .map(|s| (s.pattern.clone(), s.word)),
+        };
         let stale = std::mem::take(&mut self.vim.matches_stale);
         let shown = self.vim_matched().clone();
         let Some(search) = search else {
@@ -1086,7 +1112,8 @@ impl CodeView {
             (Some(rows), Some(needed)) => rows.start <= needed.start && needed.end <= rows.end,
             _ => false,
         };
-        if !stale && matches!(&shown, Some(m) if m.search == search && covered(&m.rows)) {
+        let same = |m: &Matched| m.search == search && m.next == next && covered(&m.rows);
+        if !stale && shown.as_ref().is_some_and(same) {
             return;
         }
         let rows = needed.map(|rows| {
@@ -1113,7 +1140,7 @@ impl CodeView {
             }
             _ => Vec::new(),
         };
-        self.set_vim_matches(Some(Matched { search, rows }), ranges, cx);
+        self.set_vim_matches(Some(Matched { search, rows, next }), ranges, cx);
     }
 
     /// The matches filled, for tests.
@@ -1516,6 +1543,9 @@ impl CodeView {
             let reversed = to < visual.anchor;
             self.editor.update(cx, |state, cx| {
                 state.set_selected_range_with_direction(range, reversed, cx);
+                // Selecting scrolls to the end that stays, not to the one that moves.
+                let shown = scroll_to_show(state, to);
+                state.set_scroll_offset(shown, cx);
                 state.focus(window, cx);
             });
         } else {
@@ -1530,6 +1560,12 @@ impl CodeView {
         self.vim.count = None;
         // An operator waiting covers to what the search finds (`d/foo`).
         self.vim.typing = Some(forward);
+        self.vim.trying = Some(Trying {
+            pattern: String::new(),
+            next: None,
+            said: String::new(),
+            from: self.editor.read(cx).scroll_offset().y,
+        });
         self.vim_search.update(cx, |input, cx| {
             input.set_value("", window, cx);
             input.focus(window, cx);
@@ -1541,15 +1577,89 @@ impl CodeView {
     fn vim_search_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
         let forward = self.vim.typing.take()?;
         self.vim.ex = false;
+        if let Some(trying) = self.vim.trying.take() {
+            self.vim_scroll_back(trying.from, cx);
+        }
         self.editor.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
         Some(forward)
+    }
+
+    /// Shows what the search typed so far would go to, and the other matches. The cursor stays
+    /// until it is entered.
+    fn vim_search_typed(&mut self, cx: &mut Context<Self>) {
+        let (Some(forward), Some(from)) = (self.vim.typing, self.vim.trying.as_ref()) else {
+            return;
+        };
+        let from = from.from;
+        let typed = self.vim_search.read(cx).value().to_string();
+        let mut next = None;
+        let said = match vim::search_pattern(&typed, false) {
+            Ok(None) => String::new(),
+            Err(why) => why,
+            Ok(Some(pattern)) => {
+                let (text, at) = self.vim_at(cx);
+                let to = vim::search_count(&text, at, &pattern, forward, 1);
+                next = to
+                    .and_then(|to| pattern.find_at(&text, to))
+                    .map(|found| found.range());
+                match &next {
+                    Some(next) => {
+                        let line = text[..next.start].matches('\n').count();
+                        self.vim_show_line(line, cx);
+                        let (place, all) = vim::match_place(&text, next.start, &pattern);
+                        format!("{place} of {all}")
+                    }
+                    None => "not found".into(),
+                }
+            }
+        };
+        if next.is_none() {
+            self.vim_scroll_back(from, cx);
+        }
+        self.vim.trying = Some(Trying {
+            pattern: typed,
+            next,
+            said,
+            from,
+        });
+        cx.notify();
+    }
+
+    /// Scrolls `line` to the middle of the view, unless it is in view.
+    fn vim_show_line(&mut self, line: usize, cx: &mut Context<Self>) {
+        let in_view = |(first, last)| (first..=last).contains(&line);
+        if self.vim_lines_in_view(cx).is_none_or(in_view) {
+            return;
+        }
+        self.editor.update(cx, |state, cx| {
+            let Some(height) = state.line_height() else {
+                return;
+            };
+            // In rows, as a wrapped line has several and a closed fold none.
+            let row = state.display_map().buffer_line_to_display_row(line);
+            let above = (state.input_bounds().size.height - height) / 2.;
+            let to = f64::from(f32::from(above)) - row as f64 * f64::from(f32::from(height));
+            state.scroll_by_y_f64(to - state.scroll_y_f64(), cx);
+        });
+    }
+
+    /// Scrolls the view to where it was at `offset`.
+    fn vim_scroll_back(&mut self, offset: gpui::Pixels, cx: &mut Context<Self>) {
+        self.editor.update(cx, |state, cx| {
+            let by = f64::from(f32::from(offset)) - state.scroll_y_f64();
+            if by != 0. {
+                state.scroll_by_y_f64(by, cx);
+            }
+        });
     }
 
     /// Searches for what was typed in the search box; with nothing typed, for the last
     /// search's text.
     fn vim_search_entered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ex = self.vim.ex;
+        // What it goes to is in view already.
+        self.vim.trying.take_if(|trying| trying.next.is_some());
         let Some(forward) = self.vim_search_close(window, cx) else {
             return;
         };
@@ -1608,7 +1718,14 @@ impl CodeView {
             cx.notify();
             return;
         };
-        self.status = format!("{}{}", if forward { '/' } else { '?' }, search.pattern);
+        let (place, all) = vim::match_place(&text, to, &pattern);
+        let around = match (forward, to <= at) {
+            (true, true) => ", around the end",
+            (false, false) => ", around the start",
+            _ => "",
+        };
+        let sign = if forward { '/' } else { '?' };
+        self.status = format!("{sign}{}  {place} of {all}{around}", search.pattern);
         self.vim_jump(&text, at, to, vim::Span::Exclusive, window, cx);
     }
 
@@ -1642,13 +1759,13 @@ impl CodeView {
     }
 
     /// The search box with its `/` or `?`, while a search is being typed.
-    pub(crate) fn vim_search_prompt(&self) -> Option<impl IntoElement + use<>> {
+    pub(crate) fn vim_search_prompt(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let forward = self.vim.typing?;
         Some(
             gpui::div()
                 .flex()
                 .items_center()
-                .gap_1()
+                .gap_2()
                 .child(match (self.vim.ex, forward) {
                     (true, _) => ":",
                     (false, true) => "/",
@@ -1658,7 +1775,15 @@ impl CodeView {
                     gpui::div()
                         .flex_1()
                         .child(Input::new(&self.vim_search).small()),
-                ),
+                )
+                .children(self.vim.trying.as_ref().map(|trying| {
+                    let muted = gpui::component::ActiveTheme::theme(cx).muted_foreground;
+                    gpui::div()
+                        .flex_none()
+                        .text_sm()
+                        .text_color(muted)
+                        .child(trying.said.clone())
+                })),
         )
     }
 
@@ -3859,6 +3984,30 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
                 this.vim_escape(window, cx);
             }
         }))
+}
+
+/// Where to scroll `editor` to for `offset` to be in view: as little as shows it, or not at all.
+fn scroll_to_show(editor: &EditorState, offset: usize) -> gpui::Point<gpui::Pixels> {
+    let mut shown = editor.scroll_offset();
+    let Some(height) = editor.line_height() else {
+        return shown;
+    };
+    let viewport = editor.input_bounds();
+    let row = editor.display_map().offset_to_display_row(offset, false);
+    let above = -(height * row as f32);
+    let below = above + (viewport.size.height - height).max(gpui::px(0.));
+    shown.y = shown.y.clamp(above, below).min(gpui::px(0.));
+    // Only a line that is drawn has columns to scroll to.
+    if let Some(at) = editor.range_to_bounds(&(offset..offset)) {
+        let left = viewport.left() + editor.line_number_width() + height;
+        let right = viewport.right() - height;
+        if at.left() < left {
+            shown.x = (shown.x + left - at.left()).min(gpui::px(0.));
+        } else if at.left() > right {
+            shown.x += right - at.left();
+        }
+    }
+    shown
 }
 
 /// `keys`, a change as typed, with `count` in place of its counts: the one before it (after a

@@ -88,6 +88,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The file tree and a diff's changed files count the errors of each file, or its warnings when it has no
   errors.
 - The lines changed since the last commit are marked beside a file's scrollbar too.
+- Vim's `/` and `?` show what they find as it is typed, and which match it is of how many.
 
 ### Changed
 
@@ -216,6 +217,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   hint, and showed one of them. It is underlined as the error, with both messages.
 - Highlights kept the colors of the theme they were made in when it changed. The one around lines opened did
   not show after going from dark to light.
+- In vim's visual modes the view scrolls with the end of the selection that moves.
 
 ## [0.16.0] - 2026-12-24
 
