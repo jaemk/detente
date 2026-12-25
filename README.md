@@ -4,6 +4,8 @@ A native code review window for working beside a coding agent. It navigates code
 reviews diffs and GitHub pull requests, and resolves merge conflicts, and an agent can drive all
 of it over MCP (or `detente agent` from the shell) while you read along, answer, and steer.
 
+[Docs](https://jaemk.github.io/detente/) | [Web app](https://detente.kominick.com)
+
 It is early development. The docs describe what is built; `spec/` lists what is planned.
 
 ## What it does
@@ -22,10 +24,23 @@ It is early development. The docs describe what is built; `spec/` lists what is 
   highlights with notes, and review snapshots that show only what changed since you last looked.
 - **GitHub**: pull requests without a checkout, with files' viewed state synced, threads under
   their lines, pending reviews, suggestions, checks, the conversation, and review since your last
-  one across force-pushes. Lists of the pull requests asking for your review, and issues. A
-  [site for phones](https://jaemk.github.io/detente/guide/phone.html) reviews them away from the desk.
+  one across force-pushes. Lists of the pull requests asking for your review, and issues.
 - **Merge conflicts**: a magic wand settles the obvious ones by lines then by words; you step
   through the rest, keep a side of binary or deleted files, and continue the merge or rebase.
+
+## Web app
+
+<https://detente.kominick.com> reviews pull requests in a browser, with nothing to install. It is
+made for a phone, and works on a wide screen too:
+
+- read a pull request in one scroll: its description, checks, commits, conversation, and diffs
+- comment on lines, suggest changes, resolve threads, approve or request changes, and merge
+- see what changed since your last review, or one commit at a time
+- read a run's logs, run it again, or approve a deployment
+- browse issues, files, history, and releases
+
+Sign in with GitHub there. It keeps no data and does not reach your work tree or an agent. See
+[Web app](https://jaemk.github.io/detente/guide/web.html) in the docs.
 
 ## Install
 
@@ -61,7 +76,8 @@ detente agent TOOL ARGS     # the same tools from the shell, for agents without 
 
 For Claude Code: `claude mcp add detente -- detente mcp`. Without MCP, install the `detente` skill (`skills/detente`, or `mind meld jaemk/detente`), which calls the same tools through `detente agent`.
 
-Docs: <https://jaemk.github.io/detente/>. See `spec/` for what is built and planned.
+See the [docs](https://jaemk.github.io/detente/) for the rest, and `spec/` for what is built and
+planned.
 
 ## Testing
 

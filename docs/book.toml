@@ -13,6 +13,9 @@ edit-url-template = "https://github.com/jaemk/detente/edit/main/docs/{path}"
 # Docs are served under /guide/ on the Pages site; the landing page owns the root.
 site-url = "/detente/guide/"
 
+[output.html.redirect]
+"/phone.html" = "web.html"
+
 [output.html.fold]
 enable = true
 level = 1
