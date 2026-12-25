@@ -485,6 +485,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   questions, and patches went with it.
 - An agent that asks for a definition, references, or diagnostics while the language server is still indexing
   gets its answer once that finishes, or after 20 seconds with a note that it had not, where it got none.
+- An agent's question for a language server, or a link it opens, no longer holds up the other agents and
+  the `detente` commands until it is answered.
 
 ## [0.16.0] - 2026-12-24
 
