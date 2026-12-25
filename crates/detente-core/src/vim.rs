@@ -1947,6 +1947,17 @@ pub fn replace_chars(text: &str, at: usize, with: char, count: Option<usize>) ->
     })
 }
 
+/// `text` with each character but its line breaks replaced by `with`: `r` in a visual mode.
+pub fn fill(text: &str, with: char) -> String {
+    let mut chars = text.chars().peekable();
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        let breaks = c == '\n' || c == '\r' && chars.peek() == Some(&'\n');
+        out.push(if breaks { c } else { with });
+    }
+    out
+}
+
 /// A change from one text to another: bytes `at..at + old.len()` held `old` and now hold `new`.
 /// What `u` undoes and `ctrl-r` redoes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2154,6 +2165,12 @@ mod tests {
         assert_eq!((put.at, put.text.as_str(), put.cursor), (2, "\r\ncd", 4));
         // Text put on an empty line goes before its `\r`.
         assert_eq!(paste("\r\n", 0, "x", false, false, 1).at, 0);
+    }
+
+    #[test]
+    fn filling_keeps_the_line_breaks() {
+        assert_eq!(fill("a\u{e9} c\r\n\nd\n", '-'), "----\r\n\n-\n");
+        assert_eq!(fill("", '-'), "");
     }
 
     #[test]

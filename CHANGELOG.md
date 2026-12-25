@@ -375,6 +375,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Each key of a vim macro is typed once the one before is done. Those after a search or an ex command went
   into its box, and `.` ran after all of them. A macro, or a change `.` repeats, ends at a command that
   fails (a motion that goes nowhere, a search with no match), so `100@q` stops where it should.
+- Vim's visual modes take `J`, `gJ`, `r`, `X`, `S`, and `R`, which did nothing there. `D`, `C`, and `Y` work
+  on the lines selected (of a block, `D` and `C` on what is right of its first column), not from the cursor
+  or on the characters, and `P` over a selection keeps the register.
 
 ## [0.16.0] - 2026-12-24
 

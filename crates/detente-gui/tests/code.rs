@@ -3691,6 +3691,74 @@ fn vim_replace_mode_types_over_characters(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn vim_visual_modes_take_the_commands_of_lines(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "abcdef\n  ghijk\nlmnopq\nrs\n";
+    std::fs::write(dir.path().join("v.txt"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("v.txt", 0, 0));
+    vim(cx);
+    // From the second column of the first line, back in the text as it was.
+    let run = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        let changed = text(&view, cx);
+        cx.simulate_keystrokes("escape u");
+        cx.run_until_parked();
+        assert_eq!(text(&view, cx), source, "{keys} is one change");
+        cx.simulate_keystrokes("g g 0 l");
+        changed
+    };
+    let register = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let kept = &v.vim.registers[&'"'];
+            (kept.text.clone(), kept.linewise)
+        })
+    };
+    cx.simulate_keystrokes("l");
+
+    assert_eq!(run("v j shift-j", cx), "abcdef ghijk\nlmnopq\nrs\n");
+    assert_eq!(run("v shift-j", cx), "abcdef ghijk\nlmnopq\nrs\n");
+    assert_eq!(
+        run("shift-v 2 j g shift-j", cx),
+        "abcdef  ghijklmnopq\nrs\n"
+    );
+    assert_eq!(run("v j r -", cx), "a-----\n--ghijk\nlmnopq\nrs\n");
+    assert_eq!(
+        run("ctrl-v l l j j r -", cx),
+        "a---ef\n ---ijk\nl---pq\nrs\n"
+    );
+
+    // The lines selected, whole.
+    for keys in ["v j shift-d", "v j shift-x"] {
+        assert_eq!(run(keys, cx), "lmnopq\nrs\n");
+        assert_eq!(register(cx), ("abcdef\n  ghijk\n".into(), true));
+    }
+    for key in ["shift-c", "shift-s", "shift-r"] {
+        assert_eq!(run(&format!("v j {key} z"), cx), "z\nlmnopq\nrs\n");
+    }
+    cx.simulate_keystrokes("j j v h shift-y");
+    cx.run_until_parked();
+    assert_eq!(register(cx), ("lmnopq\n".into(), true));
+    assert_eq!(cursor(&view, cx), (2, 0));
+
+    // A block, to its lines' ends for `D` and `C`, itself for `X`, and its lines for `S`.
+    cx.simulate_keystrokes("g g 0 l");
+    assert_eq!(run("ctrl-v j l shift-d", cx), "a\n \nlmnopq\nrs\n");
+    assert_eq!(
+        run("ctrl-v j l shift-c z escape", cx),
+        "az\n z\nlmnopq\nrs\n"
+    );
+    assert_eq!(run("ctrl-v j l shift-x", cx), "adef\n hijk\nlmnopq\nrs\n");
+    assert_eq!(run("ctrl-v j l shift-s z", cx), "z\nlmnopq\nrs\n");
+
+    // `P` over a selection keeps the register, which `p` gives the selection.
+    assert_eq!(run("y l v l shift-p", cx), "abdef\n  ghijk\nlmnopq\nrs\n");
+    assert_eq!(register(cx), ("b".into(), false));
+    assert_eq!(run("v l p", cx), "abdef\n  ghijk\nlmnopq\nrs\n");
+    assert_eq!(register(cx), ("bc".into(), false));
+}
+
+#[gpui::test]
 fn vim_moves_past_wide_characters(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     std::fs::write(dir.path().join("e.txt"), "\u{1F600}ab\n").unwrap();

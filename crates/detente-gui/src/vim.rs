@@ -76,6 +76,8 @@ const WINDOW_CONTEXT: &str = "VimNormal || VimDiff";
 const NOT_VISUAL: &str = "VimNormal && !VimVisual";
 /// Normal mode with no operator waiting, outside the visual modes.
 const PLAIN_NORMAL: &str = "VimNormal && !VimVisual && !VimOperator";
+/// Normal mode or a visual one, with no operator waiting.
+const NO_OPERATOR: &str = "VimNormal && !VimOperator";
 
 actions!(
     vim,
@@ -171,6 +173,8 @@ actions!(
         /// Swap the selection's ends, moving the cursor to the other one (`o` in a visual
         /// mode).
         SwapEnds,
+        /// Copy the cursor's line, or in a visual mode the lines selected, to the clipboard (`Y`).
+        YankLines,
         /// Copy the selection, or the cursor's line, to the clipboard (`y` in a visual mode,
         /// `yy` otherwise).
         Yank,
@@ -260,9 +264,9 @@ actions!(
         InnerAngle,
         /// The angle brackets and what they hold (`a<`, `a>`).
         AroundAngle,
-        /// Delete to the line's end (`D`).
+        /// Delete to the line's end, or in a visual mode the lines selected (`D`).
         DeleteToEnd,
-        /// Change to the line's end (`C`).
+        /// Change to the line's end, or in a visual mode the lines selected (`C`).
         ChangeToEnd,
         /// Undo the last change, or the count's (`u`).
         Undo,
@@ -272,14 +276,16 @@ actions!(
         Repeat,
         /// Delete the character at the cursor and the count's after it (`x`).
         DeleteChar,
-        /// Delete the character before the cursor and the count's before it (`X`).
+        /// Delete the character before the cursor and the count's before it, or in a visual mode the
+        /// lines selected (`X`).
         DeleteCharBefore,
         /// Change the character at the cursor and the count's after it (`s`).
         ChangeChar,
-        /// Change the cursor's line, keeping its indentation (`S`).
+        /// Change the cursor's line, keeping its indentation, or in a visual mode the lines selected
+        /// (`S`).
         ChangeLine,
-        /// Replace the character at the cursor, and the count's after it, with the one typed
-        /// next (`r`).
+        /// Replace the character at the cursor, and the count's after it, or in a visual mode those
+        /// selected, with the one typed next (`r`).
         ReplaceChar,
         /// Open a line below the cursor's, indented as it is, in insert mode (`o`).
         OpenBelow,
@@ -289,7 +295,8 @@ actions!(
         AppendAtEnd,
         /// Enter insert mode before the line's first character that is not blank (`I`).
         InsertAtStart,
-        /// Join the cursor's line with the next, or the count's lines (`J`).
+        /// Join the cursor's line with the next, or the count's lines, or in a visual mode those selected
+        /// (`J`).
         JoinLines,
         /// Join lines as `J` does, adding and taking away no blanks (`gJ`).
         JoinLinesAsIs,
@@ -355,8 +362,8 @@ actions!(
         Insert,
         /// Enter insert mode after the cursor (`a`).
         Append,
-        /// Enter replace mode, where each character typed replaces the one at the cursor
-        /// (`R`).
+        /// Enter replace mode, where each character typed replaces the one at the cursor, or in a
+        /// visual mode change the lines selected (`R`).
         ReplaceMode,
         /// In replace mode, move back, putting back the character replaced there
         /// (`backspace`).
@@ -463,7 +470,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         // After insert mode's, so these win in replace mode.
         KeyBinding::new("backspace", ReplaceBackspace, Some(REPLACE_EDITOR_CONTEXT)),
         KeyBinding::new("ctrl-h", ReplaceBackspace, Some(REPLACE_EDITOR_CONTEXT)),
-        KeyBinding::new("shift-r", ReplaceMode, Some(PLAIN_NORMAL)),
+        KeyBinding::new("shift-r", ReplaceMode, Some(NO_OPERATOR)),
         KeyBinding::new("g d", GoToDefinition, normal),
         KeyBinding::new("shift-k", ShowHover, normal),
         // Jumps are the view's locations to go back to (WORKSP-6).
@@ -574,7 +581,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("y", Yank, Some(VISUAL_CONTEXT)),
         // Not in the visual modes, where y alone copies the selection.
         KeyBinding::new("y", YankOperator, Some(NOT_VISUAL)),
-        KeyBinding::new("shift-y", Yank, normal),
+        KeyBinding::new("shift-y", YankLines, normal),
         KeyBinding::new(">", Indent, normal),
         KeyBinding::new("<", Outdent, normal),
         KeyBinding::new("g u", Lowercase, Some(NOT_VISUAL)),
@@ -643,16 +650,16 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-r", Redo, Some(NORMAL_EDITOR_CONTEXT)),
         KeyBinding::new(".", Repeat, Some(PLAIN_NORMAL)),
         KeyBinding::new("x", DeleteChar, normal),
-        KeyBinding::new("shift-x", DeleteCharBefore, Some(PLAIN_NORMAL)),
+        KeyBinding::new("shift-x", DeleteCharBefore, Some(NO_OPERATOR)),
         KeyBinding::new("s", ChangeChar, normal),
-        KeyBinding::new("shift-s", ChangeLine, Some(PLAIN_NORMAL)),
-        KeyBinding::new("r", ReplaceChar, Some(PLAIN_NORMAL)),
+        KeyBinding::new("shift-s", ChangeLine, Some(NO_OPERATOR)),
+        KeyBinding::new("r", ReplaceChar, Some(NO_OPERATOR)),
         KeyBinding::new("o", OpenBelow, Some(PLAIN_NORMAL)),
         KeyBinding::new("shift-o", OpenAbove, Some(PLAIN_NORMAL)),
         KeyBinding::new("shift-a", AppendAtEnd, Some(PLAIN_NORMAL)),
         KeyBinding::new("shift-i", InsertAtStart, Some(PLAIN_NORMAL)),
-        KeyBinding::new("shift-j", JoinLines, Some(PLAIN_NORMAL)),
-        KeyBinding::new("g shift-j", JoinLinesAsIs, Some(PLAIN_NORMAL)),
+        KeyBinding::new("shift-j", JoinLines, Some(NO_OPERATOR)),
+        KeyBinding::new("g shift-j", JoinLinesAsIs, Some(NO_OPERATOR)),
         // Where `i` and `a` start text objects, they do not wait to tell which is meant.
         KeyBinding::new("i", Insert, Some(PLAIN_NORMAL)),
         KeyBinding::new("a", Append, Some(PLAIN_NORMAL)),
@@ -893,6 +900,17 @@ pub struct Selecting {
     pub block: bool,
     /// Block visual mode after `$`: each line to its end, until a motion across lines.
     pub to_end: bool,
+}
+
+/// What the commands that take the lines selected in a visual mode take in block visual mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InBlock {
+    /// Each line from the block's left side to its end (`D`, `C`).
+    ToEnd,
+    /// The block (`X`, `Y`).
+    Block,
+    /// Its whole lines (`S`, `R`).
+    Lines,
 }
 
 /// Insert mode started on a block (`I`, `A`, `c`): what is typed in its first line goes in
@@ -1261,7 +1279,11 @@ impl CodeView {
             });
             self.vim.insert = true;
         }
-        self.vim_go(&text, top_left, window, cx);
+        let to = match operator {
+            Operator::Delete => vim::after_delete(&text, top_left, false),
+            _ => top_left,
+        };
+        self.vim_go(&text, to, window, cx);
     }
 
     /// `I` and `A` in block visual mode: insert mode before or after the block in its first
@@ -2003,44 +2025,19 @@ impl CodeView {
     /// Copies the selection to the clipboard and leaves the visual mode, or outside one
     /// copies the cursor's line and the count's lines after it.
     pub fn vim_yank(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.vim.operator = None;
         self.vim_sync(cx);
+        if let Some(visual) = self.vim.visual {
+            return self.vim_operate_visual(Operator::Yank, visual, window, cx);
+        }
+        self.vim.operator = None;
         let count = self.vim.count.take().unwrap_or(1).max(1);
         let (text, at) = self.vim_at(cx);
-        if let Some(visual) = self.vim.visual.filter(|v| v.block) {
-            self.vim.visual = None;
-            self.vim_block_operate(Operator::Yank, visual, &text, window, cx);
-            return;
-        }
-        let mut visual_line = None;
-        let (range, to) = match self.vim.visual.take() {
-            Some(visual) => {
-                visual_line = Some(visual.line);
-                let range = vim::visual_range(&text, visual.anchor, visual.head, visual.line);
-                // The cursor goes to the start, or the first line's start.
-                let to = match visual.line {
-                    true => range.start,
-                    false => visual.anchor.min(visual.head),
-                };
-                (range, to)
-            }
-            None => {
-                let last = match count {
-                    1 => at,
-                    count => vim::apply(&text, at, Motion::Down, Some(count - 1)),
-                };
-                (vim::visual_range(&text, at, last, true), at)
-            }
+        let last = match count {
+            1 => at,
+            count => vim::apply(&text, at, Motion::Down, Some(count - 1)),
         };
-        let copied = &text[range];
-        let lines = copied.lines().count();
-        let linewise = visual_line.unwrap_or(true);
-        self.vim_store(copied, linewise, true, cx);
-        self.status = match lines {
-            0 | 1 => "copied".into(),
-            lines => format!("copied {lines} lines"),
-        };
-        self.vim_go(&text, to, window, cx);
+        let range = vim::line_range(&text, at, last, Operator::Yank);
+        self.vim_operate(Operator::Yank, &text, range, true, window, cx);
     }
 
     /// Starts `operator`: in a visual mode on the selection, after the same operator on the
@@ -2053,27 +2050,17 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         self.vim_sync(cx);
+        if let Some(visual) = self.vim.visual {
+            return self.vim_operate_visual(operator, visual, window, cx);
+        }
         let count = self.vim.count.take();
         let waiting = self.vim.operator.take();
         if let Some(why) = self.read_only().filter(|_| operator.edits()) {
-            self.vim.visual = None;
             self.vim_fail(why);
             cx.notify();
             return;
         }
         let (text, at) = self.vim_at(cx);
-        if let Some(visual) = self.vim.visual.take() {
-            if visual.block {
-                self.vim_block_operate(operator, visual, &text, window, cx);
-                return;
-            }
-            let range = match visual.line {
-                true => vim::line_range(&text, visual.anchor, visual.head, operator),
-                false => vim::visual_range(&text, visual.anchor, visual.head, false),
-            };
-            self.vim_operate(operator, &text, range, visual.line, window, cx);
-            return;
-        }
         match waiting {
             // `dd` and `cc`: the lines.
             Some((waiting, before)) if waiting == operator => {
@@ -2095,6 +2082,60 @@ impl CodeView {
                 cx.notify();
             }
         }
+    }
+
+    /// Does `operator` to `visual`, a visual mode's selection, and leaves the mode.
+    fn vim_operate_visual(
+        &mut self,
+        operator: Operator,
+        visual: Selecting,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.vim.count = None;
+        self.vim.operator = None;
+        self.vim.visual = None;
+        if let Some(why) = self.read_only().filter(|_| operator.edits()) {
+            self.vim_fail(why);
+            cx.notify();
+            return;
+        }
+        let text = self.editor.read(cx).text().to_string();
+        if visual.block {
+            return self.vim_block_operate(operator, visual, &text, window, cx);
+        }
+        let range = match visual.line {
+            true => vim::line_range(&text, visual.anchor, visual.head, operator),
+            false => vim::visual_range(&text, visual.anchor, visual.head, false),
+        };
+        let start = range.start;
+        self.vim_operate(operator, &text, range, visual.line, window, cx);
+        // Copying goes to the start, of lines to the first one's.
+        if operator == Operator::Yank {
+            self.vim_go(&text, start, window, cx);
+        }
+    }
+
+    /// In a visual mode, does `operator` to the lines selected, or in block visual mode to what
+    /// `block` says (`D C X Y S R`). False outside one.
+    fn vim_operate_lines(
+        &mut self,
+        operator: Operator,
+        block: InBlock,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.vim_sync(cx);
+        let Some(mut visual) = self.vim.visual else {
+            return false;
+        };
+        match (visual.block, block) {
+            (true, InBlock::ToEnd) => visual.to_end = true,
+            (true, InBlock::Block) => {}
+            _ => (visual.line, visual.block) = (true, false),
+        }
+        self.vim_operate_visual(operator, visual, window, cx);
+        true
     }
 
     /// Does `operator` to `range` of `text`, the editor's, whole lines when `line` (and always
@@ -2393,6 +2434,8 @@ impl CodeView {
             return;
         };
         let (mut text, mut at) = self.vim_at(cx);
+        // `P` over a selection leaves the register as it was.
+        let keep = before;
         let mut before = before;
         // A block outside visual mode goes down a column, one change.
         if register.block && self.vim.visual.is_none() {
@@ -2425,7 +2468,9 @@ impl CodeView {
                 false => String::new(),
             };
             self.vim.register = None;
-            self.vim_store_as(&copied.join("\n"), false, true, false, cx);
+            if !keep {
+                self.vim_store_as(&copied.join("\n"), false, true, false, cx);
+            }
             self.editor.update(cx, |state, cx| {
                 for range in ranges.iter().rev() {
                     state.set_selected_range_with_direction(range.clone(), false, cx);
@@ -2459,7 +2504,9 @@ impl CodeView {
                 false => vim::visual_range(&text, visual.anchor, visual.head, false),
             };
             self.vim.register = None;
-            self.vim_store(&text[range.clone()], visual.line, false, cx);
+            if !keep {
+                self.vim_store(&text[range.clone()], visual.line, false, cx);
+            }
             let start = range.start;
             self.editor.update(cx, |state, cx| {
                 state.set_selected_range_with_direction(range, false, cx);
@@ -3616,7 +3663,8 @@ impl CodeView {
         }
     }
 
-    /// Replaces the character at the cursor, and the count's after it, with `with` (`r`).
+    /// Replaces the character at the cursor, and the count's after it, or in a visual mode those
+    /// selected, with `with` (`r`).
     fn vim_replace(
         &mut self,
         with: char,
@@ -3627,11 +3675,42 @@ impl CodeView {
         if !self.vim_editable(cx) {
             return;
         }
+        self.vim_sync(cx);
+        if let Some(visual) = self.vim.visual.take() {
+            return self.vim_replace_selected(visual, with, window, cx);
+        }
         let (text, at) = self.vim_at(cx);
         match vim::replace_chars(&text, at, with, count) {
             Some(edit) => self.vim_edit(edit, false, window, cx),
             None => self.vim_beep(cx),
         }
+    }
+
+    /// Replaces each character of `visual`, a visual mode's selection, but its line breaks with
+    /// `with`.
+    fn vim_replace_selected(
+        &mut self,
+        visual: Selecting,
+        with: char,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self.editor.read(cx).text().to_string();
+        let (anchor, head) = (visual.anchor, visual.head);
+        let ranges = match visual.block {
+            true => vim::block_ranges(&text, anchor, head, visual.to_end),
+            false => vec![vim::visual_range(&text, anchor, head, visual.line)],
+        };
+        self.editor.update(cx, |state, cx| {
+            for range in ranges.iter().rev() {
+                let new = vim::fill(&text[range.clone()], with);
+                state.set_selected_range_with_direction(range.clone(), false, cx);
+                state.replace(&new, window, cx);
+            }
+        });
+        let text = self.editor.read(cx).text().to_string();
+        let start = ranges.first().map_or(0, |range| range.start);
+        self.vim_go(&text, start, window, cx);
     }
 
     /// Opens a line below the cursor's, or above when `above`, in insert mode (`o`, `O`).
@@ -3664,13 +3743,20 @@ impl CodeView {
         }
     }
 
-    /// Joins the cursor's line with the next, or the count's lines (`J`).
+    /// Joins the cursor's line with the next, or the count's lines, or in a visual mode those
+    /// selected (`J`, or `gJ` without `spaces`).
     pub fn vim_join(&mut self, spaces: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let count = self.vim.count.take();
+        self.vim_sync(cx);
+        let mut count = self.vim.count.take();
         if !self.vim_editable(cx) {
             return;
         }
-        let (text, at) = self.vim_at(cx);
+        let (text, mut at) = self.vim_at(cx);
+        if let Some(Selecting { anchor, head, .. }) = self.vim.visual.take() {
+            at = anchor.min(head);
+            count = Some(text[at..anchor.max(head)].matches('\n').count() + 1);
+            self.vim_go(&text, at, window, cx);
+        }
         match vim::join_as(&text, at, count, spaces) {
             Some(edit) => self.vim_edit(edit, false, window, cx),
             None => self.vim_beep(cx),
@@ -3932,6 +4018,11 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         .on_action(cx.listener(|this, _: &UseRegister, _, cx| {
             this.vim_pend_register(cx);
         }))
+        .on_action(cx.listener(|this, _: &YankLines, window, cx| {
+            if !this.vim_operate_lines(Operator::Yank, InBlock::Block, window, cx) {
+                this.vim_yank(window, cx);
+            }
+        }))
         .on_action(cx.listener(|this, _: &Yank, window, cx| {
             this.vim_yank(window, cx);
         }))
@@ -3995,14 +4086,18 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
             this.vim_toggle_case(window, cx);
         }))
         .on_action(cx.listener(|this, _: &DeleteToEnd, window, cx| {
-            this.vim.visual = None;
+            if this.vim_operate_lines(Operator::Delete, InBlock::ToEnd, window, cx) {
+                return;
+            }
             this.vim_operator(Operator::Delete, window, cx);
             if this.vim.operator.is_some() {
                 this.vim_move(Motion::LineEnd, window, cx);
             }
         }))
         .on_action(cx.listener(|this, _: &ChangeToEnd, window, cx| {
-            this.vim.visual = None;
+            if this.vim_operate_lines(Operator::Change, InBlock::ToEnd, window, cx) {
+                return;
+            }
             this.vim_operator(Operator::Change, window, cx);
             if this.vim.operator.is_some() {
                 this.vim_move(Motion::LineEnd, window, cx);
@@ -4081,13 +4176,17 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
             this.vim_delete_char(false, false, window, cx);
         }))
         .on_action(cx.listener(|this, _: &DeleteCharBefore, window, cx| {
-            this.vim_delete_char(true, false, window, cx);
+            if !this.vim_operate_lines(Operator::Delete, InBlock::Block, window, cx) {
+                this.vim_delete_char(true, false, window, cx);
+            }
         }))
         .on_action(cx.listener(|this, _: &ChangeChar, window, cx| {
             this.vim_delete_char(false, true, window, cx);
         }))
         .on_action(cx.listener(|this, _: &ChangeLine, window, cx| {
-            this.vim_change_line(window, cx);
+            if !this.vim_operate_lines(Operator::Change, InBlock::Lines, window, cx) {
+                this.vim_change_line(window, cx);
+            }
         }))
         .on_action(cx.listener(|this, _: &ReplaceChar, _, cx| {
             let count = this.vim.count.take();
@@ -4126,7 +4225,9 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
             this.vim_insert(true, window, cx);
         }))
         .on_action(cx.listener(|this, _: &ReplaceMode, window, cx| {
-            this.vim_replace_mode(window, cx);
+            if !this.vim_operate_lines(Operator::Change, InBlock::Lines, window, cx) {
+                this.vim_replace_mode(window, cx);
+            }
         }))
         .on_action(cx.listener(|this, _: &ReplaceBackspace, window, cx| {
             this.vim_replace_backspace(window, cx);
