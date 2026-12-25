@@ -1022,7 +1022,8 @@ marked in the conversation or the issue's tab and held at the top until the user
 (`comments::LedTo`). One that is not there is said to be gone.
 
 `Workspace::follow_link` opens it in the window from the first folder with a remote of the
-repository: the one shown, those opened lately, then the clone (REVIEW-11). With none the notice
+repository: the one shown, for `detente LINK` the one it is run in (`Command::Start`'s `from`), those
+opened lately, then the clone (REVIEW-11). With none the notice
 bar offers to clone it or to open its page; nothing is cloned without that click. For one clicked in
 a text (`links::OpenPage`) the page opens in the browser instead. OpenLink
 (secondary-k secondary-l) and the command palette list a typed link as `Open o/n#12`. The macOS

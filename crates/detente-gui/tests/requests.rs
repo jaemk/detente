@@ -84,7 +84,10 @@ fn the_welcome_page_lists_and_opens_review_requests(cx: &mut TestAppContext) {
         target: Target::Focused,
         session: None,
         named: false,
-        command: Command::Start { path: None },
+        command: Command::Start {
+            path: None,
+            from: None,
+        },
     };
     let running = cx
         .update(|cx| cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await));

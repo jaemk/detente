@@ -180,4 +180,4 @@ File > Open Link... (`secondary-k secondary-l`) opens a link to a pull request, 
 
 `detente://` links open in the app from a browser or another program, on Linux after `detente install-desktop` ([install](install.md#linux-applications-menu)): `detente://pr/OWNER/NAME/N`, `detente://issue/OWNER/NAME/N`, `detente://run/OWNER/NAME/ID`, `detente://commit/OWNER/NAME/SHA`, and `detente://open?repo=OWNER/NAME&path=PATH&line=N`. The first two take a comment's place after them, as GitHub's do.
 
-A link opens from the folder that has its repository, of those opened lately and the clones in `~/src`. With none, the window offers to clone it. A file at a revision that is not fetched shows as it is in the work tree, and says so.
+A link opens from the folder that has its repository: of those opened lately, the clones in `~/src`, and for `detente LINK` the one it is run in. With none, the window offers to clone it. A file at a revision that is not fetched shows as it is in the work tree, and says so.

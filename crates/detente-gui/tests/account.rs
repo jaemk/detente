@@ -107,7 +107,10 @@ fn the_welcome_page_has_the_next_steps_until_a_repository_was_opened(cx: &mut Te
         target: Target::Focused,
         session: None,
         named: false,
-        command: Command::Start { path: None },
+        command: Command::Start {
+            path: None,
+            from: None,
+        },
     };
     let running = cx
         .update(|cx| cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await));

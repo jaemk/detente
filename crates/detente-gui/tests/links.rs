@@ -382,12 +382,15 @@ fn the_palette_opens_a_link_copied_or_pasted(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_command_line_hands_a_link_over(cx: &mut TestAppContext) {
     let (dir, clones) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    make(dir.path(), "o/one");
+    let (one, two) = (dir.path().join("one"), dir.path().join("two"));
+    make(&one, "o/one");
+    make(&two, "o/two");
     let link = "detente://pr/o/one/1";
-    let (ws, cx) = open(cx, &[dir.path()], clones.path(), link);
-    let started = cx.update(|_, cx| {
+    let (ws, cx) = open(cx, &[&one], clones.path(), link);
+    let start = |cx: &mut VisualTestContext, link: &str, from: Option<&Path>| {
         let command = Command::Start {
-            path: Some("https://github.com/o/one/pull/2".into()),
+            path: Some(link.into()),
+            from: from.map(Path::to_owned),
         };
         let request = Request {
             id: 1,
@@ -396,10 +399,17 @@ fn the_command_line_hands_a_link_over(cx: &mut TestAppContext) {
             named: false,
             command,
         };
-        detente_gui::instance::execute(request, cx)
-    });
-    assert!(matches!(started, Ok(Outcome::Starting)));
+        let started = cx.update(|_, cx| detente_gui::instance::execute(request, cx));
+        assert!(matches!(started, Ok(Outcome::Starting)));
+    };
+    start(cx, "https://github.com/o/one/pull/2", None);
     assert_eq!(shown(&ws, cx).as_deref(), Some("o/one#2"));
+    // The folder it was asked for in needs not be one opened before.
+    start(cx, "https://github.com/o/two/pull/3", Some(&one));
+    assert_eq!(shown(&ws, cx).as_deref(), Some("o/one#2"));
+    assert_eq!(notice(&ws, cx), "o/two is in no folder opened here");
+    start(cx, "https://github.com/o/two/pull/3", Some(&two));
+    assert_eq!(shown(&ws, cx).as_deref(), Some("o/two#3"));
 }
 
 /// Has GitHub say commits came from the pull request `number`, or none, and nothing else.

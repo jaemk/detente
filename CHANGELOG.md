@@ -198,6 +198,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `detente LINK` run in a clone opens the link there, also when no window had that folder open before. It
+  offered to clone the repository.
 - A pull request whose workflow was run again for the same commit said that its checks failed, for the
   cancelled ones of the run before, while they ran or passed.
 - The description of a new pull request started from a template of the repository that is not its usual
