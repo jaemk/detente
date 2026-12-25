@@ -2891,6 +2891,15 @@ impl DiffView {
         self.ask_definitions(self.cursor, name, at, ask, cx);
     }
 
+    /// The cursor's line of the new version (0-based), and its file. `None` on a removed row.
+    pub(crate) fn new_line_at_cursor(&self) -> Option<(PathBuf, usize)> {
+        let file = self.files.get(self.selected)?;
+        match self.diff.rows.get(self.cursor)? {
+            Row::Removed { .. } => None,
+            Row::Same { new, .. } | Row::Added { new } => Some((file.path.clone(), new - 1)),
+        }
+    }
+
     /// Asks the window to show the cursor's line in a code view: of the old version, at the
     /// path it had there, for a removed row, else of the new one. False when there is no line
     /// to show.
@@ -3612,6 +3621,12 @@ impl DiffView {
                 ("Peek Definition", Box::new(crate::PeekDefinition)),
                 ("Find References", Box::new(crate::FindReferences)),
             ]);
+        }
+        let runs = self.rev.is_none() || self.pull.is_some();
+        let tested = (self.new_line_at_cursor())
+            .is_some_and(|(path, _)| detente_core::test_here::may_have(&path));
+        if runs && tested {
+            groups.push(vec![("Run Test Here", Box::new(crate::RunTestHere))]);
         }
         groups.push(vec![
             ("Open in Code View", Box::new(crate::OpenLineInCode)),

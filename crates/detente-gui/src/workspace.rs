@@ -20,7 +20,7 @@ use gpui::{
 
 use crate::branches::{GitChoice, Pick};
 use crate::chrome::PathText;
-use crate::code::CodeView;
+use crate::code::{CodeView, RunTestAt};
 use crate::conflicts::ConflictView;
 use crate::diff::{ChecksFinished, DiffView};
 use crate::findings::Found;
@@ -2313,6 +2313,10 @@ impl Workspace {
                 cx.observe(&view, |_, _, cx| cx.notify()).detach();
                 cx.subscribe_in(&view, window, Self::preview_replace)
                     .detach();
+                cx.subscribe_in(&view, window, |this, _, at: &RunTestAt, window, cx| {
+                    this.run_test_here(Some(at.0), window, cx);
+                })
+                .detach();
                 self.add_tab(target, View::Code(view))?
             }
         };
@@ -5581,6 +5585,9 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &crate::RunTests, window, cx| this.run_tests(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &crate::RunTestHere, window, cx| {
+                this.run_test_here(None, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &crate::ShowGraph, window, cx| {
                 this.show_graph(window, cx);
             }))

@@ -43,6 +43,7 @@ pub mod refactor;
 pub mod replace;
 pub(crate) mod server;
 mod symbols;
+pub use symbols::RunTestAt;
 
 use crate::lsp::Ask;
 use crate::peek::Peek;
@@ -3254,6 +3255,8 @@ impl Render for CodeView {
             .context_menu({
                 let editor = self.editor.clone();
                 let work_tree = !read_only && !scratch;
+                let tested =
+                    !scratch && !outside && detente_core::test_here::may_have(&self.location.path);
                 move |menu, _, cx| {
                     let editor = editor.read(cx);
                     let can = editor.context_menu_capabilities();
@@ -3275,6 +3278,12 @@ impl Render for CodeView {
                         .menu_with_disabled("Copy", !copy, Box::new(input::Copy))
                         .menu_with_disabled("Paste", !edits, Box::new(input::Paste))
                         .menu("Select All", Box::new(input::SelectAll));
+                    let menu = match tested {
+                        true => {
+                            (menu.separator()).menu("Run Test Here", Box::new(crate::RunTestHere))
+                        }
+                        false => menu,
+                    };
                     let menu = match work_tree {
                         true => menu
                             .separator()
@@ -3320,6 +3329,7 @@ impl Render for CodeView {
                                     .child(div().flex_1().min_w_0().h_full().child(editor)),
                             )
                             .child(self.keep_place())
+                            .child(self.paint_tests(cx))
                             .child(self.paint_badges(cx))
                             .child(self.paint_notes(cx))
                             .child(self.paint_changes(cx))

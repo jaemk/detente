@@ -276,6 +276,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-cmd-n / ctrl-alt-n` | `NextReview` | Open the next pull request that asks for your review. |
 | `alt-cmd-o / ctrl-alt-o` | `ListIssues` | List the shown repository's issues, or close the list. |
 | `alt-cmd-u / ctrl-alt-u` | `ListRuns` | List the shown repository's GitHub Actions runs, or close the list. |
+| `secondary-shift-r` | `RunTestHere` | Run the test at the cursor, else those of its file, in a tab; in the tab, that one again. |
 | `alt-cmd-r / ctrl-alt-r` | `MarkReviewed` | Record the shown repository's work tree as reviewed. |
 | `alt-cmd-s / ctrl-alt-s` | `SwitchBranch` | List the shown repository's branches to switch to one, or make one of the name typed. |
 | `alt-cmd-g / ctrl-alt-g` | `ShowGraph` | Show the shown repository's commit graph. |

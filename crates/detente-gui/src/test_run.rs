@@ -12,6 +12,7 @@ use detente_core::git::Repo;
 use detente_core::navigate::Location;
 use detente_core::results::{self, Results, Tally, Tone};
 use detente_core::runs::{self, End, Files, Place, Run};
+use detente_core::test_here::Test;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::input::{Input, InputEvent, InputState};
@@ -22,6 +23,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
+use crate::diff::DiffView;
 use crate::workspace::{View, Workspace};
 use crate::{Confirm, RunFailedTests, SelectNext, SelectPrevious, TEST_RUN_CONTEXT};
 
@@ -76,6 +78,16 @@ pub enum State {
     Refused(String),
 }
 
+/// Which of the tests are run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Which {
+    All,
+    /// Those that failed in the run before, by this command.
+    Failed(String),
+    /// The one a line is in, or the group or file.
+    One(Test),
+}
+
 /// Asks the window to open a place that a run's output names.
 pub struct OpenPlace {
     pub rev: Option<String>,
@@ -101,10 +113,11 @@ pub struct TestRun {
     seen: usize,
     /// What the output says of the tests.
     pub results: Results,
-    /// The command of the box when the run started, which `results` are of.
+    /// The command `results` are of, but for a run of only those that failed: the one before.
     ran: String,
-    /// Whether it runs only the tests that failed in the one before.
-    pub only_failed: bool,
+    pub which: Which,
+    /// The test last run by itself, since all were.
+    one: Option<Test>,
     /// The places named, by line.
     pub places: BTreeMap<usize, Vec<Place>>,
     /// The longest line, whose width the list scrolls to.
@@ -173,7 +186,8 @@ impl TestRun {
             seen: 0,
             results: Results::default(),
             ran: String::new(),
-            only_failed: false,
+            which: Which::All,
+            one: None,
             places: BTreeMap::new(),
             longest: 0,
             selected: None,
@@ -207,7 +221,18 @@ impl TestRun {
     /// Runs the command in the box, or when it is empty the one known for the repository, of
     /// what is tested as it is now. What runs already runs on.
     pub fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.run_command(None, window, cx);
+        self.run_which(Which::All, window, cx);
+    }
+
+    /// Runs only `test`, by the command in the box or the one known, narrowed to it. The box
+    /// keeps its command.
+    pub fn start_one(&mut self, test: Test, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_which(Which::One(test), window, cx);
+    }
+
+    /// The test to run by itself again.
+    pub fn one(&self) -> Option<&Test> {
+        self.one.as_ref()
     }
 
     /// The command that runs only the tests that failed, once a run ended with some.
@@ -219,19 +244,23 @@ impl TestRun {
     /// Runs only the tests that failed again (`RunFailedTests`). The box keeps its command.
     pub fn start_failed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(command) = self.again() {
-            self.run_command(Some(command), window, cx);
+            self.run_which(Which::Failed(command), window, cx);
         }
     }
 
-    /// Runs `failed`, which is of the tests that failed, else as [`TestRun::start`] does.
-    fn run_command(&mut self, failed: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    fn run_which(&mut self, which: Which, window: &mut Window, cx: &mut Context<Self>) {
         if self.running() {
             return;
         }
+        match &which {
+            Which::All => self.one = None,
+            Which::Failed(_) => {}
+            Which::One(test) => self.one = Some(test.clone()),
+        }
+        self.which = which;
         self.state = State::Preparing;
         self.count += 1;
         self.run = None;
-        self.only_failed = failed.is_some();
         self.lines.clear();
         self.results = Results::default();
         self.places.clear();
@@ -264,22 +293,13 @@ impl TestRun {
                     return;
                 }
             }
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.prepare(count, failed, window, cx)
-            });
+            let _ = this.update_in(cx, |this, window, cx| this.prepare(count, window, cx));
         })
         .detach();
     }
 
-    /// Lists the files where the tests run, finds the command unless it is `failed`, and starts
-    /// it.
-    fn prepare(
-        &mut self,
-        count: u64,
-        failed: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Lists the files where the tests run, finds the command, and starts it.
+    fn prepare(&mut self, count: u64, window: &mut Window, cx: &mut Context<Self>) {
         // Stopped while the code was checked out.
         if self.count != count || self.state != State::Preparing {
             return;
@@ -288,12 +308,14 @@ impl TestRun {
             return self.refuse("the code is not checked out".into(), cx);
         };
         let typed = self.command.read(cx).value().trim().to_owned();
-        let typed = Some(typed).filter(|typed| failed.is_none() && !typed.is_empty());
+        let typed = Some(typed).filter(|typed| !typed.is_empty());
+        // The box may hold one that was never run.
+        let typed = typed.filter(|_| !matches!(self.which, Which::Failed(_)));
         if let Some(typed) = &typed {
             let known = &mut cx.default_global::<Typed>().0;
             known.insert(self.repo.root().to_owned(), typed.clone());
         }
-        let known = failed.or(typed).or_else(|| {
+        let known = typed.or_else(|| {
             let known = &cx.try_global::<Typed>()?.0;
             known.get(self.repo.root()).cloned()
         });
@@ -303,8 +325,9 @@ impl TestRun {
             self.of.commit().map(str::to_owned),
             self.github.clone(),
         );
+        let which = self.which.clone();
         let starting = cx.background_spawn(async move {
-            let command = known.or_else(|| {
+            let usual = known.or_else(|| {
                 let github = github.or_else(|| {
                     let (_, repository) = repo.github().ok()?;
                     Some(format!("{}/{}", repository.owner, repository.name))
@@ -315,18 +338,21 @@ impl TestRun {
                     .collect();
                 runs::command(&settings, &names, &root)
             });
-            let Some(command) = command else {
-                return Ok(None);
+            let command = match (which, &usual) {
+                (Which::Failed(command), _) => command,
+                (Which::One(test), usual) => test.command(usual.as_deref(), &root)?,
+                (Which::All, Some(usual)) => usual.clone(),
+                (Which::All, None) => return Ok(None),
             };
             let files = repo.files(rev.as_deref()).map_err(|e| e.to_string())?;
             let files = Files::new(&root, files);
             let run = Run::start(&command, &root)?;
-            Ok::<_, String>(Some((command, run, files)))
+            Ok::<_, String>(Some((command, usual, run, files)))
         });
         cx.spawn_in(window, async move |this, cx| {
             let started = starting.await;
             let run = match &started {
-                Ok(Some((_, run, _))) => Some(run.clone()),
+                Ok(Some((_, _, run, _))) => Some(run.clone()),
                 _ => None,
             };
             let shown = this.update_in(cx, |this, window, cx| {
@@ -334,16 +360,16 @@ impl TestRun {
                     return false;
                 }
                 match started {
-                    Ok(Some((command, run, files))) => {
+                    Ok(Some((command, usual, run, files))) => {
                         this.state = State::Running;
                         this.started = Instant::now();
                         this.run = Some(run);
                         this.command.update(cx, |input, cx| {
-                            if input.value().is_empty() {
-                                input.set_value(command.clone(), window, cx);
+                            if let Some(usual) = usual.filter(|_| input.value().is_empty()) {
+                                input.set_value(usual, window, cx);
                             }
                         });
-                        if !this.only_failed {
+                        if !matches!(this.which, Which::Failed(_)) {
                             this.ran = command;
                         }
                         this.follow(count, Arc::new(files), cx);
@@ -703,6 +729,7 @@ impl Render for TestRun {
         );
         let color = self.color(cx).unwrap_or(muted);
         let running = self.running();
+        let narrowed = self.one.is_some();
         let run = match running {
             true => Button::new("stop-tests")
                 .label("Stop")
@@ -712,9 +739,8 @@ impl Render for TestRun {
                     cx.notify();
                 })),
             false => Button::new("start-tests")
-                .label("Run")
-                .icon(IconName::Play)
-                .primary()
+                .label(if narrowed { "Run all" } else { "Run" })
+                .when(!narrowed, |button| button.icon(IconName::Play).primary())
                 .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
         };
         let step = |id: &'static str, icon, tip: &'static str, back: bool| {
@@ -754,6 +780,17 @@ impl Render for TestRun {
                 .tooltip(command)
                 .on_click(cx.listener(|this, _, window, cx| this.start_failed(window, cx)))
         });
+        let one = self.one.clone().filter(|_| !running).map(|test| {
+            Button::new("run-one-test")
+                .label("Run again")
+                .icon(IconName::Play)
+                .primary()
+                .small()
+                .tooltip(format!("Run only {} again", test.label()))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.start_one(test.clone(), window, cx);
+                }))
+        });
         let header = h_flex()
             .flex_none()
             .gap_2()
@@ -769,6 +806,7 @@ impl Render for TestRun {
                     .font_family(mono.clone())
                     .child(Input::new(&self.command).small()),
             )
+            .children(one)
             .children(failed)
             .child(run.small())
             .child(steps)
@@ -777,9 +815,10 @@ impl Render for TestRun {
             Of::WorkTree => "in the work tree".to_owned(),
             Of::Pull { number, head } => format!("#{number} at {}", crate::short_rev(head)),
         };
-        let of = match self.only_failed {
-            true => format!("{of}, only the tests that failed"),
-            false => of,
+        let of = match &self.which {
+            Which::All => of,
+            Which::Failed(_) => format!("{of}, only the tests that failed"),
+            Which::One(test) => format!("{of}, only {}", test.label()),
         };
         let status = h_flex()
             .flex_none()
@@ -795,7 +834,7 @@ impl Render for TestRun {
                     .text_color(color)
                     .child(self.status()),
             )
-            .child(div().flex_none().text_color(muted).child(of));
+            .child(div().min_w_0().truncate().text_color(muted).child(of));
         let rows = uniform_list(
             "test-output",
             self.lines.len(),
@@ -842,42 +881,140 @@ impl Workspace {
     /// Runs the tests of the pull request in front, else of the shown repository's work tree
     /// (`RunTests`), in their tab. Someone else's code is asked about first.
     pub fn run_tests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(View::TestRun(run)) = self.active_view() {
-            return run.clone().update(cx, |run, cx| run.start(window, cx));
-        }
-        let front = match self.active_view() {
-            Some(View::Diff(diff)) => Some(diff.clone()),
-            _ => None,
-        };
-        let pull = front.as_ref().and_then(|diff| {
-            let diff = diff.read(cx);
-            let pull = diff.pull.as_ref()?;
-            let name = format!("{}/{}", pull.repository.owner, pull.repository.name);
-            let of = Of::Pull {
-                number: pull.number,
-                head: pull.head_oid.clone(),
-            };
-            let trusted = pull.viewer_is_author || diff.pr.server.wanted();
-            let ready = !diff.commits_awaited();
-            let author = pull.author.clone();
-            Some((diff.repo().clone(), of, name, trusted, ready, author))
-        });
-        let Some((repo, of, name, trusted, ready, author)) = pull else {
-            if let Some(repo) = self.git_repo(cx) {
-                self.show_tests(repo, Of::WorkTree, None, window, cx);
+        match self.active_view() {
+            Some(View::TestRun(run)) => {
+                run.clone().update(cx, |run, cx| run.start(window, cx));
             }
+            Some(View::Diff(diff)) if diff.read(cx).pull.is_some() => {
+                let diff = diff.clone();
+                self.run_pull_tests(&diff, Which::All, window, cx);
+            }
+            _ => {
+                if let Some(repo) = self.git_repo(cx) {
+                    self.show_tests(repo, Of::WorkTree, None, Which::All, window, cx);
+                }
+            }
+        }
+    }
+
+    /// Runs the test at the cursor, or at `line` (0-based) of the code in front, else its
+    /// file's (`RunTestHere`). Unsaved edits are saved first. In a run's tab, the last one run
+    /// by itself again.
+    pub fn run_test_here(
+        &mut self,
+        line: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut of = None;
+        let (repo, rev, path, line, text) = match self.active_view().cloned() {
+            Some(View::TestRun(run)) => {
+                return run.update(cx, |run, cx| match run.one().cloned() {
+                    Some(test) => run.start_one(test, window, cx),
+                    None => run.start(window, cx),
+                });
+            }
+            Some(View::Code(view)) => {
+                if let Err(error) = view.update(cx, |view, cx| view.save_all(window, cx)) {
+                    return self.tell(error, cx);
+                }
+                let view = view.read(cx);
+                let text = view.editor.read(cx);
+                let line = line.unwrap_or(text.cursor_position().line as usize);
+                let (repo, path) = (view.repo().clone(), view.location.path.clone());
+                (
+                    repo,
+                    view.rev.clone(),
+                    path,
+                    line,
+                    Some(text.text().to_string()),
+                )
+            }
+            Some(View::Diff(diff)) => {
+                let view = diff.read(cx);
+                let Some((path, line)) = view.new_line_at_cursor() else {
+                    return self.tell("the line is not in the new version", cx);
+                };
+                of = view.pull.is_some().then(|| diff.clone());
+                (view.repo().clone(), view.rev.clone(), path, line, None)
+            }
+            _ => return self.tell("no code is shown", cx),
+        };
+        let pull = match &rev {
+            None => None,
+            Some(_) if of.is_some() => of,
+            // Of a commit, the pull request it is the newest of.
+            Some(rev) => {
+                let mut views = self.panes().into_iter().flat_map(|pane| pane.tabs.iter());
+                let found = views.find_map(|tab| match &tab.view {
+                    View::Diff(diff) => {
+                        let of = diff.read(cx).pull.as_ref();
+                        of.is_some_and(|pull| pull.head_oid == *rev)
+                            .then(|| diff.clone())
+                    }
+                    _ => None,
+                });
+                let Some(found) = found else {
+                    let why = "tests run in the work tree, or in the newest code of a pull \
+                               request that is open here";
+                    return self.tell(why, cx);
+                };
+                Some(found)
+            }
+        };
+        let named = path.display().to_string();
+        let from = repo.clone();
+        let test = cx.background_spawn(async move {
+            let text = match text {
+                Some(text) => text,
+                None => from
+                    .read_all(rev.as_deref(), std::slice::from_ref(&path))
+                    .ok()?
+                    .pop()??,
+            };
+            Test::at(&path, &text, line)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let test = test.await;
+            let _ = this.update_in(cx, |this, window, cx| match (test, pull) {
+                (None, _) => this.tell(format!("{named} has no tests to run by themselves"), cx),
+                (Some(test), Some(diff)) => {
+                    this.run_pull_tests(&diff, Which::One(test), window, cx);
+                }
+                (Some(test), None) => {
+                    this.show_tests(repo, Of::WorkTree, None, Which::One(test), window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Runs `which` of the tests of the pull request `diff` is of.
+    fn run_pull_tests(
+        &mut self,
+        diff: &Entity<DiffView>,
+        which: Which,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let diff = diff.read(cx);
+        let Some(pull) = &diff.pull else {
             return;
         };
-        if !ready {
+        if diff.commits_awaited() {
             return self.tell("the pull request's commits are not here yet", cx);
         }
-        let Of::Pull { number, .. } = of else {
-            return;
+        let (repo, number) = (diff.repo().clone(), pull.number);
+        let name = format!("{}/{}", pull.repository.owner, pull.repository.name);
+        let of = Of::Pull {
+            number,
+            head: pull.head_oid.clone(),
         };
-        if trusted {
-            self.show_tests(repo, of, Some(name), window, cx);
+        if pull.viewer_is_author || diff.pr.server.wanted() {
+            self.show_tests(repo, of, Some(name), which, window, cx);
             return;
         }
+        let author = pull.author.as_ref();
         let whose = author.map_or("the pull request's".into(), |author| format!("{author}'s"));
         let detail = format!(
             "This runs {whose} code on this computer, as you. Run it only when you trust it. It \
@@ -893,19 +1030,20 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
                 let _ = this.update_in(cx, |this, window, cx| {
-                    this.show_tests(repo, of, Some(name), window, cx)
+                    this.show_tests(repo, of, Some(name), which, window, cx)
                 });
             }
         })
         .detach();
     }
 
-    /// Shows the tab that tests `of`, and starts it unless it runs.
+    /// Shows the tab that tests `of`, and runs `which` of them in it unless it runs.
     fn show_tests(
         &mut self,
         repo: Repo,
         of: Of,
         github: Option<String>,
+        which: Which,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -943,7 +1081,7 @@ impl Workspace {
         run.update(cx, |run, cx| {
             if !run.running() {
                 run.of = of;
-                run.start(window, cx);
+                run.run_which(which, window, cx);
             }
         });
     }

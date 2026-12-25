@@ -13,9 +13,9 @@ use detente_core::runs::End;
 use detente_core::settings::Settings;
 use detente_gui::hidden::HiddenTrees;
 use detente_gui::instance::Instance;
-use detente_gui::test_run::{State, TestRun};
+use detente_gui::test_run::{State, TestRun, Which};
 use detente_gui::workspace::{View, Workspace};
-use detente_gui::{Confirm, RunFailedTests, RunTests, SelectNext, SelectPrevious};
+use detente_gui::{Confirm, RunFailedTests, RunTestHere, RunTests, SelectNext, SelectPrevious};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use serde_json::json;
 
@@ -247,7 +247,9 @@ exit 101
     s.wait(&run, ended);
     s.vcx.run_until_parked();
     s.vcx.dispatch_action(RunFailedTests);
-    s.wait(&run, |run| ended(run) && run.only_failed);
+    s.wait(&run, |run| {
+        ended(run) && matches!(run.which, Which::Failed(_))
+    });
     assert!(status(&mut s).starts_with("1 failed, 1 passed in "));
     s.vcx.update(|_, cx| {
         let run = run.read(cx);
@@ -277,6 +279,95 @@ exit 101
             action_id: None,
         });
     assert_eq!(s.shown(), run);
+}
+
+/// Writes a `pytest` to `dir` that says what it is given, and tests for it.
+fn python(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let program = dir.join("pytest");
+    std::fs::write(&program, "#!/bin/sh\necho \"given: $*\"\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let tests =
+        "def helper():\n    pass\n\ndef test_one():\n    pass\n\ndef test_two():\n    pass\n";
+    std::fs::write(dir.join("test_a.py"), tests).unwrap();
+}
+
+#[gpui::test]
+fn the_test_at_the_cursor_or_clicked_is_run_by_itself(cx: &mut TestAppContext) {
+    let mut s = setup("./pytest -q", cx);
+    python(s.dir.path());
+    let open = Command::Open {
+        repo: s.dir.path().to_path_buf(),
+        path: "test_a.py".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(s.vcx, open.clone());
+    let code = s.vcx.update(|_, cx| {
+        let code = s.workspace.read(cx).active_view().unwrap().code();
+        code.unwrap().clone()
+    });
+    s.vcx.run_until_parked();
+    let marked = s.vcx.update(|_, cx| code.read(cx).tests_marked().to_vec());
+    assert_eq!(marked, [3, 6]);
+
+    // By its mark.
+    let mark = (s.vcx).update(|_, cx| code.read(cx).test_bounds(6, cx).unwrap());
+    s.vcx.simulate_click(mark.center(), Modifiers::default());
+    let run_ = s.shown();
+    s.wait(&run_, ended);
+    let said = |s: &mut Setup| {
+        s.vcx.update(|_, cx| {
+            let run = run_.read(cx);
+            let command = run.command.read(cx).value().to_string();
+            (run.lines.clone(), command)
+        })
+    };
+    let whole = "./pytest -q".to_owned();
+    let of = |given: &str| vec![format!("given: -q{given}")];
+    assert_eq!(said(&mut s), (of(" test_a.py::test_two"), whole.clone()));
+
+    // Again from its tab, then all of them.
+    s.vcx.dispatch_action(RunTestHere);
+    s.wait(&run_, ended);
+    assert_eq!(said(&mut s).0, of(" test_a.py::test_two"));
+    s.vcx.dispatch_action(RunTests);
+    s.wait(&run_, ended);
+    assert_eq!(said(&mut s), (of(""), whole.clone()));
+    assert!(s.vcx.update(|_, cx| run_.read(cx).one().is_none()));
+
+    // By the cursor, whose file is saved first: a line typed above does not lose it.
+    run(s.vcx, open);
+    s.vcx.simulate_input("import x\n");
+    s.vcx.dispatch_action(RunTestHere);
+    s.wait(&run_, ended);
+    assert_eq!(said(&mut s).0, of(" test_a.py"), "in no test, the file's");
+    let saved = std::fs::read_to_string(s.dir.path().join("test_a.py")).unwrap();
+    assert!(saved.starts_with("import x\n"));
+}
+
+#[gpui::test]
+fn a_file_without_tests_says_so(cx: &mut TestAppContext) {
+    let s = setup("./pytest", cx);
+    std::fs::write(s.dir.path().join("notes.txt"), "one\n").unwrap();
+    let open = Command::Open {
+        repo: s.dir.path().to_path_buf(),
+        path: "notes.txt".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(s.vcx, open);
+    s.vcx.dispatch_action(RunTestHere);
+    s.vcx.run_until_parked();
+    let told = s.vcx.update(|_, cx| {
+        let ws = s.workspace.read(cx);
+        assert!(!ws.tabs().any(|tab| matches!(tab.view, View::TestRun(_))));
+        ws.notice.clone()
+    });
+    let expected = "notes.txt has no tests to run by themselves";
+    assert_eq!(told.as_deref(), Some(expected));
 }
 
 #[gpui::test]
@@ -320,6 +411,55 @@ fn quitting_stops_what_runs(cx: &mut TestAppContext) {
         assert!(Instant::now() < deadline, "still running");
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[gpui::test]
+fn a_test_in_a_pull_requests_diff_is_run_in_its_code(cx: &mut TestAppContext) {
+    let mut s = setup("./pytest", cx);
+    let d = s.dir.path().to_owned();
+    let base = git(&d, &["rev-parse", "HEAD"]);
+    git(&d, &["checkout", "-qb", "fix"]);
+    python(&d);
+    git(&d, &["add", "test_a.py", "pytest"]);
+    git(&d, &["commit", "-qm", "two"]);
+    let head = git(&d, &["rev-parse", "HEAD"]);
+    git(&d, &["checkout", "-q", "main"]);
+    let pull: PullRequest = serde_json::from_value(json!({
+        "id": "PR_1", "repository": {"owner": "o", "name": "n"}, "number": 7, "title": "t",
+        "body": "", "url": "u", "state": "open", "draft": false, "author": "ana",
+        "viewer_is_author": true,
+        "base_ref": "main", "head_ref": "fix", "base_oid": base, "head_oid": head,
+        "head_repository": "o/n", "additions": 1, "deletions": 3, "files": [], "threads": [],
+    }))
+    .unwrap();
+    let open = Command::OpenPr {
+        repo: d.clone(),
+        pull: Box::new(pull),
+        base,
+        pane: None,
+    };
+    run(s.vcx, open);
+    let diff = s.vcx.update(|_, cx| {
+        let diff = s.workspace.read(cx).active_view().unwrap().diff();
+        diff.unwrap().clone()
+    });
+    s.vcx.update(|window, cx| {
+        diff.update(cx, |diff, cx| {
+            let paths = diff.files.iter().map(|file| file.path.as_path());
+            let at = paths.collect::<Vec<_>>();
+            let at = at.iter().position(|path| *path == Path::new("test_a.py"));
+            diff.select(at.unwrap(), window, cx);
+        })
+    });
+    let row = s.vcx.debug_bounds("row-4").unwrap();
+    s.vcx.simulate_click(row.center(), Modifiers::default());
+    s.vcx.dispatch_action(RunTestHere);
+    let shown = s.shown();
+    s.wait(&shown, ended);
+    let (title, lines) =
+        (s.vcx).update(|_, cx| (shown.read(cx).title(), shown.read(cx).lines.clone()));
+    assert_eq!(title, "Tests: #7");
+    assert_eq!(lines, ["given: test_a.py::test_one"]);
 }
 
 #[gpui::test]

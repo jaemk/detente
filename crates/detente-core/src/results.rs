@@ -141,56 +141,119 @@ impl Results {
     /// `command`, which these are the results of, for only the tests that failed: `None` when
     /// none did, or it is not known how to ask for them.
     pub fn again(&self, command: &str) -> Option<String> {
-        // Of several commands there is no telling which to narrow.
-        if self.failures.is_empty() || command.contains(['&', '|', ';', '<', '>', '\n']) {
+        if self.failures.is_empty() {
             return None;
         }
         let command = command.trim();
-        let words: Vec<&str> = command.split_whitespace().collect();
+        let words = words(command);
         let has = |word: &str| words.contains(&word);
-        let after = |program: &str, sub: &[&str]| {
-            let mut rest = words.iter().skip_while(|word| **word != program).skip(1);
-            (rest.find(|word| !word.starts_with('+'))).is_some_and(|word| sub.contains(word))
-        };
         let names = || self.failures.iter().map(|f| f.name.as_str());
-        if after("cargo", &["test", "t"]) {
-            // The tests in documentation have names that cannot be given.
-            let named: Vec<String> = names().filter(|n| !n.contains(' ')).map(quoted).collect();
-            let split = if has("--") { "" } else { " --" };
-            (!named.is_empty()).then(|| format!("{command}{split} --exact {}", named.join(" ")))
-        } else if after("cargo", &["nextest"]) {
-            let each = names().map(|name| {
-                let name = name.rsplit(' ').next().unwrap_or(name);
-                format!("test(={name})")
-            });
-            let any = each.collect::<Vec<_>>().join(" | ");
-            Some(format!("{command} -E {}", quoted(&any)))
-        } else if after("go", &["test"]) {
-            let mut tops: Vec<&str> = names().map(|n| n.split('/').next().unwrap_or(n)).collect();
-            tops.dedup();
-            let any = format!("^({})$", tops.join("|"));
-            Some(format!("{command} -run {}", quoted(&any)))
-        } else if words
-            .iter()
-            .any(|w| *w == "pytest" || w.ends_with("/pytest"))
-        {
-            match has("--last-failed") || has("--lf") {
+        match runner(command)? {
+            Runner::Cargo => {
+                // The tests in documentation have names that cannot be given.
+                let named = names().filter(|n| !n.contains(' '));
+                let named: Vec<String> = named.map(quoted).collect();
+                // Given twice it is refused.
+                let split = match (has("--"), has("--exact")) {
+                    (_, true) => "",
+                    (true, false) => " --exact",
+                    (false, false) => " -- --exact",
+                };
+                (!named.is_empty()).then(|| format!("{command}{split} {}", named.join(" ")))
+            }
+            Runner::Nextest => {
+                let each = names().map(|name| {
+                    let name = name.rsplit(' ').next().unwrap_or(name);
+                    format!("test(={name})")
+                });
+                let any = each.collect::<Vec<_>>().join(" | ");
+                Some(format!("{command} -E {}", quoted(&any)))
+            }
+            Runner::Go => {
+                let mut tops: Vec<&str> =
+                    names().map(|n| n.split('/').next().unwrap_or(n)).collect();
+                tops.dedup();
+                let any = format!("^({})$", tops.join("|"));
+                Some(format!("{command} -run {}", quoted(&any)))
+            }
+            Runner::Pytest => match has("--last-failed") || has("--lf") {
                 true => Some(command.to_owned()),
                 false => Some(format!("{command} --last-failed")),
-            }
-        } else if after("mix", &["test"]) {
-            match has("--failed") {
+            },
+            Runner::Mix => match has("--failed") {
                 true => Some(command.to_owned()),
                 false => Some(format!("{command} --failed")),
-            }
-        } else {
-            None
+            },
+            Runner::Rspec => None,
         }
     }
 }
 
+/// A program that runs tests and can be told which.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Runner {
+    Cargo,
+    Nextest,
+    Go,
+    Pytest,
+    Mix,
+    Rspec,
+}
+
+/// What `command` runs tests with. `None` when it is not known, and for several commands: there
+/// is no telling which to narrow.
+pub(crate) fn runner(command: &str) -> Option<Runner> {
+    if command.contains(['&', '|', ';', '<', '>', '\n']) {
+        return None;
+    }
+    let words = words(command);
+    let after = |program: &str, sub: &[&str]| {
+        let mut rest = words.iter().skip_while(|word| **word != program).skip(1);
+        let mut next = rest.find(|word| !word.starts_with('+'));
+        // `go -C DIR test`
+        if next == Some(&"-C") {
+            next = rest.nth(1);
+        }
+        next.is_some_and(|word| sub.contains(word))
+    };
+    let runs = |program: &str| {
+        let named = |word: &&str| word.rsplit('/').next() == Some(program);
+        words.iter().any(named)
+    };
+    let known = [
+        (after("cargo", &["test", "t"]), Runner::Cargo),
+        (after("cargo", &["nextest"]), Runner::Nextest),
+        (after("go", &["test"]), Runner::Go),
+        (runs("pytest"), Runner::Pytest),
+        (after("mix", &["test"]), Runner::Mix),
+        (runs("rspec"), Runner::Rspec),
+    ];
+    let known = known.into_iter().find(|(is, _)| *is);
+    known.map(|(_, runner)| runner)
+}
+
+/// The words of a shell's `command` as they are written, quotes and all.
+pub(crate) fn words(command: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    let (mut start, mut quote) = (None, None);
+    for (at, c) in command.char_indices() {
+        if quote.is_none() && c.is_whitespace() {
+            words.extend(start.take().map(|start| &command[start..at]));
+            continue;
+        }
+        start.get_or_insert(at);
+        match quote {
+            None if matches!(c, '\'' | '"') => quote = Some(c),
+            Some(open) if open == c => quote = None,
+            _ => {}
+        }
+    }
+    words.extend(start.map(|start| &command[start..]));
+    words
+}
+
 /// `text` as one word of a shell's command.
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "_:./-".contains(c);
     match !text.is_empty() && text.chars().all(plain) {
         true => text.to_owned(),
