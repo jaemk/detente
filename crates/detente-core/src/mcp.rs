@@ -50,8 +50,11 @@ pub struct Server<'a> {
     poll: Duration,
     /// Makes the GitHub client of a host, which `open_pr` reads pull requests with.
     github: Box<Clients<'a>>,
-    /// Changes the label the session's requests carry, when the caller can.
-    relabel: Option<Box<dyn FnMut(String) + 'a>>,
+    /// What `set_label` titles the session's windows with, in place of the session's name.
+    label: Option<String>,
+    /// Whether it takes back the window an earlier process of the session left, and tells its
+    /// own windows the directory it works in so that the next one can.
+    resumes: bool,
     /// The file of recently viewed pull requests (REVIEW-1), when they are kept.
     recent: Option<PathBuf>,
     /// The selection last seen, while a client is subscribed to it (AGENT-9).
@@ -84,7 +87,8 @@ impl<'a> Server<'a> {
                 let connection = github::Connection::new();
                 Box::new(move |host| connection.client(host))
             },
-            relabel: None,
+            label: None,
+            resumes: false,
             recent: None,
             watched: None,
             watch_every: Duration::from_millis(500),
@@ -137,6 +141,12 @@ impl<'a> Server<'a> {
         self
     }
 
+    /// Takes back the window an earlier process of the session left (AGENT-1), when it needs one.
+    pub fn resuming(mut self) -> Self {
+        self.resumes = true;
+        self
+    }
+
     /// Reads pull requests with the clients `make` returns instead of GitHub's API.
     pub fn with_github(
         mut self,
@@ -149,12 +159,6 @@ impl<'a> Server<'a> {
     /// Keeps the pull requests `open_pr` shows in the file at `path`, for `list_pull_requests`.
     pub fn with_recent(mut self, path: Option<PathBuf>) -> Self {
         self.recent = path;
-        self
-    }
-
-    /// Lets `set_label` change the session's label with `relabel`.
-    pub fn with_relabel(mut self, relabel: impl FnMut(String) + 'a) -> Self {
-        self.relabel = Some(Box::new(relabel));
         self
     }
 
@@ -549,9 +553,11 @@ impl<'a> Server<'a> {
             "propose_patch" => self.propose_patch(args),
             "await_patch" => self.await_patch(args),
             "cancel_patch" => self.cancel_patch(args),
-            "get_messages" => self
-                .send_own_or_focused(Command::GetMessages)
-                .and_then(to_value),
+            "get_messages" => {
+                self.take_back();
+                self.send_own_or_focused(Command::GetMessages)
+                    .and_then(to_value)
+            }
             "get_visible" => self
                 .own_window()
                 .and_then(|t| self.send(t, Command::GetVisible))
@@ -590,19 +596,15 @@ impl<'a> Server<'a> {
         self.send(Target::Focused, command)
     }
 
-    /// Changes the session's label, and retitles its window by sending it a request.
+    /// Labels the session's window, and those it makes after.
     fn set_label(&mut self, args: &Value) -> Result<Value, String> {
         let label = string(args, "label")?
             .map(|l| l.trim().to_string())
             .filter(|l| !l.is_empty())
             .ok_or("set_label needs a label")?;
-        let relabel = self
-            .relabel
-            .as_mut()
-            .ok_or("this session cannot change its label")?;
-        relabel(label.clone());
+        self.label = Some(label.clone());
         if let Some(id) = self.window {
-            match self.send(Target::Window(id), Command::GetLayout) {
+            match self.describe(id) {
                 Err(_) if self.window.is_none() => {}
                 other => {
                     other?;
@@ -612,11 +614,40 @@ impl<'a> Server<'a> {
         Ok(json!({ "label": label, "window": self.window }))
     }
 
-    /// The session's window, or an error when nothing has been opened.
-    fn own_window(&self) -> Result<Target, String> {
+    /// Gives the session's window `window` its label and directory.
+    fn describe(&mut self, window: u64) -> Result<Outcome, String> {
+        let describe = Command::DescribeSession {
+            label: self.label.clone(),
+            dir: self.dir.clone(),
+        };
+        self.send(Target::Window(window), describe)
+    }
+
+    /// The session's window, one an earlier process of it left, or an error when nothing has
+    /// been opened.
+    fn own_window(&mut self) -> Result<Target, String> {
+        self.take_back();
         self.window
             .map(Target::Window)
             .ok_or_else(|| "nothing is open yet; call open first".into())
+    }
+
+    /// Makes the window an earlier process of the session left this one's, when it has none.
+    /// Does not start an app that is not running: that has no windows.
+    fn take_back(&mut self) {
+        if self.window.is_some() || !self.resumes {
+            return;
+        }
+        let left = Command::LeftWindow {
+            dir: self.dir.clone(),
+        };
+        let call = self.watch.as_mut().unwrap_or(&mut self.call);
+        if let Ok(Ok(Outcome::Session { window })) = call(Target::Focused, left)
+            && let Some(id) = window
+        {
+            self.window = window;
+            let _ = self.describe(id);
+        }
     }
 
     fn open(&mut self, args: &Value) -> Result<Value, String> {
@@ -939,6 +970,7 @@ impl<'a> Server<'a> {
     /// Sends `command` to the session's window, making one when there is none or the user
     /// closed it (AGENT-1), and remembers the window it ran in.
     fn send_making_window(&mut self, command: Command) -> Result<Outcome, String> {
+        self.take_back();
         let outcome = match self.window {
             Some(id) => match self.send(Target::Window(id), command.clone()) {
                 Err(_) if self.window.is_none() => self.send(Target::New, command),
@@ -952,8 +984,13 @@ impl<'a> Server<'a> {
         | Outcome::TourStarted { window, .. }
         | Outcome::Findings { window, .. }
         | Outcome::Proposed { window, .. } = outcome
+            && self.window != Some(window)
         {
             self.window = Some(window);
+            if self.resumes || self.label.is_some() {
+                // What was asked for is done whether or not the window takes this.
+                let _ = self.describe(window);
+            }
         }
         Ok(outcome)
     }
@@ -2078,7 +2115,7 @@ pub fn tools() -> Value {
         {
             "name": "set_label",
             "title": "Set the session label",
-            "description": "Name this session, e.g. after the task it works on. The label starts as the repository's name and is shown before the session window's title. Returns the label and the window, if the session has one.",
+            "description": "Label the session's window, e.g. after the task it works on. The label is shown before the window's title, and starts as the repository's name. Returns the label and the window, if the session has one.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2997,6 +3034,9 @@ mod tests {
                         text: "two\nthree".into(),
                     },
                 }),
+                (Target::Window(window), Command::DescribeSession { .. }) => Ok(Outcome::Session {
+                    window: Some(window),
+                }),
                 (_, Command::Symbol { .. }) => Ok(Outcome::Places { places: Vec::new() }),
                 (_, Command::Diagnostics { .. }) => Ok(Outcome::Diagnostics {
                     diagnostics: Vec::new(),
@@ -3026,6 +3066,8 @@ mod tests {
                     | Command::Scroll { .. }
                     | Command::GetVisible
                     | Command::Close { .. }
+                    | Command::DescribeSession { .. }
+                    | Command::LeftWindow { .. }
                     | Command::SessionWindow { .. }
                     | Command::EndSession { .. }
                     | Command::CountMessages
@@ -3779,17 +3821,17 @@ mod tests {
     }
 
     #[test]
-    fn set_label_relabels_the_session_and_retitles_its_window() {
+    fn set_label_labels_the_session_s_windows() {
         let dir = repo();
         let sent = RefCell::new(Vec::new());
-        let labels = RefCell::new(Vec::new());
-        let mut plain = Server::new(dir.path().to_path_buf(), app(&sent));
-        let refused = call(&mut plain, 1, "set_label", json!({ "label": "x" }));
-        assert_eq!(refused["isError"], true);
-        drop(plain);
-
-        let mut server = Server::new(dir.path().to_path_buf(), app(&sent))
-            .with_relabel(|label| labels.borrow_mut().push(label));
+        let labeled = |label: &str| {
+            let describe = Command::DescribeSession {
+                label: Some(label.into()),
+                dir: dir.path().to_path_buf(),
+            };
+            (Target::Window(5), describe)
+        };
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
         let empty = call(&mut server, 2, "set_label", json!({ "label": "  " }));
         assert_eq!(empty["isError"], true);
         let before = call(&mut server, 3, "set_label", json!({ "label": " review " }));
@@ -3800,18 +3842,52 @@ mod tests {
         assert!(sent.borrow().is_empty(), "nothing is sent without a window");
 
         call(&mut server, 4, "open", json!({ "path": "a.rs" }));
+        assert_eq!(sent.borrow().last().unwrap(), &labeled("review"));
         let after = call(&mut server, 5, "set_label", json!({ "label": "fix" }));
         assert_eq!(
             after["structuredContent"],
             json!({ "label": "fix", "window": 5 })
         );
-        assert_eq!(
-            sent.borrow().last().unwrap(),
-            &(Target::Window(5), Command::GetLayout),
-            "a request to the window retitles it"
-        );
-        drop(server);
-        assert_eq!(*labels.borrow(), ["review", "fix"]);
+        assert_eq!(sent.borrow().last().unwrap(), &labeled("fix"));
+    }
+
+    #[test]
+    fn a_window_an_earlier_process_left_is_taken_back() {
+        let repo = repo();
+        let dir = repo.path().to_path_buf();
+        // What a server that starts anew sends for `tool`, with window `left` disconnected.
+        let started = |left: Option<u64>, tool: &str, args: Value| {
+            let sent = RefCell::new(Vec::new());
+            let mut app = app(&sent);
+            let answer = move |target, command| match command {
+                Command::LeftWindow { .. } => Ok(Ok(Outcome::Session { window: left })),
+                command => app(target, command),
+            };
+            let mut server = Server::new(dir.clone(), answer).resuming();
+            let result = call(&mut server, 1, tool, args);
+            assert_eq!(result["isError"], false, "{result}");
+            drop(server);
+            sent.into_inner()
+        };
+        let described = |window| {
+            let dir = dir.clone();
+            let describe = Command::DescribeSession { label: None, dir };
+            (Target::Window(window), describe)
+        };
+
+        let open = json!({ "path": "a.rs" });
+        let taken = started(Some(3), "open", open.clone());
+        assert_eq!(taken[0], described(3));
+        assert_eq!(taken[1].0, Target::Window(3));
+        let layout = started(Some(3), "get_layout", json!({}));
+        assert_eq!(layout[1], (Target::Window(3), Command::GetLayout));
+        let messages = started(Some(3), "get_messages", json!({}));
+        assert_eq!(messages[1], (Target::Window(3), Command::GetMessages));
+
+        // With none left the session makes one, and says where the next one can find it.
+        let made = started(None, "open", open);
+        assert_eq!(made[0].0, Target::New);
+        assert_eq!(made[1..], [described(5)]);
     }
 
     #[test]

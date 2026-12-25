@@ -1741,10 +1741,9 @@ fn mcp() -> ExitCode {
     // Started for a named session (AGENT-11), it uses the window that holds, and gives it back.
     let name = session_variable();
     let named = name.is_some();
-    // The label `set_label` changes, which the next request carries.
-    let label = std::cell::RefCell::new(name.unwrap_or_else(|| session_label(&cwd)));
+    let name = name.unwrap_or_else(|| session_label(&cwd));
     let joined = |client: detente_core::ipc::Client| match named {
-        true => client.with_named_session(label.borrow().clone()),
+        true => client.with_named_session(name.clone()),
         false => client,
     };
     // Reconnecting restarts the app if it exited.
@@ -1752,21 +1751,19 @@ fn mcp() -> ExitCode {
     // A watched selection is read from a running app only: one the user quit stays closed.
     let mut watching = Reconnecting::new(|| reach().map(joined));
     let mut asking = Reconnecting::new(|| reach().map(joined));
-    let mut ask = |command| asking.call(&label.borrow(), Target::Focused, command);
-    let find = || Cmd::SessionWindow {
-        name: label.borrow().clone(),
-    };
+    let mut ask = |command| asking.call(&name, Target::Focused, command);
+    let find = || Cmd::SessionWindow { name: name.clone() };
     let window = match named.then(|| ask(find())) {
         Some(Ok(Ok(Outcome::Session { window }))) => window,
         _ => None,
     };
-    let mut server = Server::new(cwd, |target, command| {
-        client.call(&label.borrow(), target, command)
-    })
-    .with_window(window)
-    .with_watch(|target, command| watching.call(&label.borrow(), target, command))
-    .with_recent(detente_core::recent::path())
-    .with_relabel(|new| *label.borrow_mut() = new);
+    let mut server = Server::new(cwd, |target, command| client.call(&name, target, command))
+        .with_window(window)
+        .with_watch(|target, command| watching.call(&name, target, command))
+        .with_recent(detente_core::recent::path());
+    if !named {
+        server = server.resuming();
+    }
     // Pending results name this program, which may not be on the agent's `PATH`.
     if let Ok(exe) = std::env::current_exe() {
         server = server.with_exe(&exe);
@@ -1776,10 +1773,7 @@ fn mcp() -> ExitCode {
     drop(server);
     if named {
         // Marks the window disconnected; with no app running there is none.
-        let end = Cmd::EndSession {
-            name: label.borrow().clone(),
-        };
-        let _ = ask(end);
+        let _ = ask(Cmd::EndSession { name: name.clone() });
     }
     match ran {
         Ok(()) => ExitCode::SUCCESS,

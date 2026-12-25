@@ -2077,8 +2077,13 @@ fn agent_sessions_title_their_windows_and_are_marked_when_they_disconnect(cx: &m
     );
     assert_eq!(session(cx, 0), None);
 
-    // A session that set its label retitles its window with its next command (`set_label`).
-    on(cx, 3, Some("fix"), Target::Window(2), Command::GetLayout).unwrap();
+    // A label titles the window (`set_label`), and later commands keep it.
+    let labeled = Command::DescribeSession {
+        label: Some("fix".into()),
+        dir: d.into(),
+    };
+    on(cx, 3, Some("repo"), Target::Window(2), labeled).unwrap();
+    on(cx, 3, Some("repo"), Target::Window(2), Command::GetLayout).unwrap();
     assert_eq!(
         title(cx, 1).as_deref(),
         Some("fix - detente: b.rs @ work tree")
@@ -2106,6 +2111,77 @@ fn agent_sessions_title_their_windows_and_are_marked_when_they_disconnect(cx: &m
     };
     assert_eq!(agents(cx, 2), [true, true, false]);
     assert_eq!(agents(cx, 1), [false]);
+}
+
+#[gpui::test]
+fn the_window_a_session_left_is_found_by_its_name_and_directory(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let on = |cx: &mut TestAppContext, connection, target, command| {
+        let request = Request {
+            id: 1,
+            target,
+            session: Some("repo".into()),
+            named: false,
+            command,
+        };
+        let running = cx.update(|cx| {
+            cx.spawn(async move |cx| instance::run(Some(connection), request, cx).await)
+        });
+        let result = cx.foreground_executor().block_test(running);
+        cx.run_until_parked();
+        result
+    };
+    let describe = |label: Option<&str>| Command::DescribeSession {
+        label: label.map(str::to_owned),
+        dir: d.into(),
+    };
+    let left = |cx: &mut TestAppContext, dir: &Path| {
+        let left = Command::LeftWindow { dir: dir.into() };
+        match on(cx, 9, Target::Focused, left) {
+            Ok(Outcome::Session { window }) => window,
+            other => panic!("{other:?}"),
+        }
+    };
+    let said = |cx: &mut TestAppContext, window: usize| {
+        cx.update(|cx| {
+            let windows = &cx.global::<Instance>().windows;
+            let session = windows[window].workspace.read(cx).session.clone().unwrap();
+            session.disconnected()
+        })
+    };
+
+    on(cx, 1, Target::New, open(d, "a.rs", None, None)).unwrap();
+    on(cx, 1, Target::Window(1), describe(Some("fix"))).unwrap();
+    assert_eq!(left(cx, d), None, "its session is connected");
+    assert_eq!(said(cx, 0), None);
+
+    cx.update(|cx| instance::connection_closed(1, cx));
+    assert_eq!(left(cx, d), Some(1));
+    assert_eq!(left(cx, &d.join("other")), None);
+    let bar = said(cx, 0).unwrap();
+    assert!(bar.starts_with("Agent session \"fix\" disconnected. The next one started in "));
+
+    // The next process takes it back, labeled as it was.
+    on(cx, 2, Target::Window(1), describe(None)).unwrap();
+    assert_eq!(said(cx, 0), None);
+    assert_eq!(left(cx, d), None);
+    let label = cx.update(|cx| {
+        let session = &cx.global::<Instance>().windows[0]
+            .workspace
+            .read(cx)
+            .session;
+        session.as_ref().unwrap().label.clone()
+    });
+    assert_eq!(label, "fix");
+
+    // Of two left there is no telling which one it is.
+    on(cx, 3, Target::New, open(d, "b.rs", None, None)).unwrap();
+    on(cx, 3, Target::Window(2), describe(None)).unwrap();
+    cx.update(|cx| instance::connection_closed(2, cx));
+    cx.update(|cx| instance::connection_closed(3, cx));
+    assert_eq!(left(cx, d), None);
 }
 
 #[gpui::test]
@@ -2885,10 +2961,10 @@ fn an_agents_window_with_nothing_waiting_hides_its_side_panel(cx: &mut TestAppCo
     // Its message section is there with nothing written.
     vcx.update(|_, cx| {
         ws.update(cx, |ws, cx| {
-            ws.session = Some(detente_gui::workspace::AgentSession {
-                label: "s".into(),
-                link: detente_gui::workspace::Link::Named,
-            });
+            ws.session = Some(detente_gui::workspace::AgentSession::new(
+                "s".into(),
+                detente_gui::workspace::Link::Named,
+            ));
             cx.notify();
         })
     });

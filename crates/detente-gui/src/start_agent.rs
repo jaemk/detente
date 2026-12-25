@@ -47,7 +47,7 @@ impl Workspace {
                 self.tell(format!("agent session \"{label}\" has this window"), cx);
                 return;
             }
-            Some(held) if held.is_named(&held.label) => held.label.clone(),
+            Some(held) if held.is_named(&held.name) => held.name.clone(),
             _ => free_name(
                 &repository_name(&root),
                 &crate::instance::sessions(cx.entity_id(), cx),

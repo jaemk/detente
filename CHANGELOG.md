@@ -478,6 +478,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   diff is in view can be accepted. A click on a notification goes to the patch or question it was about.
 - An agent's patch is not applied to a file with unsaved edits, nor taken back from one: either the edits or
   what the patch changed was lost.
+- An agent that starts again in the same directory takes back the window it left, with its findings and
+  questions. It opened another, though the bar over the window said otherwise.
 
 ## [0.16.0] - 2026-12-24
 

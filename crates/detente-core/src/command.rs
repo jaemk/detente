@@ -921,6 +921,16 @@ pub enum Command {
     },
     /// Reads the highlights and annotations in the window's views.
     ListHighlights,
+    /// Says what the session holding the window is labeled in its title, unless `None`, and the
+    /// directory its agent works in (AGENT-1).
+    DescribeSession {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        dir: PathBuf,
+    },
+    /// Reads the window an earlier process of the MCP session sending this left disconnected:
+    /// the only one of a session with its name that worked in directory `dir` (AGENT-1).
+    LeftWindow { dir: PathBuf },
     /// Reads the window named session `name` holds (AGENT-10), whether or not it ended.
     SessionWindow { name: String },
     /// Ends named session `name` (AGENT-10): its window is marked disconnected, as an MCP
@@ -959,7 +969,7 @@ pub enum Outcome {
     Pong {
         version: String,
     },
-    /// The window a named session holds, when it holds one (AGENT-10).
+    /// The window a session holds, or left, when there is one (AGENT-1, AGENT-10).
     Session {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<u64>,
@@ -1166,8 +1176,9 @@ pub struct Request {
     pub id: u64,
     #[serde(default)]
     pub target: Target,
-    /// The label of the agent session sending it (AGENT-1): the window the command runs in
-    /// belongs to the session while its connection stays open, and is titled with the label.
+    /// The name of the agent session sending it (AGENT-1): the window the command runs in
+    /// belongs to the session while its connection stays open, and is titled with the name
+    /// unless [`Command::DescribeSession`] gave it a label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
     /// Whether `session` is a named session's name (AGENT-10): its window stays the

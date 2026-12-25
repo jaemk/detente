@@ -43,7 +43,10 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                 Cmd::SessionWindow { name } => Ok(Outcome::Session {
                     window: (name == "review 2").then_some(4),
                 }),
-                Cmd::EndSession { .. } => Ok(Outcome::Session { window: Some(4) }),
+                Cmd::EndSession { .. } | Cmd::DescribeSession { .. } => {
+                    Ok(Outcome::Session { window: Some(4) })
+                }
+                Cmd::LeftWindow { .. } => Ok(Outcome::Session { window: None }),
                 _ => Err("unsupported".into()),
             }
         })
@@ -105,28 +108,23 @@ fn tools_drive_the_app() {
         "fixing a.rs"
     );
 
-    let targets: Vec<Target> = seen.lock().unwrap().iter().map(|r| r.target).collect();
-    assert_eq!(targets, [Target::New, Target::Window(4), Target::Window(4)]);
-    let label = std::fs::canonicalize(repo.path())
-        .unwrap()
-        .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
-    let sessions: Vec<Option<String>> = seen
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|r| r.session.clone())
-        .collect();
-    assert_eq!(
-        sessions,
-        [
-            Some(label.clone()),
-            Some(label),
-            Some("fixing a.rs".to_string())
-        ],
-        "the session is labeled with its repository's name until it sets one"
+    let dir = std::fs::canonicalize(repo.path()).unwrap();
+    let describe = |label: Option<&str>| Cmd::DescribeSession {
+        label: label.map(String::from),
+        dir: dir.clone(),
+    };
+    let seen = seen.lock().unwrap();
+    let left = Cmd::LeftWindow { dir: dir.clone() };
+    assert_eq!(seen[0].command, left);
+    let targets: Vec<Target> = seen.iter().map(|r| r.target).collect();
+    let own = Target::Window(4);
+    assert_eq!(targets, [Target::Focused, Target::New, own, own, own]);
+    assert_eq!(seen[2].command, describe(None));
+    assert_eq!(seen[4].command, describe(Some("fixing a.rs")));
+    let name = dir.file_name().unwrap().to_str();
+    assert!(
+        seen.iter().all(|r| r.session.as_deref() == name),
+        "the session keeps its repository's name when it sets a label"
     );
 }
 
@@ -177,6 +175,6 @@ fn a_named_session_uses_the_window_it_holds_and_ends_with_the_server() {
     // With none held, its first command makes one.
     assert_eq!(started_as("other")[1], sent("open", Target::New, "other"));
     let unnamed = started_as(" ");
-    assert_eq!(unnamed.len(), 1);
-    assert!(!unnamed[0].3);
+    assert_eq!((unnamed[1].0, unnamed[1].1), ("open", Target::New));
+    assert!(unnamed.iter().all(|sent| !sent.3));
 }

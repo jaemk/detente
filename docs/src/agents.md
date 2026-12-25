@@ -1,6 +1,6 @@
 # Working with an agent
 
-`detente mcp` is a stdio [MCP](https://modelcontextprotocol.io) server. Each server process is one agent session with its own window, titled with the session's label (the repository's directory name, unless the agent sets one). It starts the app when none is running, though not to watch the selection: an app you quit stays closed until the next tool call. If you close the window, the next command opens a new one. When the session ends the window stays and is marked disconnected.
+`detente mcp` is a stdio [MCP](https://modelcontextprotocol.io) server. Each server process is one agent session with its own window, titled with the session's label (the repository's directory name, unless the agent sets one). It starts the app when none is running, though not to watch the selection: an app you quit stays closed until the next tool call. If you close the window, the next command opens a new one. When the session ends the window stays and is marked disconnected. The next one started in the same directory takes it back, unless several were left there.
 
 For Claude Code:
 
@@ -98,7 +98,7 @@ Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
 | `definition`, `references`, `implementations`, `type_definition`, `callers`, `hover`, `diagnostics` | Ask the language server the app runs for a file, with the text the user sees, unsaved edits included. |
 | `highlight`, `annotate`, `clear`, `list_highlights` | Mark lines or characters, with an optional Markdown note. |
 | `layout`, `focus`, `scroll`, `close`, `raise` | Arrange the window and bring it forward. |
-| `set_label` | Name the session; the label starts the window's title. |
+| `set_label` | Label the session's window; the label starts its title. |
 | `get_layout`, `get_selection`, `get_visible` | Read what is open, what you have selected, and what is in view. |
 | `ask`, `await_answer`, `cancel_question` | Ask a question with options anchored to code. |
 | `tour`, `await_tour`, `cancel_tour` | Walk through ordered steps, each a place with a note. |

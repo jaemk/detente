@@ -12,7 +12,9 @@ starting the app when none runs, and each server process is one agent session wi
 window (WORKSP-1). The window is created on the session's first command and titled with the
 session's label (the repository of the server's working directory, unless the agent sets one).
 If the user closes it, the next command opens a new one; when the session ends the window stays
-and is marked disconnected.
+and is marked disconnected. A server that starts anew in the same directory takes that window back
+when it first needs one, if it is the only one left: the bar over the window says so. With several
+left there is no telling which is whose, and it makes its own.
 
 Setup for Claude Code: `claude mcp add detente -- detente mcp`.
 
@@ -35,11 +37,14 @@ user focused last), and `ask`, `await_answer`, and
 `add_findings`, `update_finding`, and `list_findings` (AGENT-6), and `propose_patch`,
 `await_patch`, and `cancel_patch` (AGENT-7). Tool
 results carry the command's outcome as JSON text and structured content; refusals are tool
-errors. Each request carries the session's label (the repository's directory name, else the
-working directory's, until `set_label` changes it and retitles the session's window); the app gives the window a request ran in to the session's connection (not the window the user focused, when the request reached it as that, e.g. `get_selection` before the session has a window),
+errors. Each request carries the session's name (the repository's directory name, else the
+working directory's); the app gives the window a request ran in to the session's connection (not the window the user focused, when the request reached it as that, e.g. `get_selection` before the session has a window),
 puts `LABEL - ` before its title, and when that connection closes, `LABEL (disconnected) - `
 with a bar saying so, until the session's next command
-(`crates/detente-gui/tests/workspace.rs`).
+(`crates/detente-gui/tests/workspace.rs`). The label is the session's name until `set_label` sets
+another, which leaves the name as it is. The command `describe_session` gives a window its label and
+the server's directory, and `left_window(DIR)` reads the one window that a session of the name left
+in that directory.
 
 ## AGENT-2 Showing
 
@@ -344,7 +349,7 @@ named, so its window carries over from call to call. A skill in the repository
 (`skills/detente`) teaches agents the tools and the workflows, and the repository is a `mind`
 source, so `mind meld jaemk/detente` installs the skill.
 
-A named session's requests carry its name as their session label and say it is named. The app
+A named session's requests carry its name and say it is named. The app
 gives the window a named session's request ran in to the name rather than the connection, so the
 window is not marked disconnected when the connection closes. `session_window(NAME)` reads the
 window the name holds (the newest open one), whether or not it ended, and `end_session(NAME)`
