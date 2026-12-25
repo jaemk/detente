@@ -227,11 +227,11 @@ pub struct ResultEdit {
     pub whole: bool,
     pub editor: Entity<crate::code::CodeView>,
     /// The text edited when the editor opened, and the editor's text then: the same without
-    /// its final newline.
+    /// `ending`.
     original: String,
     shown: String,
-    /// Whether the text ended in a newline, which the editor does not show.
-    newline: bool,
+    /// The line break the text ends in, which the editor does not show; empty without one.
+    ending: &'static str,
 }
 
 impl ConflictView {
@@ -672,7 +672,15 @@ impl ConflictView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let shown = original.strip_suffix('\n').unwrap_or(&original).to_owned();
+        let ending = match newline {
+            true if original.ends_with("\r\n") => "\r\n",
+            true => "\n",
+            false => "",
+        };
+        let shown = original
+            .strip_suffix(ending)
+            .unwrap_or(&original)
+            .to_owned();
         let repo = self.repo.clone().unwrap_or_else(|| Repo::at("."));
         let path = self.session.files[at.file].path.clone();
         let editor = cx
@@ -686,7 +694,7 @@ impl ConflictView {
             editor,
             original,
             shown,
-            newline,
+            ending,
         });
         self.status = format!("editing the result: {}", self.edit_keys(cx));
     }
@@ -714,8 +722,8 @@ impl ConflictView {
         let mut text = open.editor.read(cx).editor.read(cx).value().to_string();
         if text == open.shown {
             text.clone_from(&open.original);
-        } else if !text.is_empty() && open.newline {
-            text.push('\n');
+        } else if !text.is_empty() {
+            text.push_str(open.ending);
         }
         self.show(open.at.file);
         if open.whole {

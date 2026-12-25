@@ -811,6 +811,42 @@ fn an_unchanged_edit_keeps_blank_lines(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_edit_keeps_a_crlf_file_s_line_breaks(cx: &mut TestAppContext) {
+    let text = |a: &str, b: &str| format!("{a}\r\nkeep\r\n{b}\r\n");
+    let file = FileResolution::new(
+        "one".into(),
+        &text("1", "2"),
+        &text("x", "y"),
+        &text("z", "w"),
+    );
+    let session = Session {
+        files: vec![file],
+        other: Vec::new(),
+    };
+    let (view, cx) = open(cx, session, None);
+    let result =
+        |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.session.files[0].result());
+    cx.dispatch_action(EditResult);
+    assert_eq!(
+        edited_text(&view, cx),
+        "x",
+        "without a part of its line break"
+    );
+    retype(&view, "p\nq", cx);
+    cx.simulate_keystrokes("alt-enter");
+    view.update(cx, |v, cx| {
+        let taken = v.take(Path::new("one"), 1, None, Some("r\ns".into()), false, cx);
+        assert_eq!(taken, Ok(()));
+    });
+    assert_eq!(result(cx), "p\r\nq\r\nkeep\r\nr\r\ns\r\n");
+
+    cx.dispatch_action(EditWholeResult);
+    retype(&view, "p\r\nkept\ns", cx);
+    cx.simulate_keystrokes("alt-enter");
+    assert_eq!(result(cx), "p\r\nkept\r\ns\r\n");
+}
+
+#[gpui::test]
 fn text_put_in_an_empty_conflict_ends_its_line(cx: &mut TestAppContext) {
     // Ours deleted the line theirs changed: the conflict is empty on our side.
     let file = FileResolution::new("one".into(), "x\nold\ny\n", "x\ny\n", "x\nnew\ny\n");

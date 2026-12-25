@@ -338,6 +338,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   there is no conflict to act on or to go to. They did nothing.
 - An agent that settles conflicts, or marks files resolved, no longer moves the conflict view to them
   while you work in its window: your next key acted on another conflict than the one you were at.
+- A result edited in the conflict view, or set by an agent, keeps the CRLF line breaks of the file, as do
+  the markers `detente resolve` leaves in one. The lines typed ended in LF.
 
 ## [0.16.0] - 2026-12-24
 

@@ -115,7 +115,10 @@ and `ctrl-i` (GoForward) (`crates/detente-gui/tests/conflicts.rs`).
 EditResult opens a code editor (gpui-component `EditorState`, highlighted by the file's
 extension) below the rows on the current conflict's result, or ours when it is open. ApplyEdit
 resolves the conflict with the edited text (`Choice::Custom`, ending in a line break) and moves
-on; escape closes the editor without a change.
+on; escape closes the editor without a change. Text put in a result, here, for the whole file, or by
+an agent, takes the file's line breaks, CRLF or LF, as do the markers of open conflicts; in a file
+that has both it stays as it is (`FileResolution::set`, test
+`text_put_in_a_result_takes_the_files_line_breaks`).
 
 EditWholeResult (also the toolbar's file button) opens the same editor in the rows' place on the
 file's whole result, at the current conflict. Open conflicts are in it with their markers,
