@@ -235,6 +235,8 @@ pub fn none_found(issues: bool, open: Open, typed: &str) -> String {
 #[derive(Default)]
 pub struct ForYou {
     pub concern: Concern,
+    /// Where they are read from: the host of the repository listed.
+    pub host: String,
     /// Each with its repository.
     pub requests: Vec<(Repository, Item)>,
     /// How many there are in all; more than `requests` when GitHub has more.
@@ -675,7 +677,8 @@ impl Workspace {
         };
         let read = crate::busy::read_when(!quiet, reading, cx, async move {
             let host = github::repo_host(&root).unwrap_or_else(|_| github::GITHUB.into());
-            connect.0(&host)?.concerning(concern, ITEM_LIMIT)
+            let read = connect.0(&host).and_then(|mut c| c.concerning(concern, ITEM_LIMIT));
+            Ok((host, read))
         });
         cx.spawn(async move |this, cx| {
             let read = read.await;
@@ -685,6 +688,10 @@ impl Workspace {
                     return;
                 };
                 list.for_you.loading = false;
+                let read = read.and_then(|(host, read)| {
+                    list.for_you.host = host;
+                    read
+                });
                 // The keys stay at the pull request they were at.
                 let at = (list.cursor)
                     .filter(|_| list.tab == ListTab::ForYou)
@@ -2066,7 +2073,7 @@ impl Workspace {
             } else {
                 body = body
                     .children((for_you.error.as_ref()).map(|error| {
-                        let page = for_you.concern.page().to_owned();
+                        let page = for_you.concern.page(&for_you.host);
                         crate::sign_in::error_line("for-you-sign-in", error, Some(page), cx)
                     }))
                     .children(

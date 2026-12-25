@@ -189,10 +189,7 @@ impl DiffView {
             return Err("GitHub does not let you edit this pull request".into());
         }
         let repository = pull.repository.clone();
-        let base = format!("{}/{}", repository.owner, repository.name);
-        let head = pull.head_repository.as_ref();
-        let own = head.is_some_and(|head| head.eq_ignore_ascii_case(&base));
-        let head = own.then(|| pull.head_ref.clone());
+        let head = pull.own_branch().then(|| pull.head_ref.clone());
         let repo = self.repo.clone();
         let listing = crate::busy::read("Reading the branches...", cx, async move {
             repo.remote_branches(&repository)

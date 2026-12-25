@@ -302,7 +302,7 @@ impl Client {
             let short = sha.get(..7).unwrap_or(sha);
             return Err(format!("{repository} has no commit {short} on GitHub"));
         }
-        let full = format!("{}/{}", repository.owner, repository.name);
+        let full = repository.full_name();
         let rank = |pull: &Value| match pull["state"].as_str() {
             _ if pull["mergeCommit"]["oid"] == sha => 0,
             Some("MERGED") => 1,

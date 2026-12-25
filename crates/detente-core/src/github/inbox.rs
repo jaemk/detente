@@ -119,7 +119,8 @@ fn thread(id: &str) -> Result<String, String> {
 }
 
 fn refused(error: String) -> String {
-    match error.contains("not accessible by") || error.contains("scope") {
+    let refused = super::refuses_app(&error) || error.contains("not accessible by");
+    match refused || error.contains("scope") {
         true => REFUSED.into(),
         false => error,
     }
@@ -350,6 +351,7 @@ mod tests {
         };
         let app = "403 Forbidden: Resource not accessible by integration";
         assert_eq!(said(app), REFUSED);
+        assert_eq!(said(&super::super::explained(app, "github.com")), REFUSED);
         assert_eq!(said("no connection"), "no connection");
     }
 }

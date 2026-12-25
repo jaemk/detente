@@ -421,7 +421,7 @@ impl Client {
         pull.state = PullState::Open;
         pull.base_ref = base.to_owned();
         pull.head_ref = head.branch.clone();
-        pull.head_repository = Some(head.push_repository.to_string());
+        pull.head_repository = Some(head.push_repository.full_name());
         let joining = (self.stack(&pull)?.joining(&pull))
             .ok_or("they are no single line of open pull requests")?;
         self.link_stack(&head.repository, &joining)

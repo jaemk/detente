@@ -222,6 +222,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Comments GitHub does not take into a review are named with their lines and why, e.g. that lines far from
+  the changes take none. Only the first refusal was shown, as `no thread sent`.
+- The Inbox, and approving a deployment, say which permission is missing when the GitHub App is refused.
+- With a GitHub Enterprise Server, searching pull requests and issues found none, stacks were not found for
+  a branch of the same repository, and pushing a pull request's branch went to github.com.
 - Pictures and references inside HTML in a comment or description (a centered logo, a `<details>`'s
   summary) showed as `[...](https://...)`.
 - A review or comment is sent for the commit that was read, also when another was pushed since.

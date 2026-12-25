@@ -219,8 +219,7 @@ impl Stack {
         if !self.linkable || pull.state != PullState::Open {
             return None;
         }
-        let own = pull.head_repository.as_deref();
-        let own = own.is_some_and(|head| head.eq_ignore_ascii_case(&pull.repository.to_string()));
+        let own = pull.own_branch();
         let around = |p: &Stacked| (p.number, p.base_ref.clone(), p.head_ref.clone(), p.place);
         let line: Vec<_> = (self.below.iter().map(around))
             .chain([(
@@ -304,11 +303,10 @@ impl Client {
             ..Stack::default()
         };
         let mut seen = HashSet::from([pull.number]);
-        let own = |head: &str| head.eq_ignore_ascii_case(&pull.repository.to_string());
         let mut down = Some(pull.base_ref.clone()).filter(|name| !name.is_empty());
         // A fork's branch is none others can be opened into.
         let mut up = Vec::new();
-        if pull.head_repository.as_deref().is_some_and(own) {
+        if pull.own_branch() {
             up.push(pull.head_ref.clone());
         }
         let mut linked = self.has_stacks();
