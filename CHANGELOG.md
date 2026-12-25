@@ -332,6 +332,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   list as if it was added with git, and Continue committed the first resolution.
 - Every choice in the conflict view was dropped when a branch at one of the sides' commits was renamed, moved, or
   deleted.
+- Undo in the conflict view after a whole file's result was edited no longer drops the text being typed
+  in a conflict of that file.
 
 ## [0.16.0] - 2026-12-24
 

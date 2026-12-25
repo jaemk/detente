@@ -121,7 +121,8 @@ numbered (`FileResolution::editable`). ApplyEdit gives each region the text it h
 (`FileResolution::edited`): a conflict whose text changed is settled with it, one whose markers
 are untouched stays open, and other changed text is a `Region::Edited`, labelled "edited", its
 sides as they were. With only part of a conflict's markers left, nothing is applied and the
-editor stays, at that line. The edit is undone in one step. While it is open, the file's
+editor stays, at that line. The edit is undone in one step, which waits for a result of the file
+being edited (test `undoing_the_whole_result_s_edit_waits_for_the_one_open`). While it is open, the file's
 conflicts are not settled another way and the file is not marked resolved, by the user or an
 agent (test `the_whole_result_is_edited`).
 

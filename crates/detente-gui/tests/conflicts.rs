@@ -711,6 +711,33 @@ fn choices_wait_for_the_whole_result_s_edit(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn undoing_the_whole_result_s_edit_waits_for_the_one_open(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    cx.dispatch_action(EditWholeResult);
+    let text = edited_text(&view, cx);
+    let second = text.find("<<<<<<< ours, conflict 2").expect("the second");
+    retype(&view, &format!("mine\nkeep\n{}", &text[second..]), cx);
+    cx.simulate_keystrokes("alt-enter");
+    view.read_with(cx, |v, _| assert_eq!(v.cursor, at(0, 2)));
+
+    cx.simulate_keystrokes("enter");
+    retype(&view, "typed", cx);
+    view.update(cx, |v, _| {
+        v.undo();
+        assert_eq!(v.status, "finish editing the result first");
+    });
+    cx.simulate_keystrokes("alt-enter");
+    view.update(cx, |v, _| {
+        assert_eq!(v.session.files[0].result(), "mine\nkeep\ntyped\n");
+        v.undo();
+        assert_eq!(state(v, 0, 2), State::Open);
+        v.undo();
+        assert_eq!(state(v, 0, 0), State::Open);
+        assert_eq!(v.session.files[0], session().files[0]);
+    });
+}
+
+#[gpui::test]
 fn an_open_edit_is_kept(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, session(), None);
     cx.dispatch_action(EditResult);

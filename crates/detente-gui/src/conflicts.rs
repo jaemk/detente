@@ -452,8 +452,15 @@ impl ConflictView {
         if self.editing_whole(None) {
             return;
         }
+        self.confirming = None;
+        // The conflict being edited has no place in regions the file had before.
+        if let Some(Undo::Regions(file, _)) = self.undo.last()
+            && (self.editing.as_ref()).is_some_and(|open| open.at.file == *file)
+        {
+            self.status = "finish editing the result first".into();
+            return;
+        }
         let Some(step) = self.undo.pop() else {
-            self.confirming = None;
             self.status = "nothing to undo".into();
             return;
         };
