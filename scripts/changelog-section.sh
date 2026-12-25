@@ -6,7 +6,8 @@
 #   VERSION         version without a leading 'v' (e.g. 0.1.0)
 #   CHANGELOG_FILE  defaults to CHANGELOG.md
 #
-# Emits the lines between the `## [VERSION]` heading and the next `## [` heading.
+# Emits the lines between the `## [VERSION]` heading and the next `## [` heading, a
+# paragraph's or list item's joined into one: GitHub shows each line break in a release.
 # Exits non-zero if the version section is not found.
 set -euo pipefail
 
@@ -16,7 +17,16 @@ file="${2:-CHANGELOG.md}"
 awk -v ver="$version" '
   index($0, "## [" ver "]") == 1 { grab = 1; found = 1; next }
   grab && index($0, "## [") == 1 { exit }
-  grab { lines[n++] = $0 }
+  !grab { next }
+  /^[[:space:]]*```/ { lines[n++] = $0; fenced = !fenced; open = 0; next }
+  fenced { lines[n++] = $0; next }
+  /^[[:space:]]*$/ || /^#/ || /^[[:space:]]*[|>]/ { lines[n++] = $0; open = 0; next }
+  open && !/^[[:space:]]*([-*+]|[0-9]+[.)]) / {
+    sub(/^[[:space:]]+/, "")
+    lines[n - 1] = lines[n - 1] " " $0
+    next
+  }
+  { lines[n++] = $0; open = 1 }
   END {
     if (!found) { exit 1 }
     s = 0;   while (s < n   && lines[s] ~ /^[[:space:]]*$/) s++
