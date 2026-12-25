@@ -105,6 +105,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   held up, and shows code in titles as code.
 - Code between backticks in a commit's subject is drawn as code in the timeline, over its diff, in a rebase's
   steps, and in the blame column's tooltip, as in the commit graph, and so it is in a run's title.
+- A changed file's folder is left out of the list where only an ellipsis of it would fit.
 - "Copy Phone Link" is Copy Web App Link, and the "Phone site" setting is Web app.
 - The command palette names commands as the menus do, one a line with its menu, and says below the list
   what the chosen one does. It finds them by their menu (`git`), by a word of what they do (`dark`), and by
