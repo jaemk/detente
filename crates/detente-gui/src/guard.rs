@@ -11,11 +11,13 @@ pub struct Loss {
     pub files: bool,
     /// Text written and not sent, and choices not written, which nothing saves.
     pub text: bool,
+    /// Findings the user accepted or noted that neither the agent nor a review was sent.
+    pub findings: bool,
 }
 
 impl Loss {
     pub fn any(self) -> bool {
-        self.files || self.text
+        self.files || self.text || self.findings
     }
 }
 
@@ -45,7 +47,7 @@ impl Guard {
         let save = loss
             .files
             .then(|| Box::new(move |window: &mut Window, cx: &mut App| save(window, cx)) as Save);
-        confirm_discard(window, cx, save, loss.text, then);
+        confirm_discard(window, cx, save, loss, then);
     }
 }
 
@@ -134,40 +136,33 @@ fn quit_asking(mut done: Vec<AnyWindowHandle>, end: Rc<dyn Fn(&mut App)>, cx: &m
     }
 }
 
-/// Asks whether to discard what closing would lose, and runs `then` on Discard. With `save`,
-/// which writes the unsaved files, Save is offered first and `then` follows when it succeeds.
-/// `text` says that text not sent would be lost.
+/// Asks whether to discard `loss`, which closing would lose, and runs `then` on Discard. With
+/// `save`, which writes the unsaved files, Save is offered first and `then` follows when it
+/// succeeds.
 pub(crate) fn confirm_discard(
     window: &mut Window,
     cx: &mut App,
     save: Option<Save>,
-    text: bool,
+    loss: Loss,
     then: impl FnOnce(&mut Window, &mut App) + 'static,
 ) {
     let handle = window.window_handle();
-    let (title, detail, buttons): (_, _, &[&str]) = match (&save, text) {
-        (Some(_), false) => (
-            "Save unsaved edits?",
-            "Closing loses the changes that were not saved.",
-            &["Save", "Discard", "Cancel"],
-        ),
-        (Some(_), true) => (
-            "Save unsaved edits?",
-            "Closing loses the changes that were not saved. Text not sent is lost.",
-            &["Save", "Discard", "Cancel"],
-        ),
-        (None, false) => (
-            "Discard unsaved edits?",
-            "Closing loses the changes that were not saved.",
-            &["Discard", "Cancel"],
-        ),
-        (None, true) => (
-            "Discard text not sent?",
-            "Text not sent is lost.",
-            &["Discard", "Cancel"],
-        ),
+    let (title, buttons): (_, &[&str]) = match (&save, loss.text) {
+        (Some(_), _) => ("Save unsaved edits?", &["Save", "Discard", "Cancel"]),
+        (None, true) => ("Discard text not sent?", &["Discard", "Cancel"]),
+        (None, false) => ("Discard the findings you chose?", &["Discard", "Cancel"]),
     };
-    let answer = window.prompt(PromptLevel::Warning, title, Some(detail), buttons, cx);
+    let lost = [
+        (loss.files, "Closing loses the changes that were not saved."),
+        (loss.text, "Text not sent is lost."),
+        (
+            loss.findings,
+            "Findings you accepted or noted were not sent to the agent or a review, and are lost.",
+        ),
+    ];
+    let said = lost.into_iter().filter_map(|(is, said)| is.then_some(said));
+    let detail = said.collect::<Vec<_>>().join(" ");
+    let answer = window.prompt(PromptLevel::Warning, title, Some(&detail), buttons, cx);
     let chosen = buttons.to_vec();
     cx.spawn(async move |cx| {
         let Ok(index) = answer.await else {

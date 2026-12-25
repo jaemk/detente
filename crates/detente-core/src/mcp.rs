@@ -25,6 +25,14 @@ const SELECTION: &str = "detente://selection";
 /// How long `step_operation` waits for its step to end before answering with it running.
 const STEP_WAIT: Duration = Duration::from_secs(60);
 
+/// Refuses what needs the session's window when it has none.
+const NO_WINDOW: &str = "the session has no window; call open first (if it had one, the user \
+                         closed it, and its findings, questions, and patches are gone)";
+
+/// Refuses what was sent to the session's window after the user closed it.
+const WINDOW_CLOSED: &str = "the user closed the session's window, and its findings, questions, \
+                             and patches are gone with it; call open to show something again";
+
 /// The lines of a job's log `get_check_log` returns when not told how many.
 const LOG_LINES: usize = 200;
 
@@ -576,7 +584,7 @@ impl<'a> Server<'a> {
             (Target::Window(id), Some(own)) if id == own => match result {
                 Err(e) if e == format!("no window {id}") => {
                     self.window = None;
-                    Err("the session's window was closed; call open to show something again".into())
+                    Err(WINDOW_CLOSED.into())
                 }
                 other => other,
             },
@@ -629,7 +637,7 @@ impl<'a> Server<'a> {
         self.take_back();
         self.window
             .map(Target::Window)
-            .ok_or_else(|| "nothing is open yet; call open first".into())
+            .ok_or_else(|| NO_WINDOW.into())
     }
 
     /// Makes the window an earlier process of the session left this one's, when it has none.
@@ -3897,15 +3905,9 @@ mod tests {
         // The stand-in has no window 9: the user closed it.
         let mut server = Server::new(dir.path().to_path_buf(), app(&sent)).with_window(Some(9));
         let lost = call(&mut server, 1, "list_highlights", json!({}));
-        assert_eq!(
-            lost["content"][0]["text"],
-            "the session's window was closed; call open to show something again"
-        );
+        assert_eq!(lost["content"][0]["text"], WINDOW_CLOSED);
         let early = call(&mut server, 2, "list_highlights", json!({}));
-        assert_eq!(
-            early["content"][0]["text"],
-            "nothing is open yet; call open first"
-        );
+        assert_eq!(early["content"][0]["text"], NO_WINDOW);
         // Reading messages falls back to the focused window, at once.
         let mut server = Server::new(dir.path().to_path_buf(), app(&sent)).with_window(Some(9));
         let read = call(&mut server, 3, "get_messages", json!({}));
@@ -3926,10 +3928,7 @@ mod tests {
             json!({"view": 1, "start_line": 2}),
         );
         assert_eq!(early["isError"], true);
-        assert_eq!(
-            early["content"][0]["text"],
-            "nothing is open yet; call open first"
-        );
+        assert_eq!(early["content"][0]["text"], NO_WINDOW);
 
         call(&mut server, 2, "open", json!({"path": "a.rs"}));
         let added = call(
@@ -4345,10 +4344,7 @@ mod tests {
         let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
         server.poll = Duration::from_millis(1);
         let early = call(&mut server, 1, "tour_findings", json!({}));
-        assert_eq!(
-            early["content"][0]["text"],
-            "nothing is open yet; call open first"
-        );
+        assert_eq!(early["content"][0]["text"], NO_WINDOW);
         call(&mut server, 2, "open", json!({"path": "a.rs"}));
         let pending = call(&mut server, 3, "tour_findings", json!({}));
         assert_eq!(
@@ -4376,10 +4372,7 @@ mod tests {
         let sent = RefCell::new(Vec::new());
         let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
         let early = call(&mut server, 1, "review_findings", json!({}));
-        assert_eq!(
-            early["content"][0]["text"],
-            "nothing is open yet; call open first"
-        );
+        assert_eq!(early["content"][0]["text"], NO_WINDOW);
         call(&mut server, 2, "open", json!({"path": "a.rs"}));
         let done = call(&mut server, 3, "review_findings", json!({}));
         assert_eq!(
@@ -4509,10 +4502,7 @@ mod tests {
             "add_review_comments",
             json!({"comments": [comment]}),
         );
-        assert_eq!(
-            early["content"][0]["text"],
-            "nothing is open yet; call open first"
-        );
+        assert_eq!(early["content"][0]["text"], NO_WINDOW);
         call(&mut server, 2, "open", json!({"path": "a.rs"}));
         for (args, refusal) in [
             (json!({}), "add_review_comments needs comments"),
@@ -4633,10 +4623,7 @@ mod tests {
         let sent = RefCell::new(Vec::new());
         let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
         let early = call(&mut server, 1, "get_threads", json!({}));
-        assert_eq!(
-            early["content"][0]["text"],
-            "nothing is open yet; call open first"
-        );
+        assert_eq!(early["content"][0]["text"], NO_WINDOW);
         call(&mut server, 2, "open", json!({"path": "a.rs"}));
         for (tool, args, refusal) in [
             (
@@ -4948,7 +4935,7 @@ mod tests {
         let text = |result: Value| result["content"][0]["text"].as_str().unwrap().to_owned();
         assert_eq!(
             text(call(&mut server, 1, "list_findings", json!({}))),
-            "nothing is open yet; call open first"
+            NO_WINDOW
         );
         assert_eq!(
             text(call(

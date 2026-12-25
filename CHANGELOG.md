@@ -480,6 +480,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   what the patch changed was lost.
 - An agent that starts again in the same directory takes back the window it left, with its findings and
   questions. It opened another, though the bar over the window said otherwise.
+- Closing a window, quitting, and updating ask first when you ticked or noted an agent's findings and sent
+  them neither to the agent nor to a review. An agent whose window you closed is told that its findings,
+  questions, and patches went with it.
 
 ## [0.16.0] - 2026-12-24
 

@@ -1200,7 +1200,7 @@ impl Workspace {
     }
 
     /// What closing the window would lose: unsaved files; text not sent to GitHub or written
-    /// for the agent; and conflict choices not written.
+    /// for the agent; conflict choices not written; and the user's triage of findings.
     pub fn loss(&self, cx: &gpui::App) -> Loss {
         let code = |view: &View| view.code().is_some();
         let lost = self
@@ -1215,6 +1215,10 @@ impl Workspace {
                 || self.new_pulls.values().any(|form| form.written(cx))
                 || self.new_issues.values().any(|form| form.written(cx))
                 || self.has_unsent_to_agent(cx),
+            findings: self.finding_states(cx).iter().any(|found| {
+                let chosen = found.status == Triage::Accepted || found.comment.is_some();
+                chosen && !found.in_review && !found.sent
+            }),
         }
     }
 
@@ -3986,7 +3990,11 @@ impl Workspace {
                 .filter(|t| kept.contains(&t.id))
                 .filter_map(|t| t.view.code().cloned())
                 .collect();
-            let text = kept.len() > code.len();
+            let loss = Loss {
+                files: !code.is_empty(),
+                text: kept.len() > code.len(),
+                findings: false,
+            };
             let save = (!code.is_empty()).then(|| {
                 let this = this.clone();
                 Box::new(move |window: &mut Window, cx: &mut gpui::App| {
@@ -3994,7 +4002,7 @@ impl Workspace {
                         .map_or(Ok(()), |saved| saved.map(|_| ()))
                 }) as crate::guard::Save
             });
-            crate::guard::confirm_discard(window, cx, save, text, move |window, cx| {
+            crate::guard::confirm_discard(window, cx, save, loss, move |window, cx| {
                 let _ = this.update(cx, |this, cx| {
                     for id in kept {
                         if let Err(error) = this.close_view(id, true, window, cx) {

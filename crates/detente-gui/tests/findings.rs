@@ -348,6 +348,50 @@ fn findings_are_chosen_and_sent_to_the_agent_to_fix(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_window_with_findings_chosen_and_not_sent_asks_before_it_closes(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let findings = vec![finding(dir.path(), Severity::High, "b.rs", 1, false)];
+    run(cx, Command::AddFindings { findings }).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let lost = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).loss(cx).findings);
+    let triage = |vcx: &mut VisualTestContext, status| {
+        vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.triage(1, status, cx).unwrap()));
+    };
+    assert!(!lost(vcx), "the user made nothing of it yet");
+    // A note counts as a tick does.
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.select_finding(1, window, cx).unwrap();
+            let comment = ws.finding_comment.clone().unwrap();
+            comment.update(cx, |c, cx| c.set_value("why?", window, cx));
+        })
+    });
+    assert!(lost(vcx));
+    vcx.update(|window, cx| {
+        let comment = ws.read(cx).finding_comment.clone().unwrap();
+        comment.update(cx, |c, cx| c.set_value("", window, cx));
+    });
+    assert!(!lost(vcx));
+
+    triage(vcx, Triage::Accepted);
+    assert!(!vcx.simulate_close(), "held back");
+    let (title, detail) = vcx.pending_prompt().unwrap();
+    assert_eq!(title, "Discard the findings you chose?");
+    assert!(detail.contains("were not sent to the agent"), "{detail}");
+    vcx.simulate_prompt_answer("Cancel");
+    vcx.run_until_parked();
+    assert_eq!(vcx.read(|cx| cx.windows().len()), 1);
+
+    // The agent has them once asked to fix them.
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.ask_to_fix(cx).unwrap()));
+    assert!(!lost(vcx));
+}
+
+#[gpui::test]
 fn findings_are_stepped_and_triaged_with_keys(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
