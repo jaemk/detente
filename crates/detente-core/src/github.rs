@@ -650,7 +650,8 @@ impl Repo {
         }
     }
 
-    /// Fetches as [`Self::fetch_pull`] does, with `options` given to each `git fetch`.
+    /// Fetches as [`Self::fetch_pull`] does, with `options` given to each `git fetch`. A shallow
+    /// clone, which may not have what the two have in common, is given more of its history.
     fn fetch_commits(
         &self,
         source: &Source,
@@ -666,14 +667,16 @@ impl Repo {
         // Each fetch is a connection to the remote, so commits are fetched together when they
         // can be, and one by one when that fails (one of them is not served).
         let batch = self.ssh_options();
-        let fetch = |specs: &[&str]| {
+        let fetch_as = |deeper: Option<&str>, specs: &[&str]| {
             let mut args = batch.clone();
             args.extend(["fetch", "--no-tags", "--quiet"]);
+            args.extend(deeper);
             args.extend(options);
             args.extend(["--", source]);
             args.extend(specs);
             self.git_transfer(&args).is_ok()
         };
+        let fetch = |specs: &[&str]| fetch_as(None, specs);
         let wanted = [
             (&pull.base_oid, format!("refs/heads/{}", pull.base_ref)),
             (&pull.head_oid, format!("refs/pull/{}/head", pull.number)),
@@ -693,10 +696,19 @@ impl Repo {
             return Err(format!("could not fetch {oid} from {source}"));
         }
         self.keep_pull(pull);
-        let out = self
-            .git(&["merge-base", "--", &pull.base_oid, &pull.head_oid])
-            .map_err(|e| e.to_string())?;
-        Ok(String::from_utf8_lossy(&out).trim().to_owned())
+        let both = [pull.base_oid.as_str(), pull.head_oid.as_str()];
+        for deeper in [None, Some("--deepen=200"), Some("--unshallow")] {
+            if deeper.is_some() && (self.shallow().is_empty() || !fetch_as(deeper, &both)) {
+                break;
+            }
+            if let Ok(out) = self.git(&["merge-base", "--", both[0], both[1]]) {
+                return Ok(String::from_utf8_lossy(&out).trim().to_owned());
+            }
+        }
+        Err(format!(
+            "#{} and {} have no commit in common here",
+            pull.number, pull.base_ref
+        ))
     }
 }
 
@@ -7247,6 +7259,33 @@ mod tests {
                 "message": {"headline": "Apply suggestion"},
                 "fileChanges": {"additions": [{"path": "src/a.rs", "contents": "Zm9v"}]},
             })
+        );
+    }
+
+    #[test]
+    fn a_shallow_clone_is_given_the_history_a_pull_request_needs() {
+        let remote = tempfile::tempdir().unwrap();
+        let r = remote.path();
+        git(r, &["init", "-q", "-b", "main"]);
+        git(r, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+        let fork = commit(r, "a.rs", "one\n");
+        let base = (0..4).fold(String::new(), |_, n| commit(r, "b.rs", &format!("{n}\n")));
+        git(r, &["checkout", "-q", "-b", "fix", &fork]);
+        let head = commit(r, "a.rs", "two\n");
+        git(r, &["checkout", "-q", "--orphan", "apart"]);
+        let apart = commit(r, "a.rs", "other\n");
+        git(r, &["checkout", "-q", "main"]);
+
+        let local = tempfile::tempdir().unwrap();
+        let url = format!("file://{}", r.display());
+        git(local.path(), &["clone", "-q", "--depth", "1", &url, "."]);
+        let repo = Repo::discover(local.path()).unwrap();
+        let origin = Source::Remote("origin".into());
+        assert!(repo.has_commit(&base) && !repo.has_commit(&fork));
+        assert_eq!(repo.fetch_pull(&origin, &pull(7, &base, &head)), Ok(fork));
+        assert_eq!(
+            repo.fetch_pull(&origin, &pull(8, &base, &apart)),
+            Err("#8 and main have no commit in common here".into())
         );
     }
 
