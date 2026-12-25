@@ -41,6 +41,18 @@ impl HeadBranch {
             false => format!("{}:{}", self.push_repository.owner, self.branch),
         }
     }
+
+    /// GitHub's page that compares the branch with branch `base`, its form for a pull request
+    /// open.
+    pub fn compare_url(&self, base: &str) -> String {
+        let named = |branch: &str| super::percent_encoded(branch.as_bytes());
+        let from = match self.push_repository.same(&self.repository) {
+            true => named(&self.branch),
+            false => format!("{}:{}", self.push_repository.owner, named(&self.branch)),
+        };
+        let url = self.repository.url();
+        format!("{url}/compare/{}...{from}?expand=1", named(base))
+    }
 }
 
 /// An open pull request from a branch of the repository itself, which others can be opened into.
@@ -78,6 +90,18 @@ pub struct PullTarget {
     pub pulls: Vec<OpenBranch>,
     /// Whether the host links pull requests as a stack.
     pub stacks: bool,
+}
+
+/// What a pull request of a branch would change in its base, as last fetched.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Brings {
+    /// The commit the branch left the base at.
+    pub from: String,
+    pub files: usize,
+    pub additions: usize,
+    pub deletions: usize,
+    /// The files that conflict with the base, by path.
+    pub conflicts: Vec<String>,
 }
 
 impl PullTarget {
@@ -235,6 +259,21 @@ impl Repo {
             .filter_map(Commit::read)
             .collect();
         Ok(commits)
+    }
+
+    /// What a pull request of `head` into its repository's branch `base` would change.
+    pub fn brings(&self, head: &HeadBranch, base: &str) -> Result<Brings, String> {
+        let base_ref = format!("refs/remotes/{}/{base}", head.remote);
+        let text = |e: crate::git::Error| e.to_string();
+        let from = self.merge_base(&base_ref, &head.oid).map_err(text)?;
+        let changed = self.changed(&from, Some(&head.oid), None).map_err(text)?;
+        Ok(Brings {
+            from,
+            files: changed.len(),
+            additions: changed.iter().map(|file| file.additions).sum(),
+            deletions: changed.iter().map(|file| file.deletions).sum(),
+            conflicts: self.conflicting(&base_ref, &head.oid).map_err(text)?,
+        })
     }
 
     /// Pushes `head`'s branch to its remote, under its own name, tracking it there when it
@@ -505,6 +544,45 @@ mod tests {
     }
 
     #[test]
+    fn what_a_branch_brings_is_counted_from_where_it_left_the_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = work_tree(dir.path(), "origin", "https://github.com/o/n.git");
+        let work = repo.root().to_path_buf();
+        let write = |name: &str, text: &str| {
+            std::fs::write(work.join(name), text).unwrap();
+            git(&work, &["add", "."]);
+            git(&work, &["commit", "-qm", name]);
+        };
+        git(&work, &["switch", "-q", "-C", "main"]);
+        write("shared", "one\ntwo\n");
+        git(&work, &["switch", "-q", "-C", "fix"]);
+        write("shared", "one\n2\n");
+        write("mine", "a\nb\n");
+        let from = git(&work, &["rev-parse", "main"]);
+        // The base has gone on, elsewhere.
+        git(&work, &["switch", "-q", "main"]);
+        write("theirs", "x\n");
+        git(&work, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git(&work, &["switch", "-q", "fix"]);
+        let head = repo.head_branch().unwrap();
+        let mut brings = Brings {
+            from,
+            files: 2,
+            additions: 3,
+            deletions: 1,
+            conflicts: Vec::new(),
+        };
+        assert_eq!(repo.brings(&head, "main").as_ref(), Ok(&brings));
+        // Then in the same line.
+        git(&work, &["switch", "-q", "main"]);
+        write("shared", "one\nTWO\n");
+        git(&work, &["update-ref", "refs/remotes/origin/main", "main"]);
+        brings.conflicts = vec!["shared".into()];
+        assert_eq!(repo.brings(&head, "main").as_ref(), Ok(&brings));
+        assert!(repo.brings(&head, "gone").is_err());
+    }
+
+    #[test]
     fn a_fork_s_branch_is_named_with_its_owner() {
         let dir = tempfile::tempdir().unwrap();
         let repo = work_tree(dir.path(), "origin", "https://github.com/me/n.git");
@@ -518,6 +596,10 @@ mod tests {
         assert_eq!(head.repository.to_string(), "o/n");
         assert_eq!(head.push_repository.to_string(), "me/n");
         assert_eq!(head.head_ref(), "me:fix");
+        assert_eq!(
+            head.compare_url("v1#2"),
+            "https://github.com/o/n/compare/v1%232...me:fix?expand=1"
+        );
         assert_eq!(head.bases, ["dev"], "the upstream's, not the fork's");
         assert_eq!(repo.commits_over(&head, "dev").unwrap().len(), 2);
 
@@ -525,7 +607,9 @@ mod tests {
             repo.root(),
             &["config", "branch.fix.pushRemote", "upstream"],
         );
-        assert_eq!(repo.head_branch().unwrap().head_ref(), "fix");
+        let head = repo.head_branch().unwrap();
+        assert_eq!(head.head_ref(), "fix");
+        assert!(head.compare_url("dev").contains("/compare/dev...fix?"));
     }
 
     #[test]

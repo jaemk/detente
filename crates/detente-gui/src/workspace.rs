@@ -2714,13 +2714,28 @@ impl Workspace {
             self.tell("no repository is shown", cx);
             return;
         };
+        self.show_diff_in(repo, None, rev, path, window, cx);
+    }
+
+    /// Shows in a diff tab what changed in `repo` from `base` to `rev` (the work tree when
+    /// `None`), in `path` when given, read off the UI thread. Without `base`, from the first
+    /// parent of `rev`, or from `HEAD`.
+    pub(crate) fn show_diff_in(
+        &mut self,
+        repo: Repo,
+        base: Option<String>,
+        rev: Option<String>,
+        path: Option<std::path::PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let read = repo.clone();
         let scope = path.clone();
         let reading = cx.background_spawn(async move {
-            let base = match &rev {
+            let base = base.unwrap_or_else(|| match &rev {
                 Some(rev) => read.parent_or_empty(rev),
                 None => "HEAD".to_owned(),
-            };
+            });
             let diff = crate::diff::Read::new(&read, &base, rev.as_deref(), scope.as_deref())?;
             Ok::<_, String>((base, rev, diff))
         });
@@ -4829,6 +4844,7 @@ impl Render for Workspace {
         self.side_present = present;
         let front = self.side_front();
         self.sync_file_tree(cx);
+        self.follow_new_pull(window, cx);
         let tree = self.file_tree_panel(window, cx);
         let hidden = self.side_panel_hidden() && (!attention || self.side_put_away) && !open;
         self.side_folded = hidden;

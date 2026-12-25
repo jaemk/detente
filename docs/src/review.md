@@ -100,7 +100,7 @@ Comments, replies, and viewed marks made while GitHub cannot be reached are kept
 
 ## Opening a pull request
 
-The plus over the pull request list, or Review > New Pull Request..., opens one from the branch checked out. Choose the branch to open it into, and write a title and description: they start from the branch's commits, or the repository's pull request template. Add reviewers, assignees, and labels with the button beside each; they are set once it is opened, and shown to those with triage access to the repository. Push and open (Open when GitHub has the branch already) pushes the branch, opens the pull request, as a draft if you check Draft, and shows it. Changes you have not committed are left out.
+The plus over the pull request list, or Review > New Pull Request..., opens one from the branch checked out. Choose the branch to open it into, and write a title and description: they start from the branch's commits, or the repository's pull request template. Over the commits is what they change together: Changes shows it as a diff, to look it over before anyone else does, and a click on a commit shows that one's. The form says which files conflict with the base. Add reviewers, assignees, and labels with the button beside each; they are set once it is opened, and shown to those with triage access to the repository. Push and open (Open when GitHub has the branch already) pushes the branch, opens the pull request, as a draft if you check Draft, and shows it. Changes you have not committed are left out.
 
 ## GitHub Actions runs
 

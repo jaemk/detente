@@ -381,6 +381,35 @@ impl Repo {
         Ok(String::from_utf8_lossy(&out).trim().to_owned())
     }
 
+    /// The files that would conflict if commit `from` were merged into commit `into`, by path.
+    /// None too when git cannot tell: before 2.38, or for commits with nothing in common.
+    pub fn conflicting(&self, into: &str, from: &str) -> Result<Vec<String>, Error> {
+        let into = self.revision("merge-tree", into)?;
+        let from = self.revision("merge-tree", from)?;
+        let args = [
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "--no-messages",
+            "-z",
+            into,
+            from,
+        ];
+        let out = git_command()
+            .args(args)
+            .current_dir(&self.root)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| not_run(&self.root, "merge-tree", &e))?;
+        // 1 is a merge with conflicts: the tree it made, then the files.
+        if out.status.code() != Some(1) {
+            return Ok(Vec::new());
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let files = text.split('\0').skip(1).filter(|path| !path.is_empty());
+        Ok(files.map(str::to_owned).collect())
+    }
+
     /// Switches the work tree to branch `branch` at commit `oid` (e.g. a pull request's head),
     /// making the branch there when there is none. A branch of that name at another commit is
     /// left alone and the switch refused. Changes in the work tree carry over as `git switch`
