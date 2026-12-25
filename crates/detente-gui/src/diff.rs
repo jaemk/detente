@@ -615,13 +615,19 @@ struct Press {
     gutter: bool,
 }
 
+/// The height of a row of the file list.
+const ROW: Pixels = px(24.);
+
+/// The least room a file's folder is shown in, beside its name: with less, only `...` would be.
+const LEAST_DIR: Pixels = px(28.);
+
 /// A row of the file list: full width, indented `depth` levels, rounded, filled under the mouse.
 fn list_row(id: impl Into<gpui::ElementId>, depth: usize, cx: &App) -> gpui::Stateful<gpui::Div> {
     let hover = cx.theme().list_hover;
     h_flex()
         .id(id)
         .w_full()
-        .h(px(24.))
+        .h(ROW)
         .gap_1p5()
         .pl(px(8. + 14. * depth as f32))
         .pr_1()
@@ -4246,6 +4252,7 @@ impl DiffView {
                 gpui::component::tooltip::Tooltip::new(change).build(window, cx)
             });
         list_row(("file", i), depth, cx)
+            .debug_selector(move || format!("file-row-{i}"))
             .group(group.clone())
             .when(i == self.selected, |d| d.bg(theme.list_active))
             .when(self.loading == Some(i), |d| d.bg(theme.list_hover))
@@ -4256,7 +4263,13 @@ impl DiffView {
                     .id(("file-name", i))
                     .flex_1()
                     .min_w_0()
-                    .gap_2()
+                    // A folder without the room goes to a line below, which is not in the row.
+                    .h_full()
+                    .line_height(ROW)
+                    .flex_wrap()
+                    .content_start()
+                    .overflow_hidden()
+                    .gap_x_2()
                     .tooltip(move |window, cx| {
                         gpui::component::tooltip::Tooltip::new(whole.clone()).build(window, cx)
                     })
@@ -4271,7 +4284,9 @@ impl DiffView {
                     )
                     .children(dir.map(|dir| {
                         div()
-                            .flex_shrink(1000.)
+                            .debug_selector(move || format!("file-dir-{i}"))
+                            .flex_1()
+                            .flex_basis(LEAST_DIR)
                             .truncate_path()
                             .text_xs()
                             .text_color(muted.opacity(0.8))

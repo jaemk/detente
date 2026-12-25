@@ -283,6 +283,44 @@ fn what_is_marked_of_a_work_tree_outlives_the_app(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_listed_files_folder_is_shown_where_there_is_room(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["checkout", "-q", "--", "."]);
+    std::fs::create_dir_all(d.join("some/folder")).unwrap();
+    for length in 5..30 {
+        let name = format!("{}.rs", "x".repeat(length));
+        std::fs::write(d.join("some/folder").join(name), "one\n").unwrap();
+    }
+    git(d, &["add", "."]);
+    let opens = diff(d, "", None, None);
+    assert_eq!(run(cx, opens), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let mut bounds = |name: &str, i: usize| {
+        let name: &'static str = Box::leak(format!("{name}-{i}").into_boxed_str());
+        vcx.debug_bounds(name)
+    };
+    let (mut shown, mut left_out) = (0, 0);
+    for i in 0..25 {
+        let (Some(row), Some(dir)) = (bounds("file-row", i), bounds("file-dir", i)) else {
+            break;
+        };
+        match dir.top() < row.bottom() {
+            true => {
+                assert_eq!(left_out, 0, "{i}: the names get longer");
+                assert!(dir.right() <= row.right() && dir.size.width >= gpui::px(28.));
+                shown += 1;
+            }
+            false => left_out += 1,
+        }
+    }
+    assert!(shown > 2 && left_out > 2, "{shown} {left_out}");
+}
+
+#[gpui::test]
 fn a_change_no_line_shows_is_named(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
