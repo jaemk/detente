@@ -369,6 +369,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Undo was gone after going to another file in the tab and back, and after a file changed on disk. Vim's `u`
   keeps each file's changes, `secondary-z` takes back the unsaved edits of a file come back to, and both take
   back what was read from disk.
+- Vim's `.` after a command that starts with `g` (`gcc`, `gcip`, `guw`) ran something else: it left out
+  the `g`.
 
 ## [0.16.0] - 2026-12-24
 

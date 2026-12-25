@@ -635,7 +635,6 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `g u` | `vim::Lowercase` | Lowercase over the motion typed next, or the selection (`gu`, `u` in a visual mode). |
 | `g shift-u` | `vim::Uppercase` | Uppercase over the motion typed next, or the selection (`gU`, `U` in a visual mode). |
 | `g ~` | `vim::ToggleCase` | Swap the case over the motion typed next, or the selection (`g~`, `~` in a visual mode). |
-| `g c c` | `vim::CommentLines` | Comment out the cursor's line and the count's after it, or back in (`gcc`). |
 
 ## `VimOperator`
 
@@ -681,3 +680,9 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `i >` | `vim::InnerAngle` | Inside the angle brackets around the cursor (`i<`, `i>`). |
 | `a <` | `vim::AroundAngle` | The angle brackets and what they hold (`a<`, `a>`). |
 | `a >` | `vim::AroundAngle` | The angle brackets and what they hold (`a<`, `a>`). |
+
+## `VimComment`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `c` | `vim::Comment` | Comment out the lines over the motion typed next, or the selection's, or comment them back in (`gc`). |

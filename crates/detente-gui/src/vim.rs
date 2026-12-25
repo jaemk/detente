@@ -62,6 +62,8 @@ pub const INSERT_CONTEXT: &str = "VimInsert";
 /// The key context a code view has beside [`NORMAL_CONTEXT`] while an operator waits for its
 /// motion or text object.
 pub const OPERATOR_CONTEXT: &str = "VimOperator";
+/// The key context a code view has beside [`OPERATOR_CONTEXT`] while the operator is `gc`.
+pub const COMMENT_CONTEXT: &str = "VimComment";
 /// The editor of a code view in insert mode: for keys the editor binds itself.
 const INSERT_EDITOR_CONTEXT: &str = "VimInsert > Input";
 /// Replace mode (`R`), which is insert mode where typing replaces characters.
@@ -587,7 +589,6 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("~", ToggleCase, Some(VISUAL_CONTEXT)),
         KeyBinding::new("~", ToggleCaseHere, Some(PLAIN_NORMAL)),
         KeyBinding::new("g c", Comment, normal),
-        KeyBinding::new("g c c", CommentLines, Some(NOT_VISUAL)),
         KeyBinding::new("=", Reindent, normal),
         KeyBinding::new("q", RecordMacro, Some(PLAIN_NORMAL)),
         KeyBinding::new("@", PlayMacro, Some(PLAIN_NORMAL)),
@@ -633,6 +634,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("\"", UseRegister, normal),
         KeyBinding::new("d", Delete, normal),
         KeyBinding::new("c", Change, normal),
+        // `gcc` takes the lines.
+        KeyBinding::new("c", Comment, Some(COMMENT_CONTEXT)),
         KeyBinding::new("shift-d", DeleteToEnd, normal),
         KeyBinding::new("shift-c", ChangeToEnd, normal),
         KeyBinding::new("u", Undo, Some(PLAIN_NORMAL)),
@@ -955,6 +958,10 @@ impl CodeView {
         // operator waiting.
         match (mode == NORMAL_CONTEXT, self.vim.visual, self.vim.operator) {
             (true, Some(_), _) => format!("{} {mode} {VISUAL_CONTEXT}", crate::CODE_CONTEXT),
+            (true, None, Some((Operator::Comment, _))) => format!(
+                "{} {mode} {OPERATOR_CONTEXT} {COMMENT_CONTEXT}",
+                crate::CODE_CONTEXT
+            ),
             (true, None, Some(_)) => format!("{} {mode} {OPERATOR_CONTEXT}", crate::CODE_CONTEXT),
             _ => format!("{} {mode}", crate::CODE_CONTEXT),
         }
@@ -3134,12 +3141,18 @@ impl CodeView {
     }
 
     /// Records `keystroke` for `.`: in plain normal mode the keys before it, if they changed
-    /// the text, become the last change, and a new recording starts.
-    pub(crate) fn vim_record(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+    /// the text, become the last change, and a new recording starts. One after the first key of a
+    /// sequence (`g u w`) goes on with it.
+    pub(crate) fn vim_record(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.vim.replaying {
             return;
         }
-        if self.vim_idle() {
+        if self.vim_idle() && !window.has_pending_keystrokes() {
             self.vim_commit(cx);
             if self.vim.edited && !self.vim.recording.is_empty() {
                 self.vim.last_change = std::mem::take(&mut self.vim.recording);

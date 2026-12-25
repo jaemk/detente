@@ -3268,6 +3268,30 @@ fn vim_comment_and_reindent(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn vim_repeats_a_change_whose_keys_start_with_g(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "ONE TWO\nTHREE\n\nFOUR\nFIVE\n";
+    std::fs::write(dir.path().join("r.rs"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("r.rs", 0, 0));
+    vim(cx);
+    let run = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        text(&view, cx)
+    };
+    let commented = "// ONE TWO\n// THREE\n\nFOUR\nFIVE\n";
+    assert_eq!(run("g c c j .", cx), commented);
+    assert_eq!(run("u u", cx), source);
+    assert_eq!(run("g c i p", cx), commented);
+    assert_eq!(
+        run("shift-g .", cx),
+        "// ONE TWO\n// THREE\n\n// FOUR\n// FIVE\n"
+    );
+    assert_eq!(run("u u", cx), source);
+    assert_eq!(run("g g 0 g u w w .", cx), "one two\nTHREE\n\nFOUR\nFIVE\n");
+}
+
+#[gpui::test]
 fn vim_comment_needs_a_known_file_type(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     std::fs::write(dir.path().join("c.unknown"), "x\n").unwrap();

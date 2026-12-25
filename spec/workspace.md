@@ -925,7 +925,7 @@ its least indentation from 2 to 8 spaces, else 4; empty lines stay empty; `>>` a
 line), and `gu`, `gU`, and `g~` lowercase, uppercase, and swap the case (`guu`, `gUU`, `g~~` the
 line). In the visual modes `>`, `<`, `u`, `U`, and `~` work on the selection; in normal mode `~`
 swaps the case of the cursor's character (and the count's) and moves past. While an operator
-waits the view has the `VimOperator` key context. Text objects, after an operator or in a
+waits the view has the `VimOperator` key context, and while `gc` does `VimComment` too. Text objects, after an operator or in a
 visual mode (which selects them): `iw` and `aw` (a word, run of punctuation, or blanks; `aw` with
 the blanks after, else before), `i" a" i' a' i` a`` (the string around the cursor in its line,
 else the next; inside, or with its quotes), and `i( a( ib ab`, `i{ a{ iB aB`, `i[ a[`, and
