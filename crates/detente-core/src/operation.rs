@@ -212,6 +212,16 @@ impl Repo {
         Ok((!message.is_empty()).then_some(message))
     }
 
+    /// The message git prepared for the commit that ends the merge, cherry-pick, or revert in
+    /// progress, as `git commit` starts from it. A rebase makes its commits itself.
+    pub fn prepared_message(&self) -> Option<String> {
+        // Asked for often: without the file there is nothing in progress to look for.
+        self.git_path("MERGE_MSG").ok().filter(|at| at.exists())?;
+        let ends = [Operation::Merge, Operation::CherryPick, Operation::Revert];
+        let op = self.operation().filter(|op| ends.contains(op))?;
+        self.operation_message(op).ok().flatten()
+    }
+
     /// Makes `message` the commit's message when the operation in progress continues.
     pub fn set_operation_message(&self, op: Operation, message: &str) -> Result<(), Error> {
         let path = self.message_path(op)?;
@@ -409,12 +419,16 @@ mod tests {
             }
             assert!(!try_git(d, start), "{op}: conflicts");
             let prepared = repo.operation_message(op).unwrap().unwrap();
+            // A rebase commits by itself.
+            let offered = (op != Operation::Rebase).then(|| prepared.clone());
+            assert_eq!(repo.prepared_message(), offered, "{op}");
             assert!(!prepared.lines().any(|l| l.starts_with('#')), "{prepared}");
             std::fs::write(d.join("f"), "both\n").unwrap();
             repo.add(Path::new("f")).unwrap();
             repo.set_operation_message(op, "mine\n\nwhy\n").unwrap();
             repo.continue_operation(op).unwrap();
             assert_eq!(repo.operation(), None, "{op}");
+            assert_eq!(repo.prepared_message(), None, "{op}");
             let subjects = repo.log(2).unwrap();
             assert!(
                 subjects.iter().any(|c| c.subject == "mine"),

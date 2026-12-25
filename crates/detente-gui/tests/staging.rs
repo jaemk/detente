@@ -426,11 +426,12 @@ fn a_staged_file_the_list_does_not_have_is_named(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("staged-unlisted").is_none());
 }
 
-#[gpui::test]
-fn files_that_conflict_lead_to_the_conflicts(cx: &mut TestAppContext) {
+/// [`changed_repo`] with its changes put away, in a merge of `topic` that `b.rs` conflicts in.
+fn merging() -> tempfile::TempDir {
     let dir = changed_repo();
     let d = dir.path();
     git(d, &["stash", "-q"]);
+    std::fs::remove_file(d.join("new.rs")).unwrap();
     git(d, &["switch", "-qc", "topic"]);
     std::fs::write(d.join("b.rs"), "theirs\n").unwrap();
     git(d, &["commit", "-qam", "theirs"]);
@@ -442,7 +443,74 @@ fn files_that_conflict_lead_to_the_conflicts(cx: &mut TestAppContext) {
         .current_dir(d)
         .status();
     assert!(!merged.unwrap().success());
+    dir
+}
 
+#[gpui::test]
+fn the_message_git_prepared_is_offered_until_the_merge_ends(cx: &mut TestAppContext) {
+    let dir = merging();
+    let d = dir.path();
+    let (diff, vcx) = open(cx, d);
+    // What the box holds, and whether closing would lose it.
+    let holds = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let diff = diff.read(cx);
+            let message = diff.staging.message.read(cx).value().to_string();
+            (message, diff.has_unsent(cx))
+        })
+    };
+    let checked = |vcx: &mut VisualTestContext| {
+        let wait = std::time::Duration::from_secs(3);
+        vcx.executor().advance_clock(wait);
+        vcx.run_until_parked();
+    };
+    let prepared = || ("Merge branch 'topic'".to_owned(), false);
+    assert_eq!(holds(vcx), prepared());
+
+    // Once: a box emptied stays so, and what is written over it is the user's.
+    write(vcx, &diff, "");
+    checked(vcx);
+    assert_eq!(holds(vcx), (String::new(), false));
+    write(vcx, &diff, "mine");
+    checked(vcx);
+    assert_eq!(holds(vcx), ("mine".into(), true));
+    git(d, &["merge", "--abort"]);
+    checked(vcx);
+    assert_eq!(holds(vcx), ("mine".into(), true));
+    write(vcx, &diff, "");
+
+    // Started again it is offered again, and goes when the merge does.
+    let merge = || {
+        let merge = ["merge", "-q", "topic"];
+        let merged = Std::new("git").args(merge).current_dir(d).status();
+        assert!(!merged.unwrap().success());
+    };
+    merge();
+    checked(vcx);
+    assert_eq!(holds(vcx), prepared());
+    git(d, &["merge", "--abort"]);
+    checked(vcx);
+    assert_eq!(holds(vcx), (String::new(), false));
+
+    // It commits a merge that keeps our side, which changes no file.
+    merge();
+    git(d, &["checkout", "-q", "--ours", "b.rs"]);
+    git(d, &["add", "b.rs"]);
+    checked(vcx);
+    assert_eq!(holds(vcx), prepared());
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.commit(window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let head = git(d, &["log", "-1", "--format=%s %p"]);
+    assert!(head.starts_with("Merge branch 'topic' "), "{head}");
+    assert_eq!(head.split_whitespace().count(), 5, "two parents: {head}");
+    assert_eq!(holds(vcx), (String::new(), false));
+}
+
+#[gpui::test]
+fn files_that_conflict_lead_to_the_conflicts(cx: &mut TestAppContext) {
+    let dir = merging();
+    let d = dir.path();
     for from in ["stage-0", "resolve-conflicts", "tree-operation"] {
         let command = Command::OpenDiff {
             repo: d.to_path_buf(),

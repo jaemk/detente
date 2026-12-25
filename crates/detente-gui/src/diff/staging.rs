@@ -55,6 +55,8 @@ pub struct StagingState {
     pub lines: Option<ChangedLines>,
     lines_of: Option<LinesOf>,
     pub message: Entity<TextareaState>,
+    /// The message git prepared, for a merge in progress and the like, which was offered.
+    prepared: Option<String>,
     /// Whether the commit replaces the last one.
     pub amend: bool,
     pub signoff: bool,
@@ -99,6 +101,7 @@ impl StagingState {
             lines: None,
             lines_of: None,
             message,
+            prepared: None,
             amend: false,
             signoff: false,
             working: false,
@@ -119,6 +122,7 @@ pub(super) struct ReadStaging {
     files: Result<BTreeMap<PathBuf, Staged>, String>,
     /// The shown file's staged lines, when they were read again.
     lines: Option<(LinesOf, Option<ChangedLines>)>,
+    prepared: Option<String>,
 }
 
 /// What [`read`] is to read.
@@ -146,8 +150,12 @@ pub(super) fn read(repo: &Repo, wanted: &Wanted) -> ReadStaging {
         let lines = repo.staged_lines(shown).unwrap_or_default();
         (of, lines)
     });
-    let turn = *turn;
-    ReadStaging { turn, files, lines }
+    ReadStaging {
+        turn: *turn,
+        files,
+        lines,
+        prepared: repo.prepared_message(),
+    }
 }
 
 /// Stages `files`, or takes them out of the index.
@@ -199,24 +207,30 @@ impl DiffView {
     }
 
     /// Reads what is staged again, off the UI thread.
-    pub(super) fn read_staging(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn read_staging(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(wanted) = self.staging_wanted() else {
             return;
         };
         let repo = self.repo.clone();
         let reading = cx.background_spawn(async move { read(&repo, &wanted) });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
-            let _ = this.update(cx, |this, cx| this.took_staging(read, cx));
+            let _ = this.update_in(cx, |this, window, cx| this.took_staging(read, window, cx));
         })
         .detach();
     }
 
-    pub(super) fn took_staging(&mut self, read: ReadStaging, cx: &mut Context<Self>) {
+    pub(super) fn took_staging(
+        &mut self,
+        read: ReadStaging,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Not an answer from before what is being done now, or was done last.
         if self.staging.working || read.turn != self.staging.turn {
             return;
         }
+        self.took_prepared(read.prepared, window, cx);
         let clicked = !std::mem::take(&mut self.staging.clicked).is_empty();
         let other = read.files.ok().filter(|files| *files != self.staging.files);
         if clicked || other.is_some() {
@@ -233,6 +247,32 @@ impl DiffView {
             self.staging.lines = lines;
             cx.notify();
         }
+    }
+
+    /// Puts the message git prepared in the box, once, unless something is written there, and
+    /// takes it away again when what it was for ended elsewhere.
+    fn took_prepared(
+        &mut self,
+        prepared: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if prepared == self.staging.prepared {
+            return;
+        }
+        let own = self.message_written(cx);
+        self.staging.prepared = prepared;
+        if !own {
+            let text = self.staging.prepared.clone().unwrap_or_default();
+            (self.staging.message).update(cx, |state, cx| state.set_value(text, window, cx));
+        }
+    }
+
+    /// Whether the commit message is the user's own: not blank, nor the one git prepared.
+    pub(super) fn message_written(&self, cx: &App) -> bool {
+        let written = self.staging.message.read(cx).value();
+        let written = written.trim();
+        !written.is_empty() && self.staging.prepared.as_deref() != Some(written)
     }
 
     /// How much of file `index` is staged.
@@ -380,7 +420,7 @@ impl DiffView {
         self.staging.turn += 1;
         let waiting = std::mem::take(&mut self.staging.waiting);
         if waiting.is_empty() {
-            self.read_staging(cx);
+            self.read_staging(window, cx);
             return;
         }
         let said = self.pr.sync_error.take();
@@ -554,6 +594,8 @@ impl DiffView {
         } else if self.staged_count() == 0
             && self.staged_unlisted().is_empty()
             && !self.staging.amend
+            // A merge that keeps every line of `HEAD` is still to be committed.
+            && self.staging.prepared.is_none()
         {
             Some("nothing is staged")
         } else if blank {

@@ -56,6 +56,11 @@ commit runs `git commit --file=-` off the UI thread, so hooks and signing run as
 git or a hook says when it fails shows over the message, which is kept. A first line over 72
 characters is counted. A message not committed counts as unsent when the tab is closed.
 
+During a merge, cherry-pick, or revert the box holds the message git prepared
+(`Repo::prepared_message`), unless something is written there. It is put there once, is not unsent
+until it is changed, and is taken away when the operation ends elsewhere. A merge that changes no
+file from `HEAD` can be committed too (`crates/detente-gui/tests/staging.rs`).
+
 ## GITOPS-3 Remotes
 
 Fetch, pull (merge or rebase per config), and push, including setting upstream and
