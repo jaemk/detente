@@ -1,12 +1,12 @@
 //! Desktop notifications of what others did on GitHub (WORKSP-7): asked for the user's review,
-//! replied in a thread of theirs, or reviewed a pull request of theirs. GitHub is asked every few
-//! minutes, for the host of the repository in front.
+//! replied in a thread of theirs, named them, or reviewed or commented on a pull request of theirs.
+//! GitHub is asked every few minutes, for the host of the repository in front.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
-use detente_core::github::{self, News, Repository, Told, What};
-use detente_core::links::Link;
+use detente_core::github::{self, News, Repository, Told, Verdict, What};
+use detente_core::links::{Link, comment_at};
 use gpui::{App, AppContext as _, AsyncApp, Global, SystemNotification};
 
 use crate::diff::GitHub;
@@ -38,26 +38,26 @@ const TAG: &str = "news:";
 pub(crate) struct About {
     pub repository: Repository,
     pub number: u64,
-    /// The node id of the thread replied in.
-    pub thread: Option<String>,
+    /// The node id of the thread replied in, or the comment or review as [`Link`] names it.
+    pub place: Option<String>,
 }
 
 impl About {
-    /// `news:HOST/OWNER/NAME#NUMBER`, and `@THREAD`: a newer one with the same tag replaces it.
+    /// `news:HOST/OWNER/NAME#NUMBER`, and `@PLACE`: a newer one with the same tag replaces it.
     fn tag(&self) -> String {
         let Repository { host, owner, name } = &self.repository;
-        let thread = self.thread.as_ref().map(|id| format!("@{id}"));
-        let thread = thread.unwrap_or_default();
-        format!("{TAG}{host}/{owner}/{name}#{}{thread}", self.number)
+        let place = self.place.as_ref().map(|place| format!("@{place}"));
+        let place = place.unwrap_or_default();
+        format!("{TAG}{host}/{owner}/{name}#{}{place}", self.number)
     }
 
     /// What `tag`, as [`About::tag`] writes it, is of.
     pub(crate) fn read(tag: &str) -> Option<About> {
-        let (repository, place) = tag.strip_prefix(TAG)?.split_once('#')?;
+        let (repository, rest) = tag.strip_prefix(TAG)?.split_once('#')?;
         let mut parts = repository.splitn(3, '/').map(str::to_owned);
-        let (number, thread) = match place.split_once('@') {
-            Some((number, thread)) => (number, Some(thread.to_owned())),
-            None => (place, None),
+        let (number, place) = match rest.split_once('@') {
+            Some((number, place)) => (number, Some(place.to_owned())),
+            None => (rest, None),
         };
         Some(About {
             repository: Repository {
@@ -66,7 +66,7 @@ impl About {
                 name: parts.next()?,
             },
             number: number.parse().ok()?,
-            thread,
+            place,
         })
     }
 }
@@ -142,31 +142,56 @@ fn notify(news: &News, cx: &mut App) {
     }
     let who = news.who.as_deref().unwrap_or("someone");
     let mut body = format!("#{} {} ({})", news.number, news.title, news.repository);
-    let mut thread = None;
-    let title = match &news.what {
+    let mut place = news.comment.clone();
+    let mut text = String::new();
+    let did = match &news.what {
         What::Asked => {
             body = format!("{body} by {who}");
-            "detente: your review is asked for".to_owned()
+            "your review is asked for".to_owned()
         }
-        What::Replied { thread: of, text } => {
-            thread = Some(of.clone());
-            let line = text.lines().find(|line| !line.trim().is_empty());
-            let line: String = line.unwrap_or_default().trim().chars().take(200).collect();
-            body = format!("{line}\n{body}");
-            format!("detente: {who} replied")
+        What::Replied { thread, text: of } => {
+            place = Some(thread.clone());
+            text.clone_from(of);
+            format!("{who} replied")
         }
-        What::Reviewed { approved: true } => format!("detente: {who} approved"),
-        What::Reviewed { approved: false } => format!("detente: {who} asked for changes"),
+        What::Named { thread, text: of } => {
+            place = thread.clone().or(place);
+            text.clone_from(of);
+            format!("{who} mentioned you")
+        }
+        What::Commented { text: of } => {
+            text.clone_from(of);
+            format!("{who} commented")
+        }
+        What::Reviewed {
+            verdict,
+            text: of,
+            comments,
+        } => {
+            text = match (of.trim(), comments) {
+                ("", 1..) => crate::activity::counted(*comments as usize, "comment"),
+                _ => of.clone(),
+            };
+            match verdict {
+                Verdict::Approved => format!("{who} approved"),
+                Verdict::ChangesAsked => format!("{who} asked for changes"),
+                Verdict::Commented => format!("{who} reviewed"),
+            }
+        }
     };
+    if let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) {
+        let line: String = line.chars().take(200).collect();
+        body = format!("{line}\n{body}");
+    }
     let about = About {
         repository: news.repository.clone(),
         number: news.number,
-        thread,
+        place,
     };
     crate::notify::listen(cx);
     cx.show_system_notification(SystemNotification {
         tag: about.tag().into(),
-        title: title.into(),
+        title: format!("detente: {did}").into(),
         body: body.into(),
         actions: Vec::new(),
     });
@@ -175,12 +200,14 @@ fn notify(news: &News, cx: &mut App) {
 /// Shows what a clicked notification is about, in the window in front or a new one.
 pub(crate) fn clicked(about: About, cx: &mut App) {
     cx.spawn(async move |cx| {
+        let comment = about.place.as_deref().and_then(comment_at);
+        let thread = about.place.filter(|_| comment.is_none());
         let link = Link::Pull {
             repository: Some(about.repository),
             number: about.number,
-            comment: None,
+            comment,
         };
-        if let Err(error) = crate::links::open(link, about.thread, cx).await {
+        if let Err(error) = crate::links::open(link, thread, cx).await {
             log::error!("{error}");
         }
     })

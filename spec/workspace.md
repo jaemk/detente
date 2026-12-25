@@ -290,13 +290,14 @@ or pull request. On macOS they are sent only from an app bundle
 
 With `notify.reviews` the app asks GitHub every 3 minutes (15 after it could not) what others did
 (`Client::news`, `crates/detente-gui/src/news.rs`): open pull requests that ask for the user's
-review, replies in threads the user wrote in, and reviews that approve or ask for changes in the
-user's pull requests, in the 10 updated last. It asks the host of the repository in front, else
-github.com. Each is told of once, a review request again when it is made again; what is there at
-the first read, and what is in the pull request in front of the active window, is not. The tag is
-`news:HOST/OWNER/NAME#NUMBER`, with `@THREAD` for a reply; clicking it opens the pull request as a
-link does (WORKSP-17), and goes to the thread once it is read
-(`crates/detente-gui/tests/news.rs`).
+review, replies in threads the user wrote in, comments that name the user as `@login`, and in the
+user's pull requests reviews, replies in any thread, and comments of people (not of bots), in the 10
+updated last. The body has the first line of what was written. It asks the host of the repository in
+front, else github.com. Each is told of once, a review request again when it is made again; what is
+there at the first read, and what is in the pull request in front of the active window, is not. The
+tag is `news:HOST/OWNER/NAME#NUMBER`, with `@THREAD` for a reply and `@issuecomment-ID` or
+`@pullrequestreview-ID` for a comment or a review; clicking it opens the pull request as a link does
+(WORKSP-17), and goes to that once it is read (`crates/detente-gui/tests/news.rs`).
 
 A view opened by a command of an agent session (AGENT-1) has a dot before its tab's label, and
 `agent: true` in `get_layout`'s views; one opened by `detente open` or in the window does not
