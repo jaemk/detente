@@ -536,6 +536,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   It found none, as sending them unticks them.
 - An agent waiting for you to decide on a patch is told when it could not be applied, and why. It went on
   waiting while only the window showed the error.
+- In a file tab restored from the last run, Preview of Replace Everywhere and a click on a test's mark did
+  nothing.
 
 ## [0.16.0] - 2026-12-24
 
