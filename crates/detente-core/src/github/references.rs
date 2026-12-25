@@ -2,6 +2,7 @@
 //! an address on it is shown by its name, and `:name:` is an emoji.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 /// HTML elements whose text is left as it is.
 const VERBATIM: [&str; 3] = ["a", "code", "pre"];
@@ -52,6 +53,44 @@ pub fn link_references(markdown: &str, page: &str) -> String {
     }
     link_paragraph(&mut paragraph, repository, host, &mut out);
     out
+}
+
+/// Where plain `text`, as a commit's message, names a page, and the page: web addresses, and with
+/// the URL of a `repository` on GitHub also `#N` and whole commit hashes of it, `OWNER/NAME#N`, and
+/// `OWNER/NAME@HASH`.
+pub fn plain_links(text: &str, repository: Option<&str>) -> Vec<(Range<usize>, String)> {
+    let addresses = crate::links::addresses(text);
+    let mut addresses = addresses.into_iter().peekable();
+    let host = repository.and_then(|url| url.rsplitn(3, '/').nth(2));
+    let of = repository.zip(host);
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        if let Some(range) = addresses.next_if(|range| range.start == at) {
+            at = range.end;
+            let url = text[range.clone()].to_owned();
+            found.push((range, url));
+            continue;
+        }
+        let (rest, before) = (&text[at..], text[..at].chars().next_back());
+        let named = of.and_then(|(repository, host)| match c {
+            '#' => reference(rest, before, repository, host),
+            c if c.is_ascii_alphanumeric() && starts_word(before) => {
+                let (length, link) = word(rest, repository, host)?;
+                let (_, target) = link.strip_suffix(')')?.rsplit_once("](")?;
+                Some((length, target.to_owned()))
+            }
+            _ => None,
+        });
+        match named {
+            Some((length, url)) => {
+                found.push((at..at + length, url));
+                at += length;
+            }
+            None => at += c.len_utf8(),
+        }
+    }
+    found
 }
 
 /// The repository's URL and the host's, of a pull request's or an issue's URL.
@@ -466,6 +505,33 @@ mod tests {
     use super::*;
 
     const PAGE: &str = "https://github.com/o/n/pull/12";
+
+    #[test]
+    fn plain_text_links_what_it_names() {
+        let hash = "0123456789abcdef0123456789abcdef01234567";
+        let text = format!(
+            "é (#12), a/b#3, a/b@{hash}. Reverts {hash}\nhttps://x.y/#4 and `#5`, not a#6, @who, #0, or 0123456"
+        );
+        let found = |repository: Option<&str>| -> Vec<(String, String)> {
+            (plain_links(&text, repository).into_iter())
+                .map(|(range, url)| (text[range].to_owned(), url))
+                .collect()
+        };
+        let on = "https://github.com";
+        let is = |said: &str, url: String| (said.to_owned(), url);
+        assert_eq!(
+            found(Some("https://github.com/o/n")),
+            [
+                is("#12", format!("{on}/o/n/issues/12")),
+                is("a/b#3", format!("{on}/a/b/issues/3")),
+                is(&format!("a/b@{hash}"), format!("{on}/a/b/commit/{hash}")),
+                is(hash, format!("{on}/o/n/commit/{hash}")),
+                is("https://x.y/#4", "https://x.y/#4".into()),
+                is("#5", format!("{on}/o/n/issues/5")),
+            ]
+        );
+        assert_eq!(found(None), [is("https://x.y/#4", "https://x.y/#4".into())]);
+    }
 
     fn issue(n: u64) -> String {
         format!("[#{n}](https://github.com/o/n/issues/{n})")

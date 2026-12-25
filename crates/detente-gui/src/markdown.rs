@@ -88,10 +88,10 @@ pub(crate) fn with_tasks(
 pub(crate) fn open(url: String, event: &ClickEvent, window: &mut Window, cx: &mut App) {
     let middle =
         matches!(event, ClickEvent::Mouse(click) if click.up.button == MouseButton::Middle);
-    if middle || event.modifiers().secondary(cx) || !detente_core::links::shown_here(&url) {
-        return cx.open_url(&url);
+    match middle || event.modifiers().secondary(cx) {
+        true => cx.open_url(&url),
+        false => crate::links::go_to(url, window, cx),
     }
-    window.dispatch_action(Box::new(crate::links::OpenPage { url }), cx);
 }
 
 /// `view` with alerts, `<details>`, and code drawn as the app does, code with a button that copies

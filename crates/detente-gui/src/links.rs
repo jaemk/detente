@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use detente_core::git::Repo;
 use detente_core::github::{PullRequest, Repository};
 use detente_core::links::{self, Link, Place};
+use gpui::component::ActiveTheme;
 use gpui::{App, AsyncApp, Context, Window};
 
 use crate::diff::GoTo;
@@ -27,6 +28,47 @@ pub struct FollowLink {
 #[action(namespace = detente, no_json, no_register)]
 pub struct OpenPage {
     pub url: String,
+}
+
+/// Opens `url`, which a text links to: in the app when it shows what is there, else in the
+/// browser.
+pub(crate) fn go_to(url: String, window: &mut Window, cx: &mut App) {
+    match links::shown_here(&url) {
+        true => window.dispatch_action(Box::new(OpenPage { url }), cx),
+        false => cx.open_url(&url),
+    }
+}
+
+/// Plain `text`, as a commit's message, with what it names as links
+/// ([`detente_core::github::plain_links`]): a click opens one, with secondary held in the browser.
+/// `repository` is the URL on GitHub of the one it is of.
+pub(crate) fn linked(
+    id: impl Into<gpui::ElementId>,
+    text: String,
+    repository: Option<&str>,
+    cx: &App,
+) -> gpui::InteractiveText {
+    let (ranges, urls): (Vec<_>, Vec<_>) =
+        (detente_core::github::plain_links(&text, repository).into_iter()).unzip();
+    let color = cx.theme().link;
+    let style = gpui::HighlightStyle {
+        color: Some(color),
+        underline: Some(gpui::UnderlineStyle {
+            thickness: gpui::px(1.),
+            color: Some(color.opacity(0.5)),
+            wavy: false,
+        }),
+        ..Default::default()
+    };
+    let styles: Vec<_> = ranges.iter().map(|range| (range.clone(), style)).collect();
+    let text = gpui::StyledText::new(text).with_highlights(styles);
+    gpui::InteractiveText::new(id, text).on_click(ranges, move |at, window, cx| {
+        match urls.get(at).cloned() {
+            Some(url) if window.modifiers().secondary(cx) => cx.open_url(&url),
+            Some(url) => go_to(url, window, cx),
+            None => {}
+        }
+    })
 }
 
 /// What is done with a link whose repository is in no folder known.

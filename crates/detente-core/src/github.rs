@@ -32,7 +32,7 @@ pub use inbox::{Notice, Subject};
 pub use installed::{Installed, Lacking};
 pub use new_pull::{Brings, HeadBranch, OpenBranch, PullTarget, PullTemplate, suggest};
 pub use news::{News, Told, What};
-pub use references::{link_references, with_emoji};
+pub use references::{link_references, plain_links, with_emoji};
 pub use rules::Rules;
 pub use stack::{Joining, Merging, Stack, StackPlace, Stacked};
 pub use tasks::{Described, Task, task_at};
