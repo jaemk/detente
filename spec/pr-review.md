@@ -80,8 +80,8 @@ pull request that changed since it was viewed has a dot: the recently viewed are
 (`Viewed::viewed_at`), a pull request showing in front counts as viewed each time it is read,
 and one never viewed has no dot. Above a search's results, Author puts `author:` at the end of
 the box for a login, Label lists the repository's labels in their colors, under a box that
-narrows them (`enter` picks the first), each adding or taking out its `label:"NAME"`, and Draft
-(pull requests) does the same with `draft:true`. The sort button beside the count puts a
+narrows them (`enter` picks the first), each adding or taking out its `label:"NAME"`, and
+Assigned and Draft (of pull requests) do the same with `assignee:@me` and `draft:true`. The sort button beside the count puts a
 `sort:VALUE` in the box; without one the newest updated come first (`Client::search`). What the
 box says is the whole filter. NextReview
 (`secondary-alt-n`) opens the pull request after the shown one, around the list's end, of those

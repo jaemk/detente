@@ -8,8 +8,11 @@ use gpui::{AssetSource, SharedString};
 gpui::assets::icon_assets!(
     Extra,
     [
+        CaseSensitive,
         CheckCheck,
         ChevronsDownUp,
+        Regex,
+        WholeWord,
         Circle,
         CircleDot,
         ListTree,
@@ -46,6 +49,7 @@ gpui::assets::icon_assets!(
         FileLock,
         FileTerminal,
         FlaskConical,
+        Highlighter,
         Columns2,
         GalleryVertical,
         Pencil,

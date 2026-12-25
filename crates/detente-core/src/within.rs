@@ -183,7 +183,10 @@ mod tests {
             let expected: Vec<&str> = expected.iter().map(|n| FILES[*n]).collect();
             let held: Vec<&str> = (FILES.into_iter().filter(|f| within.holds(f))).collect();
             assert_eq!(held, expected, "{typed:?}");
-            let found = repo.find(None, "held", &within, 99).unwrap().text;
+            let found = (repo
+                .find(None, "held", Default::default(), &within, 99)
+                .unwrap())
+            .text;
             let found: Vec<_> = (found.iter()).map(|at| at.path.to_str().unwrap()).collect();
             assert_eq!(found, expected, "{typed:?}, as git has it");
             assert_eq!(within.is_everything(), expected.len() == FILES.len());

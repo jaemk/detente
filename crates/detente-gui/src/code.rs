@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::git::{Error, NOT_TEXT, Repo};
+use detente_core::matching::{Matcher, Matching};
 use detente_core::navigate::{Declared, Location, word_at};
 use detente_core::within::Within;
 
@@ -274,7 +275,7 @@ const FIND_LIMIT: usize = 100;
 const FIND_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// The last search everywhere, which the next one starts with when nothing is selected.
-struct LastFind(String);
+struct LastFind(String, Matching);
 
 impl gpui::Global for LastFind {}
 
@@ -474,8 +475,12 @@ pub struct CodeView {
     pub symboling: bool,
     /// Whether the search box finds text to replace (NAVIGA-13), while finding.
     replacing: bool,
-    /// Which occurrences of it are replaced.
-    pub matching: detente_core::replace::Matching,
+    /// What a search everywhere, or a replacement, takes for a match.
+    pub matching: Matching,
+    /// What found the lines the picker lists, to fill what it matched.
+    found: Option<Matcher>,
+    /// Why the search failed, e.g. what is typed is no regular expression.
+    find_error: Option<String>,
     /// The box holding what replaces it.
     pub replace_box: Entity<InputState>,
     /// The code actions the picker lists, while it lists them, and the server offering them.
@@ -811,11 +816,9 @@ impl CodeView {
             outline: Vec::new(),
             symboling: false,
             replacing: false,
-            // Text in another case is seldom meant.
-            matching: detente_core::replace::Matching {
-                case: true,
-                word: false,
-            },
+            matching: Matching::default(),
+            found: None,
+            find_error: None,
             replace_box: replace::replace_box(window, cx),
             actions: Vec::new(),
             acting_with: None,
@@ -1372,11 +1375,20 @@ impl CodeView {
         self.clear_choices();
         self.choices_title = "Find everywhere".into();
         // The selected text, else the last search (in any view), else the word at the cursor.
-        let word = self
+        let (word, matching) = (self
             .selected_line(cx)
-            .or_else(|| cx.try_global::<LastFind>().map(|last| last.0.clone()))
-            .or_else(|| self.word_at_cursor(cx))
-            .unwrap_or_default();
+            .map(|text| (text, Matching::default())))
+        .or_else(|| {
+            cx.try_global::<LastFind>()
+                .map(|last| (last.0.clone(), last.1))
+        })
+        .unwrap_or_else(|| {
+            (
+                self.word_at_cursor(cx).unwrap_or_default(),
+                Matching::default(),
+            )
+        });
+        self.matching = matching;
         self.find_box.update(cx, |input, cx| {
             input.set_placeholder("Find files and text", window, cx);
             input.set_value(word, window, cx);
@@ -1556,10 +1568,10 @@ impl CodeView {
             return;
         }
         let files = self.files(cx);
-        let replacing = self.replacing.then_some(self.matching);
+        let (replacing, matching) = (self.replacing, self.matching);
         let within = self.within(cx);
         self.searching = Some(query.clone());
-        cx.set_global(LastFind(query.clone()));
+        cx.set_global(LastFind(query.clone(), matching));
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(FIND_DELAY).await;
@@ -1574,8 +1586,8 @@ impl CodeView {
                 .background_executor()
                 .spawn(async move {
                     match replacing {
-                        Some(matching) => files.find_lines(&asked, matching, &within),
-                        None => files.find(&asked, &within),
+                        true => files.find_lines(&asked, matching, &within),
+                        false => files.find(&asked, matching, &within),
                     }
                 })
                 .await;
@@ -1587,17 +1599,34 @@ impl CodeView {
                 let pick = std::mem::take(&mut this.pick_found);
                 match found {
                     Ok(found) => {
-                        this.list_found(found, &query, cx);
+                        this.list_found(found, &query, matching, cx);
                         if pick && !this.choices.is_empty() {
                             this.pick(0, window, cx);
                         }
                     }
-                    Err(error) => this.status = error.to_string(),
+                    Err(error) => {
+                        this.clear_choices();
+                        this.choices_title = "Nothing searched".into();
+                        this.find_error = Some(error.to_string());
+                    }
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Changes what the search everywhere takes for a match, and searches again.
+    pub(crate) fn match_as(
+        &mut self,
+        change: impl FnOnce(&mut Matching),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.finds_in_files() {
+            change(&mut self.matching);
+            self.find_run(window, cx);
+        }
     }
 
     /// Goes to the highlighted result of a search everywhere and closes it.
@@ -2839,12 +2868,10 @@ impl CodeView {
     /// What the picker fills in `line`: the search everywhere's text, or the identifier whose
     /// references are listed.
     pub fn picker_fills(&self, line: &str) -> Vec<std::ops::Range<usize>> {
-        match self.found_word {
-            _ if self.is_replacing() => {
-                detente_core::replace::places(line, &self.found_query, self.matching)
-            }
-            true => word_matches(line, &self.found_query),
-            false => matches_in(line, &self.found_query),
+        match (&self.found, self.found_word) {
+            (Some(found), _) => found.places(line),
+            (None, true) => word_matches(line, &self.found_query),
+            (None, false) => matches_in(line, &self.found_query),
         }
     }
 

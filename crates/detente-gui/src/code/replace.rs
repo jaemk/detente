@@ -1,10 +1,9 @@
 //! Replace everywhere (NAVIGA-13): the search everywhere's picker with a second box, listing the
 //! lines that would change. What it would do is then shown as a proposed patch is (AGENT-7).
 
-use detente_core::replace::Matching;
+use detente_core::matching::Matching;
 use detente_core::within::Within;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{Input, InputState};
 use gpui::component::{ActiveTheme, Sizable, h_flex};
 use gpui::{
@@ -56,6 +55,8 @@ impl CodeView {
         self.find_start(window, cx);
         self.replacing = true;
         self.choices_title = "Replace everywhere".into();
+        // Text in another case is seldom meant.
+        self.matching.case = true;
         self.find_box.update(cx, |input, cx| {
             input.set_placeholder("Find text", window, cx);
         });
@@ -101,44 +102,14 @@ impl CodeView {
         cx.notify();
     }
 
-    /// The box of what replaces the text, which occurrences count, and the button showing the
-    /// changes.
+    /// The box of what replaces the text, the one of the files, and the button showing the changes.
     pub(super) fn replace_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let Matching { case, word } = self.matching;
         h_flex()
             .gap_3()
             .px_2()
             .pb_1()
             .child(div().flex_1().child(Input::new(&self.replace_box).small()))
             .child(self.within_part(cx.theme().muted_foreground))
-            .child(
-                div()
-                    .debug_selector(|| "replace-case".into())
-                    .text_xs()
-                    .child(
-                        Checkbox::new("replace-case")
-                            .label("Match case")
-                            .checked(case)
-                            .on_click(cx.listener(|this, on: &bool, window, cx| {
-                                this.matching.case = *on;
-                                this.find_run(window, cx);
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "replace-word".into())
-                    .text_xs()
-                    .child(
-                        Checkbox::new("replace-word")
-                            .label("Whole word")
-                            .checked(word)
-                            .on_click(cx.listener(|this, on: &bool, window, cx| {
-                                this.matching.word = *on;
-                                this.find_run(window, cx);
-                            })),
-                    ),
-            )
             .child(
                 Button::new("replace-preview")
                     .primary()

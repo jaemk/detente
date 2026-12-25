@@ -97,6 +97,9 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `down` | `SelectNext` | Highlight the next item of a picker or list. |
 | `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
 | `escape` | `Cancel` | Close a picker, or leave a list. |
+| `alt-cmd-c / alt-c` | `MatchCase` | Find Everywhere and Replace Everywhere match only the same case, or any again. |
+| `alt-cmd-w / alt-w` | `MatchWholeWord` | Find Everywhere and Replace Everywhere match only whole words, or any text again. |
+| `alt-cmd-r / alt-r` | `MatchExpression` | Find Everywhere and Replace Everywhere read the text as a regular expression, or as it is again. |
 
 ## `Question`
 

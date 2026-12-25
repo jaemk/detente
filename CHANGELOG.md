@@ -40,6 +40,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   uncommitted changes, its pull requests, and its commit graph, with their keys.
 - A box beside the one of Find Everywhere and Replace Everywhere names the folders, files, or patterns to
   look in (`src, *.rs, !*.snap`). Find in Folder... in the file tree's right-click menu fills it.
+- Find Everywhere and Replace Everywhere match the same case, whole words, or a regular expression, by
+  buttons after the box or `alt-c`, `alt-w`, and `alt-r` (with `cmd` on macOS). What replaces an expression
+  can have its groups, as `$1` or `${name}`.
+- Assigned over the pull requests and issues searched lists those assigned to you.
 - Copy GitHub Link copies the link to the selected lines, and the file tree's right-click menu opens a file
   or folder on GitHub.
 
@@ -85,6 +89,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of each.
 - Compare With, History, and the lists of branches and stashes open at once, saying they are read, and
   take what is typed meanwhile. Nothing showed until they were read, and keys went to the view.
+- Rows of the activity list have an icon for what was done and name the file before its folder. The folder
+  came first and cut the name off.
 - The list of a tour's steps gives the first line of each note in place of its file and lines.
 - The titles of findings, patches, and a question's options show code between backticks as code, and a
   place of one line is `a.rs:20`.

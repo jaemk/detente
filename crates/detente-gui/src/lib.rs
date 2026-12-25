@@ -178,6 +178,13 @@ actions!(
         /// Replace text in the tracked files of the work tree: type both, then choose the files
         /// in a diff of the changes (NAVIGA-13).
         ReplaceEverywhere,
+        /// Find Everywhere and Replace Everywhere match only the same case, or any again.
+        MatchCase,
+        /// Find Everywhere and Replace Everywhere match only whole words, or any text again.
+        MatchWholeWord,
+        /// Find Everywhere and Replace Everywhere read the text as a regular expression, or as it
+        /// is again.
+        MatchExpression,
         /// List the shown file's declarations in a picker, filtered as one types (NAVIGA-6).
         Outline,
         /// List the repository's declarations whose name holds what is typed, in a picker: the
@@ -956,6 +963,21 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("down", SelectNext, Some(PICKER_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(PICKER_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(PICKER_CONTEXT)),
+        KeyBinding::new(
+            secondary("cmd-alt-c", "alt-c"),
+            MatchCase,
+            Some(PICKER_CONTEXT),
+        ),
+        KeyBinding::new(
+            secondary("cmd-alt-w", "alt-w"),
+            MatchWholeWord,
+            Some(PICKER_CONTEXT),
+        ),
+        KeyBinding::new(
+            secondary("cmd-alt-r", "alt-r"),
+            MatchExpression,
+            Some(PICKER_CONTEXT),
+        ),
         KeyBinding::new("left", SelectPrevious, Some(QUESTION_CONTEXT)),
         KeyBinding::new("right", SelectNext, Some(QUESTION_CONTEXT)),
         KeyBinding::new("shift-tab", SelectPrevious, Some(QUESTION_CONTEXT)),

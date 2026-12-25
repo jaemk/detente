@@ -1060,6 +1060,62 @@ fn find_everywhere_looks_in_the_files_named(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn find_everywhere_matches_as_chosen(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let d = dir.path();
+    std::fs::write(d.join("notes.md"), "Helper 12\nhelpers 3\n").unwrap();
+    git(d, &["add", "."]);
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 4));
+    let found = |keys: &str, typed: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.simulate_input(typed);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            (v.choices.iter())
+                .map(|at| format!("{}:{}", at.path.display(), at.line + 1))
+                .collect::<Vec<_>>()
+        })
+    };
+    let find = format!("{}-shift-f", detente_gui::SECONDARY);
+    let (case, word, regex) = match detente_gui::SECONDARY {
+        "cmd" => ("cmd-alt-c", "cmd-alt-w", "cmd-alt-r"),
+        _ => ("alt-c", "alt-w", "alt-r"),
+    };
+    let all = ["lib.rs:1", "main.rs:2", "notes.md:1", "notes.md:2"];
+    assert_eq!(found(&find, "", cx), all);
+    assert_eq!(found(case, "", cx), ["lib.rs:1", "main.rs:2", "notes.md:2"]);
+    assert_eq!(found(word, "", cx), ["lib.rs:1", "main.rs:2"]);
+    assert_eq!(found(case, "", cx), ["lib.rs:1", "main.rs:2", "notes.md:1"]);
+    cx.simulate_keystrokes(word);
+
+    // An expression, of paths too; what it matches is filled.
+    let typed = "helpers? \\d+$";
+    assert_eq!(found("", typed, cx), Vec::<String>::new());
+    assert_eq!(found(regex, "", cx), ["notes.md:1", "notes.md:2"]);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.picker_fills("helpers 3"), vec![0..9]);
+    });
+    cx.simulate_keystrokes("secondary-a");
+    assert_eq!(found("", "^(lib|main)\\.", cx), ["lib.rs:1", "main.rs:1"]);
+    cx.simulate_keystrokes("secondary-a");
+    assert_eq!(found("", "(lib", cx), Vec::<String>::new());
+    view.read_with(cx, |v, _| assert_eq!(v.choices_title, "Nothing searched"));
+
+    // The last search starts the next one as it was; the word at the cursor would not.
+    cx.simulate_keystrokes("secondary-a");
+    found("", "helpers? \\d", cx);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(found(&find, "", cx), ["notes.md:1", "notes.md:2"]);
+    view.read_with(cx, |v, _| assert!(v.matching.regex));
+    // Selected text is not an expression.
+    cx.simulate_keystrokes("escape shift-end");
+    found(&find, "", cx);
+    view.read_with(cx, |v, _| assert!(!v.matching.regex));
+}
+
+#[gpui::test]
 fn the_outline_lists_declarations_filtered_as_typed(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     std::fs::write(

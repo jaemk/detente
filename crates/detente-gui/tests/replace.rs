@@ -147,9 +147,9 @@ fn text_is_replaced_in_the_files_chosen_and_taken_back_one_by_one(cx: &mut TestA
     assert_eq!(lines, ["a.rs:1", "a.rs:2", "b.rs:1", "src/c.rs:2"]);
 
     // Which occurrences count changes the list, and what the picker fills.
-    s.click("replace-word");
+    s.click("match-word");
     assert_eq!(s.listed().1, ["a.rs:1", "b.rs:1", "src/c.rs:2"]);
-    s.click("replace-case");
+    s.click("match-case");
     assert_eq!(s.listed().1, ["a.rs:1", "a.rs:2", "b.rs:1", "src/c.rs:2"]);
     let code = s.code();
     s.vcx.update(|_, cx| {
@@ -192,6 +192,20 @@ fn text_is_replaced_in_the_files_chosen_and_taken_back_one_by_one(cx: &mut TestA
         let ws = s.ws.read(cx);
         assert!(ws.taken.is_none() && ws.messages.is_empty());
     });
+}
+
+#[gpui::test]
+fn what_an_expression_matches_is_replaced(cx: &mut TestAppContext) {
+    let mut s = shown(cx, None);
+    s.replace("(o)ld (\\w+)", "$2 $1");
+    assert_eq!(s.listed().1, Vec::<String>::new());
+    s.click("match-expression");
+    let (title, lines) = s.listed();
+    assert_eq!(title, "Replace everywhere: 1 line in 1 file");
+    assert_eq!(lines, ["a.rs:1"]);
+    s.click("replace-preview");
+    s.click("accept-patch");
+    assert_eq!(s.read("a.rs"), "one o\nOld older\n");
 }
 
 #[gpui::test]

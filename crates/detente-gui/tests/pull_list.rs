@@ -2712,6 +2712,10 @@ fn changed_pull_requests_are_marked_and_searches_filtered(cx: &mut TestAppContex
     );
     click(vcx, "filter-draft");
     assert_eq!(typed(vcx), "");
+    click(vcx, "filter-assigned");
+    assert_eq!(typed(vcx), "assignee:@me");
+    click(vcx, "filter-assigned");
+    assert_eq!(typed(vcx), "");
 
     // The labels are read once asked for, and one with spaces is quoted.
     click(vcx, "filter-label");

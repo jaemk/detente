@@ -297,8 +297,8 @@ view that cannot be opened again (conflicts, a proposed patch), stay dimmed unti
 cleared, and stepping skips them.
 
 Built: the panel lists each `open`, `open_diff`, `open_pr`, `highlight`, and `annotate` (with
-the note's first line) with its file or scope, lines, a bar in the highlight's style, and its
-age; previous, next, and clear icon buttons, alt-`]` and
+the note's first line) with an icon for what it was, in the highlight's style, its file by name with
+the lines, then the folder or note, and its age, the whole path on hover (`Activity::shown`); previous, next, and clear icon buttons, alt-`]` and
 alt-`[` (and `]a` and `[a` in a code view in vim mode), and a collapsible header. Stepping skips entries whose view was closed or whose
 highlight was cleared; those stay listed, dimmed (`crates/detente-gui/tests/workspace.rs`). The
 list is virtualized, keeps the latest 1,000 entries (`ACTIVITY_LIMIT`), and is drawn again every

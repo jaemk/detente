@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use crate::declarations;
 use crate::git::{Error, NOT_TEXT, Repo};
+use crate::matching::{Matcher, Matching};
 use crate::within::Within;
 
 /// A place in a file of some revision.
@@ -439,28 +440,27 @@ impl Repo {
     }
 
     /// What matches `query` in the files of `within`, in revision `rev` or in the work tree when
-    /// `None`, for a search everywhere: the files whose path holds every word of `query` (those whose name does
-    /// first), then the lines holding `query` as typed. Matching ignores case unless `query`
-    /// has an uppercase letter. Each is cut to `limit` entries; a `query` of one character
-    /// matches only paths.
+    /// `None`, for a search everywhere: the files whose path holds every word of `query` (those
+    /// whose name does first), then the lines matching `query`. Case is ignored unless `matching`
+    /// or an uppercase letter of `query` minds it; for a whole word or an expression, paths match
+    /// as lines do. Each is cut to `limit` entries; a `query` of one character matches only paths.
     pub fn find(
         &self,
         rev: Option<&str>,
         query: &str,
+        matching: Matching,
         within: &Within,
         limit: usize,
     ) -> Result<Found, Error> {
         let query = query.trim();
-        if query.is_empty() {
+        let matching = matching.smart(query);
+        let Some(matcher) = Matcher::new(query, matching)? else {
             return Ok(Found::default());
-        }
-        let smart = !query.chars().any(char::is_uppercase);
-        let fold = |s: &str| {
-            if smart {
-                s.to_lowercase()
-            } else {
-                s.to_owned()
-            }
+        };
+        let as_lines = matching.word || matching.regex;
+        let fold = |s: &str| match matching.case {
+            true => s.to_owned(),
+            false => s.to_lowercase(),
         };
         let words: Vec<String> = query.split_whitespace().map(fold).collect();
         let mut files: Vec<(u8, usize, usize, PathBuf)> = self
@@ -470,6 +470,13 @@ impl Repo {
                 let shown = path.to_string_lossy();
                 if !within.holds(&shown) {
                     return None;
+                }
+                if as_lines {
+                    let matches = |text: &str| !matcher.places(text).is_empty();
+                    let named = matches(&path.file_name()?.to_string_lossy());
+                    let tier = if named { 0 } else { 1 };
+                    let length = shown.len();
+                    return (named || matches(&shown)).then_some((tier, 0, length, path));
                 }
                 let full = fold(&shown);
                 let name = fold(&path.file_name()?.to_string_lossy());
@@ -481,19 +488,7 @@ impl Repo {
         files.truncate(limit);
         let mut text = Vec::new();
         if query.chars().count() > 1 {
-            let mut args = vec!["-F"];
-            if smart {
-                args.push("-i");
-            }
-            args.extend(["-e", query]);
-            let needle = fold(query);
-            text = self.search(rev, &args, within, |line| {
-                let line = fold(line);
-                line.find(&needle)
-                    .map(|i| vec![line[..i].chars().count()])
-                    .unwrap_or_default()
-            })?;
-            text.truncate(limit);
+            text = self.lines_matching(rev, &matcher, within, limit)?;
         }
         Ok(Found {
             files: files.into_iter().map(|(_, _, _, path)| path).collect(),
@@ -1075,7 +1070,9 @@ mod tests {
         };
 
         // Without capitals case is ignored; names rank before directories, shorter first.
-        let found = repo.find(None, "token", &Within::default(), 50).unwrap();
+        let found = repo
+            .find(None, "token", Matching::default(), &Within::default(), 50)
+            .unwrap();
         assert_eq!(paths(&found), ["src/token.rs", "a_new_token.rs"]);
         assert_eq!(
             found.text,
@@ -1090,22 +1087,32 @@ mod tests {
         assert_eq!(
             paths(
                 &repo
-                    .find(None, "lexer parse", &Within::default(), 50)
+                    .find(
+                        None,
+                        "lexer parse",
+                        Matching::default(),
+                        &Within::default(),
+                        50
+                    )
                     .unwrap()
             ),
             ["src/parse/lexer.rs"]
         );
         // A capital makes it exact.
-        let found = repo.find(None, "Token", &Within::default(), 50).unwrap();
+        let found = repo
+            .find(None, "Token", Matching::default(), &Within::default(), 50)
+            .unwrap();
         assert_eq!(found.text, [at("src/parse/lexer.rs", 0, 4)]);
         assert!(found.files.is_empty());
         // One character matches paths only; limits cut each list; revisions list their own.
         assert_eq!(
-            repo.find(None, "x", &Within::default(), 50).unwrap().text,
+            repo.find(None, "x", Matching::default(), &Within::default(), 50)
+                .unwrap()
+                .text,
             []
         );
         assert_eq!(
-            repo.find(None, "token", &Within::default(), 1)
+            repo.find(None, "token", Matching::default(), &Within::default(), 1)
                 .unwrap()
                 .text
                 .len(),
@@ -1114,41 +1121,68 @@ mod tests {
         assert_eq!(
             paths(
                 &repo
-                    .find(Some("HEAD"), "token", &Within::default(), 50)
+                    .find(
+                        Some("HEAD"),
+                        "token",
+                        Matching::default(),
+                        &Within::default(),
+                        50
+                    )
                     .unwrap()
             ),
             ["src/token.rs"]
         );
         assert_eq!(
-            repo.find(None, "  ", &Within::default(), 50).unwrap(),
+            repo.find(None, "  ", Matching::default(), &Within::default(), 50)
+                .unwrap(),
             Found::default()
         );
 
         // A word's characters in order but apart match too, after those as written: in the
         // name before in the path, tighter first.
         assert_eq!(
-            paths(&repo.find(None, "lxr", &Within::default(), 50).unwrap()),
+            paths(
+                &repo
+                    .find(None, "lxr", Matching::default(), &Within::default(), 50)
+                    .unwrap()
+            ),
             ["src/parse/lexer.rs"]
         );
         assert_eq!(
-            paths(&repo.find(None, "srctok", &Within::default(), 50).unwrap()),
+            paths(
+                &repo
+                    .find(None, "srctok", Matching::default(), &Within::default(), 50)
+                    .unwrap()
+            ),
             ["src/token.rs"]
         );
         assert_eq!(
-            paths(&repo.find(None, "tkn", &Within::default(), 50).unwrap()),
+            paths(
+                &repo
+                    .find(None, "tkn", Matching::default(), &Within::default(), 50)
+                    .unwrap()
+            ),
             ["src/token.rs", "a_new_token.rs"]
         );
         assert_eq!(
-            paths(&repo.find(None, "rs", &Within::default(), 50).unwrap()),
+            paths(
+                &repo
+                    .find(None, "rs", Matching::default(), &Within::default(), 50)
+                    .unwrap()
+            ),
             ["src/token.rs", "a_new_token.rs", "src/parse/lexer.rs"]
         );
         // Far apart they only do at the starts of the path's parts.
         assert_eq!(
-            paths(&repo.find(None, "spl", &Within::default(), 50).unwrap()),
+            paths(
+                &repo
+                    .find(None, "spl", Matching::default(), &Within::default(), 50)
+                    .unwrap()
+            ),
             ["src/parse/lexer.rs"]
         );
         assert!(
-            repo.find(None, "sarlx", &Within::default(), 50)
+            repo.find(None, "sarlx", Matching::default(), &Within::default(), 50)
                 .unwrap()
                 .files
                 .is_empty()

@@ -36,6 +36,7 @@ pub mod language;
 pub mod links;
 pub mod lsp;
 pub mod markdown;
+pub mod matching;
 pub mod mcp;
 pub mod merge;
 pub mod moved;
