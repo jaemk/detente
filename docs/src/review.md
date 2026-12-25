@@ -21,9 +21,9 @@ For You lists the pull requests of every repository that ask for your review, le
 
 Inbox there lists your unread GitHub notifications. A click opens one, at its latest comment, and marks it read, and the check mark takes it out of the inbox. GitHub does not give notifications to a sign in with the GitHub App or to a fine-grained token: use the `gh` CLI's sign in or a classic token.
 
-`secondary-alt-n`, or Review > Next Review, opens the next pull request that asks for your review, of those For You lists while it shows, else of the listed repository. Once you submit a review, the header offers the next one and says how many are left.
+`secondary-alt-n`, or Review > Next Review, opens the next pull request that asks for your review, of those For You lists while it shows, else of the listed repository. A stack is gone through from its lowest up. Once you submit a review, the header offers the next one and says how many are left.
 
-A pull request in a stack (GitHub's, or opened into another open one's branch) says its place after its base in the header, e.g. `2 of 3`. Click it to list them and go to one. Pull Request > Next in the Stack and Previous in the Stack go one up and one down. Each one's diff is only its own changes.
+The lists join the pull requests of a stack with a line, the highest first. One in a stack (GitHub's, or opened into another open one's branch) says its place after its base in the header, e.g. `2 of 3`. Click it to list them and go to one. Pull Request > Next in the Stack and Previous in the Stack go one up and one down. Each one's diff is only its own changes.
 
 The conversation has a Stack card with each of them: its state, reviews, checks, and size. Link on GitHub makes them a stack on GitHub, and Unlink takes it apart. Merging one in a stack on GitHub merges those below it too, and Actions says which, and what is in the way.
 

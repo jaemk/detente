@@ -89,6 +89,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   errors.
 - The lines changed since the last commit are marked beside a file's scrollbar too.
 - Vim's `/` and `?` show what they find as it is typed, and which match it is of how many.
+- The lists of pull requests keep those of a stack together, joined by a line, and say the branch of your
+  own. Next Review goes through a stack from its lowest up.
 
 ### Changed
 

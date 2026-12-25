@@ -34,7 +34,7 @@ pub use new_pull::{Brings, HeadBranch, OpenBranch, PullTarget, PullTemplate, sug
 pub use news::{News, Told, What};
 pub use references::{link_references, plain_links, with_emoji};
 pub use rules::Rules;
-pub use stack::{Joining, Merging, Stack, StackPlace, Stacked};
+pub use stack::{Branches, Joining, Merging, Stack, StackPlace, Stacked, stack_order};
 pub use tasks::{Described, Task, task_at};
 pub use timeline::{
     Check, Event, Label, Person, Reviewer, TimelineItem, row_labels, row_summary, rows,
@@ -789,8 +789,9 @@ fn pull_item_fields(place: &str) -> String {
     format!(
         "number title url isDraft state updatedAt mergeable additions deletions \
          author {{ login ... on User {{ name }} }} labels(first: 5) {{ nodes {{ name color }} }} \
-         comments {{ totalCount }} {} {CHECKS_STATE_FIELDS} {place}",
-        Reviews::FIELDS
+         comments {{ totalCount }} {} {CHECKS_STATE_FIELDS} {} {place}",
+        Reviews::FIELDS,
+        Branches::FIELDS
     )
 }
 
@@ -821,6 +822,7 @@ fn read_item(node: &Value) -> Result<Item, String> {
         url: node["url"].as_str().unwrap_or_default().to_owned(),
         reviews: Reviews::read(node),
         checks_state: timeline::checks(node).0,
+        branches: Branches::read(node),
         stack: StackPlace::read(node),
         conflicts: node["mergeable"] == "CONFLICTING",
         lines: node["additions"].as_u64().zip(node["deletions"].as_u64()),
@@ -879,6 +881,9 @@ pub struct PullSummary {
     /// As [`PullRequest::checks_state`]; `None` without checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks_state: Option<String>,
+    /// None on an issue, and until they are read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branches: Option<Branches>,
     /// Its place in a stack on GitHub.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stack: Option<StackPlace>,
@@ -902,8 +907,9 @@ impl PullSummary {
         format!(
             "number title url isDraft updatedAt state mergeable additions deletions \
              comments {{ totalCount }} author {{ login ... on User {{ name }} }} \
-             {} {CHECKS_STATE_FIELDS} {place}",
-            Reviews::FIELDS
+             {} {CHECKS_STATE_FIELDS} {} {place}",
+            Reviews::FIELDS,
+            Branches::FIELDS
         )
     }
 
@@ -925,6 +931,7 @@ impl PullSummary {
             },
             reviews: Reviews::read(node),
             checks_state: timeline::checks(node).0,
+            branches: Branches::read(node),
             stack: StackPlace::read(node),
             conflicts: node["mergeable"] == "CONFLICTING",
             lines,
@@ -1098,6 +1105,9 @@ pub struct Item {
     /// As [`PullRequest::checks_state`]; `None` without checks and on an issue.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks_state: Option<String>,
+    /// None on an issue, and until they are read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branches: Option<Branches>,
     /// Its place in a stack on GitHub.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stack: Option<StackPlace>,
@@ -2806,7 +2816,7 @@ const UNREADABLE: &[&str] = &[
 ];
 
 /// Fields pull requests are listed without when the token may not read them.
-const UNLISTED: &[&str] = &["statusCheckRollup"];
+const UNLISTED: &[&str] = &["statusCheckRollup", "defaultBranchRef"];
 
 const COMMENT_FIELDS: &str = "id author { login ... on User { name } } body createdAt url state \
      viewerCanUpdate viewerCanDelete isMinimized minimizedReason viewerCanMinimize \
@@ -3263,7 +3273,7 @@ impl Client {
     }
 
     /// The open pull requests of `repository` that ask for the viewer's review, and the
-    /// viewer's own, most recently updated first (up to 50 of each).
+    /// viewer's own, most recently updated first (up to 50 of each), those of a stack together.
     pub fn pulls(&mut self, repository: &Repository) -> Result<PullLists, String> {
         self.owns(repository)?;
         let query = format!(
@@ -3291,7 +3301,8 @@ impl Client {
                 // Search can return issues, which match no fragment and come back empty.
                 .filter(|node| node.get("number").is_some())
                 .map(PullSummary::read)
-                .collect()
+                .collect::<Result<_, _>>()
+                .map(stack::by_stack)
         };
         Ok(PullLists {
             review_requested: list("requested")?,
@@ -6006,6 +6017,7 @@ mod tests {
                 "isDraft": draft, "updatedAt": "2026-12-07T00:00:00Z", "author": {"login": "a"},
                 "state": "OPEN", "mergeable": if draft { "CONFLICTING" } else { "MERGEABLE" },
                 "additions": 4, "deletions": 1, "comments": {"totalCount": 2},
+                "baseRefName": "main", "headRefName": format!("b{n}"),
                 "latestOpinionatedReviews": {"nodes": [
                     {"state": "APPROVED"}, {"state": "CHANGES_REQUESTED"}, {"state": "APPROVED"},
                     {"state": "DISMISSED"}]},
@@ -6049,6 +6061,11 @@ mod tests {
                     changes_requested: 1,
                 },
                 checks_state: Some("failure".into()),
+                branches: Some(Branches {
+                    base: "main".into(),
+                    head: "b3".into(),
+                    apart: false,
+                }),
                 stack: None,
             }]
         );

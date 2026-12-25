@@ -25,8 +25,9 @@ author, branches, and file and line counts; its description is the first card of
 conversation (REVIEW-2), which opens with the pull request when it has one, so the diff starts
 under the header. Opening it again updates its tab (`crates/detente-gui/tests/pulls.rs`). `detente review`
 without a pull request, and the MCP tool `list_pull_requests`, list the repository's open pull
-requests that ask for the viewer's review and the viewer's own, most recently updated first
-(`detente_core::github::list`), and then those of the repository opened lately with `detente
+requests that ask for the viewer's review and the viewer's own, most recently updated first with
+those of a stack together, the highest first (`detente_core::github::list`, `stack_order`), and then
+those of the repository opened lately with `detente
 review` or `open_pr`, open or not, latest first. The latest 50 are kept in
 `$XDG_STATE_HOME/detente/recent.json` (`~/.local/state` without it, or the file
 `DETENTE_RECENT` names) (`detente_core::recent`). In the window, secondary-alt-p lists the same
@@ -38,7 +39,8 @@ green check in a circle) and ask for changes (a red cross in one) by each review
 that does either (`detente_core::github::Reviews`), the combined state of its checks (a check, a
 cross, or a clock while they run, `checks_state`; left out when it has none or the token may not
 read them), and the lines it adds and deletes. A search result adds its labels, in their colors.
-The author is only the login here, to leave the labels room. What is between backticks in a title
+The author is only the login here, to leave the labels room. The viewer's own say their
+branch in its place. What is between backticks in a title
 shows as code, here, in the header, and on an issue (`chrome::title`). How long
 ago it was last updated is at the right of its title (`3d`; the minute in the tooltip). The
 recently viewed show from the disk at once, their icon muted, then as GitHub has them now, merged
@@ -86,7 +88,8 @@ Assigned and Draft (of pull requests) do the same with `assignee:@me` and `draft
 box says is the whole filter. NextReview
 (`secondary-alt-n`) opens the pull request after the shown one, around the list's end, of those
 that ask for the viewer's review: For You's while that tab shows, else the listed repository's,
-which are listed first when they are not (`crates/detente-gui/src/pulls/queue.rs`). A review
+which are listed first when they are not (`crates/detente-gui/src/pulls/queue.rs`). Those of a
+stack come the lowest first, and the one on what was just reviewed is next. A review
 submitted here, the user's or an agent's (`ReviewSent`), takes its pull request out of both, and
 its header then names the next with how many are left (`PullViewState::next_review`,
 `crates/detente-gui/tests/review_flow.rs`). Once the lists are
@@ -262,6 +265,8 @@ actions say which those are and what is in the way of each. Its base is not merg
 which leaves a stack GitHub does not merge: the actions lead to GitHub's page, which rebases it.
 The branch of one that others are opened into is not deleted after merging it, as that can
 close them. The rows of the lists of pull requests have the place in a stack on GitHub, as `2/3`.
+One opened into the branch of another open one listed (`github::Branches::on`; not a fork's branch,
+nor the default one) has a line from its icon to that one's when it is the next row, else `on #N`.
 `PullAbove` and `PullBelow` go one up and one down (`crates/detente-gui/src/diff/stack.rs`,
 `crates/detente-gui/tests/review_flow.rs`).
 

@@ -14,6 +14,7 @@ use detente_core::github::{
 };
 use detente_gui::diff::{DiffView, Finish, GitHub, PullAction};
 use detente_gui::instance::{self, Instance};
+use detente_gui::workspace::Workspace;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -441,26 +442,23 @@ fn many_files_are_marked_viewed_and_threads_resolved_at_once(cx: &mut TestAppCon
     );
 }
 
-#[gpui::test]
-fn the_next_pull_request_asking_for_review_opens_until_none_does(cx: &mut TestAppContext) {
+/// A window of a repository in `dir` where `requested` ask for review, not listed yet.
+fn asked_for_reviews<'a>(
+    cx: &'a mut TestAppContext,
+    d: &Path,
+    requested: Vec<Value>,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     cx.update(detente_gui::init);
     cx.update(|cx| cx.set_global(detente_gui::pulls::Recent(None)));
-    let dir = tempfile::tempdir().unwrap();
-    let d = dir.path();
     let (pull, base) = repository(d);
     let origin = "https://github.com/o/n.git";
     git(d, &["remote", "add", "origin", origin]);
     let head = pull.head_oid.clone();
     github(cx, move |query, vars| {
-        let listed = |n: u64| {
-            json!({"number": n, "title": format!("T{n}"), "url": "u", "isDraft": false,
-                   "updatedAt": "t", "author": {"login": "them"}})
-        };
         if query.contains("mutation") {
             return None;
         }
         let Some(number) = vars["number"].as_u64() else {
-            let requested = [1, 2, 3].map(listed);
             return Some(json!({"data": {
                 "requested": {"nodes": requested}, "mine": {"nodes": []},
             }}));
@@ -488,45 +486,82 @@ fn the_next_pull_request_asking_for_review_opens_until_none_does(cx: &mut TestAp
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
     let ws = w.workspace.clone();
     vcx.update(|_, cx| ws.update(cx, |ws, _| ws.pull_list = None));
-    let next = |vcx: &mut VisualTestContext| {
-        press(vcx, "secondary-alt-n");
-        vcx.executor()
-            .advance_clock(std::time::Duration::from_millis(200));
-        vcx.run_until_parked();
-        vcx.update(|_, cx| {
-            let ws = ws.read(cx);
-            let diff = ws.active_view().unwrap().diff().unwrap().read(cx);
-            (
-                diff.pull.as_ref().unwrap().number,
-                ws.notice.clone().unwrap_or_default(),
-            )
-        })
-    };
-    // Approves the one shown, giving the one it offers next, with how many are left.
-    let approve = |vcx: &mut VisualTestContext| {
-        let diff = vcx.update(|_, cx| ws.read(cx).active_view().unwrap().diff().unwrap().clone());
-        vcx.update(|window, cx| {
-            diff.update(cx, |d, cx| d.submit_from_box(Finish::Approve, window, cx))
-        });
-        vcx.run_until_parked();
-        assert_eq!(error(vcx, &diff), None);
-        vcx.update(|_, cx| {
-            let next = diff.read(cx).pr.next_review.clone();
-            next.map(|next| (next.number, next.title, next.left))
-        })
-    };
+    (ws, vcx)
+}
+
+/// Pull request `n`, asking for review, from the branch `head` into `base`.
+fn asking(n: u64, head: &str, base: &str) -> Value {
+    json!({"number": n, "title": format!("T{n}"), "url": "u", "isDraft": false,
+        "updatedAt": "t", "author": {"login": "them"}, "baseRefName": base, "headRefName": head})
+}
+
+/// Goes to the next pull request asking for review, giving the one shown then, and the notice.
+fn next_asking(ws: &Entity<Workspace>, vcx: &mut VisualTestContext) -> (u64, String) {
+    press(vcx, "secondary-alt-n");
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        let diff = ws.active_view().unwrap().diff().unwrap().read(cx);
+        (
+            diff.pull.as_ref().unwrap().number,
+            ws.notice.clone().unwrap_or_default(),
+        )
+    })
+}
+
+/// Approves the one shown, giving the one it offers next, with how many are left.
+fn approve(ws: &Entity<Workspace>, vcx: &mut VisualTestContext) -> Option<(u64, String, usize)> {
+    let diff = vcx.update(|_, cx| ws.read(cx).active_view().unwrap().diff().unwrap().clone());
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| d.submit_from_box(Finish::Approve, window, cx))
+    });
+    vcx.run_until_parked();
+    assert_eq!(error(vcx, &diff), None);
+    vcx.update(|_, cx| {
+        let next = diff.read(cx).pr.next_review.clone();
+        next.map(|next| (next.number, next.title, next.left))
+    })
+}
+
+#[gpui::test]
+fn the_next_pull_request_asking_for_review_opens_until_none_does(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let requested = [1, 2, 3].map(|n| asking(n, &format!("b{n}"), "main"));
+    let (ws, vcx) = asked_for_reviews(cx, dir.path(), requested.to_vec());
 
     // Listed first, when they are not.
-    assert_eq!(next(vcx), (1, String::new()));
+    assert_eq!(next_asking(&ws, vcx), (1, String::new()));
     // One passed over still asks.
-    assert_eq!(next(vcx), (2, String::new()));
-    assert_eq!(approve(vcx), Some((3, "T3".into(), 2)));
-    assert_eq!(next(vcx), (3, String::new()));
-    assert_eq!(approve(vcx), Some((1, "T1".into(), 1)));
-    assert_eq!(next(vcx), (1, String::new()));
-    assert_eq!(approve(vcx), None);
+    assert_eq!(next_asking(&ws, vcx), (2, String::new()));
+    assert_eq!(approve(&ws, vcx), Some((3, "T3".into(), 2)));
+    assert_eq!(next_asking(&ws, vcx), (3, String::new()));
+    assert_eq!(approve(&ws, vcx), Some((1, "T1".into(), 1)));
+    assert_eq!(next_asking(&ws, vcx), (1, String::new()));
+    assert_eq!(approve(&ws, vcx), None);
     let none = "no other pull request asks for your review";
-    assert_eq!(next(vcx), (1, none.into()));
+    assert_eq!(next_asking(&ws, vcx), (1, none.into()));
+}
+
+#[gpui::test]
+fn a_stack_asking_for_review_is_reviewed_from_its_lowest_up(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    // main <- a (1) <- b (2) <- c (3) <- d (4), listed the highest first, and 5 on its own.
+    let requested = vec![
+        asking(4, "d", "c"),
+        asking(3, "c", "b"),
+        asking(2, "b", "a"),
+        asking(1, "a", "main"),
+        asking(5, "e", "main"),
+    ];
+    let (ws, vcx) = asked_for_reviews(cx, dir.path(), requested);
+    let mut passed = || next_asking(&ws, vcx).0;
+    assert_eq!([passed(), passed(), passed()], [1, 2, 3]);
+    // The one on it is next, though what it was on is no longer listed.
+    assert_eq!(approve(&ws, vcx), Some((4, "T4".into(), 4)));
+    let mut passed = || next_asking(&ws, vcx).0;
+    assert_eq!([passed(), passed(), passed(), passed()], [4, 1, 2, 5]);
 }
 
 #[gpui::test]

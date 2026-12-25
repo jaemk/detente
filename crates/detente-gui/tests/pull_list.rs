@@ -2883,3 +2883,85 @@ fn a_file_name_cut_short_shows_whole_on_hover(cx: &mut TestAppContext) {
     assert!(line.size.width <= gpui::px(100.) && line.size.height > gpui::px(0.));
     assert!(extension.right() <= line.right() && extension.size.width > gpui::px(0.));
 }
+
+#[gpui::test]
+fn stacked_pull_requests_are_joined_in_the_lists(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    git(
+        d,
+        &["remote", "add", "origin", "https://github.com/o/n.git"],
+    );
+    let pull = |n: u64, head: &str, base: &str| {
+        json!({"number": n, "title": format!("T{n}"), "url": format!("u{n}"), "state": "OPEN",
+            "baseRefName": base, "headRefName": head, "updatedAt": "t",
+            "author": {"login": "me"}, "repository": {"name": "n", "owner": {"login": "o"}}})
+    };
+    // main <- a (1) <- b (2) and c (3), the newest first, with 9 between them.
+    let pulls = [
+        pull(3, "c", "a"),
+        pull(9, "x", "main"),
+        pull(2, "b", "a"),
+        pull(1, "a", "main"),
+    ];
+    cx.update(|cx| {
+        cx.set_global(Recent(None));
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let pulls = pulls.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                Ok(match body["variables"]["q"].is_string() {
+                    true => json!({"data": {"search": {"issueCount": 4, "nodes": pulls}}}),
+                    false => {
+                        json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": pulls}}})
+                    }
+                })
+            })))
+        })));
+    });
+    let open = Command::Open {
+        repo: d.to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let lines = |vcx: &mut VisualTestContext| {
+        let names = [
+            "stack-line-1",
+            "stack-line-2",
+            "stack-line-3",
+            "stack-line-9",
+        ];
+        names.map(|name| vcx.debug_bounds(name).is_some())
+    };
+    let rows = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| ws.read(cx).pull_list.as_ref().unwrap().rows())
+    };
+    // Kept together, and 2, right over 1, joined to it.
+    let kept = [3, 2, 1, 9].map(Listed::Pull);
+    assert!(rows(vcx) == kept);
+    assert_eq!(lines(vcx), [false, true, false, false]);
+
+    // Those found stay in the order asked for, joined where they are next to each other.
+    for tab in ["tab-pulls", "tab-for-you"] {
+        let tab = vcx.debug_bounds(tab).expect("the tab");
+        vcx.simulate_click(tab.center(), gpui::Modifiers::none());
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        vcx.run_until_parked();
+        assert_eq!(rows(vcx).len(), 4);
+        assert_eq!(lines(vcx), [false, true, false, false]);
+    }
+}
