@@ -3915,7 +3915,8 @@ impl Workspace {
     }
 
     /// Moves the focused pane's shown tab into a new pane beside it: to the right for
-    /// [`Direction::Row`], below for [`Direction::Column`]. A pane of one tab stays as it is.
+    /// [`Direction::Row`], below for [`Direction::Column`]. The file of a pane's only tab is shown
+    /// in both; another view has nowhere to go.
     pub fn split(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
         let focused = self.focused;
         let Some(p) = self.pane_mut(focused) else {
@@ -3924,7 +3925,10 @@ impl Workspace {
         match p.tabs.len() {
             0 => return,
             1 => {
-                self.tell("the pane has one tab; open another to split", cx);
+                match p.tabs[p.active].view.code().cloned() {
+                    Some(code) => self.split_file(&code, direction, window, cx),
+                    None => self.tell("the pane has one tab; open another to split", cx),
+                }
                 return;
             }
             _ => {}
@@ -3937,6 +3941,37 @@ impl Workspace {
         let root = std::mem::replace(&mut self.root, empty_pane(0));
         self.root = self.insert_beside(root, focused, direction, &mut new);
         self.activate(id, 0, window, cx);
+    }
+
+    /// Shows the file of `code` in a new pane beside the focused one too, at the same lines.
+    fn split_file(
+        &mut self,
+        code: &Entity<CodeView>,
+        direction: Direction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = code.read(cx);
+        // The new view would show the file as it is on disk, and either's save be over the other's.
+        if view.modified(cx) {
+            self.tell("save the file first to show it in two panes", cx);
+            return;
+        }
+        let mut at = view.here(cx);
+        if let Some(lines) = view.visible_lines(cx)
+            && !(lines.start..=lines.end).contains(&(at.line + 1))
+        {
+            (at.line, at.column) = (lines.start - 1, 0);
+        }
+        let (repo, rev) = (view.repo().clone(), view.rev.clone());
+        let text = (view.unreadable.is_none()).then(|| view.editor.read(cx).value().to_string());
+        let shown = self.in_new_pane(direction, cx, |this, pane, cx| {
+            this.show_text(repo, rev, at, text, pane, window, cx)
+                .map(|_| ())
+        });
+        if let Err(error) = shown {
+            self.tell(error, cx);
+        }
     }
 
     /// Opens the tree's file `path` in a new pane to the right of the focused one, or in the

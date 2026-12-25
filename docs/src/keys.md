@@ -301,8 +301,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-7` | `ShowTab7` | Show the focused pane's seventh tab. |
 | `secondary-8` | `ShowTab8` | Show the focused pane's eighth tab. |
 | `secondary-9` | `ShowLastTab` | Show the focused pane's last tab. |
-| `secondary-\` | `SplitRight` | Move the focused pane's shown tab into a new pane to the right. |
-| `alt-cmd-\ / ctrl-alt-\` | `SplitDown` | Move the focused pane's shown tab into a new pane below. |
+| `secondary-\` | `SplitRight` | Move the focused pane's shown tab into a new pane to the right, or show its only file in both. |
+| `alt-cmd-\ / ctrl-alt-\` | `SplitDown` | Move the focused pane's shown tab into a new pane below, or show its only file in both. |
 | `secondary-k secondary-right` | `NextPane` | Focus the next pane. |
 | `secondary-k secondary-left` | `PreviousPane` | Focus the previous pane. |
 | `secondary-k shift-right` | `MoveTabToNextPane` | Move the focused pane's shown tab to the next pane. |
@@ -533,8 +533,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-w ctrl-w` | `NextPane` | Focus the next pane. |
 | `g t` | `NextTab` | Show the focused pane's next tab, wrapping. |
 | `g shift-t` | `PreviousTab` | Show the focused pane's previous tab, wrapping. |
-| `ctrl-w v` | `SplitRight` | Move the focused pane's shown tab into a new pane to the right. |
-| `ctrl-w s` | `SplitDown` | Move the focused pane's shown tab into a new pane below. |
+| `ctrl-w v` | `SplitRight` | Move the focused pane's shown tab into a new pane to the right, or show its only file in both. |
+| `ctrl-w s` | `SplitDown` | Move the focused pane's shown tab into a new pane below, or show its only file in both. |
 | `ctrl-w c` | `CloseTab` | Close the focused pane's shown tab. |
 | `ctrl-w q` | `CloseTab` | Close the focused pane's shown tab. |
 

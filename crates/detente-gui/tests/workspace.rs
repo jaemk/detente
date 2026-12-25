@@ -988,8 +988,6 @@ fn keys_split_and_close_panes(cx: &mut TestAppContext) {
         ),
         "the shown tab moves to a new pane on the right"
     );
-    vcx.simulate_keystrokes(&format!("{secondary}-alt-\\"));
-    assert_eq!(layout(vcx).1, 2, "a pane of one tab does not split");
     vcx.simulate_keystrokes(&format!("{secondary}-k {secondary}-left"));
     assert_eq!(layout(vcx).1, 1);
     vcx.simulate_keystrokes(&format!("{secondary}-alt-\\"));
@@ -1039,6 +1037,86 @@ fn keys_split_and_close_panes(cx: &mut TestAppContext) {
         (pane(Some(3), &[], None), 3),
         "the last pane stays"
     );
+}
+
+#[gpui::test]
+fn a_panes_only_file_is_shown_in_both_when_it_is_split(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let long: String = (1..=300).map(|n| format!("line {n}\n")).collect();
+    std::fs::write(d.join("long.txt"), &long).unwrap();
+    run(
+        cx,
+        Target::Focused,
+        open(d, "long.txt", None, Some(lines(200, 200))),
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let code = |vcx: &mut VisualTestContext, id| {
+        vcx.run_until_parked();
+        ws.read_with(vcx, |ws, _| ws.view(id).unwrap().clone())
+    };
+    // The cursor's line, from 1, and whether it is in view.
+    let place = |vcx: &mut VisualTestContext, id| {
+        code(vcx, id).read_with(vcx, |v, cx| {
+            let line = v.editor.read(cx).cursor_position().line as usize + 1;
+            let lines = v.visible_lines(cx).unwrap();
+            (line, (lines.start..=lines.end).contains(&line))
+        })
+    };
+    let notice = |vcx: &mut VisualTestContext| ws.read_with(vcx, |ws, _| ws.notice.clone());
+    assert_eq!(place(vcx, 1), (200, true));
+    vcx.dispatch_action(detente_gui::SplitRight);
+    vcx.run_until_parked();
+    let both = row(vec![
+        pane(Some(1), &[1], Some(1)),
+        pane(Some(2), &[2], Some(2)),
+    ]);
+    assert_eq!(layout(vcx), (both.clone(), 2));
+    assert_eq!(place(vcx, 2), (200, true), "where the first is");
+    assert_eq!(place(vcx, 1), (200, true));
+
+    // With the cursor out of view, the new one is at the lines in view.
+    run(vcx, Target::Focused, Command::Close { view: 2 }).unwrap();
+    code(vcx, 1).update(vcx, |v, cx| {
+        v.editor
+            .update(cx, |state, cx| state.scroll_by_y_f64(1e6, cx))
+    });
+    assert_eq!(place(vcx, 1), (200, false));
+    vcx.dispatch_action(detente_gui::SplitDown);
+    assert_eq!(place(vcx, 3), (1, true));
+    run(vcx, Target::Focused, Command::Close { view: 3 }).unwrap();
+
+    // Two views of a file with unsaved edits would each save over the other.
+    let editor = code(vcx, 1).read_with(vcx, |v, _| v.editor.clone());
+    vcx.update(|window, cx| editor.update(cx, |state, cx| state.set_value("new\n", window, cx)));
+    vcx.dispatch_action(detente_gui::SplitRight);
+    assert_eq!(
+        notice(vcx).as_deref(),
+        Some("save the file first to show it in two panes")
+    );
+    assert_eq!(layout(vcx).0, pane(Some(1), &[1], Some(1)));
+
+    // A diff alone has nowhere to go.
+    vcx.update(|window, cx| editor.update(cx, |state, cx| state.set_value(long, window, cx)));
+    let diff = Command::OpenDiff {
+        repo: d.to_path_buf(),
+        path: None,
+        base: None,
+        rev: Some("HEAD".into()),
+        pane: None,
+    };
+    run(vcx, Target::Focused, diff).unwrap();
+    run(vcx, Target::Focused, Command::Close { view: 1 }).unwrap();
+    vcx.dispatch_action(detente_gui::SplitRight);
+    assert_eq!(
+        notice(vcx).as_deref(),
+        Some("the pane has one tab; open another to split")
+    );
+    assert_eq!(ws.read_with(vcx, |ws, _| ws.panes().len()), 1);
 }
 
 #[gpui::test]
@@ -2198,15 +2276,7 @@ fn closing_the_shown_tab_shows_the_one_used_last(cx: &mut TestAppContext) {
     close(vcx, 2);
     assert_eq!(shown(vcx), Some(1), "used last, not the neighbor");
 
-    // A pane of one tab does not split, and says so.
     close(vcx, 3);
-    vcx.dispatch_action(detente_gui::SplitRight);
-    assert_eq!(
-        notice(vcx).as_deref(),
-        Some("the pane has one tab; open another to split")
-    );
-    assert_eq!(vcx.update(|_, cx| workspace.read(cx).panes().len()), 1);
-
     close(vcx, 1);
     vcx.dispatch_action(detente_gui::FileHistory);
     assert_eq!(notice(vcx).as_deref(), Some("no file is shown"));

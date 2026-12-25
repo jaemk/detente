@@ -75,7 +75,9 @@ Tabs close by their `x`, a key, or the command `close`; a view with unsaved edit
 Closing the shown tab shows the pane's tab used last, else its neighbor. Closing a pane's last
 tab closes the pane, unless it is the only one, and a split left with one child gives way to
 it. Splitting moves the focused pane's shown tab into a new pane beside it,
-or into the parent split when that runs the same way; a pane of one tab does not split, and says so. Keys,
+or into the parent split when that runs the same way. The file of a pane's only tab shows in both, the
+new view at the cursor, or at the first line in view when the cursor is not; one with unsaved edits is to
+be saved first, and another view alone does not split, and says so (`Workspace::split`). Keys,
 in the `Workspace` key context:
 
 | Action | Keys |
