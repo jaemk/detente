@@ -203,8 +203,8 @@ Built (`detente_core::branches`): StashChanges (Git menu) asks for a message, wh
 and stashes staged and unstaged changes and untracked files. ListStashes lists the stashes, newest
 first. For the one chosen, a second list offers to show what it changes in a diff tab (without its
 untracked files), apply it and drop it, apply it and keep it, or drop it. One that conflicts is
-kept, and the conflict view opens. A stash is known by its commit, so one made or dropped meanwhile
-does not change which is meant.
+kept, and the conflict view opens. None is applied while files are unmerged. A stash is known by its
+commit, so one made or dropped meanwhile does not change which is meant.
 
 ## GITOPS-8 History
 

@@ -322,6 +322,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Amend started from a message with what git says of the last commit's signature in it, with git's
   `log.showSignature` on.
 - `get_review` left out the pending review's comments on removed lines, and all but the first reply in a thread.
+- Applying a stash while files have conflicts, when git applies nothing, showed those conflicts as if they were
+  the stash's. It is refused, saying so.
 
 ## [0.16.0] - 2026-12-24
 
