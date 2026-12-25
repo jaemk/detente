@@ -333,7 +333,10 @@ resource `detente://selection` and notifies subscribers when it changes, for cli
 support resource subscriptions.
 
 Built: the command `get_messages` and the MCP tool of the same name, which reads the session's
-window (before it has one, the window the user focused last). Send selection in the side
+window and, while no other agent session holds one and is connected, the windows no session holds
+(`message_windows`). With several connected, or none, those are nobody's to read, which their panel
+says over the message (`Workspace::reader`). A window of a session that ended is only its own to
+read. Send selection in the side
 panel's Message the agent section (shown in a session's window, or while messages wait, and
 brought to the front to write one), or
 secondary-alt-m, starts a message with the focused view's selection (the cursor's line when

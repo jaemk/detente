@@ -492,6 +492,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A tool call of an agent with an argument the tool does not take, or a list given as something else, is
   refused, and says which there are. It was ignored: a misnamed line opened a file at its top. An argument
   that is null counts as left out in every tool.
+- A message sent from a window that is no agent's goes to the agent connected, when there is only one, and
+  the panel says so. It waited there unread. With several, or none, the panel says that nobody reads it.
 - An agent's tools answer with less: settling a conflict gives that conflict and how many are left, adding
   findings their ids, and reading a pull request leaves out its conversation, its resolved threads, and
   files after 100 unless asked for them. Places and diagnostics stop at 100, or at `limit`, errors first.

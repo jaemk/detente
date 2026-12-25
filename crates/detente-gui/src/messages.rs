@@ -232,6 +232,20 @@ impl Workspace {
         rows.collect()
     }
 
+    /// Who reads the messages of a window that no agent session holds.
+    pub fn reader(&self, cx: &Context<Self>) -> Option<String> {
+        if self.session.is_some() {
+            return None;
+        }
+        Some(match &crate::instance::connected(cx.entity_id(), cx)[..] {
+            [one] => format!("The agent of \"{one}\" reads what you send here."),
+            [] => "No agent reads this window: none is connected.".into(),
+            _ => "No agent reads this window: several are connected, and it is none's. Write in \
+                  the window of the one you mean."
+                .into(),
+        })
+    }
+
     /// The panel for writing a message to the agent: shown while one is written, while some
     /// wait to be read, and in an agent session's window.
     pub(crate) fn message_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -312,6 +326,13 @@ impl Workspace {
                 .gap_2()
                 .p_3()
                 .child(header)
+                .children((self.reader(cx)).map(|reader| {
+                    div()
+                        .debug_selector(|| "message-reader".into())
+                        .text_xs()
+                        .text_color(muted)
+                        .child(reader)
+                }))
                 .children(hint)
                 .children(composing)
                 .children(waiting.map(|w| div().text_xs().text_color(muted).child(w)))

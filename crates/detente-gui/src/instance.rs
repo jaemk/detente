@@ -384,15 +384,46 @@ pub fn connection_closed(connection: u64, cx: &mut App) {
     }
 }
 
-/// The window whose messages are read or counted. An agent session (`session`) reading the
-/// focused window (it has none of its own yet) does not take another session's messages.
-fn message_window(session: bool, to: Target, cx: &mut App) -> Result<WorkspaceWindow, String> {
+/// The windows whose messages are read or counted for the agent of the window `to`, that one
+/// first: also those that no session holds, when no other agent is connected (AGENT-9). An
+/// agent session (`session`) reading the focused window has none of its own yet, and does not
+/// take another session's messages.
+fn message_windows(
+    session: bool,
+    to: Target,
+    cx: &mut App,
+) -> Result<Vec<WorkspaceWindow>, String> {
     let target = window(to, false, cx)?;
-    let others =
-        session && matches!(to, Target::Focused) && target.workspace.read(cx).session.is_some();
-    match others {
+    let id = target.workspace.entity_id();
+    let held = target.workspace.read(cx).session.clone();
+    if !session && !held.as_ref().is_some_and(AgentSession::connected) {
+        return Ok(vec![target]);
+    }
+    let own = !(session && matches!(to, Target::Focused));
+    let others = session_windows(AgentSession::connected, cx)
+        .iter()
+        .any(|w| !own || w.workspace.entity_id() != id);
+    let mut windows = match own || held.is_none() {
+        true => vec![target],
+        false => Vec::new(),
+    };
+    if !others {
+        let open = cx.global::<Instance>().windows.clone();
+        windows.extend(
+            open.into_iter().filter(|w| {
+                w.workspace.entity_id() != id && w.workspace.read(cx).session.is_none()
+            }),
+        );
+    } else if !own && held.is_none() {
+        return Err(
+            "other agents are connected too, so messages from a window that is no agent's go to \
+             none of them: open a window of your own for the user to write in"
+                .into(),
+        );
+    }
+    match windows.is_empty() {
         true => Err("the window focused last is another agent session's".into()),
-        false => Ok(target),
+        false => Ok(windows),
     }
 }
 
@@ -1270,19 +1301,22 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .map_err(|e| e.to_string())?
         }
         Command::GetMessages => {
-            let target = message_window(request.session.is_some(), request.target, cx)?;
-            let messages = target.workspace.update(cx, |ws, cx| ws.take_messages(cx));
+            let windows = message_windows(request.session.is_some(), request.target, cx)?;
+            let messages = (windows.iter())
+                .flat_map(|w| w.workspace.update(cx, |ws, cx| ws.take_messages(cx)))
+                .collect();
             Ok(Outcome::Messages {
-                window: target.workspace.read(cx).id,
+                window: windows[0].workspace.read(cx).id,
                 messages,
             })
         }
         Command::CountMessages => {
-            let target = message_window(request.session.is_some(), request.target, cx)?;
-            let workspace = target.workspace.read(cx);
+            let windows = message_windows(request.session.is_some(), request.target, cx)?;
             Ok(Outcome::MessageCount {
-                window: workspace.id,
-                count: workspace.messages.len(),
+                window: windows[0].workspace.read(cx).id,
+                count: (windows.iter())
+                    .map(|w| w.workspace.read(cx).messages.len())
+                    .sum(),
             })
         }
         Command::GetVisible => {
@@ -1353,6 +1387,17 @@ pub(crate) fn sessions(except: gpui::EntityId, cx: &App) -> Vec<String> {
     (windows.unwrap_or_default().iter())
         .filter(|w| w.workspace.entity_id() != except)
         .filter_map(|w| Some(w.workspace.read(cx).session.as_ref()?.name.clone()))
+        .collect()
+}
+
+/// The labels of the sessions connected that hold the windows but `except`'s.
+pub(crate) fn connected(except: gpui::EntityId, cx: &App) -> Vec<String> {
+    let windows = cx.try_global::<Instance>().map(|i| i.windows.as_slice());
+    (windows.unwrap_or_default().iter())
+        .filter(|w| w.workspace.entity_id() != except)
+        .filter_map(|w| w.workspace.read(cx).session.as_ref())
+        .filter(|session| session.connected())
+        .map(|session| session.label.clone())
         .collect()
 }
 
@@ -1717,6 +1762,8 @@ pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
                 if let Some(workspace) = shown {
                     workspace.read(cx).write_tabs_now(cx);
                 }
+                // The others say who reads their messages.
+                cx.refresh_windows();
             })
         });
         let instance = cx.default_global::<Instance>();
