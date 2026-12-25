@@ -2045,6 +2045,24 @@ impl Workspace {
         }
     }
 
+    /// Shows the definition peeked at in a diff view, in a code view of the focused pane.
+    fn open_place_of_diff(
+        &mut self,
+        diff: &Entity<DiffView>,
+        event: &crate::diff::OpenPeeked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let repo = diff.read(cx).repo().clone();
+        let crate::diff::OpenPeeked { rev, to, text } = event.clone();
+        if let Err(error) = self.show_text(repo, rev, to, text, None, window, cx) {
+            diff.update(cx, |diff, cx| {
+                diff.status = Some(error);
+                cx.notify();
+            });
+        }
+    }
+
     /// Lists the problems (NAVIGA-10) of a pull request with a language server, else the work
     /// tree's, in a code view of the focused pane at the first, from a diff view; its status bar
     /// says when there are none.
@@ -2110,41 +2128,14 @@ impl Workspace {
             });
             return;
         }
-        let (search, wanted, query) = (repo.clone(), rev.clone(), name.clone());
-        // The language server of the revision answers first (NAVIGA-8).
-        let asked = event.at.clone().and_then(|at| {
-            crate::lsp::start(&at.root, &at.path, cx);
-            let client = crate::lsp::running(&at.root, &at.path, cx)?;
-            Some((client, at.root.join(&at.path), at.path, at.line, at.byte))
-        });
-        let found = cx.background_spawn(async move {
-            let at = asked.and_then(|(client, file, path, line, byte)| {
-                let text = std::fs::read_to_string(&file).ok()?;
-                let start: usize = text.split_inclusive('\n').take(line).map(str::len).sum();
-                Some((client, path, text, start + byte))
-            });
-            if !wanted_ask.searched() {
-                let (client, path, text, byte) = match at {
-                    Some((client, path, text, byte)) => (Some(client), path, text, byte),
-                    None => (None, std::path::PathBuf::new(), String::new(), 0),
-                };
-                let found = crate::lsp::ask_server(client, wanted_ask, &path, &text, byte)?;
-                let read = crate::code::read_outside(&found);
-                return Ok((false, found, read));
-            }
-            if let Some((client, path, text, byte)) = at {
-                // An empty answer from the server: defined outside the work tree only.
-                if let Some(found) = crate::lsp::ask(Some(client), wanted_ask, &path, &text, byte) {
-                    let read = crate::code::read_outside(&found);
-                    return Ok((found.is_empty(), found, read));
-                }
-            }
-            let found = match wanted_ask {
-                crate::lsp::Ask::References => search.references(wanted.as_deref(), &query),
-                _ => search.definitions(wanted.as_deref(), &query),
-            };
-            (found.map(|found| (false, found, None))).map_err(|e| e.to_string())
-        });
+        let found = crate::lsp::look_up(
+            repo.clone(),
+            rev.clone(),
+            name.clone(),
+            wanted_ask,
+            event.at.clone(),
+            cx,
+        );
         let asked = diff.update(cx, |diff, cx| {
             diff.searching = Some(name.clone());
             diff.status = None;
@@ -2178,14 +2169,17 @@ impl Workspace {
                 let what = wanted_ask.of();
                 let status = match found {
                     Err(error) => error,
-                    Ok((true, ..)) => format!("{name} is defined outside the work tree"),
-                    Ok((_, found, _)) if found.is_empty() && listed => {
+                    Ok(found) if found.outside => {
+                        format!("{name} is defined outside the work tree")
+                    }
+                    Ok(found) if found.places.is_empty() && listed => {
                         format!("no {what} {name} in {shown}")
                     }
-                    Ok((_, found, _)) if found.is_empty() => {
+                    Ok(found) if found.places.is_empty() => {
                         format!("no definition of {name} in {shown}")
                     }
-                    Ok((_, mut found, read)) => {
+                    Ok(found) => {
+                        let (mut found, read) = (found.places, found.read);
                         found.sort_by_key(|l| l.path != here);
                         let status = match found.as_slice() {
                             many if listed => {
@@ -3016,6 +3010,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         cx.observe(view, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(view, window, Self::open_place_of_diff)
+            .detach();
         cx.subscribe_in(view, window, Self::open_file_of_diff)
             .detach();
         cx.subscribe_in(view, window, Self::open_definition)

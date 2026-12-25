@@ -282,7 +282,11 @@ impl DiffView {
 
     /// Runs `f` with file `index`'s kept fields as the view's, without the cursor, selection, or
     /// comment box, which are the shown file's. `None` when it is not computed.
-    fn with_kept<R>(&mut self, index: usize, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
+    pub(super) fn with_kept<R>(
+        &mut self,
+        index: usize,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> Option<R> {
         let path = self.files.get(index)?.path.clone();
         let mut state = self.all.as_mut()?.kept.remove(&path)?;
         state.swap(self);

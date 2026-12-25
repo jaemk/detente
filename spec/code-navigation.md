@@ -97,6 +97,9 @@ other definitions, enter goes to the one shown (a step in the history) and escap
 outside, or Close closes it where the view was. The status names what was found, or that there
 is no definition or no identifier (`crates/detente-gui/tests/code.rs`). The panel is drawn
 over the lines below the cursor's: the editor cannot make room between lines.
+A diff has the same panel by its caret's row, for the definitions in the row's revision
+(`DiffView::peek_definition`, `crates/detente-gui/src/diff/glance.rs`,
+`crates/detente-gui/tests/diff.rs`); enter goes to the one shown in a code view.
 
 ## NAVIGA-5 Find
 
@@ -182,6 +185,12 @@ Built for the files a server reads (NAVIGA-8): the editor's hover popover, fille
 `textDocument/hover`, for the identifier under the mouse, or at the cursor with
 secondary-k secondary-i (`ShowHover`, Go > Show Hover; `K` in vim's normal mode) (`detente_gui::lsp::Hovers`, `crates/detente-gui/tests/lsp.rs`). Other
 revisions show none.
+
+A diff shows the same in a panel of its own, with the problems there over it
+(`DiffView::hover_panel`): once the mouse rests 300 ms on an identifier or a problem, or at the
+caret with secondary-k secondary-i. It stays while the mouse is on it, for its text to be
+selected, and closes when the mouse leaves both, when the diff scrolls, and on escape
+(`crates/detente-gui/tests/lsp.rs`).
 
 ## NAVIGA-8 Revisions
 

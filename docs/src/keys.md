@@ -195,6 +195,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-r` | `RefreshPull` | Read the shown pull request from GitHub again. |
 | `f12` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision. |
 | `shift-f12` | `FindReferences` | List the references to the identifier at the cursor. |
+| `alt-f12` | `PeekDefinition` | Show the definition of the identifier at the cursor below its line, without leaving the view. |
+| `secondary-k secondary-i` | `input::ShowHover` |  |
 | `ctrl-f12` | `GoToImplementation` | List where the identifier at the cursor is implemented. |
 | `left` | `CaretLeft` | Move a diff's caret a character left in the cursor's line. |
 | `right` | `CaretRight` | Move a diff's caret a character right in the cursor's line. |

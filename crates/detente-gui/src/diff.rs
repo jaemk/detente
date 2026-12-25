@@ -50,6 +50,7 @@ mod declarations;
 mod edit;
 mod find;
 mod flow;
+mod glance;
 mod images;
 mod local_viewed;
 mod moved;
@@ -76,6 +77,7 @@ pub use edit::SetPullBase;
 pub use find::{FIND_CONTEXT, FindState, find_in};
 pub(crate) use find::{find_bar, found_fill};
 pub use flow::Finish;
+pub use glance::OpenPeeked;
 pub use images::{ImageCompare, ImageMode, ImageSide, Images};
 pub(crate) use opening::keep_copy;
 pub use opening::{Opening, PullCopies, SinceLeft};
@@ -366,6 +368,16 @@ pub struct ServerPlace {
     pub byte: usize,
 }
 
+impl ServerPlace {
+    /// The file's text, and the byte of it the place is at. Blocks.
+    pub(crate) fn read(&self) -> Option<(String, usize)> {
+        let text = std::fs::read_to_string(self.root.join(&self.path)).ok()?;
+        let before = text.split_inclusive('\n').take(self.line);
+        let start: usize = before.map(str::len).sum();
+        Some((text, start + self.byte))
+    }
+}
+
 impl gpui::EventEmitter<OpenDefinition> for DiffView {}
 
 /// Asks the window to show line `line` of `path` in revision `rev` (the work tree when `None`)
@@ -523,6 +535,8 @@ pub struct DiffView {
     press: Option<Press>,
     /// Whether the mouse moved to other text since its button went down.
     dragged: bool,
+    /// What is shown over the rows of an identifier.
+    glance: glance::Glance,
     /// Lines highlighted while a tour step shows them (AGENT-5).
     pub marks: Vec<Mark>,
     /// The bookmarks shown.
@@ -986,6 +1000,7 @@ impl DiffView {
             commit,
             message_shown: false,
             on_github: None,
+            glance: glance::Glance::new(cx),
             stepping: false,
             since_reviewed: false,
             repo,
@@ -2155,6 +2170,7 @@ impl DiffView {
     }
 
     fn place_cursor(&mut self, row: usize, _window: &mut Window, cx: &mut Context<Self>) {
+        self.close_hover(cx);
         self.cursor = row.min(self.diff.rows.len().saturating_sub(1));
         self.stop_following();
         // The cursor's row is shown: going to a folded row unfolds its rows.
@@ -2609,11 +2625,7 @@ impl DiffView {
         ask: Ask,
         cx: &mut Context<Self>,
     ) {
-        let rev = match self.diff.rows.get(row) {
-            Some(Row::Removed { .. }) => Some(self.base.clone()),
-            _ => self.rev.clone(),
-        };
-        let at = at.and_then(|at| self.server_place(row, at, cx));
+        let (rev, at) = self.place_of(row, at, cx);
         cx.emit(OpenDefinition { rev, name, ask, at });
     }
 
@@ -3318,6 +3330,7 @@ impl DiffView {
         let selected = self.rows_selected() && self.selected_rows().contains(&row);
         let selection = theme.selection;
         let (text, layout) = self.row_text(row, "row-text", cx);
+        let noted = self.caret_note(row, &layout);
         let (moved, asked) = (layout.clone(), layout.clone());
         let fill = self.mark_fill(row, cx);
         let group = SharedString::from(format!("row-{row}"));
@@ -3350,6 +3363,7 @@ impl DiffView {
                     .when_some(color, |d, c| d.bg(c)),
             )
             .child(div().flex_1().min_w_0().pl(TEXT_INSET).child(text))
+            .children(noted)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, _| {
@@ -3364,6 +3378,7 @@ impl DiffView {
             )
             .on_mouse_move(
                 cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                    this.point_at((of, row), &moved, event, cx);
                     this.drag((of, row), &moved, event, window, cx)
                 }),
             )
@@ -3406,6 +3421,8 @@ impl DiffView {
             let (moved, asked) = (layout.clone(), layout.clone());
             let here = row == self.cursor;
             let same = matches!(self.diff.rows[row], Row::Same { .. });
+            let noted = (!old || !same).then(|| self.caret_note(row, &layout));
+            let noted = noted.flatten();
             let name = if old { "left" } else { "right" };
             let group = SharedString::from(format!("{name}-{row}"));
             let of = self.selected;
@@ -3435,6 +3452,7 @@ impl DiffView {
                         .when_some(color, |d, c| d.bg(c)),
                 )
                 .child(div().flex_1().min_w_0().pl(TEXT_INSET).child(text))
+                .children(noted)
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, _| {
@@ -3449,6 +3467,7 @@ impl DiffView {
                 )
                 .on_mouse_move(
                     cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                        this.point_at((of, row), &moved, event, cx);
                         this.drag((of, row), &moved, event, window, cx)
                     }),
                 )
@@ -3590,6 +3609,7 @@ impl DiffView {
         } else if self.caret_word().is_some() {
             groups.push(vec![
                 ("Go to Definition", Box::new(crate::OpenInCode)),
+                ("Peek Definition", Box::new(crate::PeekDefinition)),
                 ("Find References", Box::new(crate::FindReferences)),
             ]);
         }
@@ -4448,6 +4468,7 @@ impl Render for DiffView {
             .items_start()
             .child(
                 v_flex()
+                    .id("rows")
                     .relative()
                     .flex_1()
                     .min_w_0()
@@ -4455,6 +4476,15 @@ impl Render for DiffView {
                     .when(!all, |d| d.py_1())
                     .font_family(theme.mono_font_family.clone())
                     .text_size(theme.mono_font_size)
+                    .on_hover(cx.listener(|this, over: &bool, window, cx| {
+                        if !over {
+                            this.leave_hover(window, cx);
+                        }
+                    }))
+                    // What is said of a name is by its place in the window.
+                    .on_scroll(cx.listener(|this, _, _, cx| {
+                        this.close_hover(cx);
+                    }))
                     .child(rows)
                     .children(self.top_header(cx)),
             )
@@ -4675,6 +4705,8 @@ impl Render for DiffView {
             .children(self.find_bar(cx))
             .children(error)
             .child(body)
+            .children(self.peek_panel(cx))
+            .children(self.hover_panel(cx))
             .child(
                 crate::chrome::status_bar(cx)
                     .child(
@@ -4973,6 +5005,14 @@ impl Render for DiffView {
             .on_action(cx.listener(|this, _: &crate::OpenLineInCode, _, cx| {
                 this.open_in_code(cx);
             }))
+            .on_action(cx.listener(|this, _: &crate::PeekDefinition, window, cx| {
+                this.peek_definition(window, cx);
+            }))
+            .on_action(
+                cx.listener(|this, _: &gpui::component::input::ShowHover, window, cx| {
+                    this.show_hover(window, cx)
+                }),
+            )
             .on_action(
                 cx.listener(|this, _: &crate::FindReferences, _, cx| this.find_references(cx)),
             )
@@ -5006,6 +5046,9 @@ impl Render for DiffView {
                 this.report(result, cx);
             }))
             .on_action(cx.listener(|this, _: &ClearSelection, window, cx| {
+                if this.close_hover(cx) {
+                    return;
+                }
                 // From a button or a box, back to the diff, whose keys work only there.
                 let left = !this.focus.is_focused(window);
                 if left {

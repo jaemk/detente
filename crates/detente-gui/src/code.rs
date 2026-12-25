@@ -1206,29 +1206,10 @@ impl CodeView {
         cx.notify();
     }
 
-    /// The peeked definition, below the line it was peeked from: or at the editor's top while
-    /// that line is out of view.
-    /// Where a panel about the text's byte `at` goes: its corner there, the height, and the room it
-    /// has. Below the line, or above it when it is in the lower half, within the editor.
+    /// Where a panel about the text's byte `at` goes, as [`crate::peek::beside`] says.
     fn beside_line(&self, at: usize, cx: &App) -> (gpui::Anchor, gpui::Pixels, gpui::Pixels) {
         let editor = self.editor.read(cx);
-        let viewport = editor.input_bounds();
-        let line = editor
-            .range_to_bounds(&(at..at))
-            .filter(|at| at.top() >= viewport.top() && at.bottom() <= viewport.bottom());
-        match line {
-            Some(at) if at.bottom() > viewport.center().y => (
-                gpui::Anchor::BottomLeft,
-                at.top(),
-                at.top() - viewport.top(),
-            ),
-            Some(at) => (
-                gpui::Anchor::TopLeft,
-                at.bottom(),
-                viewport.bottom() - at.bottom(),
-            ),
-            None => (gpui::Anchor::TopLeft, viewport.top(), viewport.size.height),
-        }
+        crate::peek::beside(editor.range_to_bounds(&(at..at)), editor.input_bounds())
     }
 
     /// Closes what the mouse resting on a name shows, for a panel that opens.
@@ -1236,7 +1217,8 @@ impl CodeView {
         (self.editor).update(cx, |state, cx| state.clear_hover_state(cx));
     }
 
-    /// The definition peeked at, by the line it was asked from.
+    /// The peeked definition, below the line it was peeked from: or at the editor's top while
+    /// that line is out of view.
     fn peek_panel(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let peek = self.peek.as_ref()?;
         let viewport = self.editor.read(cx).input_bounds();
