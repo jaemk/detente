@@ -120,7 +120,7 @@ fn crumb_dir(part: impl IntoElement, muted: gpui::Hsla) -> gpui::Div {
 
 /// How many of the parts of `widths`, in order, fit in `room` with `gap` between each, and with
 /// `more`, which stands for the others, beside them when not all do.
-fn that_fit(widths: &[Pixels], more: Pixels, gap: Pixels, room: Pixels) -> usize {
+pub(crate) fn that_fit(widths: &[Pixels], more: Pixels, gap: Pixels, room: Pixels) -> usize {
     // Widths are rounded to the display's pixels.
     let room = room + px(1.);
     let all = widths.iter().fold(px(0.), |all, width| all + *width);
@@ -166,11 +166,12 @@ pub fn breadcrumb(root: &Path, path: &Path, cx: &App) -> impl IntoElement + use<
         // The last ones are kept.
         let widths = parts.iter().rev().map(|(name, _)| width(name.clone()));
         let widths: Vec<Pixels> = widths.collect();
-        let fit = that_fit(&widths, width("\u{2026}".into()), CRUMB_GAP, size.width);
+        let more = width("\u{2026}".into());
+        let fit = that_fit(&widths, more, CRUMB_GAP, size.width);
         let cut = parts.len() - fit;
         // What is left of the room shows the end of those cut.
         let rest: Vec<&str> = parts[..cut].iter().map(|(name, _)| name.as_str()).collect();
-        let rest = (cut > 0).then(|| {
+        let rest = (cut > 0 && size.width >= more).then(|| {
             let rest = div().min_w_0().truncate_path().child(rest.join("/"));
             crumb_dir(rest, muted).flex_shrink(1.).min_w_0()
         });
