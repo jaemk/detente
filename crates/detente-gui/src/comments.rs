@@ -35,6 +35,11 @@ impl LedTo {
         })
     }
 
+    /// Whether `item` is the comment of `to`.
+    pub fn is(to: Option<&LedTo>, item: &TimelineItem) -> bool {
+        to.is_some_and(|to| item.said().is_some_and(|(id, _)| id == to.id))
+    }
+
     /// `card`, marked when it shows the comment `item`, and held at the top of what `scroll`
     /// scrolls.
     pub fn mark<E: Styled + ParentElement>(
@@ -44,8 +49,7 @@ impl LedTo {
         scroll: &ScrollHandle,
         cx: &App,
     ) -> E {
-        let is = |to: &&LedTo| item.said().is_some_and(|(id, _)| id == to.id);
-        let Some(to) = to.filter(is) else {
+        let Some(to) = to.filter(|to| LedTo::is(Some(to), item)) else {
             return card;
         };
         let (held, scroll) = (to.held.clone(), scroll.clone());

@@ -1767,7 +1767,14 @@ impl Workspace {
                     ))
                     .children(error.map(|e| div().text_xs().text_color(danger).child(e)));
                 let card = card(who, None, &item.at, shown.into_any_element());
-                Some(comments::LedTo::mark(led_to, item, card, scroll, cx))
+                let card = comments::LedTo::mark(led_to, item, card, scroll, cx);
+                // The box a comment is edited in has the keys, also out of view.
+                let editing = open_comments.editing.is_some_and(|(at, _)| at == id);
+                Some(match editing || comments::LedTo::is(led_to, item) {
+                    true => card.into_any_element(),
+                    false => crate::in_view::in_view(("in-view", i), (body, hidden), card)
+                        .into_any_element(),
+                })
             };
             let details = shown.about.clone();
             let over = match wide {
@@ -1817,9 +1824,7 @@ impl Workspace {
                     let since = i.checked_sub(1).map(|last| &*issue.comments[last].at);
                     let events = happened(issue, since, Some(&item.at), cx);
                     let comment = draw_comment(i, item);
-                    events
-                        .into_iter()
-                        .chain(comment.map(IntoElement::into_any_element))
+                    events.into_iter().chain(comment)
                 }))
                 .children({
                     let since = issue.comments.last().map(|last| &*last.at);
