@@ -182,7 +182,7 @@ impl Workspace {
                 self.open_repository(repo, file, window, cx).err()
             }
             crate::Start::Welcome(why) => why,
-            crate::Start::Link(link) => return self.follow_link(&link, window, cx),
+            crate::Start::Link { link, .. } => return self.follow_link(&link, window, cx),
             crate::Start::Conflicts(session, repo) => {
                 record_recent(repo.root(), cx);
                 self.open_conflicts(session, Some(repo), window, cx).err()

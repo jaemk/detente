@@ -244,7 +244,14 @@ fn start_opens_a_repository_as_detente_path_does(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let repo = repo();
     let file = repo.path().join("b.rs");
-    let started = run(cx, Target::Focused, Command::Start { path: Some(file) });
+    let started = run(
+        cx,
+        Target::Focused,
+        Command::Start {
+            path: Some(file),
+            from: None,
+        },
+    );
     assert_eq!(started, Ok(Outcome::Starting));
     cx.run_until_parked();
     let shown = tabs(cx);
@@ -266,7 +273,7 @@ fn a_plain_start_opens_the_welcome_page(cx: &mut TestAppContext) {
         })
     });
     let start = |cx: &mut TestAppContext, path: Option<PathBuf>| {
-        let started = run(cx, Target::Focused, Command::Start { path });
+        let started = run(cx, Target::Focused, Command::Start { path, from: None });
         assert_eq!(started, Ok(Outcome::Starting));
         cx.run_until_parked();
         cx.update(|cx| cx.global::<Instance>().windows.last().unwrap().clone())

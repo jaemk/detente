@@ -681,10 +681,13 @@ pub enum Command {
     Follow { repo: PathBuf, link: String },
     /// Opens the repository containing `path` (a directory, or a file to show) as `detente PATH`
     /// does (CLI-1): its conflicts in a conflict tab, else a new window showing its work tree.
-    /// Without a path, opens a window on the welcome page (WORKSP-14).
+    /// Without a path, opens a window on the welcome page (WORKSP-14). What a link in place of
+    /// the path is to is looked for in the folder `from` before those opened lately.
     Start {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<PathBuf>,
     },
     /// Brings the window to the foreground, or, when the settings turn that off (WORKSP-7),
     /// asks for the user's attention instead.

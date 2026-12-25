@@ -2259,8 +2259,11 @@ fn hand_off(path: Option<PathBuf>) -> Option<Result<(), String>> {
     use detente_core::ipc::{self, Client};
 
     let mut client = Client::connect(&ipc::socket_path().ok()?).ok()?;
+    let link =
+        (path.as_ref().and_then(|path| path.to_str())).is_some_and(detente_core::links::is_url);
+    let from = std::env::current_dir().ok().filter(|_| link);
     Some(
-        match client.call(Target::Focused, Command::Start { path }) {
+        match client.call(Target::Focused, Command::Start { path, from }) {
             Ok(Ok(_)) => Ok(()),
             Ok(Err(error)) => Err(error),
             Err(error) => Err(error.to_string()),

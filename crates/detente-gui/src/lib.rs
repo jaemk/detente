@@ -1993,8 +1993,12 @@ pub fn serve() -> anyhow::Result<()> {
 pub enum Start {
     Conflicts(Session, Repo),
     Workspace(Repo, Option<std::path::PathBuf>),
-    /// What a link is to (WORKSP-17), in the window in front.
-    Link(String),
+    /// What a link is to (WORKSP-17), in the window in front: looked for first in the folder it
+    /// was asked for in.
+    Link {
+        link: String,
+        from: Option<std::path::PathBuf>,
+    },
     /// The welcome page (WORKSP-14), with why the path asked for could not be opened.
     Welcome(Option<String>),
 }
@@ -2005,12 +2009,23 @@ impl Start {
         path.map_or(Start::Welcome(None), Start::for_path)
     }
 
+    /// The same, asked for in the folder `dir`.
+    pub fn asked_in(mut self, dir: Option<std::path::PathBuf>) -> Self {
+        if let Start::Link { from, .. } = &mut self {
+            *from = dir;
+        }
+        self
+    }
+
     pub fn for_path(path: &Path) -> Self {
         if let Some(link) = path
             .to_str()
             .filter(|path| detente_core::links::is_url(path))
         {
-            return Start::Link(link.to_owned());
+            return Start::Link {
+                link: link.to_owned(),
+                from: None,
+            };
         }
         let (dir, file) = match path.parent() {
             Some(parent) if path.is_file() => (parent, Some(path)),
@@ -2051,8 +2066,8 @@ impl Start {
                 let opening = start::open_window(repo, file, cx);
                 cx.spawn(async move |_| opening.await.map_err(anyhow::Error::msg))
             }
-            Start::Link(link) => cx.spawn(async move |cx| {
-                (links::open_url(link, cx).await).map_err(anyhow::Error::msg)
+            Start::Link { link, from } => cx.spawn(async move |cx| {
+                (links::open_url(link, from, cx).await).map_err(anyhow::Error::msg)
             }),
             Start::Welcome(notice) => cx.spawn(async move |cx| {
                 let target = (instance::new_window(cx).await).map_err(anyhow::Error::msg)?;
@@ -2071,7 +2086,7 @@ impl Start {
 /// Runs the app on the repository containing `path` (a directory, or a file to show) until its
 /// window is closed; without a path, on the welcome page.
 pub fn run(path: Option<&Path>) {
-    let start = Start::new(path);
+    let start = Start::new(path).asked_in(std::env::current_dir().ok());
     let application = application();
     // Links to the app (`detente://`), which macOS hands to the one that runs.
     let (link, links) = async_channel::unbounded();

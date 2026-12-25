@@ -200,7 +200,7 @@ fn folders_of(link: &Link, cx: &App) -> Vec<PathBuf> {
 pub fn open_all(urls: Vec<String>, cx: &mut App) {
     cx.spawn(async move |cx| {
         for url in urls {
-            if let Err(error) = open_url(url, cx).await {
+            if let Err(error) = open_url(url, None, cx).await {
                 log::error!("{error}");
             }
         }
@@ -208,9 +208,17 @@ pub fn open_all(urls: Vec<String>, cx: &mut App) {
     .detach();
 }
 
-/// Opens `url` in the window in front, or in a new one, and brings it forward.
-pub(crate) async fn open_url(url: String, cx: &mut AsyncApp) -> Result<(), String> {
-    in_front(cx, |ws, window, cx| ws.follow_link(&url, window, cx)).await
+/// Opens `url` in the window in front, or in a new one, and brings it forward. Its repository is
+/// looked for in the folder `from` first.
+pub(crate) async fn open_url(
+    url: String,
+    from: Option<PathBuf>,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
+    in_front(cx, |ws, window, cx| {
+        ws.follow_link_from(&url, from, window, cx)
+    })
+    .await
 }
 
 /// Opens what `link` is to, at `thread` of a pull request, as [`open_url`] does.
@@ -220,7 +228,7 @@ pub(crate) async fn open(
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
     in_front(cx, |ws, window, cx| {
-        ws.open_link(link, thread, Elsewhere::Offer, window, cx)
+        ws.open_link(link, thread, None, Elsewhere::Offer, window, cx)
     })
     .await
 }
@@ -256,31 +264,46 @@ impl Workspace {
 
     /// Opens what the link `text` is to in this window (`detente_core::links`).
     pub fn follow_link(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_link_from(text, None, window, cx);
+    }
+
+    /// [`Workspace::follow_link`], with the link's repository looked for in the folder `from` first.
+    fn follow_link_from(
+        &mut self,
+        text: &str,
+        from: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(link) = links::parse(text) else {
             return self.tell(format!("not a link detente opens: {text}"), cx);
         };
-        self.open_link(link, None, Elsewhere::Offer, window, cx);
+        self.open_link(link, None, from, Elsewhere::Offer, window, cx);
     }
 
     /// Opens the page `url` that a text links to ([`OpenPage`]).
     pub(crate) fn open_page(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         match links::parse(url) {
-            Some(link) => self.open_link(link, None, Elsewhere::Browse(url.to_owned()), window, cx),
+            Some(link) => {
+                let elsewhere = Elsewhere::Browse(url.to_owned());
+                self.open_link(link, None, None, elsewhere, window, cx)
+            }
             None => cx.open_url(url),
         }
     }
 
-    /// Opens what `link` is to in this window, at `thread` (a node id) of a pull request. What
-    /// stops it is said here.
+    /// Opens what `link` is to in this window, at `thread` (a node id) of a pull request, from the
+    /// folder `from` when it has the repository. What stops it is said here.
     fn open_link(
         &mut self,
         link: Link,
         thread: Option<String>,
+        from: Option<PathBuf>,
         elsewhere: Elsewhere,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let folders = folders_of(&link, cx);
+        let folders = (from.into_iter().chain(folders_of(&link, cx))).collect();
         let (wanted, shown) = (link.clone(), self.shown_repo(cx));
         let looking = format!("Opening {}...", link.title());
         let github = cx.default_global::<crate::diff::GitHub>().clone();
@@ -417,7 +440,7 @@ impl Workspace {
             let _ = this.update_in(cx, |this, window, cx| {
                 match cloned {
                     // It has it now, and is among the folders looked in.
-                    Ok(_) => this.open_link(link, None, Elsewhere::Offer, window, cx),
+                    Ok(_) => this.open_link(link, None, None, Elsewhere::Offer, window, cx),
                     Err(error) => {
                         let why = format!("could not clone {repository}: {error}");
                         this.offer_clone(&link, why, cx)
