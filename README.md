@@ -87,6 +87,10 @@ real app on a virtual X display, drives it, and saves screenshots to `local/acce
 `scripts/gui.sh`. `bash scripts/perf.sh` times the release build (start, a large file, large
 diffs) and fails when one is over its budget; run it before a release.
 
+`bash scripts/monkey.sh [SEEDS] [STEPS]` does random things to the app (actions, keys, clicks,
+window sizes) and fails when one panics or hangs. It runs without a network and cannot write to
+your files (Linux, needs bubblewrap). `bash scripts/fuzz.sh` runs the randomized checks of the core.
+
 ## Releasing
 
 Merging a version bump to `main` is the release: set `version` in `Cargo.toml` (and the
