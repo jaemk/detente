@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use detente_core::git::Repo;
 use gpui::{App, AppContext, Context, Task, Window};
 
-use crate::workspace::{View, Workspace};
+use crate::workspace::{READING_CHANGES, View, Workspace};
 
 /// The repositories shown lately, most recent first, for the welcome page, and the file they are
 /// kept in. Only the app loads and keeps them (`init_recent`); in tests there are none unless a
@@ -90,11 +90,33 @@ fn record_recent_folder(root: &Path, cx: &mut App) -> bool {
     true
 }
 
+/// What a repository opens on, read from git.
+pub(crate) enum First {
+    /// The work tree's changes from `HEAD`.
+    Changes(Box<crate::diff::Read>),
+    /// A file, with its text unless it can not be read.
+    File(PathBuf, Option<String>),
+}
+
+impl First {
+    /// The changes when there are any, else the README, else the first file listed.
+    pub(crate) fn read(repo: &Repo) -> Result<Self, String> {
+        if let Ok(changes) = crate::diff::Read::new(repo, "HEAD", None, None) {
+            return Ok(First::Changes(Box::new(changes)));
+        }
+        let files = repo.files(None).map_err(|e| e.to_string())?;
+        let path = readme(&files)
+            .or_else(|| files.first())
+            .ok_or_else(|| format!("{} has no files", repo.root().display()))?;
+        Ok(First::File(path.clone(), repo.read(None, path).ok()))
+    }
+}
+
 impl Workspace {
     /// Shows `repo`'s current state: `file` (from the root) when given, else, in a window
-    /// without tabs, those kept for it, else the work tree's changes from `HEAD` when there are
-    /// any, else its README (or the first file listed). Lists its pull requests when something
-    /// is shown and it has a GitHub remote.
+    /// without tabs, those kept for it, else what [`First`] reads off the UI thread, whose
+    /// error is shown. Lists its pull requests when something is shown and it has a GitHub
+    /// remote.
     pub fn open_repository(
         &mut self,
         repo: Repo,
@@ -102,38 +124,96 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        // A window opened on a folder by the user keeps its tabs for it; one opened on a file,
-        // or an agent's, does not.
-        let keeps = file.is_none()
-            && self.tabs().next().is_none()
-            && self.session.is_none()
-            && crate::settings::settings(cx).restore_tabs;
-        match file {
-            Some(path) => {
-                self.open(repo.clone(), None, path, None, None, window, cx)?;
-            }
-            None if keeps && self.restore_tabs(repo.root(), window, cx) => {}
-            None => {
-                let diff =
-                    self.open_diff(repo.clone(), None, "HEAD".into(), None, None, window, cx);
-                if diff.is_err() {
-                    let files = repo.files(None).map_err(|e| e.to_string())?;
-                    let path = readme(&files)
-                        .or_else(|| files.first())
-                        .ok_or_else(|| format!("{} has no files", repo.root().display()))?
-                        .clone();
-                    let preview = detente_core::markdown::is_markdown(&path);
-                    self.open(repo.clone(), None, path, None, None, window, cx)?;
-                    if let Some(code) = self.active_view().and_then(View::code).filter(|_| preview)
-                    {
-                        code.clone().update(cx, |code, cx| code.toggle_preview(cx));
+        if let Some(path) = file {
+            self.open(repo.clone(), None, path, None, None, window, cx)?;
+            return self.list_pulls_opened(&repo, window, cx);
+        }
+        let keeps = self.keeps_tabs(cx);
+        if keeps && self.restore_tabs(repo.root(), window, cx) {
+            self.keep_tabs_of(repo.root(), cx);
+            return self.list_pulls_opened(&repo, window, cx);
+        }
+        let (read, here) = (repo.clone(), self.shown());
+        let reading = crate::busy::read(READING_CHANGES, cx, async move { First::read(&read) });
+        cx.spawn_in(window, async move |this, cx| {
+            let first = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let shown = first.and_then(|first| {
+                    this.keep_front(here, window, cx, |this, window, cx| {
+                        this.show_first(&repo, first, window, cx)
+                    })?;
+                    if keeps {
+                        this.keep_tabs_of(repo.root(), cx);
                     }
+                    this.list_pulls_opened(&repo, window, cx)
+                });
+                if let Err(error) = shown {
+                    log::info!("{error}");
+                    this.tell(error, cx);
                 }
-            }
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// [`Self::open_repository`] without a file, with what it opens on read already.
+    pub(crate) fn open_repository_on(
+        &mut self,
+        repo: &Repo,
+        first: Result<First, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let keeps = self.keeps_tabs(cx);
+        if !(keeps && self.restore_tabs(repo.root(), window, cx)) {
+            self.show_first(repo, first?, window, cx)?;
         }
         if keeps {
             self.keep_tabs_of(repo.root(), cx);
         }
+        self.list_pulls_opened(repo, window, cx)
+    }
+
+    /// Whether a folder the user opens here has its tabs kept: a window opened on a file, or an
+    /// agent's, does not keep them.
+    fn keeps_tabs(&self, cx: &App) -> bool {
+        self.tabs().next().is_none()
+            && self.session.is_none()
+            && crate::settings::settings(cx).restore_tabs
+    }
+
+    fn show_first(
+        &mut self,
+        repo: &Repo,
+        first: First,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let repo = repo.clone();
+        match first {
+            First::Changes(read) => {
+                let base = "HEAD".to_owned();
+                self.open_diff_read(repo, None, base, None, Some(*read), None, window, cx)?;
+            }
+            First::File(path, text) => {
+                let preview = detente_core::markdown::is_markdown(&path);
+                self.open_text(repo, None, path, text, None, None, window, cx)?;
+                if let Some(code) = self.active_view().and_then(View::code).filter(|_| preview) {
+                    code.clone().update(cx, |code, cx| code.toggle_preview(cx));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Lists the pull requests of `repo`, which was just opened, when it has a GitHub remote.
+    fn list_pulls_opened(
+        &mut self,
+        repo: &Repo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         if repo.github().is_ok() {
             // An open list lists the new repository's pull requests; toggling would close it.
             match self.pull_list.is_some() {
@@ -177,7 +257,22 @@ impl Workspace {
     /// Opens `path` (a file, or a folder in a repository) as `detente PATH` does: in this window,
     /// its conflicts in a tab when its repository has them. What stops it is shown here.
     pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let failed = match crate::Start::for_path(path) {
+        let finding = finding(path.to_path_buf(), cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let start = finding.await;
+            let _ = this.update_in(cx, |this, window, cx| this.open_start(start, window, cx));
+        })
+        .detach();
+    }
+
+    /// Opens what [`finding`] found.
+    pub(crate) fn open_start(
+        &mut self,
+        start: crate::Start,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let failed = match start {
             crate::Start::Workspace(repo, file) => {
                 self.open_repository(repo, file, window, cx).err()
             }
@@ -191,6 +286,13 @@ impl Workspace {
         self.notice = failed;
         cx.notify();
     }
+}
+
+/// What `path` is, found off the UI thread.
+pub(crate) fn finding(path: PathBuf, cx: &App) -> Task<crate::Start> {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    let label = format!("Opening {}...", name.to_string_lossy());
+    crate::busy::spawn(label, cx, async move { crate::Start::for_path(&path) })
 }
 
 /// `file`'s path from `repo`'s root, when it is inside it.

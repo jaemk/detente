@@ -68,8 +68,8 @@ last or opened in last), and the commands `get_layout` and `set_layout`. A layou
 (`{"views": [ids], "active"?, "pane"?}`) or a split (`{"split": "row" | "column",
 "children": [...]}`); setting one places every view exactly once, keeps the pane ids it
 names, and leaves the focus on the pane showing the view that had it. `open` takes a pane;
-without one it reuses a tab showing the file in any pane, else opens in the focused pane
-(`crates/detente-gui/tests/workspace.rs`).
+without one it reuses a tab showing the file, that of the focused pane before another's, else
+opens in the focused pane (`crates/detente-gui/tests/workspace.rs`).
 
 Tabs close by their `x`, a key, or the command `close`; a view with unsaved edits is not closed.
 Closing the shown tab shows the pane's tab used last, else its neighbor. Closing a pane's last
@@ -425,7 +425,8 @@ previous entry, over the box's own keys.
 `detente [PATH]` on a repository without conflicts opens a workspace window on its current
 state: the tabs kept for it (WORKSP-1) when there are any, else the diff of the work tree from
 `HEAD` when anything changed, else the top-level README (or the first file listed) in a code
-view; PATH a file shows that file. A repository with a
+view; PATH a file shows that file. What it opens on is read off the UI thread
+(`start::First`). A repository with a
 GitHub remote also lists its pull requests (REVIEW-1), on the list's last tab. A
 repository with nothing to show (no files) keeps its window open, saying why in the notice bar.
 Not a repository, or a merge whose state can't be read: a window on the welcome page with the
@@ -620,7 +621,9 @@ A diff from the last snapshot is named as that (`last review..work tree`, `Since
 an agent, or from the shell, it starts over from there. `ChangesSinceReviewed` (Changes Since
 Reviewed) diffs that repository's work tree from the last snapshot and `ShowChanges` (Show
 Changes) from `HEAD`, read off the UI thread and listed in the activity list; nothing changed
-shows in the notice bar (`Workspace::show_changes`). `detente diff` (CLI-13) does the same from
+shows in the notice bar (`Workspace::show_changes`). A diff, or a folder, asked for opens behind the
+tab the user went on to while it was read, which the notice bar says (`Workspace::keep_front`); of
+two diffs asked for, only the later opens. `detente diff` (CLI-13) does the same from
 the shell. `CompareWith` (Compare With..., or a click on the revisions in the header of a work tree
 diff) lists the last commit, the last review and when it was, the repository's branches, most recently
 committed to first, and `HEAD`'s last 50 commits, each with its date and author, in the palette's

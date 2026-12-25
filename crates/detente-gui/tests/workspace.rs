@@ -2252,6 +2252,153 @@ fn back_and_forward_go_through_the_views_shown(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn back_leaves_the_pane_a_click_went_to(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    for (path, rev) in [("a.rs", None), ("b.rs", None), ("a.rs", Some("HEAD"))] {
+        run(cx, Target::Focused, open(d, path, rev, None)).unwrap();
+    }
+    let views = |views: &[u64], active| pane(None, views, Some(active));
+    set(cx, row(vec![views(&[1], 1), views(&[2, 3], 3)])).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let ws = w.workspace.clone();
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let show = |vcx: &mut VisualTestContext, pane: usize| {
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                let pane = ws.panes()[pane].id;
+                ws.activate(pane, 0, window, cx);
+                ws.visited.clear();
+            })
+        });
+        vcx.run_until_parked();
+    };
+    let shown = |vcx: &mut VisualTestContext| ws.read_with(vcx, |ws, _| ws.shown());
+    let click = |vcx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>| {
+        vcx.simulate_click(at, gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let secondary = detente_gui::SECONDARY;
+    let back = format!("{secondary}-[");
+
+    // On a tab behind another there: the one in front was never looked at.
+    show(vcx, 0);
+    let tab = vcx.debug_bounds("tab-2").expect("the tab of b.rs");
+    click(vcx, tab.center());
+    assert_eq!(shown(vcx), Some(2));
+    vcx.simulate_keystrokes(&back);
+    assert_eq!(shown(vcx), Some(1));
+
+    // In the text of the one in front, and from there on its other tab.
+    let strip = vcx.debug_bounds("tabs-3").expect("the tab strip");
+    let text = gpui::point(strip.center().x, strip.bottom() + gpui::px(120.));
+    click(vcx, text);
+    assert_eq!(shown(vcx), Some(2));
+    let tab = vcx.debug_bounds("tab-3").expect("the tab of a.rs");
+    click(vcx, tab.center());
+    assert_eq!(shown(vcx), Some(3));
+    vcx.simulate_keystrokes(&back);
+    assert_eq!(shown(vcx), Some(2));
+    vcx.simulate_keystrokes(&back);
+    assert_eq!(shown(vcx), Some(1));
+}
+
+#[gpui::test]
+fn a_file_open_in_two_panes_is_shown_in_the_one_with_the_keys(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.dispatch_action(detente_gui::SplitRight);
+    vcx.run_until_parked();
+    assert_eq!(layout(vcx).1, 2);
+    run(vcx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    assert_eq!(layout(vcx).1, 2);
+    run(vcx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    assert_eq!(layout(vcx).1, 2, "not in the first pane");
+    let shown = w.workspace.read_with(vcx, |ws, _| ws.shown());
+    assert_eq!(shown, Some(2));
+}
+
+#[gpui::test]
+fn what_is_read_slowly_opens_behind_what_was_opened_since(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["commit", "-qam", "two"]);
+    std::fs::write(d.join("a.rs"), "one\ntwo\nthree\nfour\nfive\n").unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let ws = w.workspace.clone();
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let repo = detente_core::git::Repo::discover(d).unwrap();
+    // What each tab shows, the shown one, and what is told.
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        ws.read_with(vcx, |ws, cx| {
+            let tabs = ws.panes()[0].tabs.iter().map(|tab| match &tab.view {
+                View::Diff(diff) => diff.read(cx).base.clone(),
+                view => view.label(cx),
+            });
+            (tabs.collect::<Vec<_>>(), ws.shown(), ws.notice.clone())
+        })
+    };
+
+    // Of two diffs asked for, only the last opens.
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            for base in ["HEAD~1", "HEAD"] {
+                ws.show_changes_from(move |_| Ok(base.into()), window, cx);
+            }
+            assert_eq!(ws.panes()[0].tabs.len(), 1, "read off the UI thread");
+        })
+    });
+    let tabs = |tabs: &[&str]| tabs.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
+    assert_eq!(state(vcx), (tabs(&["a.rs", "HEAD"]), Some(2), None));
+
+    // The file opened while one is read stays in front with the keys.
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.show_changes_from(|_| Ok("HEAD~1".into()), window, cx);
+            ws.open(repo.clone(), None, "b.rs".into(), None, None, window, cx)
+                .unwrap();
+        })
+    });
+    let (shows, shown, told) = state(vcx);
+    assert_eq!(shows, tabs(&["a.rs", "HEAD", "b.rs", "HEAD~1"]));
+    assert_eq!(shown, Some(3));
+    let told = told.expect("what opened");
+    assert!(told.ends_with(" is open in another tab"), "{told}");
+    let keys = vcx.update(|window, cx| {
+        let editor = ws.read(cx).view(3).unwrap().read(cx).editor.clone();
+        gpui::Focusable::focus_handle(editor.read(cx), cx).contains_focused(window, cx)
+    });
+    assert!(keys, "b.rs has the keys");
+    let secondary = detente_gui::SECONDARY;
+    vcx.simulate_keystrokes(&format!("{secondary}-["));
+    assert_eq!(state(vcx).1, Some(2), "back is as if it had not opened");
+
+    // So does a repository's folder.
+    let other = self::repo();
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_path(other.path(), window, cx);
+            assert_eq!(ws.panes()[0].tabs.len(), 4);
+        })
+    });
+    let (shows, shown, _) = state(vcx);
+    assert_eq!(
+        (shows.len(), shown),
+        (5, Some(5)),
+        "nothing else was opened"
+    );
+}
+
+#[gpui::test]
 fn closing_the_shown_tab_shows_the_one_used_last(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

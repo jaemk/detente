@@ -397,6 +397,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   since, nothing runs. A test asked for while others run is not started, and the window says what still runs.
 - The text of a file deleted on disk is kept as unsaved edits are: going to another file in its tab, or
   closing the tab or the window, dropped it without asking.
+- A diff, a commit, or a folder came to the front once read, over the file opened meanwhile, and took the keys.
+  It opens in a tab behind, and the window says so.
+- Going back after a click on a tab of another pane went to the tab that was in front there, not to where you
+  were.
+- A file open in two panes is shown in the one with the keys. It was shown in the first.
 
 ## [0.16.0] - 2026-12-24
 
