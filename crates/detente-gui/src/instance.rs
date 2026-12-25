@@ -101,7 +101,7 @@ pub async fn run(
         _ => Read::Nothing,
     };
     if let Read::Conflicts(repo) = &read {
-        open_conflicts(repo.root(), request.target, cx).await?;
+        request.target = open_conflicts(repo.root(), request.target, cx).await?;
         if stage_conflicts(repo, &request.command, cx).await? {
             let repo = repo.root().to_path_buf();
             request.command = Command::GetConflicts { repo };
@@ -164,14 +164,15 @@ async fn settle(
 }
 
 /// Opens a conflict tab for the repository at `root` unless one is open (AGENT-8): in
-/// the window `target` names, else in a new one. An open one first takes in a change to the
-/// index made since it last checked (CONFLI-1), as the agent's own git commands make.
-async fn open_conflicts(root: &Path, target: Target, cx: &mut AsyncApp) -> Result<(), String> {
+/// the window `target` names, else in a new one, which is the target returned. An open one
+/// first takes in a change to the index made since it last checked (CONFLI-1), as the agent's
+/// own git commands make.
+async fn open_conflicts(root: &Path, target: Target, cx: &mut AsyncApp) -> Result<Target, String> {
     if let Some(view) = cx.update(|cx| crate::conflicts::view_of(root, cx)) {
         if let Some(reading) = cx.update(|cx| view.update(cx, |view, cx| view.check_index(cx))) {
             reading.await;
         }
-        return Ok(());
+        return Ok(target);
     }
     let dir = root.to_path_buf();
     let loading = cx
@@ -180,12 +181,18 @@ async fn open_conflicts(root: &Path, target: Target, cx: &mut AsyncApp) -> Resul
     let (session, repo) = loading.await?;
     // Another command may have opened one while this one's files were read.
     if cx.update(|cx| crate::conflicts::view_of(root, cx).is_some()) {
-        return Ok(());
+        return Ok(target);
     }
     cx.update(|cx| crate::start::record_recent(repo.root(), cx));
-    let shown = match cx.update(|cx| window(target, false, cx).ok()) {
-        Some(shown) => shown,
-        None => new_window(cx).await?,
+    let (shown, target) = match cx.update(|cx| window(target, false, cx)) {
+        Ok(shown) => (shown, target),
+        // The session's window was closed: it is told so.
+        Err(error) if matches!(target, Target::Window(_)) => return Err(error),
+        Err(_) => {
+            let made = new_window(cx).await?;
+            let id = cx.update(|cx| made.workspace.read(cx).id);
+            (made, Target::Window(id))
+        }
     };
     let workspace = shown.workspace.clone();
     cx.update(|cx| {
@@ -195,8 +202,8 @@ async fn open_conflicts(root: &Path, target: Target, cx: &mut AsyncApp) -> Resul
             })
         })
     })
-    .map_err(|e| e.to_string())?
-    .map(drop)
+    .map_err(|e| e.to_string())??;
+    Ok(target)
 }
 
 /// Stages in the open conflict view of `repo` what `command` does before it is answered, off the
@@ -247,8 +254,28 @@ fn view_of(repo: &Repo, cx: &App) -> Result<Entity<crate::conflicts::ConflictVie
 fn busy_with(view: &Entity<crate::conflicts::ConflictView>, cx: &App) -> bool {
     workspaces(cx).iter().any(|ws| {
         let ws = ws.read(cx);
-        ws.busy() && ws.tabs().any(|tab| tab.view.conflicts() == Some(view))
+        ws.busy() && holds(ws, view)
     })
+}
+
+/// Whether `view` is a tab of `ws`.
+fn holds(ws: &Workspace, view: &Entity<crate::conflicts::ConflictView>) -> bool {
+    (ws.tabs()).any(|tab| tab.view.conflicts() == Some(view))
+}
+
+/// The conflicts of `view`, with the window `target` names when it is in that one.
+fn conflicts_state(
+    view: &Entity<crate::conflicts::ConflictView>,
+    target: Target,
+    cx: &App,
+) -> Outcome {
+    let shown = match target {
+        Target::Window(id) => find_window(id, cx)
+            .is_some_and(|w| holds(w.workspace.read(cx), view))
+            .then_some(id),
+        _ => None,
+    };
+    view.read(cx).conflicts_state(shown)
 }
 
 /// The open conflict view of the repository `read` found for a conflict command.
@@ -328,7 +355,7 @@ fn execute_read_on(
     // the session made a window) leaves it to the user.
     let claims = !matches!(target, Target::Focused);
     if let (Some(name), Ok(outcome), true) = (session, &result, claims) {
-        let id = outcome_window(outcome).or(match target {
+        let id = outcome.window().or(match target {
             Target::Window(id) => Some(id),
             _ => None,
         });
@@ -373,43 +400,6 @@ fn message_window(session: bool, to: Target, cx: &mut App) -> Result<WorkspaceWi
     match others {
         true => Err("the window focused last is another agent session's".into()),
         false => Ok(target),
-    }
-}
-
-/// The window an outcome names, when it names one.
-fn outcome_window(outcome: &Outcome) -> Option<u64> {
-    match outcome {
-        Outcome::Opened { window, .. }
-        | Outcome::Raised { window, .. }
-        | Outcome::Selection { window, .. }
-        | Outcome::Asked { window, .. }
-        | Outcome::Drafted { window }
-        | Outcome::Recorded { window }
-        | Outcome::TourStarted { window, .. }
-        | Outcome::Findings { window, .. }
-        | Outcome::ReviewingFindings { window, .. }
-        | Outcome::Highlights { window, .. }
-        | Outcome::Reviewing { window, .. }
-        | Outcome::Review { window, .. }
-        | Outcome::Threads { window, .. }
-        | Outcome::Visible { window, .. }
-        | Outcome::Messages { window, .. }
-        | Outcome::MessageCount { window, .. }
-        | Outcome::Proposed { window, .. }
-        | Outcome::Layout { window, .. } => Some(*window),
-        Outcome::Pong { .. }
-        | Outcome::Starting
-        | Outcome::Snapshot { .. }
-        | Outcome::Session { .. }
-        | Outcome::Highlighted { .. }
-        | Outcome::Cleared { .. }
-        | Outcome::Tour { .. }
-        | Outcome::Proposal { .. }
-        | Outcome::Conflicts { .. }
-        | Outcome::Places { .. }
-        | Outcome::Hover { .. }
-        | Outcome::Diagnostics { .. }
-        | Outcome::Answer { .. } => None,
     }
 }
 
@@ -1028,7 +1018,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         }
         Command::GetConflicts { .. } => {
             let (_, view) = conflict_view(read, cx)?;
-            Ok(view.read(cx).conflicts_state())
+            Ok(conflicts_state(&view, request.target, cx))
         }
         Command::ResolveConflict {
             path,
@@ -1041,16 +1031,14 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             let path = within(&repo, &path)?;
             let stay = busy_with(&view, cx);
             view.update(cx, |view, cx| {
-                view.take(&path, conflict, take, text, stay, cx)?;
-                Ok(view.conflicts_state())
-            })
+                view.take(&path, conflict, take, text, stay, cx)
+            })?;
+            Ok(conflicts_state(&view, request.target, cx))
         }
         Command::StepOperation { step, .. } => {
             let (_, view) = conflict_view(read, cx)?;
-            view.update(cx, |view, cx| {
-                view.run_step(step, cx)?;
-                Ok(view.conflicts_state())
-            })
+            view.update(cx, |view, cx| view.run_step(step, cx))?;
+            Ok(conflicts_state(&view, request.target, cx))
         }
         Command::GetThreads { pull } => {
             let target = window(request.target, false, cx)?;

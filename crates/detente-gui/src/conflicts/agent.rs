@@ -50,8 +50,8 @@ fn settled(state: &State) -> Settled {
 }
 
 impl ConflictView {
-    /// The view's unmerged files and their conflicts, as an [`Outcome::Conflicts`].
-    pub fn conflicts_state(&self) -> Outcome {
+    /// The view's unmerged files and their conflicts, as an [`Outcome::Conflicts`] of `window`.
+    pub fn conflicts_state(&self, window: Option<u64>) -> Outcome {
         let files = (self.session.files.iter().enumerate())
             .map(|(file, resolution)| {
                 let conflicts = resolution
@@ -87,6 +87,7 @@ impl ConflictView {
             })
             .collect();
         Outcome::Conflicts {
+            window,
             repo: (self.repo.as_ref())
                 .map(|repo| repo.root().to_path_buf())
                 .unwrap_or_default(),

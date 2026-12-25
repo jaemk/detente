@@ -67,4 +67,4 @@ The list follows the index: a file you `git add` outside the view leaves it, a f
 
 A conflict that is not a text merge (a file changed on one side and deleted on the other, a binary file, a symbolic link, or a submodule) is listed after the text files with a warning icon; its tooltip says why. Ours or Theirs on its row keeps that side's version, or deletes the file when that side deleted it, and stages it. Continue names any left.
 
-An agent reads the conflicts with `get_conflicts`, which opens the conflict tab when none is open, and settles them there with `resolve_conflict`, for you to review. It can also mark files resolved (`mark_resolved`) and continue, skip, or abort the operation (`step_operation`). See [Working with an agent](agents.md).
+An agent reads the conflicts with `get_conflicts`, which opens the conflict tab in its own window when none is open, and settles them there with `resolve_conflict`, for you to review. It can also mark files resolved (`mark_resolved`) and continue, skip, or abort the operation (`step_operation`). See [Working with an agent](agents.md).

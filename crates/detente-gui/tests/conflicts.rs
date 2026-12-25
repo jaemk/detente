@@ -2349,6 +2349,78 @@ fn agents_open_conflicts_in_the_focused_window(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_session_s_conflicts_open_in_its_own_window(cx: &mut TestAppContext) {
+    use detente_core::command::{Command as Do, Outcome, Request, Target};
+    cx.update(detente_gui::init);
+    let user_dir = side_definitions();
+    let repo = Repo::discover(user_dir.path()).unwrap();
+    let opening = cx.update(|cx| detente_gui::start::open_window(repo, None, cx));
+    cx.foreground_executor().block_test(opening).unwrap();
+    cx.run_until_parked();
+    let get = |cx: &mut TestAppContext, target, dir: &Path| {
+        let request = Request {
+            id: 1,
+            target,
+            session: Some("fixes".into()),
+            named: false,
+            command: Do::GetConflicts {
+                repo: dir.to_path_buf(),
+            },
+        };
+        let running = cx.update(|cx| {
+            cx.spawn(async move |cx| detente_gui::instance::run(Some(7), request, cx).await)
+        });
+        let result = cx.foreground_executor().block_test(running);
+        cx.run_until_parked();
+        match result {
+            Ok(Outcome::Conflicts { window, .. }) => Ok(window),
+            Ok(other) => panic!("{other:?}"),
+            Err(error) => Err(error),
+        }
+    };
+    let held = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let windows = &cx.global::<Instance>().windows;
+            (windows.iter())
+                .map(|w| w.workspace.read(cx).session.is_some())
+                .collect::<Vec<_>>()
+        })
+    };
+
+    // The user's, in the window they are in.
+    let user_repo = user_dir.path().to_path_buf();
+    run(cx, Do::GetConflicts { repo: user_repo }).unwrap();
+
+    // Not in the window the user is in: the session gets one of its own.
+    let dir = side_definitions();
+    assert_eq!(get(cx, Target::New, dir.path()), Ok(Some(2)));
+    assert_eq!(held(cx), [false, true]);
+    assert_eq!(get(cx, Target::Window(2), dir.path()), Ok(Some(2)));
+    let opened = cx.update(|cx| {
+        let windows = &cx.global::<Instance>().windows;
+        let conflicts = |ws: &Workspace| {
+            let tabs = ws.tabs().filter(|tab| tab.view.conflicts().is_some());
+            tabs.count()
+        };
+        (windows.iter())
+            .map(|w| conflicts(w.workspace.read(cx)))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(opened, [1, 1]);
+
+    // A tab the user has open is used where it is, and its window stays theirs.
+    assert_eq!(get(cx, Target::New, user_dir.path()), Ok(None));
+    assert_eq!(held(cx), [false, true]);
+
+    // A window the user closed is said to be gone.
+    let other = side_definitions();
+    assert_eq!(
+        get(cx, Target::Window(9), other.path()),
+        Err("no window 9".into())
+    );
+}
+
+#[gpui::test]
 fn agents_see_the_index_as_it_is(cx: &mut TestAppContext) {
     let dir = two_conflicting_commits();
     let d = dir.path();
@@ -2837,6 +2909,7 @@ fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
     assert_eq!(
         run(cx, get()),
         Ok(Outcome::Conflicts {
+            window: Some(1),
             repo: root.clone(),
             operation: Some("merge".into()),
             open: 2,

@@ -286,7 +286,10 @@ such thread, and a reply while a comment or review is being sent
 
 `get_conflicts` (command and MCP tool) reads a repository's conflicts from its conflict tab
 (CONFLI-1), opening one in the window the command names (WORKSP-3), else a new one, when none
-is open, and is refused when it has no unmerged files: the
+is open, and is refused when it has no unmerged files. The MCP tools name the session's window,
+which is made for them as for `open` (AGENT-1); a tab open in another window is used there, and
+that window stays whose it is. It gives the
+window when the tab is in the one named, the
 operation in progress, the open count, each file's conflicts (number, the result line it starts
 on, ours, base, theirs, what settled it, and its result; a file both sides added has one for each
 place they differ, CONFLI-3), the files that are not text, and the

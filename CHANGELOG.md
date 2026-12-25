@@ -487,6 +487,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   gets its answer once that finishes, or after 20 seconds with a note that it had not, where it got none.
 - An agent's question for a language server, or a link it opens, no longer holds up the other agents and
   the `detente` commands until it is answered.
+- An agent's conflicts open in its own window, one made for it when it has none, not in the one you used
+  last. A conflict tab that is open already is used where it is.
 
 ## [0.16.0] - 2026-12-24
 

@@ -485,7 +485,7 @@ impl<'a> Server<'a> {
                 to_value(self.send(target, Command::GetThreads { pull })?)
             }),
             "get_conflicts" => self.repo_dir(args).and_then(|repo| {
-                to_value(self.send(Target::Focused, Command::GetConflicts { repo })?)
+                to_value(self.send_making_window(Command::GetConflicts { repo })?)
             }),
             "resolve_conflict" => self.resolve_conflict(args),
             "mark_resolved" => self.repo_dir(args).and_then(|repo| {
@@ -494,7 +494,7 @@ impl<'a> Server<'a> {
                     path: repo.join(path),
                     repo,
                 };
-                to_value(self.send(Target::Focused, mark)?)
+                to_value(self.send_making_window(mark)?)
             }),
             "step_operation" => self.repo_dir(args).and_then(|repo| {
                 let step = match args.get("step") {
@@ -506,13 +506,14 @@ impl<'a> Server<'a> {
                     repo: repo.clone(),
                     step,
                 };
-                let started = self.send(Target::Focused, step)?;
+                let started = self.send_making_window(step)?;
                 if !started.pending() {
                     return to_value(started);
                 }
                 // The step runs in the background: answered once it ends.
                 let check = Command::GetConflicts { repo };
-                to_value(self.settle(Target::Focused, check, STEP_WAIT)?)
+                let target = self.window.map_or(Target::New, Target::Window);
+                to_value(self.settle(target, check, STEP_WAIT)?)
             }),
             "reply_to_thread" => self.reply_to_thread(args),
             "resolve_thread" => self.resolve_thread(args),
@@ -986,12 +987,7 @@ impl<'a> Server<'a> {
             },
             None => self.send(Target::New, command),
         }?;
-        if let Outcome::Opened { window, .. }
-        | Outcome::Asked { window, .. }
-        | Outcome::Drafted { window }
-        | Outcome::TourStarted { window, .. }
-        | Outcome::Findings { window, .. }
-        | Outcome::Proposed { window, .. } = outcome
+        if let Some(window) = outcome.window()
             && self.window != Some(window)
         {
             self.window = Some(window);
@@ -1331,7 +1327,7 @@ impl<'a> Server<'a> {
             take,
             text,
         };
-        to_value(self.send(Target::Focused, resolve)?)
+        to_value(self.send_making_window(resolve)?)
     }
 
     fn reply_to_thread(&mut self, args: &Value) -> Result<Value, String> {
@@ -2615,7 +2611,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "get_conflicts",
         "title": "Read the conflicts",
-        "description": "Read the unmerged files of a merge, rebase, cherry-pick, or revert stopped on conflicts, from the repository's conflict tab, opening one in the window when none is open. Returns the operation, how many conflicts are open, and for each file its path, whether the window wrote and staged it, and its conflicts: number (from 0), line (where it starts in the result, 1-based), state (open, or ours, theirs, ours_then_theirs, theirs_then_ours, base, wand, text: what settled it), the ours, base, and theirs text, and the result text once settled. A file or block both sides added has a conflict, with an empty base, for each place the two differ, not one for all of it. Files that are not a text merge (deleted on one side, binary, a link or submodule) are listed under other with the reason. Fails when the repository has no unmerged files.",
+        "description": "Read the unmerged files of a merge, rebase, cherry-pick, or revert stopped on conflicts, from the repository's conflict tab, opening one in the session's window when none is open. Returns the operation, how many conflicts are open, and for each file its path, whether the window wrote and staged it, and its conflicts: number (from 0), line (where it starts in the result, 1-based), state (open, or ours, theirs, ours_then_theirs, theirs_then_ours, base, wand, text: what settled it), the ours, base, and theirs text, and the result text once settled. A file or block both sides added has a conflict, with an empty base, for each place the two differ, not one for all of it. Files that are not a text merge (deleted on one side, binary, a link or submodule) are listed under other with the reason. Fails when the repository has no unmerged files.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2884,11 +2880,15 @@ mod tests {
                     })
                 }
                 (
-                    Target::Focused,
+                    target,
                     Command::GetConflicts { repo }
                     | Command::ResolveConflict { repo, .. }
                     | Command::MarkResolved { repo, .. },
                 ) => Ok(Outcome::Conflicts {
+                    window: match target {
+                        Target::Window(id) => Some(id),
+                        _ => Some(5),
+                    },
                     repo,
                     operation: Some("merge".into()),
                     open: 1,
@@ -2897,7 +2897,8 @@ mod tests {
                     status: "1 conflict left".into(),
                     running: false,
                 }),
-                (Target::Focused, Command::StepOperation { repo, .. }) => Ok(Outcome::Conflicts {
+                (_, Command::StepOperation { repo, .. }) => Ok(Outcome::Conflicts {
+                    window: None,
                     repo,
                     operation: Some("merge".into()),
                     open: 0,
@@ -3069,10 +3070,6 @@ mod tests {
                     | Command::GetThreads { .. }
                     | Command::ReplyToThread { .. }
                     | Command::ResolveThread { .. }
-                    | Command::GetConflicts { .. }
-                    | Command::ResolveConflict { .. }
-                    | Command::MarkResolved { .. }
-                    | Command::StepOperation { .. }
                     | Command::SetLayout { .. }
                     | Command::Raise
                     | Command::Focus { .. }
@@ -4720,12 +4717,12 @@ mod tests {
         let d = dir.path();
         let sent = RefCell::new(Vec::new());
         let mut server = Server::new(d.to_path_buf(), app(&sent));
-        // No session window is needed: the conflict tab is the repository's.
+        // The session's window is made for the first one.
         let read = call(&mut server, 1, "get_conflicts", json!({}));
         assert_eq!(
             read["structuredContent"],
-            json!({"outcome": "conflicts", "repo": d, "operation": "merge", "open": 1,
-                "files": [], "status": "1 conflict left"})
+            json!({"outcome": "conflicts", "window": 5, "repo": d, "operation": "merge",
+                "open": 1, "files": [], "status": "1 conflict left"})
         );
         for (args, refusal) in [
             (
@@ -4768,13 +4765,13 @@ mod tests {
             sent.borrow()[..],
             [
                 (
-                    Target::Focused,
+                    Target::New,
                     Command::GetConflicts {
                         repo: d.to_path_buf()
                     }
                 ),
                 (
-                    Target::Focused,
+                    Target::Window(5),
                     Command::ResolveConflict {
                         repo: d.to_path_buf(),
                         path: d.join("a.rs"),
@@ -4784,7 +4781,7 @@ mod tests {
                     }
                 ),
                 (
-                    Target::Focused,
+                    Target::Window(5),
                     Command::ResolveConflict {
                         repo: d.join("."),
                         path: d.join(".").join("a.rs"),
@@ -4817,21 +4814,21 @@ mod tests {
             sent.borrow()[..],
             [
                 (
-                    Target::Focused,
+                    Target::Window(5),
                     Command::MarkResolved {
                         repo: d.to_path_buf(),
                         path: d.join("a.rs"),
                     }
                 ),
                 (
-                    Target::Focused,
+                    Target::Window(5),
                     Command::StepOperation {
                         repo: d.to_path_buf(),
                         step: command::OperationStep::Abort,
                     }
                 ),
                 (
-                    Target::Focused,
+                    Target::Window(5),
                     Command::GetConflicts {
                         repo: d.to_path_buf()
                     }
