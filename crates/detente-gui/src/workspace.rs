@@ -1803,7 +1803,7 @@ impl Workspace {
 
     /// The widths the file tree and the side panel, `side` wide, are drawn at: as they are, less
     /// what a narrow window has to give the views. The side panel narrows first.
-    fn fitted_widths(&self, side: f32, window: &Window) -> (f32, f32) {
+    pub(crate) fn fitted_widths(&self, side: f32, window: &Window) -> (f32, f32) {
         let tree = match self.tree.hidden {
             true => STRIP_WIDTH,
             false => self.tree.width,
@@ -5422,13 +5422,13 @@ impl Render for Workspace {
                 cx.listener(|this, _: &crate::NextReview, window, cx| this.next_review(window, cx)),
             )
             .on_action(cx.listener(|this, _: &crate::ListPulls, window, cx| {
-                if this.pull_list.is_some() {
-                    this.close_pull_list(window, cx);
-                } else {
-                    match this.toggle_list(None, window, cx) {
+                match this.pull_list.is_some() {
+                    true if this.list_in_front() => this.close_pull_list(window, cx),
+                    true => this.focus_pull_list(window, cx),
+                    false => match this.toggle_list(None, window, cx) {
                         Ok(()) => this.focus_pull_list(window, cx),
                         Err(error) => this.tell(error, cx),
-                    }
+                    },
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::ListIssues, window, cx| {

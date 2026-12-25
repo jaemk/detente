@@ -521,7 +521,8 @@ actions!(
         /// Start the agent of the settings (`claude`) in a terminal at the shown repository, with
         /// this window as its own (AGENT-11).
         StartAgent,
-        /// List the shown repository's pull requests, or close the list (REVIEW-1).
+        /// List the shown repository's pull requests, bring the list to the front, or close the one
+        /// in front (REVIEW-1).
         ListPulls,
         /// Open the next pull request that asks for your review (REVIEW-1).
         NextReview,

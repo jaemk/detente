@@ -51,7 +51,7 @@ showing it, and soon after coming back to it (`Workspace::reread_lists`); a read
 leaves them as they were, and the keys stay on the pull request they were at. When all three
 groups are empty, one line says so in place of the groups, with a button
 to All pull requests. The tabs are one
-segmented control and the search box has a search icon. The row of the pull request shown in the
+segmented control (All pull requests is Pulls there in a narrow panel, `NARROW_TABS`) and the search box has a search icon. The row of the pull request shown in the
 focused pane is filled, and a row's icon is a spinner while a tab reads it. Choosing one shows it
 at once in the focused pane, with the number, title, author, and state the list has, records it
 as viewed, and brings its conversation forward in the side panel (its threads, when its tab has
@@ -165,7 +165,8 @@ then the issue is read again, and a failure shows in the panel (`Client::close_i
 opens it in the browser (`crates/detente-gui/src/issue.rs`). The list opens on the tab shown
 last while the app runs (`LastTab`); secondary-alt-o (ListIssues, Review > Issues) opens it on
 Issues, or closes it when it shows them, and closing the list focuses the shown view. Either
-key gives the list the keys: the search box on the searched tabs, else the rows. Up and down
+key brings a list that is behind another section, or in a hidden panel, to the front in place of
+closing it (`Workspace::list_in_front`), and gives the list the keys: the search box on the searched tabs, else the rows. Up and down
 (j and k, g g and G in vim mode) move a ring over the rows, scrolling it into view; down
 from the search box goes to the first result and up from it goes back; enter (o in vim
 mode) opens the row; escape goes back from an issue to the list, else to the focused pane

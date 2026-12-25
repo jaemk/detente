@@ -198,6 +198,9 @@ fn label_term(name: &str) -> String {
     format!("label:\"{name}\"")
 }
 
+/// Under this many rems the panel is too narrow for its tabs' whole names.
+const NARROW_TABS: f32 = 21.;
+
 /// The orders of a search's results: the name of each, and the term that asks for it.
 const SORTS: [(&str, &str); 5] = [
     ("Recently updated", ""),
@@ -910,8 +913,15 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Whether the list panel is the section shown in the side panel, not behind another or in
+    /// a hidden panel.
+    pub fn list_in_front(&self) -> bool {
+        self.side_front() == Some(crate::workspace::SideTab::PullRequests)
+            && !self.side_panel_hidden()
+    }
+
     /// Opens the list panel on `tab`, else on the tab shown last; closes it when it is open
-    /// on that tab already.
+    /// and in front on that tab already.
     pub fn toggle_list(
         &mut self,
         tab: Option<ListTab>,
@@ -919,7 +929,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let tab = tab.unwrap_or(cx.default_global::<LastTab>().0);
-        let behind = self.side_front() != Some(crate::workspace::SideTab::PullRequests);
+        let behind = !self.list_in_front();
         if behind && self.pull_list.is_some() {
             self.show_side_tab(crate::workspace::SideTab::PullRequests, cx);
         }
@@ -1619,6 +1629,12 @@ impl Workspace {
                     ),
             );
         let (reading, shown) = self.listed_shown(cx);
+        // Narrow, the long one would cut the others short.
+        let width = self.fitted_widths(self.side_width, window).1;
+        let all = match px(width) < window.rem_size() * NARROW_TABS {
+            true => "Pulls",
+            false => "All pull requests",
+        };
         // A segmented control: the tabs in one rounded track.
         let tabs = h_flex()
             .p(px(2.))
@@ -1631,7 +1647,7 @@ impl Workspace {
                 [
                     (ListTab::Yours, "tab-yours", "Yours"),
                     (ListTab::ForYou, "tab-for-you", "For You"),
-                    (ListTab::Pulls, "tab-pulls", "All pull requests"),
+                    (ListTab::Pulls, "tab-pulls", all),
                     (ListTab::Issues, "tab-issues", "Issues"),
                     (ListTab::Runs, "tab-runs", "Runs"),
                 ]

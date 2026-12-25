@@ -1245,7 +1245,37 @@ fn the_list_takes_keys(cx: &mut TestAppContext) {
     assert_eq!(at(vcx).1, Some(Listed::Pull(5)), "the end stops it");
     vcx.simulate_keystrokes("escape");
     assert!(!at(vcx).0, "escape goes back to the view");
+    // The key shows a list that is behind another section, or in a hidden panel; it closes the
+    // one in front.
+    let key = format!("{}-alt-p", detente_gui::SECONDARY);
+    let front = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        ws.read_with(vcx, |ws, _| (ws.pull_list.is_some(), ws.list_in_front()))
+    };
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.show_side_tab(SideTab::Activity, cx)));
+    assert_eq!(front(vcx), (true, false));
+    vcx.simulate_keystrokes(&key);
+    assert_eq!(front(vcx), (true, true));
+    assert!(at(vcx).0, "with the keys");
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.toggle_side_panel(cx)));
+    assert_eq!(front(vcx), (true, false));
+    vcx.simulate_keystrokes(&key);
+    assert_eq!(front(vcx), (true, true));
+    vcx.simulate_keystrokes(&key);
+    assert_eq!(front(vcx), (false, false));
+    vcx.simulate_keystrokes(&key);
+    assert_eq!(front(vcx), (true, true));
+    vcx.simulate_keystrokes("down down down down up escape");
     vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.focus_pull_list(window, cx)));
+    // Narrow, the longest tab's name is a short one, so the others have room.
+    let mut long = |width: f32| {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(700.)));
+        vcx.run_until_parked();
+        let mut width = |tab| vcx.debug_bounds(tab).expect(tab).size.width;
+        width("tab-pulls") > width("tab-for-you")
+    };
+    assert!(long(1600.));
+    assert!(!long(700.));
     vcx.simulate_keystrokes("enter");
     assert!(!at(vcx).0, "the pull request has the keys");
     let opened = vcx.update(|_, cx| {
