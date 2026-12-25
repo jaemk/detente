@@ -1140,9 +1140,10 @@ impl ConflictView {
         self.status = format!("{op}: running...");
         let task = cx.background_spawn(async move {
             let done = match step {
-                Step::Continue => message
-                    .map_or(Ok(()), |m| repo.set_operation_message(op, &m))
-                    .and_then(|()| repo.continue_operation(op)),
+                Step::Continue => match message {
+                    Some(message) => repo.continue_with(op, &message),
+                    None => repo.continue_operation(op),
+                },
                 Step::Skip => repo.skip_operation(op),
                 Step::Abort => repo.abort_operation(op),
             };

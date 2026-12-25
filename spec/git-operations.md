@@ -170,10 +170,12 @@ A merge, rebase, cherry-pick, or revert that stops for conflicts opens the confl
 `rebase-merge` or `rebase-apply` directory, the others by `MERGE_HEAD`, `CHERRY_PICK_HEAD`, or
 `REVERT_HEAD`. `continue_operation`, `skip_operation`, and `abort_operation` run
 `git <op> --continue`, `--skip`, or `--abort` with `GIT_EDITOR=true`, so commits take the
-message git has prepared. `operation_message` reads that message without its comment lines and
-`set_operation_message` replaces it: `MERGE_MSG`, or for a rebase `rebase-merge/message`
-(`rebase-apply/final-commit` with the apply backend). `git am` takes each patch's own. Skip
-applies to rebase, cherry-pick, and revert.
+message git has prepared: `MERGE_MSG`, or for a rebase `rebase-merge/message`
+(`rebase-apply/final-commit` with the apply backend). `operation_message` reads it without the notes
+git added (the files that conflict, a tag's signature, what each message of joined commits is), and
+keeps a commit's own lines that start with `#`. `continue_with` replaces it. git takes lines that
+start with `core.commentChar` for comments: when the message has any, git is run with another one.
+`git am` takes each patch's own. Skip applies to rebase, cherry-pick, and revert.
 
 The conflict view's toolbar shows Continue, Skip, and Abort while an operation is in progress
 (tests: `crates/detente-gui/tests/conflicts.rs`). Continue needs no open conflicts; it writes

@@ -310,6 +310,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the repository of another tab. They act on the one the file tree shows. Push with Force names the branch.
 - A merge, rebase, cherry-pick, or pull whose conflicts git resolved as they were before (`rerere.autoupdate`)
   was aborted, each time. It is left to look at and continue.
+- Lines that start with `#` in the message the conflict view's Continue shows were dropped, so a merge with the
+  subject `#12 fix the parser` lost it or was refused. All of what is typed is committed, and such lines of a
+  picked commit's own message are shown and kept.
 
 ## [0.16.0] - 2026-12-24
 

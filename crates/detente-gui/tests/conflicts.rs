@@ -1624,12 +1624,13 @@ fn continuing_shows_the_message_to_edit(cx: &mut TestAppContext) {
     cx.dispatch_action(ContinueOperation);
     assert_eq!(status(&view, cx), "the commit message is empty");
 
-    cx.update(|window, cx| input.update(cx, |state, cx| state.set_value("mine", window, cx)));
+    let mine = "#9 mine\n\n# why";
+    cx.update(|window, cx| input.update(cx, |state, cx| state.set_value(mine, window, cx)));
     cx.simulate_keystrokes("secondary-enter");
     cx.run_until_parked();
     assert_eq!(status(&view, cx), "merge finished");
     assert_eq!(message(&view, cx), None);
-    assert_eq!(git(d, &["log", "-1", "--format=%B"]).trim_end(), "mine");
+    assert_eq!(git(d, &["log", "-1", "--format=%B"]).trim_end(), mine);
 }
 
 #[gpui::test]

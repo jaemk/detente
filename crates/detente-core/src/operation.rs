@@ -77,6 +77,12 @@ pub enum Started {
 pub const STASH_CONFLICTS: &str =
     "but your uncommitted changes conflict with it: they are kept in the stash too";
 
+/// What `core.commentChar=auto` chooses from.
+const COMMENT_MARKS: [&str; 10] = ["#", ";", "@", "!", "$", "%", "^", "&", "|", ":"];
+
+/// What follows the mark on the line git cuts a message at (`commit.cleanup=scissors`).
+const SCISSORS: &str = "------------------------ >8 ------------------------";
+
 impl Repo {
     /// Starts `op` with `rev`: merges it, rebases the branch checked out onto it, or makes what
     /// it changed, or the opposite, a commit. One that fails without conflicts leaves things as
@@ -222,23 +228,99 @@ impl Repo {
         (!text.is_empty()).then_some(text)
     }
 
-    /// Commits the resolution and goes on, keeping git's commit message. Stops again, with an
-    /// error, when a later commit of a rebase or sequence conflicts.
+    /// Commits the resolution and goes on, with the message git prepared
+    /// ([`Self::operation_message`]). Stops again, with an error, when a later commit of a rebase
+    /// or sequence conflicts.
     pub fn continue_operation(&self, op: Operation) -> Result<(), Error> {
-        self.git(&[op.command(), "--continue"]).map(drop)
+        match self.operation_message(op)? {
+            Some(message) => self.continue_with(op, &message),
+            None => self.go_on(op, None),
+        }
     }
 
-    /// The message git prepared for the commit that continuing `op` makes, without its comment
-    /// lines; `None` when there is none, and for `git am`, whose messages are the patches'.
-    pub fn operation_message(&self, op: Operation) -> Result<Option<String>, Error> {
-        if op == Operation::Am {
-            return Ok(None);
+    /// [`Self::continue_operation`] with `message` in place of git's, every line of it: git
+    /// would drop those that start with `#` as comments.
+    pub fn continue_with(&self, op: Operation, message: &str) -> Result<(), Error> {
+        self.set_message(op, message)?;
+        let used = |mark: &str| message.lines().any(|line| line.starts_with(mark));
+        let mark = match used(&self.comment_mark()) {
+            true => COMMENT_MARKS.into_iter().find(|mark| !used(mark)),
+            false => None,
+        };
+        let done = self.go_on(op, mark);
+        // The next commit that conflicts has notes with that mark, which git run elsewhere would
+        // not take for any.
+        if let Some(mark) = mark
+            && done.is_err()
+            && let Ok(Some(next)) = self.without_notes(op, mark)
+        {
+            self.set_message(op, &next)?;
         }
+        done
+    }
+
+    /// Runs `git OP --continue`, with `mark` starting comments in place of the configured one.
+    fn go_on(&self, op: Operation, mark: Option<&str>) -> Result<(), Error> {
+        let mark = mark.map(|mark| format!("core.commentChar={mark}"));
+        // No editor shows the status git adds to a message for one, and `commit.cleanup` may keep
+        // it.
+        let mut args = vec!["-c", "commit.status=false"];
+        if let Some(mark) = &mark {
+            args.extend(["-c", mark]);
+        }
+        args.extend([op.command(), "--continue"]);
+        self.git(&args).map(drop).map_err(|e| Error {
+            command: format!("{op} --continue"),
+            ..e
+        })
+    }
+
+    /// What starts the lines of a message that git takes for comments.
+    fn comment_mark(&self) -> String {
+        let keys = r"^core\.comment(char|string)$";
+        let set = self.text(&["config", "--get-regexp", keys]);
+        let last = set.as_deref().and_then(|set| set.lines().last());
+        // With `auto` git chooses one for each message it edits, not for those it prepares.
+        let mark = (last.and_then(|line| line.split_once(' ')))
+            .map(|(_, mark)| mark)
+            .filter(|mark| *mark != "auto");
+        mark.unwrap_or("#").to_owned()
+    }
+
+    /// The message git prepared for the commit that continuing `op` makes, without the notes it
+    /// added; `None` when there is none, and for `git am`, whose messages are the patches'.
+    pub fn operation_message(&self, op: Operation) -> Result<Option<String>, Error> {
+        match op {
+            Operation::Am => Ok(None),
+            _ => self.without_notes(op, &self.comment_mark()),
+        }
+    }
+
+    /// The message in the file continuing `op` reads, without git's notes, which start with
+    /// `mark`.
+    fn without_notes(&self, op: Operation, mark: &str) -> Result<Option<String>, Error> {
         let Ok(text) = std::fs::read_to_string(self.message_path(op)?) else {
             return Ok(None);
         };
-        let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
-        let message = lines.join("\n").trim().to_owned();
+        let lines: Vec<&str> = text.lines().collect();
+        // The files that conflict come last, with `commit.cleanup=scissors` below a line to cut at.
+        let (cut, conflicts) = (format!("{mark} {SCISSORS}"), format!("{mark} Conflicts:"));
+        let end = (lines.iter().position(|line| *line == cut))
+            .or_else(|| lines.iter().rposition(|line| *line == conflicts))
+            .unwrap_or(lines.len());
+        // Notes are also among the lines git writes for a merge (a tag's signature) and for commits
+        // joined (what each message is). A commit's own lines are left as they are, and so are those
+        // typed before a hook refused them.
+        let first = lines.first().copied().unwrap_or_default();
+        let among = match op {
+            Operation::Merge => first.starts_with("Merge "),
+            Operation::Rebase if first.starts_with(&format!("{mark} ")) => {
+                self.git_path("rebase-merge/message-squash")?.exists()
+            }
+            _ => false,
+        };
+        let kept = (lines[..end].iter().copied()).filter(|line| !(among && line.starts_with(mark)));
+        let message = kept.collect::<Vec<_>>().join("\n").trim().to_owned();
         Ok((!message.is_empty()).then_some(message))
     }
 
@@ -252,8 +334,8 @@ impl Repo {
         self.operation_message(op).ok().flatten()
     }
 
-    /// Makes `message` the commit's message when the operation in progress continues.
-    pub fn set_operation_message(&self, op: Operation, message: &str) -> Result<(), Error> {
+    /// Makes `message` what continuing `op` reads.
+    fn set_message(&self, op: Operation, message: &str) -> Result<(), Error> {
         let path = self.message_path(op)?;
         std::fs::write(&path, format!("{}\n", message.trim_end())).map_err(|e| Error {
             command: "write the commit message".into(),
@@ -492,9 +574,9 @@ mod tests {
         assert!(repo.skip_operation(Operation::Merge).is_err());
     }
 
-    /// Each operation continuing commits the message set in place of git's.
+    /// Each operation continuing commits the message given in place of git's.
     #[test]
-    fn continuing_takes_the_message_set() {
+    fn continuing_takes_the_message_given() {
         let continued = |op: Operation, start: &[&str]| {
             let (dir, repo) = diverged();
             let d = dir.path();
@@ -510,11 +592,10 @@ mod tests {
             // A rebase commits by itself.
             let offered = (op != Operation::Rebase).then(|| prepared.clone());
             assert_eq!(repo.prepared_message(), offered, "{op}");
-            assert!(!prepared.lines().any(|l| l.starts_with('#')), "{prepared}");
+            assert!(!prepared.contains("Conflicts:"), "{prepared}");
             std::fs::write(d.join("f"), "both\n").unwrap();
             repo.add(Path::new("f")).unwrap();
-            repo.set_operation_message(op, "mine\n\nwhy\n").unwrap();
-            repo.continue_operation(op).unwrap();
+            repo.continue_with(op, "mine\n\nwhy\n").unwrap();
             assert_eq!(repo.operation(), None, "{op}");
             assert_eq!(repo.prepared_message(), None, "{op}");
             let subjects = repo.log(2).unwrap();
@@ -530,6 +611,134 @@ mod tests {
         continued(Operation::Rebase, &["rebase", "-q", "--apply", "main"]);
         continued(Operation::CherryPick, &["cherry-pick", "topic~1"]);
         continued(Operation::Revert, &["revert", "--no-edit", "HEAD~1"]);
+    }
+
+    /// [`diverged`], where the messages of topic's commits, and of one more that conflicts too,
+    /// have lines that start with `#`.
+    fn numbered() -> (tempfile::TempDir, Repo) {
+        let (dir, repo) = diverged();
+        let d = dir.path();
+        let commit = |args: &[&str], message: &str| {
+            let message = ["commit", "-q", "--cleanup=verbatim", "-m", message];
+            git(d, &[&message[..], args].concat());
+        };
+        git(d, &["checkout", "-qB", "topic", "topic~2"]);
+        std::fs::write(d.join("f"), "topic\n").unwrap();
+        commit(&["-a"], "#1 topic f\n\n# why\n");
+        std::fs::write(d.join("g"), "topic g\n").unwrap();
+        commit(&["-a"], "topic g\n\n#2 too\n");
+        std::fs::write(d.join("f"), "again\n").unwrap();
+        commit(&["-a"], "again\n\n#3 too\n");
+        git(d, &["checkout", "-q", "main"]);
+        (dir, repo)
+    }
+
+    /// The messages of the commits after `rev`, oldest first.
+    fn messages(repo: &Repo, rev: &str) -> Vec<String> {
+        let range = format!("{rev}..HEAD");
+        let log = repo.text(&["log", "--reverse", "--format=%B%x1e", &range]);
+        let log = log.unwrap_or_default();
+        (log.split('\u{1e}').map(|m| m.trim().to_owned()))
+            .filter(|m| !m.is_empty())
+            .collect()
+    }
+
+    fn resolve(repo: &Repo, text: &str) {
+        std::fs::write(repo.root().join("f"), text).unwrap();
+        repo.add(Path::new("f")).unwrap();
+    }
+
+    #[test]
+    fn a_message_keeps_its_lines_that_look_like_comments() {
+        let typed = "#9 typed\n\n; both\n# marks";
+        for (cleanup, mark) in [
+            ("default", "#"),
+            ("scissors", "#"),
+            ("whitespace", "#"),
+            ("strip", ";"),
+        ] {
+            for op in [Operation::Merge, Operation::CherryPick, Operation::Rebase] {
+                let (dir, repo) = numbered();
+                let d = dir.path();
+                git(d, &["config", "commit.cleanup", cleanup]);
+                git(d, &["config", "core.commentChar", mark]);
+                match op {
+                    Operation::Merge => assert!(!try_git(d, &["merge", "-q", "topic"])),
+                    Operation::CherryPick => {
+                        assert!(!try_git(d, &["cherry-pick", "main~..topic~"]));
+                    }
+                    _ => {
+                        git(d, &["checkout", "-q", "topic"]);
+                        assert!(!try_git(d, &["rebase", "-q", "main"]));
+                    }
+                }
+                let case = format!("{op}, {cleanup}, {mark}");
+                let own = match op {
+                    Operation::Merge => "Merge branch 'topic'",
+                    _ => "#1 topic f\n\n# why",
+                };
+                let prepared = repo.operation_message(op).unwrap();
+                assert_eq!(prepared.as_deref(), Some(own), "{case}");
+
+                resolve(&repo, "both\n");
+                let went = repo.continue_with(op, typed);
+                match op {
+                    Operation::Merge => assert_eq!(messages(&repo, "main^2"), ["main f", typed]),
+                    Operation::CherryPick => {
+                        let picked = messages(&repo, "main~2");
+                        assert_eq!(picked, [typed, "topic g\n\n#2 too"], "{case}");
+                    }
+                    _ => {
+                        assert!(went.is_err(), "{case}: the last one conflicts too");
+                        let file = d.join(".git/rebase-merge/message");
+                        let next = std::fs::read_to_string(file).unwrap();
+                        assert_eq!(next, "again\n\n#3 too\n", "{case}: no notes are left");
+                        let rebased = messages(&repo, "main");
+                        assert_eq!(rebased, [typed, "topic g\n\n#2 too"], "{case}");
+                        // As it is without one typed.
+                        resolve(&repo, "again\n");
+                        repo.continue_operation(op).unwrap();
+                        assert_eq!(messages(&repo, "main")[2], "again\n\n#3 too", "{case}");
+                    }
+                }
+                assert_eq!(repo.operation(), None, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_message_a_hook_refused_is_offered_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, repo) = diverged();
+        let d = dir.path();
+        assert!(!try_git(d, &["merge", "-q", "topic"]));
+        resolve(&repo, "both\n");
+        let hook = d.join(".git/hooks/commit-msg");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\necho no >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let refused = repo.continue_with(Operation::Merge, "#9 typed");
+        assert_eq!(refused.unwrap_err().to_string(), "git merge --continue: no");
+        let offered = repo.operation_message(Operation::Merge).unwrap();
+        assert_eq!(offered.as_deref(), Some("#9 typed"));
+    }
+
+    #[test]
+    fn a_squash_that_conflicts_offers_the_messages_joined() {
+        let (dir, repo) = numbered();
+        let d = dir.path();
+        git(d, &["checkout", "-q", "topic"]);
+        let mut plan = repo.rebase_plan(Some("topic~")).unwrap();
+        plan.base = Some("main".into());
+        plan.steps[1].action = crate::rebase::Action::Squash;
+        assert_eq!(repo.rebase(&plan), Ok(Started::Conflicts));
+        let prepared = repo.operation_message(Operation::Rebase).unwrap().unwrap();
+        assert!(!prepared.contains("combination"), "{prepared}");
+        assert!(prepared.starts_with("topic g"), "{prepared}");
+        assert!(prepared.ends_with("again"), "{prepared}");
+        resolve(&repo, "both\n");
+        (repo.continue_with(Operation::Rebase, "#9 joined\n\n#2 and #3")).unwrap();
+        assert_eq!(messages(&repo, "main"), ["#9 joined\n\n#2 and #3"]);
     }
 
     #[test]
