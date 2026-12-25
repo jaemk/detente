@@ -126,6 +126,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   folder, a `git worktree`), which opens in a window. Switch Branch goes to the folder of a branch that has
   one, and deleting such a branch removes the folder, once asked.
 - An agent can propose a patch as edits, a text of a file and what it becomes, in place of a diff.
+- Findings an agent adds to a window that is not in front are notified about, as its questions are.
 
 ### Changed
 

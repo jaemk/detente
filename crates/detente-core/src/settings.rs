@@ -363,7 +363,7 @@ pub struct Tests {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Notify {
-    /// A question, tour, or patch from the agent.
+    /// A question, tour, patch, or findings from the agent.
     pub agent: bool,
     /// The checks of the pull request in front, or tests the user ran, finished.
     pub checks: bool,

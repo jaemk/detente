@@ -24,7 +24,7 @@
 # code_size = 13
 
 [notify]               # desktop notifications
-# agent = true         # a question, tour, or patch from the agent
+# agent = true         # a question, tour, patch, or findings from the agent
 # checks = true        # the checks of the pull request in front, or tests you ran, finished
 # reviews = true       # your review is asked for, someone replied in a thread of yours or mentioned
                        # you, or reviewed or commented on your pull request
