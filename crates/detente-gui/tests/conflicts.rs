@@ -2512,3 +2512,18 @@ fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
     );
     run(vcx, resolve("file", 0, Some(Take::Theirs), None)).unwrap();
 }
+
+#[gpui::test]
+fn a_narrow_view_gives_its_columns_some_of_the_files_room(cx: &mut TestAppContext) {
+    let (_view, cx) = open(cx, session(), None);
+    let mut files = |width: f32| {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(700.)));
+        cx.run_until_parked();
+        let take = cx.debug_bounds("take-both-0").expect("take-both-0");
+        assert!(take.right() < gpui::px(width), "{take:?} at {width}");
+        cx.debug_bounds("conflict-files").unwrap().size.width
+    };
+    let (wide, narrow) = (files(1400.), files(720.));
+    assert!(narrow < wide, "{narrow:?} of {wide:?}");
+    assert_eq!(files(1400.), wide);
+}

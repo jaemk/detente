@@ -1081,3 +1081,21 @@ fn settings_are_found_by_what_is_typed_and_by_being_changed(cx: &mut TestAppCont
         72
     );
 }
+
+#[gpui::test]
+fn a_narrow_settings_tab_leaves_out_its_sections_list(cx: &mut TestAppContext) {
+    let (_dir, _path, vcx) = settings_tab("vim = true\n", cx);
+    let mut shown = |width: f32| {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(4000.)));
+        vcx.run_until_parked();
+        let find = vcx.debug_bounds("settings-find").unwrap();
+        assert!(find.right() <= gpui::px(width), "{find:?} at {width}");
+        let vim = vcx.debug_bounds("settings-vim").unwrap();
+        assert!(vim.left() < gpui::px(width), "{vim:?} at {width}");
+        vcx.debug_bounds("settings-to-Colors").is_some()
+    };
+    assert_eq!(
+        [shown(1400.), shown(720.), shown(1400.)],
+        [true, false, true]
+    );
+}

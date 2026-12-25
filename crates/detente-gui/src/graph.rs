@@ -2,6 +2,7 @@
 //! to its parents and what points at it. Its rows show what a commit changed, and their menu
 //! starts what git does with one (GITOPS-4, GITOPS-5).
 
+mod labels;
 mod rebase;
 
 use std::collections::HashSet;
@@ -42,6 +43,8 @@ const FAR: usize = 20 * PAGE;
 const ROW: f32 = 24.;
 const LANE: f32 = 14.;
 const MOST_LANES: usize = 16;
+/// A view narrower than this leaves out the authors' names and the hashes.
+const NARROW: f32 = 640.;
 
 pub struct GraphView {
     repo: Repo,
@@ -52,6 +55,8 @@ pub struct GraphView {
     lanes: Vec<Lanes>,
     /// Those of them in what is checked out, when its commit is one.
     in_branch: Option<HashSet<String>>,
+    /// Whether the view was last drawn narrower than [`NARROW`].
+    narrow: bool,
     /// The box to search the commits, which lists those found in place of the graph.
     pub search: Entity<InputState>,
     /// What was asked for last in it, trimmed.
@@ -111,6 +116,7 @@ impl GraphView {
             commits: Vec::new(),
             lanes: Vec::new(),
             in_branch: None,
+            narrow: false,
             search,
             searched: String::new(),
             reveal: false,
@@ -466,26 +472,9 @@ impl GraphView {
     fn row(&self, at: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (commit, lanes) = (self.commits.get(at)?, self.lanes.get(at)?);
         let merge = commit.parents.len() > 1;
+        let narrow = self.narrow;
         let theme = cx.theme();
         let (muted, active, hover) = (theme.muted_foreground, theme.list_active, theme.list_hover);
-        let label = |label: &Label| {
-            let (icon, name, color, bold) = match label {
-                Label::Head => (IconName::GitCommitHorizontal, "HEAD", theme.warning, true),
-                Label::Branch(name, on) => (IconName::GitBranch, name.as_str(), theme.green, *on),
-                Label::Remote(name) => (IconName::Cloud, name.as_str(), theme.blue, false),
-                Label::Tag(name) => (IconName::Tag, name.as_str(), theme.yellow, false),
-            };
-            h_flex()
-                .flex_none()
-                .gap_0p5()
-                .px_1()
-                .rounded_sm()
-                .text_xs()
-                .bg(color.opacity(if bold { 0.3 } else { 0.12 }))
-                .when(bold, |d| d.font_weight(gpui::FontWeight::BOLD))
-                .child(Icon::new(icon).xsmall().text_color(color))
-                .child(crate::truncate(name, 40))
-        };
         let when = jiff::Timestamp::from_second(commit.time);
         let when = when.map(|at| at.to_string()).unwrap_or_default();
         let row = h_flex()
@@ -501,7 +490,7 @@ impl GraphView {
                 d.bg(active)
             })
             .child(drawn(lanes.clone(), colors(cx)))
-            .children(commit.labels.iter().map(label))
+            .children(labels::drawn(at, &commit.labels, narrow, cx))
             .child(
                 h_flex()
                     .flex_1()
@@ -512,30 +501,32 @@ impl GraphView {
             .child(
                 h_flex()
                     .flex_none()
-                    .w(px(150.))
+                    .when(!narrow, |d| d.w(px(150.)))
                     .gap_1()
                     .text_xs()
                     .text_color(muted)
                     .child(crate::avatars::badge(&commit.author))
-                    .child(div().min_w_0().truncate().child(commit.author.clone())),
+                    .when(!narrow, |d| {
+                        d.child(div().min_w_0().truncate().child(commit.author.clone()))
+                    }),
             )
             .child(
                 h_flex()
                     .flex_none()
-                    .w(px(80.))
+                    .when(!narrow, |d| d.w(px(80.)))
                     .justify_end()
                     .text_xs()
                     .text_color(muted)
                     .child(crate::chrome::ago(&when)),
             )
-            .child(
+            .children((!narrow).then(|| {
                 div()
                     .flex_none()
                     .font_family(theme.mono_font_family.clone())
                     .text_xs()
                     .text_color(muted)
-                    .child(crate::short_rev(&commit.hash)),
-            )
+                    .child(crate::short_rev(&commit.hash))
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event, window, cx| this.open_menu(at, event, window, cx)),
@@ -708,6 +699,11 @@ impl Render for GraphView {
             .track_focus(&self.focus)
             .key_context(GRAPH_CONTEXT)
             .size_full()
+            .relative()
+            .child(crate::chrome::measured(cx, |this, width| {
+                let was = std::mem::replace(&mut this.narrow, width < px(NARROW));
+                was != this.narrow
+            }))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &Confirm, window, cx| {

@@ -115,6 +115,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The buttons that copy the sign in's code and the line that connects an agent say that they did.
 - The marks beside a diff shorter than the window are level with the lines they mark.
 - The list of problems colors their severities, and counts info and hints in its title.
+- The names and folders of a work tree diff's changed files have the room its discard buttons took.
+- In a narrow window the side panel and then the file tree give way to the views. A diff's header, the
+  settings tab, the commit graph, and the conflicts fit: what is said elsewhere is left out, and buttons
+  show their icons alone. Names and buttons were cut off.
+- A branch and its remotes' at the same commit are one label in the commit graph, and labels past three are
+  a count, named on hover. They left no room for the subject.
 - The settings tab lists its sections beside them, says what each setting does, and has the theme and font
   sizes as buttons in place of lists.
 - The side panel's tab with the pull requests, issues, and runs is named GitHub.

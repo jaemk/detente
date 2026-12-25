@@ -114,7 +114,7 @@ Git > Stash Changes... sets the work tree's changes aside, untracked files too. 
 
 ### Commit graph
 
-`secondary-alt-g` (Git > Commit Graph) opens a tab with the repository's commits, newest first, joined to their parents by lines, with the branches and tags at each. Untick All branches for only the commits of what is checked out. Up and down select a commit, and enter or a click shows what it changed. Uncommitted changes over the commits says how many files are changed in the work tree, and a click shows them.
+`secondary-alt-g` (Git > Commit Graph) opens a tab with the repository's commits, newest first, joined to their parents by lines, with the branches and tags at each. A branch with a cloud beside its name is at the same commit on its remote, and `+N` stands for N more labels, named on hover. Untick All branches for only the commits of what is checked out. Up and down select a commit, and enter or a click shows what it changed. Uncommitted changes over the commits says how many files are changed in the work tree, and a click shows them.
 
 `secondary-f` searches the whole history: words of the message, `author:NAME`, `path:src/` for commits that changed a file there, or the start of a hash. Escape goes back to the graph, at the commit selected.
 

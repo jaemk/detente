@@ -947,10 +947,11 @@ impl Workspace {
         .detach();
     }
 
-    /// The tree, or the strip it is collapsed to: always there, so the tree can be shown (before
+    /// The tree, `width` wide, or the strip it is collapsed to: always there, so the tree can be shown (before
     /// any view is, it says what lists files).
     pub(crate) fn file_tree_panel(
         &mut self,
+        width: f32,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -961,6 +962,7 @@ impl Workspace {
         let (border, sidebar, muted) = (theme.border, theme.sidebar, theme.muted_foreground);
         let column = v_flex()
             .id("file-tree")
+            .debug_selector(|| "file-tree".into())
             .group("file-tree")
             .relative()
             .h_full()
@@ -970,7 +972,7 @@ impl Workspace {
             .border_color(border);
         if self.tree.hidden {
             return column
-                .w(px(28.))
+                .w(px(width))
                 .child(
                     Button::new("show-tree")
                         .ghost()
@@ -1038,7 +1040,7 @@ impl Workspace {
         if let Some(diff) = diff.filter(|_| !self.tree.all_files) {
             let files = diff.update(cx, |diff, cx| diff.file_list(cx));
             return column
-                .w(px(self.tree.width))
+                .w(px(width))
                 .child(resize)
                 .children(switch)
                 .children(files)
@@ -1106,7 +1108,7 @@ impl Workspace {
             .on_drop(cx.listener(|this, file: &DraggedFile, window, cx| {
                 this.drop_file(file, Path::new(""), window, cx)
             }))
-            .w(px(self.tree.width))
+            .w(px(width))
             .child(resize)
             .children(switch)
             .child(

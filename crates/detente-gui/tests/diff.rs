@@ -2323,6 +2323,28 @@ fn a_list_git_fills_opens_at_once_and_takes_what_is_typed(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_narrow_diff_keeps_its_files_name_and_buttons_in_view(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    assert_eq!(run(cx, diff(dir.path(), "", None, None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let mut shown = |width: f32| {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(700.)));
+        vcx.run_until_parked();
+        let name = vcx.debug_bounds("breadcrumb-file").unwrap();
+        let viewed = vcx.debug_bounds("file-viewed").unwrap();
+        assert!(name.size.width > gpui::px(20.), "{name:?} at {width}");
+        assert!(viewed.right() <= gpui::px(width), "{viewed:?} at {width}");
+        (viewed.size.width, vcx.debug_bounds("revs").is_some())
+    };
+    let (wide, narrow, least) = (shown(1400.), shown(900.), shown(660.));
+    assert!(narrow.0 < wide.0, "an icon in place of the words");
+    assert_eq!((wide.1, narrow.1, least.1), (true, true, false));
+    assert_eq!(shown(1400.), wide);
+}
+
+#[gpui::test]
 fn compare_with_lists_branches_and_commits_and_diffs_from_the_merge_base(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
