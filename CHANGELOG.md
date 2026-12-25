@@ -83,6 +83,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Go to Symbol lists the best matches first whatever their file, a line each with its file and line.
 - Find Everywhere and Replace Everywhere list the lines of the shown file first, then those of the files
   nearest to it, and up to 500. They listed the first 100 by path.
+- A line of a search's or of references' results that a row would cut before the match starts near it.
 - Find Everywhere lists the first 8 files over the lines found, and the rest on Show all. Letters apart
   match a path, or an entry of the command palette's lists, only near each other or at the starts of its
   parts: a common word matched most long ones.
