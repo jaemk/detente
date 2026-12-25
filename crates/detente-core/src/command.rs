@@ -416,11 +416,22 @@ pub struct Finding {
     pub place: Place,
 }
 
-/// A comment for a pull request's pending review (AGENT-8): Markdown `body` on `lines` of the
-/// new version of `path`, or on the whole file without them.
+/// The side of a comment that does not say: the new version.
+fn right() -> crate::github::Side {
+    crate::github::Side::Right
+}
+
+/// A comment of a pull request's pending review (AGENT-8), or for it: Markdown `body` on `lines`
+/// of `path`, or on the whole file without them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewComment {
+    /// Its node id, once it is in the review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub path: PathBuf,
+    /// The version of the file `lines` are of.
+    #[serde(default = "right")]
+    pub side: crate::github::Side,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines: Option<Lines>,
     pub body: String,
@@ -795,6 +806,13 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pull: Option<u64>,
     },
+    /// Removes comment `comment` (its node id) from the pending review of pull request `pull`,
+    /// as for [`Command::AddReviewComments`]. The outcome is the review's state as that is sent.
+    RemoveReviewComment {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pull: Option<u64>,
+        comment: String,
+    },
     /// Submits the pending review of pull request `pull`, which the window shows (the one in
     /// front when `None`), as `event`, starting one when there is none (AGENT-8). `body` replaces
     /// the text of the review's summary box. The outcome is the review's state as it is sent;
@@ -1036,8 +1054,7 @@ pub enum Outcome {
         pending: usize,
     },
     /// The pending review of pull request `pull`: whether a comment or review is being sent,
-    /// the review's comments on lines of the new version, and why the last change sent to
-    /// GitHub failed.
+    /// the review's comments, and why the last change sent to GitHub failed.
     Review {
         window: u64,
         pull: u64,

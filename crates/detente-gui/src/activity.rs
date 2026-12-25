@@ -39,6 +39,9 @@ pub enum Did {
     Followed { title: String },
     /// Added `comments` comments to the pending review of pull request `number` (AGENT-8).
     Reviewed { number: u64, comments: usize },
+    /// Removed a comment on `lines` of the file from the pending review of pull request `number`
+    /// (AGENT-8).
+    Removed { number: u64, lines: Option<Lines> },
     /// Submitted the pending review of pull request `number` as `event` (AGENT-8).
     Submitted {
         number: u64,
@@ -177,6 +180,10 @@ impl Activity {
                 comments: 1,
             } => format!("review #{number}: 1 comment"),
             Did::Reviewed { number, comments } => format!("review #{number}: {comments} comments"),
+            Did::Removed { number, lines } => {
+                let place = path.unwrap_or_default() + &at(*lines);
+                format!("remove from review #{number} {place}")
+            }
             Did::Submitted { number, event } => {
                 let event = match event {
                     detente_core::github::ReviewEvent::Comment => "comment",
@@ -298,6 +305,10 @@ impl Activity {
                 counted(*comments, "comment"),
                 format!("to the review of #{number}"),
             ),
+            Did::Removed { number, lines } => {
+                let detail = format!("removed from the review of #{number}");
+                (IconName::Eraser, place(*lines), detail)
+            }
             Did::Submitted { number, event } => {
                 use detente_core::github::ReviewEvent::*;
                 let (icon, what) = match event {
@@ -926,6 +937,16 @@ mod tests {
                     },
                 ),
                 "review #12: 3 comments",
+            ),
+            (
+                entry(
+                    Some("a.rs"),
+                    Did::Removed {
+                        number: 12,
+                        lines: Some(lines(3, 5)),
+                    },
+                ),
+                "remove from review #12 a.rs:3-5",
             ),
             (
                 entry(None, Did::Marked { commit: oid.into() }),

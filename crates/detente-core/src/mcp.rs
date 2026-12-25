@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::command::{self, Command, Layout, Lines, Outcome, Style, Target};
-use crate::github;
+use crate::github::{self, Side};
 use crate::job_log::JobLog;
 use crate::settings::{LinksTo, Settings};
 
@@ -466,6 +466,7 @@ impl<'a> Server<'a> {
                 let target = self.own_window()?;
                 to_value(self.send(target, Command::GetReview { pull })?)
             }),
+            "remove_review_comment" => self.remove_review_comment(args),
             "submit_review" => self.submit_review(args),
             "get_threads" => int(args, "pull").and_then(|pull| {
                 let target = self.own_window()?;
@@ -1145,11 +1146,14 @@ impl<'a> Server<'a> {
         {
             let path = string(item, "path")?.ok_or(format!("comment {i} needs a path"))?;
             let lines = lines(item)?;
+            let side = side(item).map_err(|e| format!("comment {i}: {e}"))?;
             let body = string(item, "body")?
                 .filter(|body| !body.trim().is_empty())
                 .ok_or(format!("comment {i} needs a body"))?;
             comments.push(command::ReviewComment {
+                id: None,
                 path: dir.join(path),
+                side,
                 lines,
                 body,
             });
@@ -1161,6 +1165,15 @@ impl<'a> Server<'a> {
         let target = self.own_window()?;
         let outcome = self.send(target, Command::AddReviewComments { pull, comments })?;
         to_value(outcome)
+    }
+
+    fn remove_review_comment(&mut self, args: &Value) -> Result<Value, String> {
+        let remove = Command::RemoveReviewComment {
+            pull: int(args, "pull")?,
+            comment: string(args, "comment")?.ok_or("remove_review_comment needs a comment")?,
+        };
+        let target = self.own_window()?;
+        to_value(self.send(target, remove)?)
     }
 
     fn submit_review(&mut self, args: &Value) -> Result<Value, String> {
@@ -1667,6 +1680,16 @@ fn flag(args: &Value, key: &str) -> Result<bool, String> {
         None | Some(Value::Null) => Ok(false),
         Some(Value::Bool(b)) => Ok(*b),
         Some(_) => Err(format!("{key} must be a boolean")),
+    }
+}
+
+/// The side of the diff a comment's lines are on: the new version's unless given.
+fn side(args: &Value) -> Result<Side, String> {
+    match args.get("side") {
+        None | Some(Value::Null) => Ok(Side::Right),
+        Some(value) => {
+            serde_json::from_value(value.clone()).map_err(|_| "side must be left or right".into())
+        }
     }
 }
 
@@ -2384,7 +2407,8 @@ pub fn tools() -> Value {
     all.push(review_findings);
     let mut comment = json!({
         "path": { "type": "string", "description": "A file the pull request changes, absolute or relative to `repo` or the server's working directory." },
-        "body": { "type": "string", "description": "The comment, in Markdown; a ```suggestion block proposes replacing the lines." },
+        "side": { "type": "string", "enum": ["left", "right"], "description": "left for lines the pull request removed or had before it, numbered as in the old version; right, for lines of the new version, when omitted." },
+        "body": { "type": "string", "description": "The comment, in Markdown; a ```suggestion block proposes replacing the lines (of the new version)." },
     });
     for (key, value) in lines.as_object().into_iter().flatten() {
         comment[key] = value.clone();
@@ -2392,7 +2416,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "add_review_comments",
         "title": "Add comments to the review",
-        "description": "Add comments to the pending GitHub review of a pull request the window shows (starting a review when there is none), each on lines of the new version of a file the pull request changes, or without start_line on the whole file. Nothing is published until the review is submitted, by the user in the window or with submit_review when the user asks. Returns the pull request, how many comments are being sent, and how many the review already had; the window reports those GitHub refuses (lines outside the diff). Fails when the pull request is not shown or a path is not one of its files.",
+        "description": "Add comments to the pending GitHub review of a pull request the window shows (starting a review when there is none), each on lines of a file the pull request changes (of its new version, or with side left of the old one), or without start_line on the whole file. Nothing is published until the review is submitted, by the user in the window or with submit_review when the user asks. Returns the pull request, how many comments are being sent, and how many the review already had; the window reports those GitHub refuses (lines outside the diff). Fails when the pull request is not shown or a path is not one of its files.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2469,12 +2493,25 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "get_review",
         "title": "Read the pending review",
-        "description": "Read the pending GitHub review of a pull request the window shows: whether a comment or review is still being sent, the review's comments on lines of the new version (path, lines, body), and the error when GitHub refused the last change. Call it after add_review_comments or review_findings, once sending is false, to see which comments GitHub took. An empty list with no error means there is no pending review, or the user submitted or discarded it.",
+        "description": "Read the pending GitHub review of a pull request the window shows: whether a comment or review is still being sent, the review's comments (id, path, side, lines, body), and the error when GitHub refused the last change. Call it after add_review_comments or review_findings, once sending is false, to see which comments GitHub took. An empty list with no error means there is no pending review, or the user submitted or discarded it.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "pull": { "type": "integer", "description": "The pull request's number; the one in front when omitted." },
             },
+        },
+    }));
+    all.push(json!({
+        "name": "remove_review_comment",
+        "title": "Remove a comment from the review",
+        "description": "Remove a comment from the pending GitHub review of a pull request the window shows, such as one you added that turned out wrong. The review holds the user's own comments too: remove those only when the user asks. Returns the review's state as that is sent; call get_review until sending is false to see whether GitHub took it. Fails when the pull request is not shown or its pending review has no such comment.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "comment": { "type": "string", "description": "The comment's id, from get_review." },
+                "pull": { "type": "integer", "description": "The pull request's number; the one in front when omitted." },
+            },
+            "required": ["comment"],
         },
     }));
     all.push(json!({
@@ -2819,15 +2856,16 @@ mod tests {
                     status: "merge: running...".into(),
                     running: true,
                 }),
-                (Target::Window(window), Command::ReplyToThread { pull, .. }) => {
-                    Ok(Outcome::Review {
-                        window,
-                        pull: pull.unwrap_or(12),
-                        sending: true,
-                        comments: Vec::new(),
-                        error: None,
-                    })
-                }
+                (
+                    Target::Window(window),
+                    Command::ReplyToThread { pull, .. } | Command::RemoveReviewComment { pull, .. },
+                ) => Ok(Outcome::Review {
+                    window,
+                    pull: pull.unwrap_or(12),
+                    sending: true,
+                    comments: Vec::new(),
+                    error: None,
+                }),
                 (
                     Target::Window(window),
                     Command::GetThreads { pull } | Command::ResolveThread { pull, .. },
@@ -2968,6 +3006,7 @@ mod tests {
                     | Command::ReviewFindings
                     | Command::AddReviewComments { .. }
                     | Command::GetReview { .. }
+                    | Command::RemoveReviewComment { .. }
                     | Command::SubmitReview { .. }
                     | Command::GetThreads { .. }
                     | Command::ReplyToThread { .. }
@@ -3104,6 +3143,7 @@ mod tests {
                 "stage",
                 "commit",
                 "get_review",
+                "remove_review_comment",
                 "submit_review",
                 "get_threads",
                 "reply_to_thread",
@@ -4381,6 +4421,7 @@ mod tests {
         let sent = RefCell::new(Vec::new());
         let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
         let comment = json!({"path": "a.rs", "start_line": 2, "end_line": 3, "body": "why"});
+        let removed = json!({"path": "a.rs", "side": "left", "start_line": 4, "body": "keep it"});
         let early = call(
             &mut server,
             1,
@@ -4402,6 +4443,10 @@ mod tests {
                 json!({"comments": [{"path": "a.rs", "start_line": 1, "body": " "}]}),
                 "comment 0 needs a body",
             ),
+            (
+                json!({"comments": [{"path": "a.rs", "side": "old", "body": "b"}]}),
+                "comment 0: side must be left or right",
+            ),
         ] {
             let refused = call(&mut server, 3, "add_review_comments", args);
             assert_eq!(refused["content"][0]["text"], refusal);
@@ -4410,11 +4455,11 @@ mod tests {
             &mut server,
             4,
             "add_review_comments",
-            json!({"comments": [comment], "pull": 7}),
+            json!({"comments": [comment, removed], "pull": 7}),
         );
         assert_eq!(
             done["structuredContent"],
-            json!({"outcome": "reviewing", "window": 5, "pull": 7, "sending": 1, "pending": 0})
+            json!({"outcome": "reviewing", "window": 5, "pull": 7, "sending": 2, "pending": 0})
         );
         let review = call(&mut server, 5, "get_review", json!({}));
         assert_eq!(
@@ -4463,11 +4508,39 @@ mod tests {
                 Target::Window(5),
                 Command::AddReviewComments {
                     pull: Some(7),
-                    comments: vec![command::ReviewComment {
-                        path: dir.path().join("a.rs"),
-                        lines: Some(Lines { start: 2, end: 3 }),
-                        body: "why".into(),
-                    }],
+                    comments: vec![
+                        command::ReviewComment {
+                            id: None,
+                            path: dir.path().join("a.rs"),
+                            side: Side::Right,
+                            lines: Some(Lines { start: 2, end: 3 }),
+                            body: "why".into(),
+                        },
+                        command::ReviewComment {
+                            id: None,
+                            path: dir.path().join("a.rs"),
+                            side: Side::Left,
+                            lines: Some(Lines { start: 4, end: 4 }),
+                            body: "keep it".into(),
+                        },
+                    ],
+                }
+            )
+        );
+
+        let refused = call(&mut server, 8, "remove_review_comment", json!({}));
+        let needs = "remove_review_comment needs a comment";
+        assert_eq!(refused["content"][0]["text"], needs);
+        let removing = json!({"comment": "PRRC_1"});
+        let removing = call(&mut server, 9, "remove_review_comment", removing);
+        assert_eq!(removing["structuredContent"]["sending"], true);
+        assert_eq!(
+            sent.borrow()[4],
+            (
+                Target::Window(5),
+                Command::RemoveReviewComment {
+                    pull: None,
+                    comment: "PRRC_1".into(),
                 }
             )
         );

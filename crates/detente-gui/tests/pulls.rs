@@ -5270,6 +5270,7 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let sent_copy = sent.clone();
     let record = sent.clone();
+    let id_of = |body: &Value| format!("C_{}", body.as_str().unwrap());
     cx.update(|cx| {
         cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
@@ -5281,9 +5282,12 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
                         "id": "T_added", "path": vars["path"], "diffSide": vars["side"],
                         "line": vars["line"], "startLine": vars["startLine"],
                         "originalLine": vars["line"], "isResolved": false, "isOutdated": false,
-                        "comments": {"nodes": [{"id": "C_p", "author": {"login": "me"},
+                        "comments": {"nodes": [{"id": id_of(&vars["body"]),
+                            "author": {"login": "me"}, "viewerCanDelete": true,
                             "body": vars["body"], "createdAt": "2026-12-06T00:00:00Z",
                             "url": "u", "state": "PENDING"}]}}}}})
+                } else if query.contains("deletePullRequestReviewComment") {
+                    json!({"data": {"deletePullRequestReviewComment": {"clientMutationId": null}}})
                 } else if query.contains("submitPullRequestReview") {
                     json!({"data": {"submitPullRequestReview": {"pullRequestReview": {"id": "PRR_1"}}}})
                 } else {
@@ -5296,7 +5300,9 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
     let d = dir.path();
     let (fork, head, base_tip) = forked(d);
     let comment = |path: &Path, start, end, body: &str| ReviewComment {
+        id: None,
         path: path.to_path_buf(),
+        side: Side::Right,
         lines: Some(Lines { start, end }),
         body: body.into(),
     };
@@ -5395,21 +5401,27 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
         run(vcx, Command::GetReview { pull: Some(13) }),
         Err("pull request #13 is not shown in the window; open it with open_pr".into())
     );
+    let listed = |mut comment: ReviewComment| {
+        comment.id = Some(id_of(&json!(comment.body)));
+        comment
+    };
+    let first = listed(comment(Path::new("a.rs"), 1, 1, "first"));
+    let second = listed(comment(Path::new("b.rs"), 1, 2, "second"));
     assert_eq!(
         run(vcx, Command::GetReview { pull: None }),
         Ok(Outcome::Review {
             window: 1,
             pull: 12,
             sending: false,
-            comments: vec![
-                comment(Path::new("a.rs"), 1, 1, "first"),
-                comment(Path::new("b.rs"), 1, 2, "second"),
-            ],
+            comments: vec![first.clone(), second.clone()],
             error: None,
         }),
         "the review lists what GitHub took"
     );
-    let again = run(vcx, add(None, vec![comment(Path::new("a.rs"), 1, 1, "x")]));
+    // On a line the pull request removed.
+    let mut removed = comment(Path::new("a.rs"), 1, 1, "x");
+    removed.side = Side::Left;
+    let again = run(vcx, add(None, vec![removed.clone()]));
     assert!(matches!(
         again,
         Ok(Outcome::Reviewing {
@@ -5419,6 +5431,33 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
         })
     ));
     vcx.run_until_parked();
+    let comments = |vcx: &mut VisualTestContext| match run(vcx, Command::GetReview { pull: None }) {
+        Ok(Outcome::Review {
+            sending: false,
+            comments,
+            error: None,
+            ..
+        }) => comments,
+        other => panic!("{other:?}"),
+    };
+    let removed = listed(removed);
+    assert_eq!(comments(vcx), [first, second.clone(), removed.clone()]);
+
+    // One is taken out again, only of those in the review.
+    let remove = |comment: &str| Command::RemoveReviewComment {
+        pull: None,
+        comment: comment.into(),
+    };
+    assert_eq!(
+        run(vcx, remove("C_none")),
+        Err("the pending review of pull request #12 has no comment C_none".into())
+    );
+    assert!(matches!(
+        run(vcx, remove("C_first")),
+        Ok(Outcome::Review { sending: true, .. })
+    ));
+    vcx.run_until_parked();
+    assert_eq!(comments(vcx), [second, removed]);
     let activity: Vec<_> = vcx.update(|_, cx| {
         let ws = ws.read(cx);
         ws.activity.iter().map(|a| (a.view, a.summary())).collect()
@@ -5430,8 +5469,9 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
             (2, "pull request #12 Fix".into()),
             (2, "review #12: 2 comments".into()),
             (2, "review #12: 1 comment".into()),
+            (2, "remove from review #12 a.rs:1".into()),
         ],
-        "each command that added comments is in the activity list"
+        "each command that changed the review is in the activity list"
     );
     let sent = sent.lock().unwrap();
     let calls: Vec<Value> = sent
@@ -5454,9 +5494,11 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
             json!([null, null, null, null, null, null]),
             json!(["PRR_1", "a.rs", null, 1, "RIGHT", "first"]),
             json!(["PRR_1", "b.rs", 1, 2, "RIGHT", "second"]),
-            json!(["PRR_1", "a.rs", null, 1, "RIGHT", "x"]),
+            json!(["PRR_1", "a.rs", null, 1, "LEFT", "x"]),
+            json!([null, null, null, null, null, null]),
         ]
     );
+    assert_eq!(sent.last().unwrap()["variables"], json!({"id": "C_first"}));
     drop(sent);
 
     // The agent submits it.
