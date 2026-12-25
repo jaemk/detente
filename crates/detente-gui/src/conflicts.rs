@@ -148,6 +148,8 @@ pub fn settled_by(region: &Region) -> Option<(&'static str, &'static str)> {
 
 /// Pixels of rows laid out beyond each edge of the viewport.
 const OVERDRAW: f32 = 400.0;
+/// A view narrower than this leaves its columns some of the files' room.
+const NARROW: f32 = 900.;
 
 /// A workspace tab resolving a session's conflicts (WORKSP-3).
 pub struct ConflictView {
@@ -169,6 +171,8 @@ pub struct ConflictView {
     rows: ListState,
     /// Rows built since the view opened.
     pub rows_built: usize,
+    /// Whether the view was last drawn narrower than [`NARROW`].
+    narrow: bool,
     /// The open result editor.
     pub editing: Option<ResultEdit>,
     /// What each choice made changed, the latest last.
@@ -265,6 +269,7 @@ impl ConflictView {
             nav: navigate::Navigation::new(cx),
             rows: ListState::new(count, ListAlignment::Top, px(OVERDRAW)),
             rows_built: 0,
+            narrow: false,
             editing: None,
             undo: Vec::new(),
             index: None,
@@ -1582,7 +1587,9 @@ impl ConflictView {
                 n => format!("{n} open"),
             }));
         v_flex()
-            .w(px(260.0))
+            .debug_selector(|| "conflict-files".into())
+            .flex_none()
+            .w(px(if self.narrow { 180. } else { 260. }))
             .h_full()
             .border_r_1()
             .border_color(border)
@@ -1740,7 +1747,11 @@ impl ConflictView {
                 };
                 let result = region
                     .result()
-                    .unwrap_or_else(|| "(unresolved)\n".to_owned());
+                    // Its buttons cover the words in a narrow column, and say as much.
+                    .unwrap_or_else(|| match self.narrow {
+                        true => "\n".to_owned(),
+                        false => "(unresolved)\n".to_owned(),
+                    });
                 (Some(open_bg), Some(bg), result)
             }
             // Its sides stay as they were: only the result was edited.
@@ -2023,6 +2034,11 @@ impl Render for ConflictView {
         let updated = |cx: &mut Context<Self>| cx.notify();
         v_flex()
             .size_full()
+            .relative()
+            .child(crate::chrome::measured(cx, |this, width| {
+                let was = std::mem::replace(&mut this.narrow, width < px(NARROW));
+                was != this.narrow
+            }))
             .bg(bg)
             .text_color(fg)
             .on_action(cx.listener(|this, _: &GoToDefinition, _, cx| this.go_to_definition(cx)))

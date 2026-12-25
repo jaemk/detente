@@ -202,7 +202,8 @@ Per-file history and blame are NAVIGA-12's. The graph is built (`detente_core::g
 `crates/detente-gui/src/graph.rs`): ShowGraph (secondary-alt-g, Git menu) opens a tab, one per
 repository, with a row per commit, each before its parents: its part of the graph, what points at
 it (`HEAD`, branches, remotes' branches, tags; the branch checked out in bold), subject, author,
-date, and hash. All branches, ticked at first, lists every branch's and tag's commits, else only
+date, and hash. A branch and those of its name on remotes at one commit share a label with a cloud, and
+labels past three are a count (`graph/labels.rs`); each says on hover what it stands for. All branches, ticked at first, lists every branch's and tag's commits, else only
 those of `HEAD`. 500 are read, and 500 more as the end is reached. At most 16 lanes are drawn. The
 graph is read again when a ref or `HEAD` moved, looked for every 2 seconds while the tab is in
 front. Merges are dimmed, and code in a subject shows as in a pull request's title.

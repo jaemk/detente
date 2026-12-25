@@ -543,6 +543,8 @@ pub struct DiffView {
     pub tree: bool,
     /// Whether the old and new versions are shown side by side.
     pub split: bool,
+    /// How much of the header and the status bar there is room for.
+    room: Room,
     /// Whether lines that differ only in whitespace are left out of the diff.
     pub ignore_whitespace: bool,
     /// Side by side, whether the cursor last stepped in the new version's column: a row in
@@ -638,6 +640,27 @@ pub const LARGE_BYTES: usize = 1 << 20;
 /// The narrowest the diff's rows get while the file list and a side panel shrink to make
 /// room.
 const DIFF_MIN_WIDTH: f32 = 360.;
+
+/// How much the header and the status bar say, by the width of the view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Room {
+    /// Everything.
+    Wide,
+    /// Buttons without their labels.
+    Narrow,
+    /// Only what the file list and the menus do not have.
+    Least,
+}
+
+impl Room {
+    fn of(width: Pixels) -> Room {
+        match f32::from(width) {
+            width if width < 500. => Room::Least,
+            width if width < 680. => Room::Narrow,
+            _ => Room::Wide,
+        }
+    }
+}
 
 /// The space between a row's gutter and its text.
 const TEXT_INSET: Pixels = px(8.);
@@ -1016,6 +1039,7 @@ impl DiffView {
             skipped: false,
             tree: false,
             split: opens_split(cx),
+            room: Room::Wide,
             ignore_whitespace: false,
             on_right: false,
             collapsed_dirs: HashSet::new(),
@@ -4247,6 +4271,7 @@ impl Render for DiffView {
             None => (self.selected, self.files.len()),
         };
         let context = Some(crate::DIFF_CONTEXT);
+        let room = self.room;
         let place = (count > 1).then(|| {
             h_flex()
                 .gap_1()
@@ -4260,11 +4285,10 @@ impl Render for DiffView {
                             cx.listener(|this, _, window, cx| this.step_file(-1, window, cx)),
                         ),
                 )
-                .child(
-                    div()
-                        .text_color(muted)
-                        .child(format!("file {} of {count}", place_at + 1)),
-                )
+                .child(div().text_color(muted).child(match room {
+                    Room::Wide => format!("file {} of {count}", place_at + 1),
+                    _ => format!("{}/{count}", place_at + 1),
+                }))
                 .child(
                     Button::new("next-file")
                         .ghost()
@@ -4289,7 +4313,7 @@ impl Render for DiffView {
                             cx.listener(|this, _, window, cx| this.previous_change(window, cx)),
                         ),
                 )
-                .child(place)
+                .when(room == Room::Wide, |d| d.child(place))
                 .child(
                     Button::new("next-change")
                         .ghost()
@@ -4304,7 +4328,7 @@ impl Render for DiffView {
                 .debug_selector(|| "file-viewed".into())
                 .ghost()
                 .xsmall()
-                .label("Viewed");
+                .when(room == Room::Wide, |button| button.label("Viewed"));
             match state {
                 Viewed::Viewed => button
                     .icon(Icon::from(IconName::CircleCheck).text_color(green))
@@ -4336,7 +4360,7 @@ impl Render for DiffView {
                 .ghost()
                 .small()
                 .icon(IconName::MessageSquarePlus)
-                .label("Comment")
+                .when(room != Room::Least, |button| button.label("Comment"))
                 .tooltip_with_action(tooltip, &crate::NewComment, context)
                 .on_click(cx.listener(|this, _, window, cx| {
                     let result = this.open_draft(window, cx);
@@ -4349,7 +4373,10 @@ impl Render for DiffView {
                 .debug_selector(|| "comment-file".into())
                 .ghost()
                 .xsmall()
-                .label("Comment on file")
+                .map(|button| match room {
+                    Room::Wide => button.label("Comment on file"),
+                    _ => (button.icon(IconName::MessageSquarePlus)).tooltip("Comment on file"),
+                })
                 .on_click(cx.listener(|this, _, window, cx| {
                     let result = this.open_file_draft(window, cx);
                     this.report(result, cx);
@@ -4488,7 +4515,8 @@ impl Render for DiffView {
                             cx,
                         ))
                     })
-                    .when(lines_counted, |d| {
+                    // The file list has them too.
+                    .when(lines_counted && (all || room != Room::Least), |d| {
                         let count = |color, count: String| {
                             div().flex_none().text_xs().text_color(color).child(count)
                         };
@@ -4499,7 +4527,7 @@ impl Render for DiffView {
                     .child(div().flex_1())
                     .children(changes)
                     .children(comment_on_file)
-                    .children((!barred).then(|| {
+                    .children((!barred && room != Room::Least).then(|| {
                         let message = (self.commit.as_ref())
                             .filter(|_| self.label.is_none())
                             .map(|c| SharedString::from(c.message.clone()));
@@ -4605,6 +4633,7 @@ impl Render for DiffView {
                         h_flex()
                             .flex_1()
                             .min_w_0()
+                            .overflow_hidden()
                             .gap_3()
                             .children(comment)
                             .children(
@@ -4649,7 +4678,10 @@ impl Render for DiffView {
                             }))
                             .children(place)
                             .children(at),
-                        self.kind,
+                        match room {
+                            Room::Wide => self.kind,
+                            _ => Default::default(),
+                        },
                         cx,
                     )),
             );
@@ -4677,6 +4709,11 @@ impl Render for DiffView {
             .size_full()
             .bg(bg)
             .text_color(fg)
+            .relative()
+            .child(crate::chrome::measured(cx, |this, width| {
+                let was = std::mem::replace(&mut this.room, Room::of(width));
+                was != this.room
+            }))
             .children(header)
             .child(h_flex().flex_1().min_h_0().w_full().child(diff))
             .on_action(cx.listener(|this, _: &LineDown, window, cx| this.move_by(1, window, cx)))

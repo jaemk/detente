@@ -590,3 +590,29 @@ fn commits_are_dragged_to_another_place(cx: &mut TestAppContext) {
     click(vcx, "rebase-cancel");
     vcx.update(|_, cx| assert!(graph.read(cx).planning.is_none()));
 }
+
+#[gpui::test]
+fn a_narrow_graph_shows_fewer_labels(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    // `second` has a branch with its remote's, and two more names.
+    git(d, &["update-ref", "refs/remotes/origin/main", "main"]);
+    git(d, &["tag", "v1", "main"]);
+    git(d, &["branch", "spare", "main"]);
+    let (_ws, graph, vcx) = open(cx, d);
+    let all = subjects(vcx, &graph);
+    let at = all.iter().position(|s| s == "second").expect("second");
+    let labels: Vec<&'static str> = (0..4)
+        .map(|n| &*Box::leak(format!("label-{at}-{n}").into_boxed_str()))
+        .collect();
+    let mut shown = |width: f32| -> Vec<bool> {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(700.)));
+        vcx.run_until_parked();
+        (labels.iter().map(|id| vcx.debug_bounds(id).is_some())).collect()
+    };
+    // The remote's `main` is in the local one's label.
+    assert_eq!(shown(1400.), [true, true, true, false]);
+    // One, and a count of the rest.
+    assert_eq!(shown(720.), [true, true, false, false]);
+    assert_eq!(shown(1400.), [true, true, true, false]);
+}

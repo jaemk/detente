@@ -314,6 +314,29 @@ impl FileKind {
     }
 }
 
+/// Gives `take` how wide the view it is put in is drawn; when that says so the view is drawn again,
+/// with what there is room for.
+pub fn measured<V: 'static>(
+    cx: &gpui::Context<V>,
+    take: impl Fn(&mut V, Pixels) -> bool + 'static,
+) -> gpui::Canvas<()> {
+    let view = cx.entity().downgrade();
+    let measure = move |bounds: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+        let again = view.update(cx, |view, _| take(view, bounds.size.width));
+        if again.unwrap_or(false) {
+            // Asked for while drawing, it would be dropped.
+            window.defer(cx, move |_, cx| {
+                let _ = view.update(cx, |_, cx| cx.notify());
+            });
+        }
+    };
+    gpui::canvas(measure, |_, _, _, _| {})
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+}
+
 /// A view's status bar, the same height and edge in every view: its message and actions go
 /// first, then [`status_end`] at the right.
 pub fn status_bar(cx: &App) -> gpui::Div {

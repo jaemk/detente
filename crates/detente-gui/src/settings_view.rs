@@ -35,6 +35,8 @@ pub struct SettingsView {
     find: Entity<InputState>,
     /// Whether only what the file changes is shown.
     changed_only: bool,
+    /// Whether the view was last drawn narrower than [`NARROW`].
+    narrow: bool,
     scroll: ScrollHandle,
     /// The section to be scrolled to once it is drawn.
     go_to: Option<&'static str>,
@@ -51,6 +53,12 @@ const LABEL: f32 = 200.;
 
 /// How wide the list of the sections is.
 const SECTIONS: f32 = 150.;
+
+/// A view narrower than this leaves out the list of sections.
+const NARROW: f32 = 700.;
+
+/// The least width the settings are laid out in: a narrower view scrolls sideways.
+const LEAST: f32 = 520.;
 
 const TOKEN_SOURCES: [(TokenSource, &str); 4] = [
     (TokenSource::Auto, "Auto"),
@@ -91,6 +99,7 @@ impl SettingsView {
             picked: None,
             find,
             changed_only: false,
+            narrow: false,
             scroll: ScrollHandle::new(),
             go_to: None,
             at: None,
@@ -553,21 +562,26 @@ impl Render for SettingsView {
         let file = h_flex()
             .min_w_0()
             .gap_2()
-            .child(
+            .children((!self.narrow || unread.is_some()).then(|| {
                 note(match &path {
                     Some(path) => crate::start::home_relative(path).into(),
                     None => "There is no settings file.".into(),
                 })
                 .min_w_0()
-                .truncate(),
-            )
+                .truncate()
+            }))
             .child(open_file);
         let page = v_flex()
             .track_focus(&self.focus)
             .key_context(crate::SETTINGS_CONTEXT)
             .debug_selector(|| "settings".into())
             .on_action(cx.listener(|this, _: &crate::Cancel, window, cx| this.end_find(window, cx)))
-            .size_full();
+            .size_full()
+            .relative()
+            .child(crate::chrome::measured(cx, |this, width| {
+                let was = std::mem::replace(&mut this.narrow, width < px(NARROW));
+                was != this.narrow
+            }));
         if let Some(error) = unread {
             let error = div().text_color(cx.theme().danger).child(error);
             return (page.p_4().gap_4().child(file).child(error)).child(note(
@@ -650,11 +664,12 @@ impl Render for SettingsView {
             .border_color(border)
             .child(
                 h_flex()
-                    .flex_none()
+                    .min_w_0()
                     .gap_2()
                     .child(
                         div()
                             .w(px(280.))
+                            .min_w(px(120.))
                             .debug_selector(|| "settings-find".into())
                             .child(find),
                     )
@@ -684,6 +699,7 @@ impl Render for SettingsView {
                     .child(row.element)
             });
             v_flex()
+                .min_w(px(LEAST))
                 .gap_2()
                 .child(
                     div()
@@ -698,7 +714,7 @@ impl Render for SettingsView {
             .flex_1()
             .min_w_0()
             .h_full()
-            .overflow_y_scroll()
+            .overflow_scroll()
             .track_scroll(&self.scroll)
             .on_scroll(cx.listener(|this, _, _, cx| {
                 this.at = None;
@@ -715,7 +731,7 @@ impl Render for SettingsView {
                 .flex_1()
                 .min_h_0()
                 .items_start()
-                .child(links)
+                .children((!self.narrow).then_some(links))
                 .child(body),
         )
     }

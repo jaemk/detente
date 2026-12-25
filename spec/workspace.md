@@ -100,6 +100,18 @@ A tab dropped on the right or bottom quarter of a pane's view splits that pane, 
 the right of it or below; the half it would take is tinted while it is dragged. A pane's only tab
 does not split its own pane.
 
+The panels leave the panes 420 pixels when the window can (`Workspace::fitted_widths`): first the side
+panel is drawn narrower than it was dragged to, to 200 pixels at the least, then the file tree, to
+140. Both are as wide as before once there is room. A view that needs to know its own width is told
+it as it is drawn (`chrome::measured`), as it may be one pane of several. When narrow:
+
+- a diff's header (WORKSP-8) shows its buttons without their words, then without counts and the
+  revisions, and the status bar leaves out the language and line endings;
+- the commit graph (GITOPS-8) leaves out authors' names and hashes, and shows one label a commit;
+- the settings tab (WORKSP-12) leaves out its list of sections, and scrolls sideways below 520
+  pixels;
+- the conflicts (CONFLI-2) have a narrower list of files.
+
 The keys go to the shown view when the element that had them is gone, or to what is around it
 (`take_lost_focus`), so that key bindings apply after a box typed in goes away.
 

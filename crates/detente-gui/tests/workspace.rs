@@ -2555,6 +2555,36 @@ fn the_side_panel_is_resized_and_hidden(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_panels_narrow_with_the_window(cx: &mut TestAppContext) {
+    use detente_gui::tree::{MIN_TREE_WIDTH, TREE_WIDTH};
+    use detente_gui::workspace::{MIN_SIDE_WIDTH, SIDE_WIDTH};
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let lines = Some(lines(2, 3));
+    run(cx, Target::Focused, open(dir.path(), "a.rs", None, lines)).unwrap();
+    let (handle, workspace) = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        (window.handle, window.workspace.clone())
+    });
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.simulate_keystrokes(&format!("{}-alt-b", detente_gui::SECONDARY));
+    let mut widths = |width: f32| {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(700.)));
+        vcx.run_until_parked();
+        ["file-tree", "side"].map(|id| f32::from(vcx.debug_bounds(id).unwrap().size.width))
+    };
+    assert_eq!(widths(1400.), [TREE_WIDTH, SIDE_WIDTH]);
+    // The side panel gives way first, then the tree, neither past its least.
+    assert_eq!(widths(920.), [TREE_WIDTH, SIDE_WIDTH - 100.]);
+    assert_eq!(widths(800.), [TREE_WIDTH - 60., MIN_SIDE_WIDTH]);
+    assert_eq!(widths(500.), [MIN_TREE_WIDTH, MIN_SIDE_WIDTH]);
+    // They are as wide as they were set once there is room.
+    assert_eq!(widths(1400.), [TREE_WIDTH, SIDE_WIDTH]);
+    let set = workspace.read_with(vcx, |ws, _| (ws.tree.width, ws.side_width));
+    assert_eq!(set, (TREE_WIDTH, SIDE_WIDTH));
+}
+
+#[gpui::test]
 fn an_agents_window_with_nothing_waiting_hides_its_side_panel(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

@@ -54,6 +54,13 @@ pub const SIDE_WIDTH: f32 = 360.;
 /// The narrowest the side panel is dragged to.
 pub const MIN_SIDE_WIDTH: f32 = 200.;
 
+/// What the file tree and the side panel leave the views between them, narrowing in a window with
+/// less.
+const VIEWS_WIDTH: f32 = 420.;
+
+/// The width of the strip a hidden panel leaves.
+const STRIP_WIDTH: f32 = 28.;
+
 /// The side panel's edge, being dragged to resize it.
 #[derive(Clone)]
 pub struct DraggedSide;
@@ -1792,6 +1799,20 @@ impl Workspace {
                 }
             }
         }
+    }
+
+    /// The widths the file tree and the side panel, `side` wide, are drawn at: as they are, less
+    /// what a narrow window has to give the views. The side panel narrows first.
+    fn fitted_widths(&self, side: f32, window: &Window) -> (f32, f32) {
+        let tree = match self.tree.hidden {
+            true => STRIP_WIDTH,
+            false => self.tree.width,
+        };
+        let room = f32::from(window.viewport_size().width) - VIEWS_WIDTH;
+        let over = (tree + side - room).max(0.);
+        let from_side = over.min((side - MIN_SIDE_WIDTH).max(0.));
+        let from_tree = (over - from_side).min((tree - crate::tree::MIN_TREE_WIDTH).max(0.));
+        (tree - from_tree, side - from_side)
     }
 
     /// Sets the side panel's width, kept between [`MIN_SIDE_WIDTH`] and most of the window.
@@ -4967,8 +4988,14 @@ impl Render for Workspace {
         let front = self.side_front();
         self.sync_file_tree(cx);
         self.follow_new_pull(window, cx);
-        let tree = self.file_tree_panel(window, cx);
         let hidden = self.side_panel_hidden() && (!attention || self.side_put_away) && !open;
+        let side = match (self.side_present.is_empty(), hidden) {
+            (true, _) => 0.,
+            (_, true) => STRIP_WIDTH,
+            _ => self.side_width,
+        };
+        let (tree_width, side_width) = self.fitted_widths(side, window);
+        let tree = self.file_tree_panel(tree_width, window, cx);
         self.side_folded = hidden;
         let muted = cx.theme().muted_foreground;
         // An open conversation keeps the panel shown until it is closed in its own header.
@@ -5036,7 +5063,7 @@ impl Render for Workspace {
                 .id("side")
                 .debug_selector(|| "side".into())
                 .relative()
-                .w(px(if hidden { 28. } else { self.side_width }))
+                .w(px(side_width))
                 .h_full()
                 .flex_none()
                 .bg(sidebar)
