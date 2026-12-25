@@ -13,13 +13,14 @@ use std::rc::Rc;
 
 use detente_core::git::Repo;
 use detente_core::github::{
-    self, Concern, Item, Kind, Open, Page, PullLists, PullRequest, PullState, PullSummary,
+    self, Concern, Item, Kind, Label, Open, Page, PullLists, PullRequest, PullState, PullSummary,
     Repository,
 };
 use detente_core::saved;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState};
+use gpui::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui::component::spinner::Spinner;
 use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
@@ -177,8 +178,38 @@ pub struct ItemSearch {
     /// Whether the labels to filter by show.
     pub picking: bool,
     /// The repository's labels, once asked for.
-    pub labels: Option<Result<Vec<String>, String>>,
+    pub labels: Option<Result<Vec<Label>, String>>,
+    /// The box that narrows them.
+    label_typed: Entity<InputState>,
     id: u64,
+}
+
+impl ItemSearch {
+    /// The repository's labels whose name has what is typed in their box.
+    fn labels_left(&self, cx: &App) -> Vec<&Label> {
+        let typed = self.label_typed.read(cx).value().trim().to_lowercase();
+        let labels = self.labels.iter().flatten().flatten();
+        (labels.filter(|label| label.name.to_lowercase().contains(&typed))).collect()
+    }
+}
+
+/// The search term that keeps to label `name`.
+fn label_term(name: &str) -> String {
+    format!("label:\"{name}\"")
+}
+
+/// The orders of a search's results: the name of each, and the term that asks for it.
+const SORTS: [(&str, &str); 5] = [
+    ("Recently updated", ""),
+    ("Newest", "sort:created-desc"),
+    ("Oldest", "sort:created-asc"),
+    ("Most commented", "sort:comments-desc"),
+    ("Most reactions", "sort:reactions-desc"),
+];
+
+/// Whether `word` of a search says how to order the results.
+fn sorts(word: &str) -> bool {
+    word.to_ascii_lowercase().starts_with("sort:")
 }
 
 /// The pull requests of every repository that concern the viewer (the For You tab): those that
@@ -925,6 +956,30 @@ impl Workspace {
                 }
             })
             .detach();
+            let label_typed = cx.new(|cx| InputState::new(window, cx).placeholder("Filter"));
+            let typed = |this: &mut Self,
+                         _: &_,
+                         event: &InputEvent,
+                         window: &mut Window,
+                         cx: &mut Context<Self>| {
+                match event {
+                    InputEvent::Change => cx.notify(),
+                    InputEvent::PressEnter { .. } => {
+                        let list = this.pull_list.as_ref();
+                        let search = list.and_then(|list| list.search.as_ref());
+                        let first = search.and_then(|search| {
+                            let typed = search.label_typed.read(cx).value();
+                            let first = (!typed.trim().is_empty()).then(|| search.labels_left(cx));
+                            Some(label_term(&first?.first()?.name))
+                        });
+                        if let Some(term) = first {
+                            this.filter_search(&term, window, cx);
+                        }
+                    }
+                    _ => {}
+                }
+            };
+            cx.subscribe_in(&label_typed, window, typed).detach();
             list.search = Some(ItemSearch {
                 input,
                 open: Open::Open,
@@ -936,6 +991,7 @@ impl Workspace {
                 error: None,
                 picking: false,
                 labels: None,
+                label_typed,
                 id: 0,
             });
         }
@@ -982,6 +1038,16 @@ impl Workspace {
         self.retype_search(window, cx, |text| toggled(text, term));
     }
 
+    /// Orders the results as search term `term` says, in place of how they are; blank for the
+    /// usual order.
+    pub fn sort_search(&mut self, term: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.retype_search(window, cx, |text| {
+            let others = text.split_whitespace().filter(|word| !sorts(word));
+            let term = (!term.is_empty()).then_some(term);
+            others.chain(term).collect::<Vec<_>>().join(" ")
+        });
+    }
+
     /// Puts `author:` at the end of the search box, in place of the author it names, for a
     /// login to be typed.
     pub fn filter_by_author(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1014,8 +1080,7 @@ impl Workspace {
         let connect = cx.default_global::<GitHub>().clone();
         let read = crate::busy::read("Reading the labels...", cx, async move {
             let (_, repository) = repo.github()?;
-            let labels = connect.0(&repository.host)?.repo_labels(&repository)?;
-            Ok::<_, String>(labels.into_iter().map(|(_, name)| name).collect())
+            connect.0(&repository.host)?.repo_labels(&repository)
         });
         cx.spawn(async move |this, cx| {
             let read = read.await;
@@ -1703,24 +1768,64 @@ impl Workspace {
                     Some(Ok(labels)) if labels.is_empty() => {
                         note("the repository has no labels".into(), muted).into_any_element()
                     }
-                    Some(Ok(labels)) => h_flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .children(labels.iter().enumerate().map(|(at, name)| {
-                            let term = format!("label:\"{name}\"");
-                            Button::new(("filter-by-label", at))
-                                .outline()
-                                .xsmall()
-                                .label(name.clone())
+                    Some(Ok(_)) => {
+                        let left = search.labels_left(cx);
+                        let none =
+                            (left.is_empty()).then(|| note("no label matches".into(), muted));
+                        let labels = left.into_iter().enumerate().map(|(at, label)| {
+                            let term = label_term(&label.name);
+                            crate::chrome::label(label.name.clone(), &label.color, cx)
+                                .id(("filter-by-label", at))
                                 .debug_selector(move || format!("filter-by-label-{at}"))
-                                .selected(has(&term))
+                                .cursor_pointer()
+                                .hover(|d| d.opacity(0.8))
+                                .when(has(&term), |d| {
+                                    d.child(Icon::from(IconName::Check).xsmall())
+                                })
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.filter_search(&term, window, cx)
                                 }))
-                        }))
-                        .into_any_element(),
+                        });
+                        let labels = h_flex()
+                            .id("labels-to-filter-by")
+                            .max_h(px(200.))
+                            .overflow_y_scroll()
+                            .flex_wrap()
+                            .gap_1()
+                            .children(labels)
+                            .children(none);
+                        v_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .debug_selector(|| "label-typed".into())
+                                    .child(Input::new(&search.label_typed).xsmall()),
+                            )
+                            .child(labels)
+                            .into_any_element()
+                    }
                 }
             });
+            let term = typed.split_whitespace().find(|word| sorts(word));
+            let term = term.unwrap_or_default().to_ascii_lowercase();
+            let sorted = SORTS.iter().find(|(_, of)| *of == term);
+            let view = cx.entity().downgrade();
+            let sort = Button::new("sort-search")
+                .debug_selector(|| "sort-search".into())
+                .ghost()
+                .xsmall()
+                .icon(IconName::ArrowDownUp)
+                .label(sorted.map_or("Sorted", |(name, _)| name))
+                .tooltip("Order the results")
+                .dropdown_menu(move |menu, _, _| {
+                    SORTS.iter().fold(menu, |menu, (name, of)| {
+                        let view = view.clone();
+                        let item = PopupMenuItem::new(*name).checked(*of == term);
+                        menu.item(item.on_click(move |_, window, cx| {
+                            let _ = view.update(cx, |this, cx| this.sort_search(of, window, cx));
+                        }))
+                    })
+                });
             let rows = search.items.iter().enumerate().map(|(at, item)| {
                 let number = item.number;
                 let (icon, color) = item_icon(item, issues, cx);
@@ -1775,14 +1880,16 @@ impl Workspace {
                     crate::sign_in::error_line("search-sign-in", error, page(issues), cx)
                 }))
                 .child(
-                    div()
+                    h_flex()
+                        .justify_between()
                         .text_xs()
                         .text_color(muted)
                         .child(if search.searching {
                             "searching...".to_string()
                         } else {
                             github::results(search.items.len(), search.total)
-                        }),
+                        })
+                        .child(sort),
                 )
                 .child(v_flex().gap_0p5().children(rows))
                 .when(search.searching && search.items.is_empty(), |d| {

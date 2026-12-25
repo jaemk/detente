@@ -1976,7 +1976,7 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
                 .as_ref()
                 .unwrap();
             let issue = shown.issue.as_ref().unwrap();
-            let names: Vec<String> = shown.repo_labels.iter().map(|(_, n)| n.clone()).collect();
+            let names: Vec<String> = shown.repo_labels.iter().map(|l| l.name.clone()).collect();
             (issue.state.clone(), issue.labels.clone(), names)
         })
     };
@@ -2607,7 +2607,8 @@ fn changed_pull_requests_are_marked_and_searches_filtered(cx: &mut TestAppContex
                 }
                 if query.contains("labels(first: 100") {
                     return Ok(json!({"data": {"repository": {"labels": {"nodes": [
-                        {"id": "L1", "name": "good first issue"}]}}}}));
+                        {"id": "L1", "name": "good first issue"},
+                        {"id": "L2", "name": "ui", "color": "d73a4a"}]}}}}));
                 }
                 Ok(json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": []}}}))
             })))
@@ -2675,6 +2676,30 @@ fn changed_pull_requests_are_marked_and_searches_filtered(cx: &mut TestAppContex
     );
     click(vcx, "filter-by-label-0");
     assert_eq!(typed(vcx), "");
+    // Typing narrows them, and enter picks the first left.
+    click(vcx, "label-typed");
+    vcx.simulate_input("UI");
+    settle(vcx);
+    assert!(vcx.debug_bounds("filter-by-label-1").is_none());
+    vcx.simulate_keystrokes("enter");
+    settle(vcx);
+    assert_eq!(typed(vcx), "label:\"ui\"");
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.filter_search("label:\"ui\"", window, cx)));
+    settle(vcx);
+    assert_eq!(typed(vcx), "");
+
+    // An order replaces the one named, and the usual one names none.
+    let sort = |vcx: &mut VisualTestContext, term: &str| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.sort_search(term, window, cx)));
+        settle(vcx);
+    };
+    assert!(vcx.debug_bounds("sort-search").is_some());
+    sort(vcx, "sort:comments-desc");
+    sort(vcx, "sort:created-asc");
+    assert_eq!(typed(vcx), "sort:created-asc");
+    assert_eq!(sent(), "repo:o/n is:pr is:open sort:created-asc");
+    sort(vcx, "");
+    assert_eq!(sent(), "repo:o/n is:pr is:open sort:updated-desc");
 
     // `author:` waits for a login, typed at its end, and replaces the one named.
     click(vcx, "filter-author");

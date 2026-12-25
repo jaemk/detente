@@ -21,6 +21,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   folder.
 - A click on the commit in the header of its diff shows its whole message, author, and date above the
   diff, with buttons that copy the message and the hash.
+- Searched pull requests and issues can be sorted: recently updated, newest, oldest, most commented, or
+  most reactions.
+- A box narrows the labels to filter a search by.
 - `detente config check` exits 1 with what is wrong in the settings file.
 
 ### Changed
@@ -33,6 +36,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - More than 5 resolved threads in a pull request's conversation are listed on Show N resolved.
 - Actions of a pull request offers merging, closing, and drafts only to those who may, and says who can
   merge it to the others.
+- Labels to pick from, for a filter, an issue, or a pull request, show in their colors.
 - A run's row in the Runs tab always shows its number.
 - `ctrl-,` (`cmd-,` on macOS) and Settings on the welcome page show the Settings tab. They opened the settings file in the system's
   editor, which detente > Open Settings File still does.
