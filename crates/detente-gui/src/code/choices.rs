@@ -310,6 +310,7 @@ impl CodeView {
         labels: Option<Vec<String>>,
         cx: &mut Context<Self>,
     ) {
+        self.close_hover(cx);
         self.clear_choices();
         self.choices = choices;
         let labeled = labels.is_some();
@@ -733,8 +734,9 @@ impl CodeView {
     }
 
     /// The list with its box and preview, over the top of the editor, so the text does not move when
-    /// it opens or closes.
-    pub(super) fn picker(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// it opens or closes. Code actions are listed by the cursor's line, with no preview.
+    pub(super) fn picker(&self, cx: &mut Context<Self>) -> AnyElement {
+        let acting = !self.finding && !self.actions.is_empty();
         let theme = cx.theme();
         let (border, muted, ground) = (theme.border, theme.muted_foreground, theme.popover);
         let mono = theme.mono_font_family.clone();
@@ -779,6 +781,8 @@ impl CodeView {
             "tab to the other boxes, enter there to preview, esc to close"
         } else if self.finding {
             "type to search, up and down to choose, enter to open, esc to close"
+        } else if acting {
+            "enter to apply, esc to close"
         } else {
             "click to open, enter to open and close, esc to close"
         };
@@ -819,22 +823,36 @@ impl CodeView {
         .debug_selector(|| "picker-list".into())
         .flex_1()
         .min_w_0();
-        v_flex()
+        let editor = self.editor.read(cx);
+        let (cursor, viewport) = (editor.cursor(), editor.input_bounds());
+        let (corner, y, room) = self.beside_line(cursor, cx);
+        let panel = v_flex()
             .id("picker")
             .debug_selector(|| "picker".into())
             .key_context(crate::PICKER_CONTEXT)
             .track_focus(&self.picker)
             .occlude()
-            .absolute()
-            .top_0()
-            .left(px(8.))
-            .right(px(8.))
-            .max_h(gpui::relative(0.6))
+            .map(|d| match acting {
+                true => d
+                    .w(px(420.).min(viewport.size.width))
+                    .max_h(room.clamp(px(80.), px(320.)))
+                    .rounded_md()
+                    .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                        this.cancel_pick(window, cx);
+                        cx.notify();
+                    })),
+                false => d
+                    .absolute()
+                    .top_0()
+                    .left(px(8.))
+                    .right(px(8.))
+                    .max_h(gpui::relative(0.6))
+                    .rounded_b_md(),
+            })
             .overflow_hidden()
             .bg(ground)
             .border_1()
-            .border_t_0()
-            .rounded_b_md()
+            .when(!acting, |d| d.border_t_0())
             .shadow_lg()
             .border_color(border)
             .child(header)
@@ -885,9 +903,22 @@ impl CodeView {
                         .min_h_0()
                         .items_stretch()
                         .child(list)
-                        .child(preview),
+                        .when(!acting, |d| d.child(preview)),
                 )
-            })
+            });
+        if !acting {
+            return panel.into_any_element();
+        }
+        let left = (self.editor.read(cx).range_to_bounds(&(cursor..cursor)))
+            .map_or(viewport.left(), |cursor| cursor.left());
+        gpui::deferred(
+            gpui::anchored()
+                .anchor(corner)
+                .position(gpui::point(left, y))
+                .snap_to_window()
+                .child(panel),
+        )
+        .into_any_element()
     }
 }
 

@@ -1161,6 +1161,7 @@ impl CodeView {
                         this.peek = Some(Peek::new(name, found));
                         this.peek_under = under;
                         this.peek_load(cx);
+                        this.close_hover(cx);
                         window.focus(&this.peek_focus, cx);
                     }
                     Err(error) => this.status = error.to_string(),
@@ -1207,15 +1208,15 @@ impl CodeView {
 
     /// The peeked definition, below the line it was peeked from: or at the editor's top while
     /// that line is out of view.
-    fn peek_panel(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let peek = self.peek.as_ref()?;
+    /// Where a panel about the text's byte `at` goes: its corner there, the height, and the room it
+    /// has. Below the line, or above it when it is in the lower half, within the editor.
+    fn beside_line(&self, at: usize, cx: &App) -> (gpui::Anchor, gpui::Pixels, gpui::Pixels) {
         let editor = self.editor.read(cx);
         let viewport = editor.input_bounds();
         let line = editor
-            .range_to_bounds(&(self.peek_under..self.peek_under))
+            .range_to_bounds(&(at..at))
             .filter(|at| at.top() >= viewport.top() && at.bottom() <= viewport.bottom());
-        // Below the line, or above it when it is in the lower half, within the editor.
-        let (corner, y, room) = match line {
+        match line {
             Some(at) if at.bottom() > viewport.center().y => (
                 gpui::Anchor::BottomLeft,
                 at.top(),
@@ -1227,7 +1228,19 @@ impl CodeView {
                 viewport.bottom() - at.bottom(),
             ),
             None => (gpui::Anchor::TopLeft, viewport.top(), viewport.size.height),
-        };
+        }
+    }
+
+    /// Closes what the mouse resting on a name shows, for a panel that opens.
+    fn close_hover(&self, cx: &mut Context<Self>) {
+        (self.editor).update(cx, |state, cx| state.clear_hover_state(cx));
+    }
+
+    /// The definition peeked at, by the line it was asked from.
+    fn peek_panel(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let peek = self.peek.as_ref()?;
+        let viewport = self.editor.read(cx).input_bounds();
+        let (corner, y, room) = self.beside_line(self.peek_under, cx);
         let left = viewport.left() + px(GUTTER_WIDTH);
         let width = (viewport.size.width - px(GUTTER_WIDTH) - px(16.)).max(px(240.));
         let panel = (peek.panel(
@@ -1445,6 +1458,7 @@ impl CodeView {
     /// pauses; a search another one replaced is dropped when it finishes. While outlining, it
     /// filters the outline at once instead.
     fn find_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_hover(cx);
         let query = self.find_box.read(cx).value().trim().to_owned();
         if self.outlining {
             self.list_outline(&query, cx);
@@ -3210,8 +3224,7 @@ impl Render for CodeView {
             true => view,
             false => self.navigation(view, cx),
         };
-        let picker =
-            (!self.choices.is_empty() || self.finding).then(|| self.picker(cx).into_any_element());
+        let picker = (!self.choices.is_empty() || self.finding).then(|| self.picker(cx));
         let unreadable = self
             .unreadable
             .as_ref()
@@ -3321,6 +3334,7 @@ impl Render for CodeView {
                             .when(painted, |d| d.child(self.paint_numbers(relative, cx)))
                             .child(self.paint_block_cursor(block, cx))
                             .children(self.peek_panel(cx))
+                            .children(self.rename_panel(cx))
                             .children(self.change_panel(cx)),
                     })
                     .children(picker),
@@ -3331,10 +3345,6 @@ impl Render for CodeView {
             )
             .children(
                 self.line_prompt()
-                    .map(|prompt| div().px_2().border_t_1().border_color(border).child(prompt)),
-            )
-            .children(
-                self.rename_prompt()
                     .map(|prompt| div().px_2().border_t_1().border_color(border).child(prompt)),
             )
             .children(problem)

@@ -8,8 +8,11 @@ use std::path::PathBuf;
 use detente_core::lsp::{Client, FileEdit};
 use detente_core::navigate::Location;
 use gpui::component::input::{Input, InputEvent, InputState};
-use gpui::component::{Sizable, h_flex};
-use gpui::{AppContext, Context, Entity, IntoElement, ParentElement, Styled, Window, div};
+use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
+use gpui::{
+    AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Styled, Window,
+    div, px,
+};
 use lsp_types::TextEdit;
 
 use super::CodeView;
@@ -22,6 +25,7 @@ impl CodeView {
             return;
         };
         self.renaming = true;
+        self.close_hover(cx);
         self.rename_box.update(cx, |input, cx| {
             input.set_value(name, window, cx);
             input.select_all(window, cx);
@@ -135,7 +139,7 @@ impl CodeView {
     }
 
     /// Asks the server to rename the cursor's symbol to the name typed, off the UI thread, and
-    /// makes its edits once the text is still what it was asked about.
+    /// makes its edits once the text is still what it was asked about. Its own name renames nothing.
     fn rename_entered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.rename_close(window, cx) {
             return;
@@ -144,7 +148,7 @@ impl CodeView {
         let (Some(client), path, text, offset) = self.at_cursor(cx) else {
             return;
         };
-        if name.is_empty() {
+        if name.is_empty() || self.word_at_cursor(cx).as_ref() == Some(&name) {
             return;
         }
         let asked = (client.clone(), path.clone(), text.clone());
@@ -180,14 +184,51 @@ impl CodeView {
         *self.shown.borrow() == path && *self.editor.read(cx).text() == text
     }
 
-    /// The rename box with what it is for, while it is open.
-    pub(super) fn rename_prompt(&self) -> Option<impl IntoElement + use<>> {
-        self.renaming.then(|| {
-            h_flex()
-                .gap_1()
-                .child("Rename to")
-                .child(div().flex_1().child(Input::new(&self.rename_box).small()))
-        })
+    /// The rename box by the name it is for, while it is open.
+    pub(super) fn rename_panel(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        if !self.renaming {
+            return None;
+        }
+        let editor = self.editor.read(cx);
+        let (text, cursor) = (editor.text().to_string(), editor.cursor());
+        let (named, name) = detente_core::navigate::word_at(&text, cursor)?;
+        let viewport = editor.input_bounds();
+        let left = (editor.range_to_bounds(&named)).map_or(viewport.left(), |name| name.left());
+        let (corner, y, _) = self.beside_line(named.start, cx);
+        let theme = cx.theme();
+        let panel = v_flex()
+            .id("rename")
+            .debug_selector(|| "rename".into())
+            .w(px(320.).min(viewport.size.width))
+            .gap_1()
+            .p_1()
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .rounded_md()
+            .shadow_md()
+            .occlude()
+            .child(Input::new(&self.rename_box).small())
+            .child(
+                h_flex()
+                    .px_1()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(div().flex_1().truncate().child(format!("Rename {name}")))
+                    .child("enter to rename, esc to close"),
+            )
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                this.rename_close(window, cx);
+            }));
+        Some(gpui::deferred(
+            gpui::anchored()
+                .anchor(corner)
+                // The box's text is at the name.
+                .position(gpui::point(left - px(13.), y))
+                .snap_to_window()
+                .child(panel),
+        ))
     }
 
     /// Lists the code actions the server offers at the cursor, or for the selection, in the
