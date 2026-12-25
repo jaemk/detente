@@ -210,7 +210,9 @@ view closes once the patch is decided (`crates/detente-core/src/patch.rs`,
 `crates/detente-gui/tests/workspace.rs`, `crates/detente-core/src/mcp.rs`). Edit opens the
 patch in a text box in the panel; Save checks it as when proposed (keeping the box open with the
 error when it fails), shows it in the diff view, and from then on the result carries it as
-`edited`, which Accept applies. A question's options can show patches too (AGENT-4).
+`edited`, which Accept applies. A question's options can show patches too (AGENT-4). A hunk whose
+header says another number of lines than it has is counted anew, and a final newline left out is
+added.
 
 The patch accepted last stays in the panel, with Undo and a button dismissing it, until the next
 is accepted. Undo applies it, the same files of it, in reverse (`git apply --reverse`), changing nothing when that does

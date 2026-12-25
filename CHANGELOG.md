@@ -468,6 +468,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   run that waits to deploy can be approved while its other jobs run.
 - Staging lines of a renamed file says that it is staged as a whole, or does so with all of them selected. It
   said that the file was edited after it was staged.
+- An agent's patch, or your edit of one, whose hunks say the wrong number of lines or that ends without a
+  newline is taken. Git refused it, or left lines of it out.
 
 ## [0.16.0] - 2026-12-24
 
