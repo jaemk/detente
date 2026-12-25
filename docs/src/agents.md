@@ -20,7 +20,7 @@ Any MCP client can run `detente mcp` as a stdio server.
 
 ## Starting one from detente
 
-Review > Start Agent Here opens your terminal at the shown repository and runs `claude`. The agent uses the window you started it from. `[agent] command` in the [settings](settings.md) runs another agent, and `[agent] terminal` names the terminal when the one that opens is not the one you want.
+Agent > Start Agent Here opens your terminal at the shown repository and runs `claude`. The agent uses the window you started it from. `[agent] command` in the [settings](settings.md) runs another agent, and `[agent] terminal` names the terminal when the one that opens is not the one you want.
 
 The agent still has to know detente, through `detente mcp` as above or the skill below.
 

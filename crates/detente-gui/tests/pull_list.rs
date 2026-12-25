@@ -11,7 +11,7 @@ use detente_core::github::{
 use detente_gui::diff::{DiffView, GitHub};
 use detente_gui::instance::Instance;
 use detente_gui::pulls::{ListTab, Listed, Recent, item_label, row_label};
-use detente_gui::workspace::SideTab;
+use detente_gui::workspace::{SideTab, View};
 use gpui::{Focusable, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -148,6 +148,53 @@ fn opening_another_repository_lists_its_pull_requests(cx: &mut TestAppContext) {
     let searched = searched.lock().unwrap();
     assert_eq!(searched.len(), 1, "{searched:?}");
     assert!(searched[0].contains("repo:o/a"), "{searched:?}");
+}
+
+#[gpui::test]
+fn a_window_opened_on_kept_tabs_lists_its_pull_requests(cx: &mut TestAppContext) {
+    let state = tempfile::tempdir().unwrap();
+    cx.update(|cx| {
+        detente_gui::init(cx);
+        detente_gui::restore::init_at(state.path().join("tabs"), cx);
+        cx.set_global(Recent(None));
+        cx.set_global(GitHub(Arc::new(|_: &str| {
+            let answer = json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": []}}});
+            Ok(Client::new(Box::new(move |_| Ok(answer.clone()))))
+        })));
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    let url = "https://github.com/o/n.git";
+    git(d, &["remote", "add", "origin", url]);
+    // Its window opens on a diff, which is read only when it is first shown the next time.
+    std::fs::write(d.join("a.rs"), "two\n").unwrap();
+    let repo = detente_core::git::Repo::discover(d).unwrap();
+    for kept in [false, true] {
+        let opening = cx.update(|cx| detente_gui::start::open_window(repo.clone(), None, cx));
+        cx.foreground_executor().block_test(opening).unwrap();
+        let w = cx.update(|cx| cx.global::<Instance>().windows.last().unwrap().clone());
+        let (waiting, notice) = w.workspace.read_with(cx, |ws, _| {
+            let view = &ws.panes()[0].tabs[0].view;
+            (matches!(view, View::Waiting(_)), ws.notice.clone())
+        });
+        assert_eq!((waiting, notice), (kept, None));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        let listed = w.workspace.read_with(cx, |ws, _| {
+            let of = ws.pull_list.as_ref()?.repository.as_ref()?;
+            Some(of.to_string())
+        });
+        assert_eq!(listed.as_deref(), Some("o/n"));
+        w.handle
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+    }
 }
 
 #[gpui::test]

@@ -131,9 +131,9 @@ fn ask_reset(
 }
 
 impl Workspace {
-    /// The repository git commands act on: that of the shown view, else the one listed.
+    /// The repository git commands act on: that of the shown view, else the window's.
     pub(crate) fn git_repo(&mut self, cx: &mut Context<Self>) -> Option<Repo> {
-        let repo = self.shown_repo(cx).or_else(|| self.tree_repo());
+        let repo = self.shown_repo(cx);
         if repo.is_none() {
             self.tell("no repository is shown", cx);
         }

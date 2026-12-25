@@ -21,7 +21,7 @@ Inbox there lists your unread GitHub notifications. A click opens one, at its la
 
 `secondary-alt-n`, or Review > Next Review, opens the next pull request that asks for your review, of those For You lists while it shows, else of the listed repository. Once you submit a review, the header offers the next one and says how many are left.
 
-A pull request in a stack (GitHub's, or opened into another open one's branch) says its place after its base in the header, e.g. `2 of 3`. Click it to list them and go to one. Review > Next in the Stack and Previous in the Stack go one up and one down. Each one's diff is only its own changes.
+A pull request in a stack (GitHub's, or opened into another open one's branch) says its place after its base in the header, e.g. `2 of 3`. Click it to list them and go to one. Pull Request > Next in the Stack and Previous in the Stack go one up and one down. Each one's diff is only its own changes.
 
 The conversation has a Stack card with each of them: its state, reviews, checks, and size. Link on GitHub makes them a stack on GitHub, and Unlink takes it apart. Merging one in a stack on GitHub merges those below it too, and Actions says which, and what is in the way.
 
@@ -48,7 +48,7 @@ A pull request opened again shows the file and line you left it at. When commits
 
 ## A language server on the code
 
-In a pull request, definitions and references are searched for by name. Start language server, in Actions (or Review > Start or Stop Language Server on It), has the language's own server answer instead: it checks the head out into a hidden copy, a `git worktree` in the cache directory (`~/.cache/detente/trees`, or `~/Library/Caches/detente/trees` on macOS), and starts the server there. Your work tree and branch are not touched. Go to definition, references, implementations, types, and callers then answer from the diff and from the files opened from it, those files have hovers, and errors and warnings are underlined on the diff's lines.
+In a pull request, definitions and references are searched for by name. Start language server, in Actions (or Pull Request > Start or Stop Its Language Server), has the language's own server answer instead: it checks the head out into a hidden copy, a `git worktree` in the cache directory (`~/.cache/detente/trees`, or `~/Library/Caches/detente/trees` on macOS), and starts the server there. Your work tree and branch are not touched. Go to definition, references, implementations, types, and callers then answer from the diff and from the files opened from it, those files have hovers, and errors and warnings are underlined on the diff's lines.
 
 A server can run the code it reads (rust-analyzer runs build scripts and macros), so it never starts by itself, and detente asks first unless the pull request is yours. Start it only on code you trust. While it runs, it follows what is pushed. A diff limited to some commits, and rows removed from the base, are still searched by name. Stop language server, or closing the pull request, ends it and removes the copy, with anything built there.
 
@@ -88,7 +88,7 @@ The header's Actions opens a panel, with what you may do in the repository. Its 
 
 The Details card in the conversation, and on an issue, has the issues the pull request closes (or the pull requests that close the issue), an issue's parent and sub-issues, the milestone, whether you are notified of everything, of what you take part in, or of nothing, and whether only collaborators can comment. A click on an issue or pull request opens it. Change picks the milestone, and Lock asks to confirm.
 
-The Review menu and the [command palette](views.md#command-palette) also have these: suggest a change, reply to or resolve a thread, resolve the outdated ones, finish the review, approve, approve and merge, show the conversation or threads, check out, start or stop its language server, run its tests, and merge or close (which opens the Actions row, and merges nothing by itself).
+The Pull Request menu and the [command palette](views.md#command-palette) also have these: suggest a change, reply to or resolve a thread, resolve the outdated ones, finish the review, approve, approve and merge, show the conversation or threads, check out, start or stop its language server, and merge or close (which opens the Actions row, and merges nothing by itself).
 
 When the pull request conflicts with its base, Actions has Resolve conflicts: it checks the branch out, merges the base's latest commits into it, and opens the [conflict view](conflicts.md#the-conflict-view). Settle the conflicts and Continue, then go back to the pull request and choose Push in Actions. Commit or stash your own changes first. Nothing is pushed until you choose Push, which shows whenever the branch here has commits the pull request lacks.
 

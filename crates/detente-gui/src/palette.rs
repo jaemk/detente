@@ -1,13 +1,13 @@
-//! The command palette (WORKSP-12): every action the focused view can take, by title, with the
-//! key bound to it there. Typing filters them (`detente_core::palette::rank`), and enter or a
-//! click runs one on what had the keys before.
+//! The command palette (WORKSP-12): every action the focused element or the shown view can take,
+//! by title, with the key bound to it there. Typing filters them (`detente_core::palette`), and
+//! enter or a click runs one where it is taken.
 
 use detente_core::palette;
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui::{
-    Action, AnyElement, Context, Entity, FocusHandle, KeyBinding, ScrollHandle, Window, div,
-    prelude::*, px,
+    Action, AnyElement, Context, Entity, FocusHandle, KeyBinding, ScrollHandle, SharedString,
+    Window, div, prelude::*, px,
 };
 
 use crate::appearance::SetSetting;
@@ -59,27 +59,49 @@ pub struct Entry {
     pub title: String,
     /// The first sentence of the action's documentation.
     pub doc: Option<String>,
-    /// The keys bound to it where the keys were.
+    /// The keys bound to it where it runs, or that it is the one in use.
     pub keys: Option<String>,
+    /// The menu a command is in.
+    pub menu: Option<SharedString>,
     /// Run lately, so listed first.
     pub recent: bool,
     /// The font its title is drawn in while it is highlighted: a font's own.
-    pub font: Option<gpui::SharedString>,
+    pub font: Option<SharedString>,
+    /// Other names it is found by.
+    also: Vec<String>,
+    /// Where it runs, when not where the keys were.
+    place: Option<FocusHandle>,
 }
 
 impl Entry {
     /// One that runs `action`, titled `title` with `doc` under it.
     pub fn new(action: impl Action, title: impl Into<String>, doc: Option<String>) -> Self {
+        Entry::of(Box::new(action), title.into(), doc)
+    }
+
+    pub fn of(action: Box<dyn Action>, title: String, doc: Option<String>) -> Self {
         Entry {
-            action: Box::new(action),
-            title: title.into(),
+            action,
+            title,
             doc,
             keys: None,
+            menu: None,
             recent: false,
             font: None,
+            also: Vec::new(),
+            place: None,
         }
     }
+
+    /// Says that it is the one in use, when `is`.
+    pub fn in_use(mut self, is: bool) -> Self {
+        self.keys = is.then(|| IN_USE.to_owned());
+        self
+    }
 }
+
+/// What the entry in use says where a command has its keys.
+pub const IN_USE: &str = "in use";
 
 impl Palette {
     /// The text typed.
@@ -102,6 +124,9 @@ impl gpui::Global for RecentCommands {}
 
 /// How many recently run commands the palette lists first.
 const RECENT: usize = 5;
+
+/// How far under the window's top the palette is, in pixels.
+const TOP: f32 = 48.;
 
 /// A binding's keys as the platform writes them: `ctrl-k ctrl-o`, or symbols on macOS.
 pub fn binding_text(binding: &KeyBinding, cx: &gpui::App) -> String {
@@ -127,50 +152,54 @@ fn first_sentence(doc: &str) -> String {
 }
 
 impl Workspace {
-    /// Opens the palette on the actions the focused element can take, or closes it when open.
+    /// Opens the palette on the actions that what has the keys can take, and those only the
+    /// shown view can, or closes it when open. Those in a menu are listed as they are there.
     pub fn palette_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_some() {
             self.palette_close(window, cx);
             return;
         }
-        let restore = window.focused(cx);
+        let shown = self.active_view().map(|view| view.focus_handle(cx));
+        let places = window.focused(cx).into_iter().chain(shown);
+        let places: Vec<FocusHandle> = places.chain(self.focus.clone()).collect();
         let vim = crate::settings::settings(cx).vim;
         let docs = cx.action_documentation().clone();
-        let mut entries: Vec<Entry> = window
-            .available_actions(cx)
-            .into_iter()
-            .filter(|action| {
-                let name = action.name();
-                (name.starts_with("detente::") || (vim && name.starts_with("vim::")))
-                    && !HIDDEN.contains(&name)
-            })
-            .map(|action| {
-                let name = action.name();
-                // The last binding wins, as the keymap's precedence goes.
-                let keys = match &restore {
-                    Some(focus) => window.bindings_for_action_in(action.as_ref(), focus).pop(),
-                    None => gpui::KeyContext::parse(crate::WORKSPACE_CONTEXT)
-                        .ok()
-                        .and_then(|context| {
-                            window.highest_precedence_binding_for_action_in_context(
-                                action.as_ref(),
-                                context,
-                            )
-                        }),
-                }
-                .map(|binding| binding_text(&binding, cx));
-                Entry {
-                    title: palette::title(name),
-                    doc: docs
-                        .get(name)
-                        .map(|doc| palette::without_refs(&first_sentence(doc))),
-                    keys,
-                    recent: false,
-                    font: None,
-                    action,
-                }
+        let menus = crate::menu_bar::labels(cx);
+        let names: Vec<&'static str> = (cx.all_action_names().iter().copied())
+            .filter(|name| {
+                let own = name.starts_with("detente::") || (vim && name.starts_with("vim::"));
+                (own || menus.contains_key(name)) && !HIDDEN.contains(name)
             })
             .collect();
+        let mut entries = Vec::new();
+        for name in names {
+            // One that acts on something it is given is no command.
+            let Ok(action) = cx.build_action(name, None) else {
+                continue;
+            };
+            let takes =
+                |place: &&FocusHandle| window.is_action_available_in(action.as_ref(), place, cx);
+            let Some(place) = places.iter().find(takes) else {
+                continue;
+            };
+            // The last binding wins, as the keymap's precedence goes.
+            let binding = window.bindings_for_action_in(action.as_ref(), place).pop();
+            let named = palette::title(name);
+            let doc = (docs.get(name)).map(|doc| palette::without_refs(&first_sentence(doc)));
+            let (title, menu) = match menus.get(name) {
+                Some((label, menu)) => (label.clone(), Some(menu.clone())),
+                None => (named.clone(), None),
+            };
+            let mut entry = Entry::of(action, title, doc);
+            entry.also = match &menu {
+                Some(menu) => vec![format!("{menu}: {} {named}", entry.title), named],
+                None => Vec::new(),
+            };
+            entry.menu = menu;
+            entry.keys = binding.map(|binding| binding_text(&binding, cx));
+            entry.place = (places.first() != Some(place)).then(|| place.clone());
+            entries.push(entry);
+        }
         entries.sort_by(|a, b| a.title.cmp(&b.title));
         let recent = cx.try_global::<RecentCommands>().map(|r| r.0.clone());
         let first = palette::recent_first(
@@ -243,7 +272,8 @@ impl Workspace {
             palette.entries.pop();
         }
         let titles: Vec<String> = palette.entries.iter().map(|e| e.title.clone()).collect();
-        palette.shown = palette::rank(&query, &titles);
+        let also: Vec<Vec<String>> = palette.entries.iter().map(|e| e.also.clone()).collect();
+        palette.shown = palette::rank_also(&query, &titles, &also);
         let text = query.trim();
         let made = (palette
             .typed
@@ -336,7 +366,8 @@ impl Workspace {
         let entry = at.map(|at| &palette.entries[at]);
         // A link typed is no command to list again.
         let made = palette.made && at.is_some_and(|at| at + 1 == palette.entries.len());
-        if let Some(focus) = &palette.restore {
+        let place = entry.and_then(|entry| entry.place.as_ref());
+        if let Some(focus) = place.or(palette.restore.as_ref()) {
             window.focus(focus, cx);
         }
         if let Some(entry) = entry {
@@ -369,55 +400,67 @@ impl Workspace {
         let theme = cx.theme();
         let (muted, active, hover) = (theme.muted_foreground, theme.list_active, theme.list_hover);
         let width = px(560.);
-        let left = ((window.viewport_size().width - width) / 2.).max(px(0.));
-        let rows =
-            palette.shown.iter().enumerate().map(|(i, &at)| {
-                let entry = &palette.entries[at];
-                h_flex()
-                    .id(("palette-row", i))
-                    .gap_2()
-                    .px_2()
-                    .py_1()
-                    .rounded_sm()
-                    .cursor_pointer()
-                    .when(i == palette.chosen, |d| d.bg(active))
-                    .hover(|d| d.bg(hover))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    // Only the highlighted one's: each font shown is loaded.
-                                    .when_some(
-                                        entry.font.clone().filter(|_| i == palette.chosen),
-                                        |d, font| d.font_family(font),
-                                    )
-                                    .child(entry.title.clone()),
-                            )
-                            .children(entry.doc.clone().map(|doc| {
-                                div().text_xs().text_color(muted).truncate().child(doc)
-                            })),
-                    )
-                    .when(entry.recent, |d| {
-                        d.child(
+        let size = window.viewport_size();
+        let left = ((size.width - width) / 2.).max(px(0.));
+        let height = (size.height - px(TOP + 24.)).min(px(520.));
+        let end = |text: SharedString| div().flex_none().text_xs().text_color(muted).child(text);
+        let rows = palette.shown.iter().enumerate().map(|(i, &at)| {
+            let entry = &palette.entries[at];
+            let chosen = i == palette.chosen;
+            // Commands take a line each, and say below the list what the highlighted one does.
+            let doc = entry.doc.clone().filter(|_| !palette.commands);
+            let menu = match entry.recent {
+                true => Some("recent".into()),
+                false => entry.menu.clone(),
+            };
+            h_flex()
+                .id(("palette-row", i))
+                .gap_3()
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .cursor_pointer()
+                .when(chosen, |d| d.bg(active))
+                .hover(|d| d.bg(hover))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
                             div()
-                                .flex_none()
-                                .text_xs()
-                                .text_color(muted)
-                                .child("recent"),
+                                // Only the highlighted one's: each font shown is loaded.
+                                .when_some(entry.font.clone().filter(|_| chosen), |d, font| {
+                                    d.font_family(font)
+                                })
+                                .when(palette.commands, |d| d.truncate())
+                                .child(entry.title.clone()),
                         )
-                    })
-                    .children(
-                        entry
-                            .keys
-                            .clone()
-                            .map(|keys| div().flex_none().text_xs().text_color(muted).child(keys)),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.palette_run(Some(i), window, cx);
-                    }))
-            });
+                        .children(
+                            doc.map(|doc| div().text_xs().text_color(muted).truncate().child(doc)),
+                        ),
+                )
+                .children(menu.map(end))
+                .children(entry.keys.clone().map(|keys| end(keys.into())))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.palette_run(Some(i), window, cx);
+                }))
+        });
+        let highlighted = palette.shown.get(palette.chosen);
+        let does = highlighted.filter(|_| palette.commands).map(|&at| {
+            div()
+                .debug_selector(|| "palette-doc".into())
+                .flex_none()
+                // Two lines, so the list keeps its height from one entry to the next.
+                .h(px(44.))
+                .px_3()
+                .py_1p5()
+                .border_t_1()
+                .border_color(theme.border)
+                .text_xs()
+                .text_color(muted)
+                .line_clamp(2)
+                .children(palette.entries[at].doc.clone())
+        });
         let empty = palette
             .shown
             .is_empty()
@@ -429,7 +472,7 @@ impl Workspace {
             .occlude()
             .key_context(PICKER_CONTEXT)
             .w(width)
-            .max_h(px(420.))
+            .max_h(height)
             .bg(theme.popover)
             .text_color(theme.popover_foreground)
             .border_1()
@@ -465,11 +508,12 @@ impl Workspace {
                     .track_scroll(&palette.scroll)
                     .children(rows)
                     .children(empty),
-            );
+            )
+            .children(does);
         Some(
             gpui::deferred(
                 gpui::anchored()
-                    .position(gpui::point(left, px(48.)))
+                    .position(gpui::point(left, px(TOP)))
                     .snap_to_window()
                     .child(panel),
             )

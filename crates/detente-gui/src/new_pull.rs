@@ -471,13 +471,9 @@ impl Workspace {
         let own = head.push_repository.same(&head.repository);
         let entries = (head.bases.iter())
             .filter(|name| !own || **name != head.branch)
-            .map(|name| crate::palette::Entry {
-                action: Box::new(SetNewPullBase { name: name.clone() }),
-                title: name.clone(),
-                doc: None,
-                keys: (*name == form.base).then(|| "in use".to_owned()),
-                recent: false,
-                font: None,
+            .map(|name| {
+                let action = SetNewPullBase { name: name.clone() };
+                crate::palette::Entry::new(action, name.clone(), None).in_use(*name == form.base)
             })
             .collect();
         self.palette_show(

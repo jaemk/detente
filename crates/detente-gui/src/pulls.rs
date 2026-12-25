@@ -446,8 +446,14 @@ impl PullList {
 }
 
 impl Workspace {
-    /// The work tree of the focused pane's view, else of the first view.
+    /// The work tree of the focused pane's view, else of the first view of one, else the
+    /// window's own: the settings, an issue, and a tab not read yet are of none.
     pub(crate) fn shown_repo(&self, cx: &gpui::App) -> Option<Repo> {
+        (self.view_repo(cx)).or_else(|| self.repository().map(Repo::at))
+    }
+
+    /// The work tree of the focused pane's view, else of the first view of one.
+    fn view_repo(&self, cx: &gpui::App) -> Option<Repo> {
         use crate::workspace::View;
         let repo = |view: &View| match view {
             View::Code(code) => Some(code.read(cx).repo().clone()),
@@ -465,13 +471,9 @@ impl Workspace {
     /// Lists the pull requests of the shown view's repository in the side panel, reading them
     /// again when they are listed already.
     pub fn list_pulls(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        let repo = match (&self.pull_list, self.shown_repo(cx)) {
-            (_, Some(repo)) => repo,
-            (Some(list), None) => list.repo.clone(),
-            // An issue opened from a link shows beside its repository's files.
-            (None, None) => self.tree_repo().ok_or("no repository is shown")?,
-        };
-        self.list_pulls_of(repo, cx);
+        let listed = || self.pull_list.as_ref().map(|list| list.repo.clone());
+        let repo = (self.view_repo(cx).or_else(listed)).or_else(|| self.shown_repo(cx));
+        self.list_pulls_of(repo.ok_or("no repository is shown")?, cx);
         Ok(())
     }
 
