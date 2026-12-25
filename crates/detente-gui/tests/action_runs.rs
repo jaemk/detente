@@ -38,6 +38,8 @@ struct Hub {
     read: Mutex<Vec<String>>,
     /// Whether GitHub has no jobs for the run.
     no_jobs: Mutex<bool>,
+    /// The viewer's permission on the repository, when GitHub says it.
+    permission: Mutex<Option<&'static str>>,
     refuses: Mutex<Option<String>>,
 }
 
@@ -55,6 +57,8 @@ impl Hub {
         json!({"id": 9, "name": "release", "display_title": "release 1.0", "run_number": 7,
             "run_attempt": 1, "event": "push", "status": status, "conclusion": conclusion,
             "head_branch": "main", "head_sha": "0123456789", "actor": {"login": "ann"},
+            "path": ".github/workflows/release.yml", "repository": {"id": 1},
+            "pull_requests": [{"number": 12, "base": {"repo": {"id": 1}}}],
             "run_started_at": "2026-01-02T00:00:00Z", "updated_at": "2026-01-02T00:10:00Z",
             "html_url": "https://github.com/o/r/actions/runs/9"})
     }
@@ -91,9 +95,27 @@ impl Hub {
                          "conclusion": if ended { "failure" } else { "success" },
                          "started_at": "2026-01-02T00:00:00Z",
                          "completed_at": "2026-01-02T00:01:05Z",
-                         "steps": [{"name": "compile", "status": "completed",
-                                    "conclusion": "failure"}]},
+                         "steps": [
+                            {"name": "fetch", "status": "completed", "conclusion": "success",
+                             "started_at": "2026-01-02T00:00:01Z",
+                             "completed_at": "2026-01-02T00:00:03Z"},
+                            {"name": "compile", "status": "completed", "conclusion": "failure",
+                             "started_at": "2026-01-02T00:00:03Z",
+                             "completed_at": "2026-01-02T00:01:05Z"},
+                            {"name": "test", "status": "completed", "conclusion": "skipped",
+                             "started_at": "2026-01-02T00:01:05Z",
+                             "completed_at": "2026-01-02T00:01:05Z"}]},
                         {"id": 2, "name": "publish", "status": "waiting"}]}),
+                    "jobs/1/logs" => {
+                        let log = "2026-01-02T00:00:01.1Z ##[group]Run fetch\n\
+                                   2026-01-02T00:00:03.1Z fetched\n\
+                                   2026-01-02T00:00:03.2Z ##[group]Run compile\n\
+                                   2026-01-02T00:01:05.1Z ##[error]no\n";
+                        return Ok(log.into());
+                    }
+                    "runs/9/artifacts?per_page=100" => json!({"artifacts": [
+                        {"id": 4, "name": "report", "size_in_bytes": 2048, "expired": false},
+                        {"id": 5, "name": "old", "size_in_bytes": 1, "expired": true}]}),
                     "workflows?per_page=100" => json!({"workflows": [
                         {"id": 3, "name": "release", "state": "active"},
                         {"id": 4, "name": "nightly", "state": "active"}]}),
@@ -138,7 +160,14 @@ fn open(
         });
         cx.set_global(GitHub(Arc::new(move |_: &str| {
             let asked = asked.clone();
-            let client = Client::new(Box::new(|_| Err("no GraphQL".into())));
+            let may = asked.clone();
+            let client = Client::new(Box::new(move |body| {
+                let permission = *may.permission.lock().unwrap();
+                match permission.filter(|_| body.to_string().contains("viewerPermission")) {
+                    Some(may) => Ok(json!({"data": {"repository": {"viewerPermission": may}}})),
+                    None => Err("no GraphQL".into()),
+                }
+            }));
             Ok(client.with_rest(Box::new(move |method, path| asked.answer(method, path))))
         })));
     });
@@ -206,6 +235,71 @@ fn a_run_without_jobs_says_so(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("run-no-jobs").is_some());
     // There are no failed jobs to run again.
     assert!(vcx.debug_bounds("run-rerun-failed").is_none());
+}
+
+#[gpui::test]
+fn a_run_leads_to_its_commit_its_steps_logs_and_what_it_left(cx: &mut TestAppContext) {
+    let (_dir, hub, ws, vcx) = open(cx);
+    hub.stand("completed", Some("failure"));
+    follow(&ws, vcx, LINK);
+    for lead in ["run-file", "run-pull-12", "run-commit"] {
+        assert!(vcx.debug_bounds(lead).is_some(), "{lead}");
+    }
+    // What is left is downloaded from its page, while GitHub has it.
+    click(vcx, "artifact-4");
+    let opened = vcx.opened_url();
+    let run = "https://github.com/o/r/actions/runs/9";
+    assert_eq!(opened, Some(format!("{run}/artifacts/4")));
+    click(vcx, "artifact-5");
+    assert_eq!(vcx.opened_url(), opened, "expired");
+
+    // A step of the failed job, whose steps show, opens the log where it begins.
+    click(vcx, "step-1-2");
+    assert!(
+        hub.read
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|path| path != "jobs/1/logs")
+    );
+    let at = |vcx: &mut VisualTestContext, step: &'static str| {
+        click(vcx, step);
+        let line = vcx.update(|_, cx| match ws.read(cx).active_view() {
+            Some(View::Code(code)) => code.read(cx).location.line,
+            _ => panic!("no log"),
+        });
+        follow(&ws, vcx, LINK);
+        line
+    };
+    assert_eq!(at(vcx, "step-1-0"), 0);
+    assert_eq!(at(vcx, "step-1-1"), 2);
+    assert_eq!(at(vcx, "job-log-1"), 3, "the first error");
+}
+
+#[gpui::test]
+fn only_those_with_write_access_start_and_stop_a_run(cx: &mut TestAppContext) {
+    let (_dir, hub, ws, vcx) = open(cx);
+    *hub.permission.lock().unwrap() = Some("READ");
+    hub.stand("completed", Some("failure"));
+    follow(&ws, vcx, LINK);
+    let run = shown(&ws, vcx);
+    for button in ["run-rerun", "run-rerun-failed", "job-rerun-1"] {
+        assert!(vcx.debug_bounds(button).is_none(), "{button}");
+    }
+    assert!(vcx.debug_bounds("run-not-yours").is_some());
+    vcx.update(|window, cx| run.update(cx, |run, cx| run.press(RunAct::Rerun, window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(hub.posted(), []);
+
+    // One that waits to start waits for another, and an environment says who may approve.
+    hub.stand("completed", Some("action_required"));
+    click(vcx, "run-refresh");
+    assert!(vcx.debug_bounds("run-to-start").is_some());
+    assert!(vcx.debug_bounds("run-start").is_none());
+    hub.stand("waiting", None);
+    click(vcx, "run-refresh");
+    assert!(vcx.debug_bounds("run-cancel").is_none());
+    assert!(vcx.debug_bounds("run-approve-5").is_some());
 }
 
 #[gpui::test]

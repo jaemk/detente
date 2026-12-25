@@ -684,6 +684,8 @@ pub struct ShowCheckLog {
     pub repository: detente_core::github::Repository,
     pub job: u64,
     pub name: String,
+    /// When the step to show it at started, else it is shown at its first error.
+    pub step: Option<String>,
 }
 
 /// Show GitHub Actions run `id` in its tab (REVIEW-14).

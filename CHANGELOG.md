@@ -50,6 +50,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and take comments. Only all changes did.
 - During a merge, cherry-pick, or revert the commit message starts as the one git prepared, and a merge
   that keeps your side of everything can be committed.
+- The tab of an Actions run links to its workflow file, its pull request, and its commit, says how long the
+  run and each step took, and lists its artifacts. A click on a step shows the log from where it begins.
 
 ### Changed
 
@@ -102,6 +104,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The titles of findings, patches, and a question's options show code between backticks as code, and a
   place of one line is `a.rs:20`.
 - `f10` and `shift-f10` scroll the finding they select into view.
+- Blame shows each commit's subject beside its lines and marks how recent it is, and the mouse over one
+  fills all of its lines.
+- Cancel Run and the buttons that start a run or a job again are left out where you may not use them. They
+  led to a refusal from GitHub.
+- The list of runs says how long each ran, and its rows are as close as those of the other lists.
 
 ### Fixed
 

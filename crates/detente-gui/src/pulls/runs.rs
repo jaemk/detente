@@ -194,6 +194,7 @@ impl Workspace {
                         .text_color(color)
                         .child(run_word(&run.state)),
                 )
+                .children(crate::run_page::ran(run).map(|ran| div().flex_none().child(ran)))
                 // One on a schedule, or started by hand, is titled as its workflow.
                 .children(
                     (runs.workflow.is_none() && run.title != run.workflow)
@@ -321,7 +322,7 @@ impl Workspace {
             .when(empty && runs.loading, |d| {
                 d.child(crate::busy::placeholder("runs-reading", 6))
             })
-            .children(rows)
+            .child(v_flex().gap_0p5().children(rows))
             .into_any_element()
     }
 }

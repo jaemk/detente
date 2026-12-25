@@ -2404,23 +2404,26 @@ impl Workspace {
             repository,
             job,
             name,
+            step,
         } = show.clone();
         let connect = cx.default_global::<crate::diff::GitHub>().clone();
         let page = format!("{}/runs/{job}", repository.url());
         let path = crate::code::log_path(job, &name);
         let reading = crate::busy::read("Reading the log...", cx, async move {
             let repo = Repo::discover(&root).map_err(|e| e.to_string())?;
-            let log = connect.0(&repository.host)?.check_log(&repository, job)?;
-            Ok::<_, String>((repo, log))
+            let mut client = connect.0(&repository.host)?;
+            let (log, line) = client.check_log_since(&repository, job, step.as_deref())?;
+            let line = line.or_else(|| detente_core::github::first_log_error(&log));
+            Ok::<_, String>((repo, log, line))
         });
         self.tell(format!("reading the log of {name}..."), cx);
         cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let shown = read.and_then(|(repo, log)| {
+                let shown = read.and_then(|(repo, log, line)| {
                     let location = Location {
                         path,
-                        line: detente_core::github::first_log_error(&log).unwrap_or(0),
+                        line: line.unwrap_or(0),
                         column: 0,
                     };
                     this.show_text(repo, None, location, Some(log), None, window, cx)

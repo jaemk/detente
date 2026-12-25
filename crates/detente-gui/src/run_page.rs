@@ -6,10 +6,11 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use detente_core::git::Repo;
-use detente_core::github::{ActionRun, Gate, Job, Repository, RunPage, run_word};
+use detente_core::github::{ActionRun, Artifact, Gate, Job, Repository, RunPage, Step, run_word};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::input::{Input, InputState};
+use gpui::component::tooltip::Tooltip;
 use gpui::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
@@ -73,6 +74,8 @@ pub struct RunTab {
     /// Whether it is its pane's shown tab: it is read again only then.
     pub(crate) in_front: Cell<bool>,
     pub page: Option<RunPage>,
+    /// Whether the viewer can start and stop it, once read.
+    pub writes: Option<bool>,
     /// Whether it is being read.
     pub reading: bool,
     /// Why it could not be read, or what was asked of it was refused.
@@ -108,6 +111,7 @@ impl RunTab {
             focus: cx.focus_handle(),
             in_front: Cell::new(true),
             page: None,
+            writes: None,
             reading: false,
             error: None,
             done: None,
@@ -171,19 +175,24 @@ impl RunTab {
         self.left = TICKS;
         cx.notify();
         let connect = cx.default_global::<GitHub>().clone();
-        let (repository, id) = (self.repository.clone(), self.id);
+        let (repository, id, writes) = (self.repository.clone(), self.id, self.writes);
         let read = crate::busy::read_when(!quiet, "Reading the run...", cx, async move {
-            connect.0(&repository.host)?.action_run(&repository, id)
+            let mut client = connect.0(&repository.host)?;
+            let page = client.action_run(&repository, id)?;
+            // Not known, GitHub refuses what it does not take.
+            let writes = writes.unwrap_or_else(|| client.can_write(&repository).unwrap_or(true));
+            Ok::<_, String>((page, writes))
         });
         cx.spawn(async move |this, cx| {
             let read = read.await;
             let _ = this.update(cx, |this, cx| {
                 this.reading = false;
                 match read {
-                    Ok(page) => {
-                        // What was asked about may have been decided meanwhile.
-                        this.asking = this.asking.filter(|act| allowed(&page, *act));
+                    Ok((page, writes)) => {
                         this.page = Some(page);
+                        this.writes = Some(writes);
+                        // What was asked about may have been decided meanwhile.
+                        this.asking = this.asking.filter(|act| this.may(*act));
                         if !quiet {
                             this.error = None;
                         }
@@ -207,7 +216,7 @@ impl RunTab {
     }
 
     fn act(&mut self, act: RunAct, window: &mut Window, cx: &mut Context<Self>) {
-        if self.acting || !(self.page.as_ref()).is_some_and(|page| allowed(page, act)) {
+        if self.acting || !self.may(act) {
             return;
         }
         (self.acting, self.asking, self.error, self.done) = (true, None, None, None);
@@ -251,10 +260,20 @@ impl RunTab {
         .detach();
     }
 
-    /// Whether job `job`'s steps show: those of a failed one do until hidden.
+    /// Whether the viewer may do `act` to the run as it was read.
+    pub fn may(&self, act: RunAct) -> bool {
+        // Who may approve deploying is said with each environment.
+        let may = self.writes != Some(false) || matches!(act, RunAct::Deploy { .. });
+        may && (self.page.as_ref()).is_some_and(|page| allowed(page, act))
+    }
+
+    /// Whether job `job`'s steps show: those of a failed one, of one that goes on, and of the
+    /// only one do until hidden.
     fn shows_steps(&self, job: &Job) -> bool {
+        let only = (self.page.as_ref()).is_some_and(|page| page.jobs.len() == 1);
         let shown = self.steps.get(&job.id).copied();
-        shown.unwrap_or(job.state == "failure") && !job.steps.is_empty()
+        shown.unwrap_or(only || matches!(job.state.as_str(), "failure" | "in_progress"))
+            && !job.steps.is_empty()
     }
 
     /// The button that does `act`, or once pressed what asks about it with the button that does.
@@ -308,23 +327,22 @@ impl RunTab {
             .into_any_element()
     }
 
-    fn buttons(&self, run: &ActionRun, cx: &Context<Self>) -> AnyElement {
+    fn buttons(&self, cx: &Context<Self>) -> AnyElement {
         if self.asking == Some(RunAct::Cancel) {
             let question = "Cancel this run? Its jobs stop where they are.".to_owned();
             return self.asked(question, "Cancel Run", RunAct::Cancel, cx);
         }
         let url = self.url();
-        let rerun_failed = (self.page.as_ref()).is_some_and(|p| allowed(p, RunAct::RerunFailed));
         h_flex()
             .flex_wrap()
             .gap_2()
-            .when(run.going(), |d| {
+            .when(self.may(RunAct::Cancel), |d| {
                 d.child(self.button("run-cancel", "Cancel Run", RunAct::Cancel, cx))
             })
-            .when(rerun_failed, |d| {
+            .when(self.may(RunAct::RerunFailed), |d| {
                 d.child(self.button("run-rerun-failed", "Re-run Failed", RunAct::RerunFailed, cx))
             })
-            .when(!run.going() && !run.waits_to_start(), |d| {
+            .when(self.may(RunAct::Rerun), |d| {
                 d.child(self.button("run-rerun", "Re-run All", RunAct::Rerun, cx))
             })
             .child(
@@ -336,7 +354,140 @@ impl RunTab {
                     .debug_selector(|| "run-page".into())
                     .on_click(move |_, _, cx| cx.open_url(&url)),
             )
+            .when(self.writes == Some(false), |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "run-not-yours".into())
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Starting or stopping it takes write access to the repository."),
+                )
+            })
             .into_any_element()
+    }
+
+    /// What the run is of, in a line: its workflow, what started it, its commit, and when.
+    fn about(&self, page: &RunPage, cx: &Context<Self>) -> AnyElement {
+        let run = &page.run;
+        let theme = cx.theme();
+        let (muted, foreground) = (theme.muted_foreground, theme.foreground);
+        let fact = |icon: Option<IconName>, text: String| {
+            h_flex()
+                .flex_none()
+                .gap_1()
+                .children(icon.map(|icon| Icon::new(icon).xsmall()))
+                .child(text)
+        };
+        // Leads to a page of the repository, shown here when the app has it.
+        let leads = |id: String, icon, text: String, page: String, tip: &'static str| {
+            let url = format!("{}/{page}", self.repository.url());
+            let named = id.clone();
+            fact(Some(icon), text)
+                .id(SharedString::from(id))
+                .debug_selector(move || named.clone())
+                .cursor_pointer()
+                .hover(move |d| d.text_color(foreground))
+                .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                .on_click(move |event, window, cx| {
+                    crate::markdown::open(url.clone(), event, window, cx)
+                })
+        };
+        let named = format!("{} #{}", run.workflow, run.number);
+        let workflow = match &run.file {
+            Some(file) => {
+                let page = format!("blob/{}/{file}", run.head);
+                let tip = "Open the workflow's file as it ran";
+                leads("run-file".into(), IconName::FileCog, named, page, tip).into_any_element()
+            }
+            None => fact(None, named).into_any_element(),
+        };
+        let pulls = run.pulls.iter().map(|number| {
+            let (id, page) = (format!("run-pull-{number}"), format!("pull/{number}"));
+            let tip = "Open the pull request";
+            leads(
+                id,
+                IconName::GitPullRequest,
+                format!("#{number}"),
+                page,
+                tip,
+            )
+        });
+        let commit = (!run.head.is_empty()).then(|| {
+            let (short, page) = (crate::short_rev(&run.head), format!("commit/{}", run.head));
+            let tip = "Show what the commit changed";
+            let icon = IconName::GitCommitHorizontal;
+            leads("run-commit".into(), icon, short.to_string(), page, tip)
+        });
+        let actor = run.actor.as_ref().map(|actor| {
+            h_flex()
+                .flex_none()
+                .gap_1()
+                .child(crate::avatars::badge(actor).on(&self.repository.host))
+                .child(crate::chrome::login(actor).to_owned())
+        });
+        let event = Some(run.event.replace('_', " ")).filter(|event| !event.is_empty());
+        let attempt = (run.attempt > 1).then(|| format!("attempt {}", run.attempt));
+        h_flex()
+            .flex_wrap()
+            .gap_x_3()
+            .gap_y_1()
+            .text_sm()
+            .text_color(muted)
+            .child(workflow)
+            .children(event.map(|event| fact(None, event)))
+            .children(pulls)
+            .children((run.branch.clone()).map(|branch| fact(Some(IconName::GitBranch), branch)))
+            .children(commit)
+            .children(actor)
+            .child(crate::chrome::ago(&run.started_at))
+            .children(took_in_all(page).map(|took| fact(Some(IconName::Clock), took)))
+            .children(attempt.map(|attempt| fact(None, attempt)))
+            .into_any_element()
+    }
+
+    /// The files the run left, each of which GitHub's page downloads.
+    fn artifacts(&self, artifacts: &[Artifact], cx: &Context<Self>) -> Option<AnyElement> {
+        if artifacts.is_empty() {
+            return None;
+        }
+        let theme = cx.theme();
+        let (muted, hover) = (theme.muted_foreground, theme.list_hover);
+        let rows = artifacts.iter().map(|left| {
+            let (id, url) = (left.id, format!("{}/artifacts/{}", self.url(), left.id));
+            let said = match left.expired {
+                true => "expired".to_owned(),
+                false => crate::chrome::size_text(left.size),
+            };
+            h_flex()
+                .id(("artifact", id as usize))
+                .debug_selector(move || format!("artifact-{id}"))
+                .gap_2()
+                .px_1()
+                .py_0p5()
+                .rounded_md()
+                .text_sm()
+                .child(Icon::new(IconName::File).small().text_color(muted))
+                .child(div().min_w_0().truncate().child(left.name.clone()))
+                .child(div().text_xs().text_color(muted).child(said))
+                .map(|d| match left.expired {
+                    true => d.text_color(muted),
+                    false => d
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(hover))
+                        .tooltip(|window, cx| {
+                            Tooltip::new("Download it in the browser").build(window, cx)
+                        })
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                })
+        });
+        let heading = div().px_1().text_sm().font_semibold().child("Artifacts");
+        Some(
+            v_flex()
+                .gap_0p5()
+                .child(heading)
+                .children(rows)
+                .into_any_element(),
+        )
     }
 
     /// What asks the user to approve a run that has not started, or deploying.
@@ -354,15 +505,17 @@ impl RunTab {
         };
         if run.waits_to_start() {
             let who = run.actor.as_deref().unwrap_or("its author");
-            let start = self.button("run-start", "Approve and Run", RunAct::Start, cx);
+            let start = (self.may(RunAct::Start))
+                .then(|| self.button("run-start", "Approve and Run", RunAct::Start, cx));
+            let says = match start {
+                Some(_) => "look at what changed in the workflows before it runs.",
+                None => "someone who can write to it has to let the workflows run.",
+            };
             return Some(
                 card()
                     .debug_selector(|| "run-to-start".into())
-                    .child(format!(
-                        "{who} is new to this repository: look at what changed in the workflows \
-                         before it runs."
-                    ))
-                    .child(h_flex().child(start.primary()))
+                    .child(format!("{who} is new to this repository: {says}"))
+                    .children(start.map(|start| h_flex().child(start.primary())))
                     .into_any_element(),
             );
         }
@@ -417,20 +570,22 @@ impl RunTab {
             .into_any_element()
     }
 
-    fn job(&self, at: usize, job: &Job, run: &ActionRun, cx: &Context<Self>) -> AnyElement {
+    fn job(&self, at: usize, job: &Job, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (muted, hover) = (theme.muted_foreground, theme.list_hover);
         let steps = self.shows_steps(job);
         let id = job.id;
         // One that ran has a log once it ended.
         let ran = job.completed_at.is_some() && job.state != "skipped";
+        let show = |step: Option<String>| crate::ShowCheckLog {
+            root: self.repo.root().to_path_buf(),
+            repository: self.repository.clone(),
+            job: job.id,
+            name: job.name.clone(),
+            step,
+        };
         let log = ran.then(|| {
-            let show = crate::ShowCheckLog {
-                root: self.repo.root().to_path_buf(),
-                repository: self.repository.clone(),
-                job: job.id,
-                name: job.name.clone(),
-            };
+            let show = show(None);
             Button::new(("job-log", at))
                 .ghost()
                 .xsmall()
@@ -441,7 +596,7 @@ impl RunTab {
                     window.dispatch_action(Box::new(show.clone()), cx)
                 })
         });
-        let rerun = (!run.going() && ran).then(|| {
+        let rerun = (ran && self.may(RunAct::RerunJob(id))).then(|| {
             Button::new(("job-rerun", at))
                 .ghost()
                 .xsmall()
@@ -484,7 +639,7 @@ impl RunTab {
                     .text_color(state_color(&job.state, cx)),
             )
             .child(div().flex_1().min_w_0().truncate().child(job.name.clone()))
-            .children(took(job).map(|took| div().text_xs().text_color(muted).child(took)))
+            .children(job_took(job).map(|took| div().text_xs().text_color(muted).child(took)))
             .child(
                 div()
                     .text_xs()
@@ -493,18 +648,40 @@ impl RunTab {
             )
             .children(log)
             .children(rerun);
-        let listed = job.steps.iter().filter(|_| steps).map(|(name, state)| {
-            h_flex()
-                .gap_2()
-                .pl(px(28.))
-                .text_xs()
-                .child(
-                    Icon::new(check_icon(state))
-                        .xsmall()
-                        .text_color(state_color(state, cx)),
-                )
-                .child(div().min_w_0().truncate().child(name.clone()))
-        });
+        let listed = (job.steps.iter().enumerate())
+            .filter(|_| steps)
+            .map(|(nth, step)| {
+                // One not reached yet is not marked like the one that runs.
+                let (icon, color) = match step.state.as_str() {
+                    "queued" | "pending" => (IconName::Circle, muted),
+                    state => (check_icon(state), state_color(state, cx)),
+                };
+                let since = (step.started_at.clone()).filter(|_| ran && step.state != "skipped");
+                let show = since.map(|since| show(Some(since)));
+                h_flex()
+                    .id(SharedString::from(format!("step-{id}-{nth}")))
+                    .debug_selector(move || format!("step-{id}-{nth}"))
+                    .gap_2()
+                    .ml(px(24.))
+                    .pl_1()
+                    .pr_2()
+                    .rounded_md()
+                    .text_xs()
+                    .when(step.state == "skipped", |d| d.text_color(muted))
+                    .when_some(show, |d, show| {
+                        d.cursor_pointer()
+                            .hover(move |d| d.bg(hover))
+                            .tooltip(|window, cx| {
+                                Tooltip::new("Show the log from here").build(window, cx)
+                            })
+                            .on_click(move |_, window, cx| {
+                                window.dispatch_action(Box::new(show.clone()), cx)
+                            })
+                    })
+                    .child(Icon::new(icon).xsmall().text_color(color))
+                    .child(div().flex_1().min_w_0().truncate().child(step.name.clone()))
+                    .children(step_took(step).map(|took| div().text_color(muted).child(took)))
+            });
         v_flex().child(row).children(listed).into_any_element()
     }
 }
@@ -540,21 +717,48 @@ fn without_jobs(page: &RunPage) -> Option<&'static str> {
     })
 }
 
-/// How long `job` ran, or has.
-fn took(job: &Job) -> Option<String> {
-    if job.state == "skipped" {
+/// How long what started at `started` ran until `ended`, or has when it runs still.
+fn took(state: &str, started: Option<&str>, ended: Option<&str>) -> Option<Duration> {
+    if state == "skipped" {
         return None;
     }
     let at = |time: &str| time.parse::<jiff::Timestamp>().ok();
-    let started = at(job.started_at.as_deref()?)?;
-    let ended = match &job.completed_at {
+    let started = at(started?)?;
+    let ended = match ended {
         Some(ended) => at(ended)?,
-        None if job.state == "in_progress" => jiff::Timestamp::now(),
+        None if state == "in_progress" => jiff::Timestamp::now(),
         None => return None,
     };
     let ran = ended.as_second() - started.as_second();
-    let ran = Duration::from_secs(u64::try_from(ran).ok()?);
-    Some(crate::test_run::seconds(ran))
+    u64::try_from(ran).ok().map(Duration::from_secs)
+}
+
+fn job_took(job: &Job) -> Option<String> {
+    let (started, ended) = (job.started_at.as_deref(), job.completed_at.as_deref());
+    took(&job.state, started, ended).map(crate::test_run::seconds)
+}
+
+/// How long `step` ran, or has, when that is worth saying.
+fn step_took(step: &Step) -> Option<String> {
+    let (started, ended) = (step.started_at.as_deref(), step.completed_at.as_deref());
+    let took = took(&step.state, started, ended).filter(|took| !took.is_zero());
+    took.map(crate::test_run::seconds)
+}
+
+/// How long the run ran in all, until its last job ended, or has.
+fn took_in_all(page: &RunPage) -> Option<String> {
+    let run = &page.run;
+    let ended = (page.jobs.iter()).filter_map(|job| job.completed_at.as_deref());
+    // The times are all as `2026-01-02T03:04:05Z`.
+    let ended = ended.max().filter(|_| !run.going());
+    took(&run.state, Some(&run.started_at), ended).map(crate::test_run::seconds)
+}
+
+/// How long `run` ran, or has, as told without its jobs.
+pub(crate) fn ran(run: &ActionRun) -> Option<String> {
+    let ended = (!run.going()).then_some(run.updated_at.as_str());
+    let ran = took(&run.state, Some(&run.started_at), ended).filter(|_| !run.waits_to_start());
+    ran.map(crate::test_run::seconds)
 }
 
 impl Render for RunTab {
@@ -589,20 +793,8 @@ impl Render for RunTab {
             }),
             Some(page) => {
                 let run = &page.run;
-                let attempt = (run.attempt > 1).then(|| format!("attempt {}", run.attempt));
-                let about = [
-                    Some(run.event.replace('_', " ")),
-                    run.branch.clone(),
-                    Some(crate::short_rev(&run.head).to_string()),
-                    run.actor.clone().map(|actor| format!("by {actor}")),
-                    Some(crate::chrome::when(&run.started_at, jiff::Timestamp::now())),
-                    attempt,
-                ];
-                let about: Vec<String> = (about.into_iter().flatten())
-                    .filter(|part| !part.is_empty())
-                    .collect();
                 let jobs = page.jobs.iter().enumerate();
-                let jobs: Vec<_> = jobs.map(|(at, job)| self.job(at, job, run, cx)).collect();
+                let jobs: Vec<_> = jobs.map(|(at, job)| self.job(at, job, cx)).collect();
                 v_flex()
                     .gap_3()
                     .child(
@@ -622,14 +814,9 @@ impl Render for RunTab {
                             ))
                             .child(refresh),
                     )
-                    .child(div().text_sm().text_color(muted).child(format!(
-                        "{} #{} - {}",
-                        run.workflow,
-                        run.number,
-                        about.join(", ")
-                    )))
+                    .child(self.about(page, cx))
                     .children(self.approvals(page, cx))
-                    .child(self.buttons(run, cx))
+                    .child(self.buttons(cx))
                     .children(done)
                     .children(error)
                     .children(without_jobs(page).map(|why| {
@@ -640,6 +827,7 @@ impl Render for RunTab {
                             .child(why)
                     }))
                     .child(v_flex().gap_0p5().children(jobs))
+                    .children(self.artifacts(&page.artifacts, cx))
             }
         };
         div()

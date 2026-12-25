@@ -102,7 +102,7 @@ The plus over the pull request list, or Review > New Pull Request..., opens one 
 
 ## GitHub Actions runs
 
-Review > Action Runs (`ctrl-alt-u`, `cmd-alt-u` on macOS) lists the repository's latest runs: all, those waiting for an approval, those going on, and those that failed. **Workflow** lists only one workflow's, and **This branch** only those of the checked out branch. Choose one to open it in a tab, which shows its jobs, their steps and logs, and buttons to cancel the run or start all of it, its failed jobs, or one job again. A run that goes on is read again while its tab is shown.
+Review > Action Runs (`ctrl-alt-u`, `cmd-alt-u` on macOS) lists the repository's latest runs: all, those waiting for an approval, those going on, and those that failed. **Workflow** lists only one workflow's, and **This branch** only those of the checked out branch. Choose one to open it in a tab, which shows its jobs, their steps and logs, and how long each took. A click on a step shows the job's log from where the step begins, and Show Log from its first error. Under the run's title are links to its workflow file, its pull request, and its commit, and under its jobs what it left to download (artifacts), which the browser fetches. With write access to the repository there are buttons to cancel the run or start all of it, its failed jobs, or one job again. A run that goes on is read again while its tab is shown.
 
 A run that waits to deploy, e.g. a release, names the environment and who can approve it. When you can, Approve and Reject send your decision, with a comment if you write one. A run of a contributor new to the repository waits to start: Approve and Run starts it. A pull request's Checks list the runs that wait, with Review.
 
