@@ -3226,7 +3226,7 @@ fn a_commits_message_shows_above_its_diff(cx: &mut TestAppContext) {
         vcx.run_until_parked();
     };
     assert!(vcx.debug_bounds("commit-message").is_none());
-    click(&mut vcx, "revs");
+    click(&mut vcx, "commit-subject");
     assert!(vcx.debug_bounds("commit-message").is_some());
     let copied = |vcx: &mut gpui::VisualTestContext| {
         vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()))
@@ -3240,6 +3240,95 @@ fn a_commits_message_shows_above_its_diff(cx: &mut TestAppContext) {
         hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
         "{hash}"
     );
-    click(&mut vcx, "revs");
+    click(&mut vcx, "commit-subject");
     assert!(vcx.debug_bounds("commit-message").is_none());
+}
+
+#[gpui::test]
+fn a_commits_diff_goes_to_the_commits_beside_it(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["commit", "-qam", "three"]);
+    git(d, &["mv", "a.rs", "b.rs"]);
+    std::fs::write(d.join("c.rs"), "c\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "four"]);
+    std::fs::write(d.join("c.rs"), "C\n").unwrap();
+    git(d, &["commit", "-qam", "five"]);
+    git(d, &["commit", "-q", "--allow-empty", "-m", "six"]);
+
+    // The whole commit's: from one to the next on the branch.
+    run(cx, diff(d, "", Some("HEAD~1^"), Some("HEAD~1"))).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let Some(detente_gui::workspace::View::Diff(view)) =
+                w.workspace.read(cx).active_view().cloned()
+            else {
+                panic!("not a diff");
+            };
+            let view = view.read(cx);
+            let files: Vec<String> = (view.files.iter())
+                .map(|file| file.path.display().to_string())
+                .collect();
+            let commit = view.commit.as_ref().unwrap().subject().to_owned();
+            (commit, files.join(" "), view.path().display().to_string())
+        })
+    };
+    let is = |commit: &str, files: &str, path: &str| {
+        (commit.to_owned(), files.to_owned(), path.to_owned())
+    };
+    let press = |vcx: &mut VisualTestContext, keys: &str| {
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+    };
+    let click = |vcx: &mut VisualTestContext, name: &'static str| {
+        let at = vcx.debug_bounds(name).unwrap().center();
+        vcx.simulate_click(at, gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    assert_eq!(shown(vcx), is("five", "c.rs", "c.rs"));
+    assert!(vcx.debug_bounds("whole-commit").is_none());
+    press(vcx, "shift-f4");
+    // The file shown is shown again where it changed too.
+    assert_eq!(shown(vcx), is("four", "b.rs c.rs", "c.rs"));
+    press(vcx, "f4");
+    press(vcx, "f4");
+    assert_eq!(shown(vcx), is("six", "", ""), "it changed nothing");
+    assert!(vcx.debug_bounds("nothing-changed").is_some());
+    let notice = |vcx: &mut VisualTestContext| {
+        let view = vcx.update(|_, cx| w.workspace.read(cx).active_view().cloned());
+        let view = view.as_ref().and_then(|view| view.diff()).unwrap().clone();
+        vcx.update(|_, cx| view.read(cx).notice.clone())
+    };
+    press(vcx, "f4");
+    assert_eq!(shown(vcx).0, "six");
+    assert_eq!(
+        notice(vcx).as_deref(),
+        Some("no newer commit on this branch")
+    );
+    click(vcx, "previous-commit");
+    assert_eq!(shown(vcx).0, "five");
+
+    // A file's: those that changed it, by its name in each.
+    run(cx, diff(d, "b.rs", Some("HEAD~2^"), Some("HEAD~2"))).unwrap();
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx).0, "four");
+    click(vcx, "previous-commit");
+    assert_eq!(shown(vcx), is("three", "a.rs", "a.rs"));
+    click(vcx, "previous-commit");
+    click(vcx, "previous-commit");
+    assert_eq!(shown(vcx), is("one", "a.rs", "a.rs"));
+    press(vcx, "shift-f4");
+    assert_eq!(notice(vcx).as_deref(), Some("no older commit changed a.rs"));
+    for _ in 0..3 {
+        click(vcx, "next-commit");
+    }
+    assert_eq!(shown(vcx), is("four", "b.rs", "b.rs"));
+    click(vcx, "whole-commit");
+    assert_eq!(shown(vcx), is("four", "b.rs c.rs", "b.rs"));
 }

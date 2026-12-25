@@ -52,6 +52,9 @@ pub struct FileCommit {
     pub subject: String,
     /// The file's path in that commit, relative to the root: another before a rename.
     pub path: PathBuf,
+    /// The lines it added to the file and removed from it; `None` of a binary file, and of a
+    /// merge.
+    pub lines: Option<(usize, usize)>,
 }
 
 /// A commit of a branch (see [`Repo::history`]).
@@ -121,15 +124,16 @@ impl Repo {
             None if self.has_commit("HEAD") => "HEAD",
             None => return Ok(Vec::new()),
         };
+        // Not with `--skip`: git follows no rename in a commit it skips.
         let count = format!("-n{count}");
-        let shown = path.to_string_lossy();
+        let shown = literal(path);
         let out = self.git(&[
             "log",
             &count,
             "--follow",
             "--no-show-signature",
             "--format=%x1e%h%x00%an%x00%at%x00%s",
-            "--name-only",
+            "--numstat",
             "-z",
             rev,
             "--",
@@ -143,29 +147,105 @@ impl Repo {
                 let hash = fields.next()?.trim().to_owned();
                 let author = fields.next()?.to_owned();
                 let time = fields.next()?.parse().unwrap_or(0);
-                // The subject, then the names, each after a line break or NUL.
-                let rest: Vec<&str> = fields.collect();
-                let (subject, names) = rest.split_first()?;
-                let (subject, first) = match subject.split_once('\n') {
-                    Some((subject, after)) => (subject, Some(after)),
-                    None => (*subject, None),
-                };
-                let named = first
-                    .into_iter()
-                    .chain(names.iter().copied())
-                    .map(str::trim)
-                    .find(|n| !n.is_empty());
+                let subject = fields.next()?.to_owned();
+                // Then `ADDED\tREMOVED\tPATH`, whose path is empty for a rename: the old and
+                // the new one come after it.
+                let counted = fields.next().unwrap_or_default().trim_start();
+                let mut counts = counted.splitn(3, '\t');
+                let mut lines = || counts.next()?.parse().ok();
+                let lines = lines().zip(lines());
+                let named =
+                    (counts.next().filter(|name| !name.is_empty())).or_else(|| fields.nth(1));
                 Some(FileCommit {
                     hash,
                     author,
                     time,
-                    subject: subject.to_owned(),
+                    subject,
                     path: named.map_or_else(|| path.to_owned(), PathBuf::from),
+                    lines,
                 })
             })
             .filter(|c| !c.hash.is_empty())
             .collect();
         Ok(commits)
+    }
+
+    /// The commit before the one whose whole hash is `id`, or with `newer` the one after it on
+    /// the checked out branch, abbreviated: among those that changed the file or folder at
+    /// `path` (its path in `id`) when one is given, with its path there. `None` when there is
+    /// none.
+    pub fn commit_beside(
+        &self,
+        id: &str,
+        path: Option<&Path>,
+        newer: bool,
+    ) -> Result<Option<(String, Option<PathBuf>)>, Error> {
+        let id = self.revision("log", id)?;
+        let Some(path) = path else {
+            let beside = match newer {
+                true => self.child(id)?,
+                false => self.commit(&format!("{id}^")).map(|commit| commit.hash),
+            };
+            return Ok(beside.map(|hash| (hash, None)));
+        };
+        let folder = self
+            .git(&[
+                "cat-file",
+                "-t",
+                &format!("{id}:{}", path.to_string_lossy()),
+            ])
+            .is_ok_and(|kind| kind.trim_ascii() == b"tree");
+        if !newer && !folder {
+            let before = self.file_log(Some(id), path, 2)?;
+            let before = before.into_iter().find(|c| !id.starts_with(&c.hash));
+            return Ok(before.map(|c| (c.hash, Some(c.path))));
+        }
+        let (within, after) = (literal(path), format!("{id}..HEAD"));
+        let args: &[&str] = match newer {
+            true if !self.has_commit("HEAD") => return Ok(None),
+            true => &["--reverse", "--ancestry-path", &after],
+            false => &["-n2", id],
+        };
+        let log = ["log", "--no-show-signature", "--format=%h"];
+        let out = self.git(&[&log, args, &["--", &within]].concat())?;
+        let out = String::from_utf8_lossy(&out);
+        let Some(hash) = out.lines().find(|hash| !id.starts_with(hash)) else {
+            return Ok(None);
+        };
+        // A file it renamed is at another path from there on.
+        let renamed = match newer && !folder {
+            true => (self
+                .changed(&self.parent_or_empty(hash), Some(hash), None)?
+                .into_iter())
+            .find(|file| file.from.as_deref() == Some(path))
+            .map(|file| file.path),
+            false => None,
+        };
+        let path = renamed.unwrap_or_else(|| path.to_owned());
+        Ok(Some((hash.to_owned(), Some(path))))
+    }
+
+    /// The commit made on `id` that the checked out branch has: the one it went on with, where
+    /// others were made on it too.
+    fn child(&self, id: &str) -> Result<Option<String>, Error> {
+        if !self.has_commit("HEAD") {
+            return Ok(None);
+        }
+        let after = format!("{id}..HEAD");
+        // The oldest one after it, which is made on it, or no other in between is.
+        let oldest = |how: &str| -> Result<Option<(String, bool)>, Error> {
+            let out = self.git(&["log", "--no-show-signature", how, "--format=%h %P", &after])?;
+            let out = String::from_utf8_lossy(&out);
+            Ok(out.lines().last().map(|line| {
+                let mut hashes = line.split(' ');
+                let hash = hashes.next().unwrap_or_default().to_owned();
+                (hash, hashes.next() == Some(id))
+            }))
+        };
+        if let Some((hash, true)) = oldest("--first-parent")? {
+            return Ok(Some(hash));
+        }
+        Ok(oldest("--ancestry-path")?.map(|(hash, _)| hash))
     }
 
     /// Up to `count` commits of the checked out branch, newest first, after the newest `skip`;
@@ -216,6 +296,11 @@ impl Repo {
             .and_then(|id| String::from_utf8(id).ok())
             .map_or_else(|| EMPTY_TREES[0].to_owned(), |id| id.trim().to_owned())
     }
+}
+
+/// `path` as git is to take it: as a name, not a pattern (`:gen` or `app/[id]`).
+fn literal(path: &Path) -> String {
+    format!(":(literal){}", path.to_string_lossy())
 }
 
 /// The lines of `git blame --line-porcelain`'s output, one for each line of the file: each a
@@ -391,15 +476,22 @@ mod tests {
     fn file_logs_follow_renames_newest_first() {
         let (_dir, repo) = repo();
         let log = repo.file_log(None, Path::new("b.txt"), 10).unwrap();
-        let summary: Vec<(&str, &str, i64)> = (log.iter())
-            .map(|c| (c.subject.as_str(), c.path.to_str().unwrap(), c.time))
+        let summary: Vec<_> = (log.iter())
+            .map(|c| {
+                (
+                    c.subject.as_str(),
+                    c.path.to_str().unwrap(),
+                    c.time,
+                    c.lines,
+                )
+            })
             .collect();
         assert_eq!(
             summary,
             [
-                ("rename", "b.txt", 1000172800),
-                ("change two", "a.txt", 1000086400),
-                ("add a", "a.txt", 1000000000)
+                ("rename", "b.txt", 1000172800, Some((0, 0))),
+                ("change two", "a.txt", 1000086400, Some((1, 1))),
+                ("add a", "a.txt", 1000000000, Some((2, 0)))
             ]
         );
         assert_eq!(log[0].author, "t");
@@ -429,5 +521,76 @@ mod tests {
         let newest = &repo.history(0, 1).unwrap()[0];
         assert_eq!((newest.author.as_str(), newest.time), ("t", 1000172800));
         assert_eq!(newest.hash, log[0].hash);
+    }
+
+    /// The subject of the commit beside `rev` and the path given with it.
+    fn beside(repo: &Repo, rev: &str, path: Option<&str>, newer: bool) -> Option<String> {
+        let id = repo.commit(rev).unwrap().id;
+        let (hash, path) = repo
+            .commit_beside(&id, path.map(Path::new), newer)
+            .unwrap()?;
+        let subject = repo.commit(&hash).unwrap().subject().to_owned();
+        Some(match path {
+            Some(path) => format!("{subject}: {}", path.display()),
+            None => subject,
+        })
+    }
+
+    #[test]
+    fn the_commits_beside_one_are_those_of_the_file_or_of_the_branch() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        std::fs::create_dir(d.join("in")).unwrap();
+        std::fs::write(d.join("in/[c].txt"), "c\n").unwrap();
+        git(d, &["add", "."], "1000259200 +0000");
+        git(d, &["commit", "-qm", "add c"], "1000259200 +0000");
+        std::fs::write(d.join("in/[c].txt"), "c\nd\n").unwrap();
+        std::fs::write(d.join("in/c.txt"), "of another name\n").unwrap();
+        std::fs::write(d.join("b.txt"), "one\n2\n3\n").unwrap();
+        git(d, &["add", "."], "1000345600 +0000");
+        git(d, &["commit", "-qm", "change all"], "1000345600 +0000");
+
+        // A file's, through its rename both ways.
+        let step = |rev, path, newer| beside(&repo, rev, Some(path), newer);
+        let found = |text: &str| Some(text.to_owned());
+        assert_eq!(step("HEAD", "b.txt", false), found("rename: b.txt"));
+        assert_eq!(step("HEAD~2", "b.txt", false), found("change two: a.txt"));
+        assert_eq!(step("HEAD~4", "a.txt", false), None);
+        assert_eq!(step("HEAD~4", "a.txt", true), found("change two: a.txt"));
+        assert_eq!(step("HEAD~3", "a.txt", true), found("rename: b.txt"));
+        assert_eq!(step("HEAD~2", "b.txt", true), found("change all: b.txt"));
+        assert_eq!(step("HEAD", "b.txt", true), None);
+        // One from a commit that left the file alone.
+        assert_eq!(step("HEAD~1", "b.txt", false), found("rename: b.txt"));
+        // The path is a name, not a pattern.
+        assert_eq!(
+            step("HEAD", "in/[c].txt", false),
+            found("add c: in/[c].txt")
+        );
+        assert_eq!(step("HEAD", "in/c.txt", false), None);
+        // A folder's.
+        assert_eq!(step("HEAD", "in", false), found("add c: in"));
+        assert_eq!(step("HEAD~1", "in", true), found("change all: in"));
+
+        // The branch's, which goes on with its own where another was made on the same one.
+        let step = |rev, newer| beside(&repo, rev, None, newer);
+        assert_eq!(step("HEAD", false), found("add c"));
+        assert_eq!(step("HEAD~4", false), None);
+        assert_eq!(step("HEAD", true), None);
+        git(d, &["switch", "-qc", "side", "HEAD~1"], "1000350000 +0000");
+        std::fs::write(d.join("side.txt"), "s\n").unwrap();
+        git(d, &["add", "."], "1000350000 +0000");
+        git(d, &["commit", "-qm", "on the side"], "1000300000 +0000");
+        assert_eq!(step("main", true), None, "not on this branch");
+        git(d, &["switch", "-q", "main"], "1000350000 +0000");
+        git(
+            d,
+            &["merge", "-q", "--no-ff", "-m", "merge", "side"],
+            "1000350000 +0000",
+        );
+        assert_eq!(step("HEAD~2", true), found("change all"));
+        assert_eq!(step("side", true), found("merge"));
+        assert_eq!(step("HEAD", false), found("change all"));
+        assert!(repo.commit_beside("-x", None, true).is_err());
     }
 }

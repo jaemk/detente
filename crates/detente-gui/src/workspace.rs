@@ -45,6 +45,9 @@ use crate::{
 };
 use detente_core::command::Triage;
 
+/// The commits a history lists at a time.
+const HISTORY_PAGE: usize = 200;
+
 /// The side panel's width until dragged.
 pub const SIDE_WIDTH: f32 = 360.;
 
@@ -2432,16 +2435,17 @@ impl Workspace {
             self.tell("no file is shown", cx);
             return;
         };
-        self.history_of(repo, rev, path, window, cx);
+        self.history_of(repo, rev, path, 0, window, cx);
     }
 
     /// Lists the commits of `rev` (of `HEAD` without one) that changed the file at `path` of
-    /// `repo` in the palette.
+    /// `repo` in the palette, 200 after the newest `skip`, with how many lines of it each did.
     pub(crate) fn history_of(
         &mut self,
         repo: Repo,
         rev: Option<String>,
         path: std::path::PathBuf,
+        skip: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2450,19 +2454,35 @@ impl Workspace {
             return;
         }
         let asked = path.clone();
+        let next = crate::MoreFileHistory {
+            root: repo.root().to_path_buf(),
+            rev: rev.clone(),
+            path: path.clone(),
+            skip: skip + HISTORY_PAGE,
+        };
         self.palette_read(
             "Commits that changed the file, newest first",
             "no commits match",
-            move || (repo.file_log(rev.as_deref(), &asked, 200)).map_err(|e| e.to_string()),
-            move |commits| {
+            // One more than listed says whether there are older ones.
+            move || {
+                let count = skip + HISTORY_PAGE + 1;
+                (repo.file_log(rev.as_deref(), &asked, count)).map_err(|e| e.to_string())
+            },
+            move |mut commits| {
+                commits.drain(..skip.min(commits.len()));
                 if commits.is_empty() {
                     return Err(format!("{} has no commits", path.display()));
                 }
-                let entries = (commits.into_iter())
+                let older = commits.len() > HISTORY_PAGE;
+                commits.truncate(HISTORY_PAGE);
+                let mut entries: Vec<_> = (commits.into_iter())
                     .map(|c| {
                         let title = format!("{} {}", c.hash, c.subject);
                         let date = crate::code::history::date(c.time);
                         let mut doc = format!("{date} {}", c.author);
+                        if let Some((added, removed)) = c.lines {
+                            doc.push_str(&format!(", +{added} -{removed}"));
+                        }
                         if c.path != path {
                             doc.push_str(&format!(", as {}", c.path.display()));
                         }
@@ -2471,6 +2491,9 @@ impl Workspace {
                         crate::palette::Entry::new(action, title, Some(doc)).found_by_doc()
                     })
                     .collect();
+                if older {
+                    entries.push(crate::palette::Entry::new(next, "More...", None));
+                }
                 Ok((entries, None))
             },
             window,
@@ -2561,7 +2584,6 @@ impl Workspace {
     /// Lists the commits of the shown repository's checked out branch in the palette, 200
     /// after the newest `skip`, read off the UI thread (NAVIGA-12).
     pub fn show_history(&mut self, skip: usize, window: &mut Window, cx: &mut Context<Self>) {
-        const PAGE: usize = 200;
         let Some(repo) = self.shown_repo(cx) else {
             self.tell("no repository is shown", cx);
             return;
@@ -2570,13 +2592,13 @@ impl Workspace {
         self.palette_read(
             "Commits of the branch, newest first",
             "no commits match",
-            move || (repo.history(skip, PAGE + 1)).map_err(|e| e.to_string()),
+            move || (repo.history(skip, HISTORY_PAGE + 1)).map_err(|e| e.to_string()),
             move |mut commits| {
                 if commits.is_empty() {
                     return Err("no commits yet".into());
                 }
-                let older = commits.len() > PAGE;
-                commits.truncate(PAGE);
+                let older = commits.len() > HISTORY_PAGE;
+                commits.truncate(HISTORY_PAGE);
                 let mut entries: Vec<_> = (commits.into_iter())
                     .map(|c| {
                         let title = format!("{} {}", c.hash, c.subject);
@@ -2586,7 +2608,9 @@ impl Workspace {
                     })
                     .collect();
                 if older {
-                    let next = crate::MoreHistory { skip: skip + PAGE };
+                    let next = crate::MoreHistory {
+                        skip: skip + HISTORY_PAGE,
+                    };
                     entries.push(crate::palette::Entry::new(next, "More...", None));
                 }
                 Ok((entries, None))
@@ -5631,6 +5655,17 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &crate::ShowHistory, window, cx| {
                 this.show_history(0, window, cx)
             }))
+            .on_action(
+                cx.listener(|this, more: &crate::MoreFileHistory, window, cx| {
+                    let crate::MoreFileHistory {
+                        root,
+                        rev,
+                        path,
+                        skip,
+                    } = more.clone();
+                    this.history_of(Repo::at(root), rev, path, skip, window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, more: &crate::MoreHistory, window, cx| {
                 this.show_history(more.skip, window, cx)
             }))

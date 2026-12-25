@@ -6,10 +6,10 @@ plain file view. Uses the code intelligence of ARCH-4.
 The code view (`detente_gui::code::CodeView`, tests: `crates/detente-gui/tests/code.rs`) shows
 one file of a revision in an editor, titled with the path and revision. Full commit ids are shown as their first 7 digits
 throughout the app (titles, tab labels, diff headers). A diff from a commit's first parent
-(`REV^`, `REV~1`) to it is named by the commit's short hash and subject instead of `base..rev`,
-with its message in the header's tooltip (`Repo::commit`, `git::is_parent_of`). A click on it keeps
-the message above the diff, with the author, the date, and buttons that copy the message and the full
-hash (`DiffView::toggle_message`).
+(`REV^`, `REV~1`) to it is named by the commit's short hash and subject instead of `base..rev`
+(`Repo::commit`, `git::is_parent_of`), with its message in a tooltip. A click on it keeps the message
+above the diff, with buttons that copy the message and the full hash (`DiffView::toggle_message`). NAVIGA-12
+has the bar over a commit's diff.
 
 ## NAVIGA-1 Go to definition
 
@@ -329,9 +329,10 @@ no pull request say so, the last two with a button to the commit's page
 View > File History... (`FileHistory`, and the context menu) lists in the palette the commits
 of the shown revision that changed the shown file (a code view's, or the one a diff shows;
 elsewhere it says that no file is shown), newest first and following renames
-(`Repo::file_log`: `git log --follow`, at most 200), each as its short hash and subject with its
-date, author, and the file's path then when it differed. Choosing one shows a diff tab of what
-it changed in the file: from its first parent, or from the empty tree for a first commit
+(`Repo::file_log`: `git log --follow`, 200 at a time, "More..." listing the next:
+`MoreFileHistory`), each as its short hash and subject with its date, author, the lines it added to
+the file and removed, and the file's path then when it differed. Choosing one shows a diff tab of
+what it changed in the file: from its first parent, or from the empty tree for a first commit
 (`Repo::parent_or_empty`), scoped to the file (`crates/detente-gui/tests/workspace.rs`). The file
 tree's menu lists a file's the same way, and a folder's in the commit graph, searched for
 `path:FOLDER/` (`PathHistory`), and opens the page of either on GitHub at the commit listed
@@ -343,6 +344,15 @@ subject with its date and author. With more than 200, a last entry, "More...", l
 200 (`MoreHistory`). Choosing a commit shows a diff tab of everything it changed
 (`ShowCommitDiff`): from its first parent, so a merge shows what it brought in, or from the empty
 tree for a first commit. A repository without commits says "no commits yet".
+
+A commit's diff outside a pull request has a bar over it: its short hash (a click copies the full one),
+subject (a click shows the whole message), author, and age, the way to its pull request
+(`PullOfCommit`), and, when the diff is of one file, "Whole commit" (`ShowCommitDiff`). Its arrows, and
+PreviousCommit and NextCommit (shift-f4, f4), put the commit before or after it in its place, read off
+the UI thread (`DiffView::step_own_commit`, `Repo::commit_beside`): of a file's diff those that changed
+the file, through its renames both ways, else its first parent, and the one made on it that the checked
+out branch has (on its first parents first). The file shown stays when the other commit changed it too.
+Where there is none the diff says so, and stays.
 
 ## NAVIGA-13 Replace everywhere
 

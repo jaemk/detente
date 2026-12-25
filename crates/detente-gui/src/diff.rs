@@ -55,6 +55,7 @@ mod local_viewed;
 mod moved;
 mod opening;
 mod outbox;
+mod own_commit;
 mod people;
 mod pull;
 mod pull_server;
@@ -439,6 +440,8 @@ pub struct DiffView {
     pub commit: Option<detente_core::git::Commit>,
     /// Whether the commit's message is shown above its diff.
     message_shown: bool,
+    /// Whether the commit beside it is being read, to show in its place.
+    stepping: bool,
     /// Whether `base` is the snapshot the work tree was last marked reviewed as, which it then
     /// follows ([`Read::since_reviewed`]).
     pub since_reviewed: bool,
@@ -885,6 +888,9 @@ fn changed_since(
         if reviewed {
             return Err(format!("nothing changed{within} since the last review"));
         }
+        if let Some(rev) = rev.filter(|rev| detente_core::git::is_parent_of(base, rev)) {
+            return Err(format!("{} changed nothing{within}", crate::short_rev(rev)));
+        }
         return Err(format!(
             "nothing changed from {} to {}{within}",
             crate::short_rev(base),
@@ -952,6 +958,7 @@ impl DiffView {
         let mut view = DiffView {
             commit,
             message_shown: false,
+            stepping: false,
             since_reviewed: false,
             repo,
             in_front: std::cell::Cell::new(true),
@@ -2861,19 +2868,32 @@ impl DiffView {
                     this.say_done("copied", cx);
                 }))
         };
-        let about = h_flex()
-            .gap_2()
+        // The bar over a commit of its own says who made it, and when.
+        let barred = self.own_commit().is_some();
+        let copies = h_flex()
+            .flex_none()
             .text_xs()
             .text_color(muted)
-            .child(div().min_w_0().truncate().child(commit.author.clone()))
-            .child(
-                div()
-                    .flex_none()
-                    .child(crate::code::history::date(commit.time)),
-            )
-            .child(div().flex_1())
             .child(copy("copy-message", "Message", commit.message.clone()))
             .child(copy("copy-hash", "Hash", commit.id.clone()));
+        let (beside, about) = match barred {
+            true => (Some(copies), None),
+            false => {
+                let about = h_flex()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(div().min_w_0().truncate().child(commit.author.clone()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .child(crate::code::history::date(commit.time)),
+                    )
+                    .child(div().flex_1())
+                    .child(copies);
+                (None, Some(about))
+            }
+        };
         let (subject, body) = (commit.message.split_once('\n')).unwrap_or((&commit.message, ""));
         let body = body.trim_start_matches('\n').trim_end();
         let text = v_flex()
@@ -2896,8 +2916,14 @@ impl DiffView {
                 .gap_1()
                 .border_b_1()
                 .border_color(border)
-                .child(about)
-                .child(text)
+                .children(about)
+                .child(
+                    h_flex()
+                        .items_start()
+                        .gap_2()
+                        .child(text.flex_1().min_w_0())
+                        .children(beside),
+                )
                 .into_any_element(),
         )
     }
@@ -4365,14 +4391,21 @@ impl Render for DiffView {
             None => body,
         };
         let searching = cx.theme().info;
-        // A commit shown by itself leads to the pull request it came from.
-        let commit = self.commit.as_ref().filter(|_| self.pull.is_none());
-        let of_commit = commit.and(self.rev.clone());
+        // It says what its header would.
+        let commit_bar = self.commit_bar(cx);
+        let barred = commit_bar.is_some();
+        let message = self.commit_message(cx);
+        let (over, under) = match barred {
+            true => (message, None),
+            false => (None, message),
+        };
         // The side panels give way before the diff is too narrow to read.
         let diff = v_flex()
             .flex_1()
             .min_w(px(DIFF_MIN_WIDTH))
             .h_full()
+            .children(commit_bar)
+            .children(over)
             .child(
                 h_flex()
                     .h(px(28.))
@@ -4410,7 +4443,7 @@ impl Render for DiffView {
                     .child(div().flex_1())
                     .children(changes)
                     .children(comment_on_file)
-                    .child({
+                    .children((!barred).then(|| {
                         let message = (self.commit.as_ref())
                             .filter(|_| self.label.is_none())
                             .map(|c| SharedString::from(c.message.clone()));
@@ -4463,18 +4496,6 @@ impl Render for DiffView {
                                             .build(window, cx)
                                     })
                             })
-                    })
-                    .children(of_commit.map(|rev| {
-                        Button::new("pull-of-commit")
-                            .debug_selector(|| "pull-of-commit".into())
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::GitPullRequest)
-                            .tooltip("Open the commit's pull request")
-                            .on_click(move |_, window, cx| {
-                                let action = crate::PullOfCommit { rev: rev.clone() };
-                                window.dispatch_action(Box::new(action), cx)
-                            })
                     }))
                     .when(self.files.len() > 1 || all, |d| {
                         d.child(
@@ -4518,7 +4539,7 @@ impl Render for DiffView {
                     )
                     .children(viewed),
             )
-            .children(self.commit_message(cx))
+            .children(under)
             .children(self.find_bar(cx))
             .children(error)
             .child(body)
@@ -4624,6 +4645,19 @@ impl Render for DiffView {
                     this.previous_change(window, cx)
                 }),
             )
+            // Off in the menu where there is no commit to go to.
+            .when(self.pull.is_some() || self.own_commit().is_some(), |d| {
+                d.on_action(cx.listener(|this, _: &crate::NextCommit, window, cx| {
+                    let result = this.step_commit(1, window, cx);
+                    this.report(result, cx);
+                }))
+                .on_action(cx.listener(
+                    |this, _: &crate::PreviousCommit, window, cx| {
+                        let result = this.step_commit(-1, window, cx);
+                        this.report(result, cx);
+                    },
+                ))
+            })
             // Only a pull request has threads to go to: elsewhere the menu's items are off.
             .when(self.pull.is_some(), |d| {
                 d.on_action(cx.listener(|this, _: &crate::NextComment, window, cx| {
@@ -4662,14 +4696,6 @@ impl Render for DiffView {
                         this.show_conversation(true, window, cx)
                     }),
                 )
-                .on_action(cx.listener(|this, _: &crate::NextCommit, window, cx| {
-                    let result = this.step_commit(1, window, cx);
-                    this.report(result, cx);
-                }))
-                .on_action(cx.listener(|this, _: &crate::PreviousCommit, window, cx| {
-                    let result = this.step_commit(-1, window, cx);
-                    this.report(result, cx);
-                }))
                 .on_action(cx.listener(|this, _: &crate::ShowThreads, window, cx| {
                     this.show_threads(true, window, cx)
                 }))

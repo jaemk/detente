@@ -287,9 +287,9 @@ actions!(
         NextComment,
         /// Go to a pull request's previous unresolved thread, across files.
         PreviousComment,
-        /// Limit a pull request's diff to its next commit, or its first one (REVIEW-7).
+        /// Go to the next commit from a commit's diff, or a pull request's to its next one (REVIEW-7).
         NextCommit,
-        /// Limit a pull request's diff to its previous commit, or its last one (REVIEW-7).
+        /// Go to the previous commit from a commit's diff, or a pull request's to its last one.
         PreviousCommit,
         /// List a pull request's commits, to show what one of them changes (REVIEW-7).
         PullCommits,
@@ -731,6 +731,17 @@ pub struct PullOfCommit {
 #[action(namespace = detente, no_json, no_register)]
 pub struct ChooseSyntaxColorsOf {
     pub dark: bool,
+}
+
+/// List the commits of `rev` (of `HEAD` without one) that changed `path` after the newest `skip`
+/// (NAVIGA-12).
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct MoreFileHistory {
+    pub root: std::path::PathBuf,
+    pub rev: Option<String>,
+    pub path: std::path::PathBuf,
+    pub skip: usize,
 }
 
 /// List the commits of the checked out branch after the newest `skip` (NAVIGA-12).

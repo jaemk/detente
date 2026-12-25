@@ -286,7 +286,14 @@ scenario_graph() {
   key Down
   key Return
   sleep 1
-  shot empty "the graph with the second commit selected, and a notice that nothing changed in it, with short hashes"
+  shot empty "the graph with the second commit selected, and a notice that it changed nothing, with its short hash"
+  gui send "$(jq -nc --arg repo "$own" --arg rev "$head" \
+    '{command:"open_diff", repo:$repo, path:"src/lib.rs", base:"\($rev)^", rev:$rev}')" >/dev/null
+  sleep 1
+  shot commit_bar "the diff of src/lib.rs in one commit: over it a bar with an up and a down arrow, the short hash, 'fix', the author, 'just now' or its age, Whole commit, and a pull request button"
+  key shift+F4
+  sleep 1
+  shot commit_before "the same bar over the commit before that changed src/lib.rs, 'start', whose lines are all added"
   # Of the branch at the tip of the topic, which has no merges.
   graph_git switch -q topic
   graph_git update-ref refs/remotes/origin/HEAD topic~2

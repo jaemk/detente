@@ -8,7 +8,7 @@ use gpui::{Context, Window};
 use super::{DiffView, changed};
 
 /// Whether `commit`'s message says more than its subject.
-fn has_body(commit: &Commit) -> bool {
+pub(super) fn has_body(commit: &Commit) -> bool {
     commit.message.trim().contains('\n')
 }
 
@@ -141,14 +141,17 @@ impl DiffView {
     }
 
     /// Limits the diff to the commit after those it is limited to (`by` 1) or before them (-1);
-    /// while it shows all the changes, or those since a review, to the first or the last one.
+    /// while it shows all the changes, or those since a review, to the first or the last one. A
+    /// commit's own diff goes to the one after or before it.
     pub fn step_commit(
         &mut self,
         by: isize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        self.pull.as_ref().ok_or("not a pull request")?;
+        if self.pull.is_none() {
+            return self.step_own_commit(by > 0, window, cx);
+        }
         let (commits, shown) = (self.commits(), self.limited_commits());
         let at = |oid: Option<&String>| commits.iter().position(|(c, _)| Some(c) == oid);
         let to = match (by > 0, shown.is_empty()) {

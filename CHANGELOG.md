@@ -19,8 +19,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   diff, or the arrows beside the commit shown go through a pull request one commit at a time.
 - The file tree's right-click menu lists the commits that changed a file or, in the commit graph, a
   folder.
-- A click on the commit in the header of its diff shows its whole message, author, and date above the
-  diff, with buttons that copy the message and the hash.
+- A commit's diff has its hash, subject, author, and age over it. A click on the subject shows the whole
+  message. Arrows, `f4`, and `shift-f4` go to the commits beside it, those that changed the file when
+  the diff is of one.
+- File History says how many lines each commit added and removed, and lists more than 200.
 - Searched pull requests and issues can be sorted: recently updated, newest, oldest, most commented, or
   most reactions.
 - A box narrows the labels to filter a search by.
