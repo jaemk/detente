@@ -716,9 +716,20 @@ impl Client {
 
     /// The oldest work the server reports not finished, as it names it: `Indexing: 3/10`.
     pub fn busy(&self) -> Option<String> {
+        self.work(|_| true)
+    }
+
+    /// As [`Client::busy`], but not of a check of the code (rust-analyzer's `cargo check`),
+    /// during which the server knows its symbols.
+    pub fn indexing(&self) -> Option<String> {
+        self.work(|work| !work.title.starts_with("cargo "))
+    }
+
+    /// The oldest work not finished that is `of`.
+    fn work(&self, of: impl Fn(&&Work) -> bool) -> Option<String> {
         let progress = self.shared.progress.lock();
         let progress = progress.unwrap_or_else(|e| e.into_inner());
-        progress.first().map(|work| match &work.message {
+        progress.iter().find(of).map(|work| match &work.message {
             Some(message) => format!("{}: {message}", work.title),
             None => work.title.clone(),
         })

@@ -976,18 +976,30 @@ pub enum Outcome {
     },
     /// A window is opening for `start`.
     Starting,
-    /// Where a symbol is defined or referenced, as a language server answered.
+    /// Where a symbol is defined or referenced, as a language server answered. `indexing` is the
+    /// work it had not finished then, as it names it (`Indexing: 3/10`): it may know more after.
     Places {
         places: Vec<SourcePlace>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        indexing: Option<String>,
+        /// Whether they are those of the symbol's name, which an unfinished server found none of.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        by_name: bool,
     },
     /// What a language server says about a symbol, as Markdown, when it says anything.
+    /// `indexing` as for [`Outcome::Places`].
     Hover {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hover: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        indexing: Option<String>,
     },
-    /// Diagnostics the language servers published.
+    /// Diagnostics the language servers published. `indexing` as for [`Outcome::Places`], also
+    /// of a check of the code (`cargo check`).
     Diagnostics {
         diagnostics: Vec<Diagnostic>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        indexing: Option<String>,
     },
     /// The window that listed what it was told of.
     Recorded {

@@ -1518,7 +1518,9 @@ fn agents_ask_the_server_about_the_text_the_user_sees(cx: &mut TestAppContext) {
                 path: "lib.rs".into(),
                 line: 1,
                 column: 8
-            }]
+            }],
+            indexing: None,
+            by_name: false,
         })
     );
     let received = started.lock().unwrap()[0].clone();
@@ -1526,14 +1528,15 @@ fn agents_ask_the_server_about_the_text_the_user_sees(cx: &mut TestAppContext) {
         received.method("textDocument/definition")[0]["params"]["position"],
         json!({"line": 1, "character": 6})
     );
-    let Ok(Outcome::Places { places }) = run(cx, symbol(SymbolAsk::Implementations)) else {
+    let Ok(Outcome::Places { places, .. }) = run(cx, symbol(SymbolAsk::Implementations)) else {
         panic!("no places");
     };
     assert_eq!(places.len(), 1);
     assert_eq!(
         run(cx, symbol(SymbolAsk::Hover)),
         Ok(Outcome::Hover {
-            hover: Some("fn helper()".into())
+            hover: Some("fn helper()".into()),
+            indexing: None,
         })
     );
     // Closed before the hover was asked: the fake has read it once it answered. The hover's
@@ -1555,7 +1558,8 @@ fn agents_ask_the_server_about_the_text_the_user_sees(cx: &mut TestAppContext) {
                 severity: "error".into(),
                 message: "no `helper`".into(),
                 source: None,
-            }]
+            }],
+            indexing: None,
         })
     );
     let past = Command::Symbol {
@@ -1594,6 +1598,89 @@ fn agents_ask_the_server_about_the_text_the_user_sees(cx: &mut TestAppContext) {
         .unwrap();
     assert!(last_text.starts_with("// edited\n"), "{last_text}");
     assert_eq!(received.method("textDocument/didClose").len(), closed);
+}
+
+#[gpui::test]
+fn a_server_still_indexing_is_waited_for_and_its_answer_says_so(cx: &mut TestAppContext) {
+    use detente_core::command::{SourcePlace, SymbolAsk};
+    let (dir, repo) = repo();
+    let knows = AtomicBool::new(false);
+    let progress =
+        |value: Value| json!({"method": "$/progress", "params": {"token": 1, "value": value}});
+    let (servers, _) = fakes(move |root, method| match method {
+        "textDocument/didOpen" => progress(json!({"kind": "begin", "title": "Indexing"})),
+        "test/indexed" => {
+            knows.store(true, Ordering::SeqCst);
+            progress(json!({"kind": "end"}))
+        }
+        "textDocument/references" if knows.load(Ordering::SeqCst) => {
+            json!([place(&root.join("main.rs"), 1, 4)])
+        }
+        _ => Value::Null,
+    });
+    cx.update(detente_gui::init);
+    cx.update(|cx| cx.set_global(LanguageServers(servers.clone())));
+    let wait = |cx: &mut TestAppContext, wait| {
+        cx.update(|cx| cx.set_global(detente_gui::lsp::IndexWait(wait)));
+    };
+    wait(cx, Duration::from_millis(100));
+    let symbol = |ask| Command::Symbol {
+        repo: dir.path().to_path_buf(),
+        path: "main.rs".into(),
+        line: 2,
+        column: 7,
+        ask,
+    };
+    let found = |path: &str, line, column| SourcePlace {
+        path: path.into(),
+        line,
+        column,
+    };
+    let indexing = Some("Indexing".to_owned());
+
+    // It finds nothing yet: the name is searched for where a search can find it.
+    assert_eq!(
+        run(cx, symbol(SymbolAsk::References)),
+        Ok(Outcome::Places {
+            places: vec![found("lib.rs", 1, 8), found("main.rs", 2, 5)],
+            indexing: indexing.clone(),
+            by_name: true,
+        })
+    );
+    assert_eq!(
+        run(cx, symbol(SymbolAsk::Callers)),
+        Ok(Outcome::Places {
+            places: Vec::new(),
+            indexing: indexing.clone(),
+            by_name: false,
+        })
+    );
+    let of = |path: Option<&str>| Command::Diagnostics {
+        repo: dir.path().to_path_buf(),
+        path: path.map(PathBuf::from),
+    };
+    let unfinished = Ok(Outcome::Diagnostics {
+        diagnostics: Vec::new(),
+        indexing,
+    });
+    assert_eq!(run(cx, of(None)), unfinished);
+
+    // Once it finishes within the wait, its own answer is given.
+    wait(cx, Duration::from_secs(20));
+    let client = servers.running(repo.root(), Path::new("main.rs")).unwrap();
+    let ends = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        client.notify("test/indexed", Value::Null).unwrap();
+    });
+    assert_eq!(
+        run(cx, symbol(SymbolAsk::References)),
+        Ok(Outcome::Places {
+            places: vec![found("main.rs", 2, 5)],
+            indexing: None,
+            by_name: false,
+        })
+    );
+    ends.join().unwrap();
 }
 
 #[gpui::test]

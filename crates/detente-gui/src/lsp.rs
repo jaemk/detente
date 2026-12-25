@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use detente_core::command::{Command, Diagnostic, Outcome, SourcePlace, SymbolAsk};
 use detente_core::git::Repo;
@@ -876,12 +876,48 @@ pub fn hover(
 /// How long an agent's question waits for the server, which may have just started.
 const AGENT_WAIT: Duration = Duration::from_secs(20);
 
+/// How long an agent's question waits for a server that has not finished its work, when other
+/// than [`AGENT_WAIT`], as in tests.
+pub struct IndexWait(pub Duration);
+
+impl Global for IndexWait {}
+
+/// How long a server that just started has to say what it begins.
+const BEGINS: Duration = Duration::from_secs(1);
+
+/// How long a server is without work before it counts as finished: one step of it ends before
+/// the next begins.
+const BETWEEN: Duration = Duration::from_millis(300);
+
 /// How long [`answer`] waits for diagnostics of a file it gave the server.
 const PUBLISH_WAIT: Duration = Duration::from_secs(5);
 
+/// Waits until `client` has no `work` left, or `until`: the work it still has then. One that
+/// just started (`fresh`) is given time to begin some. Blocks.
+fn finished(
+    client: &Client,
+    work: impl Fn(&Client) -> Option<String>,
+    fresh: bool,
+    until: Instant,
+) -> Option<String> {
+    let mut idle = Instant::now();
+    let mut enough = if fresh { BEGINS } else { Duration::ZERO };
+    while !client.stopped() {
+        match work(client) {
+            Some(work) if Instant::now() >= until => return Some(work),
+            Some(_) => (idle, enough) = (Instant::now(), BETWEEN),
+            None if idle.elapsed() >= enough => return None,
+            None => {}
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    None
+}
+
 /// Answers [`Command::Symbol`] and [`Command::Diagnostics`] from the work tree's language
 /// servers, off the UI thread: with the text a code view shows of the file, else the file's.
-/// A file no view shows is closed in its server again after.
+/// A file no view shows is closed in its server again after. A server that is still reading the
+/// work tree is waited for, for a while, and the answer says when it did not finish.
 pub async fn answer(command: Command, cx: &mut AsyncApp) -> Result<Outcome, String> {
     let (dir, path) = match &command {
         Command::Symbol { repo, path, .. } => (repo, Some(path)),
@@ -905,20 +941,32 @@ pub async fn answer(command: Command, cx: &mut AsyncApp) -> Result<Outcome, Stri
         report_changes(&at, &mut last, &watching);
     });
     checked.await;
+    let wait = cx.update(|cx| {
+        cx.try_global::<IndexWait>()
+            .map_or(AGENT_WAIT, |wait| wait.0)
+    });
     let Some(path) = path else {
-        let mut diagnostics: Vec<Diagnostic> = (servers.clients(&root).iter())
-            .flat_map(|client| client.problems())
-            .map(|problem| diagnostic(&problem))
-            .collect();
-        if servers.clients(&root).is_empty() {
+        let clients = servers.clients(&root);
+        if clients.is_empty() {
             return Err(format!(
                 "no language server runs for {}; name a file to start its server",
                 root.display()
             ));
         }
-        diagnostics
-            .sort_by(|a, b| (&a.place.path, a.place.line).cmp(&(&b.place.path, b.place.line)));
-        return Ok(Outcome::Diagnostics { diagnostics });
+        let published = cx.background_executor().spawn(async move {
+            let until = Instant::now() + wait;
+            let left = |client: &Arc<Client>| finished(client, Client::busy, false, until);
+            let indexing = clients.iter().filter_map(left).collect::<Vec<_>>();
+            let problems = clients.iter().flat_map(|client| client.problems());
+            let mut diagnostics: Vec<_> = problems.map(|problem| diagnostic(&problem)).collect();
+            diagnostics
+                .sort_by(|a, b| (&a.place.path, a.place.line).cmp(&(&b.place.path, b.place.line)));
+            Outcome::Diagnostics {
+                diagnostics,
+                indexing: indexing.into_iter().next(),
+            }
+        });
+        return Ok(published.await);
     };
     let shown = cx.update(|cx| shown_text(&root, &path, cx));
     let viewed = shown.is_some();
@@ -929,11 +977,12 @@ pub async fn answer(command: Command, cx: &mut AsyncApp) -> Result<Outcome, Stri
             None => std::fs::read_to_string(at.join(&file))
                 .map_err(|e| format!("{}: {e}", file.display()))?,
         };
+        let fresh = servers.running(&at, &file).is_none();
         let client = servers
             .get(&at, &file)
             .map_err(|e| format!("the language server did not start: {e}"))?
             .ok_or(format!("no language server is set for {}", file.display()))?;
-        let answered = ask_client(&client, &command, &file, &text);
+        let answered = ask_client(&client, &command, &repo, (&file, &text), fresh, wait);
         Ok::<_, String>((client, answered))
     });
     let (client, answered) = asking.await?;
@@ -953,27 +1002,28 @@ pub async fn answer(command: Command, cx: &mut AsyncApp) -> Result<Outcome, Stri
     answered
 }
 
-/// [`answer`]'s question to `client` about `path` holding `text`. Blocks.
+/// [`answer`]'s question to `client`, which just started when `fresh`, about the file of `repo`
+/// and its text, after waiting up to `wait` for what it is at. Blocks.
 fn ask_client(
     client: &Client,
     command: &Command,
-    path: &Path,
-    text: &str,
+    repo: &Repo,
+    (path, text): (&Path, &str),
+    fresh: bool,
+    wait: Duration,
 ) -> Result<Outcome, String> {
-    let place = |l: Location| SourcePlace {
-        path: l.path,
-        line: l.line + 1,
-        column: l.column + 1,
-    };
+    let until = Instant::now() + wait;
+    let published = client.published();
+    let held = client.holds(path, text);
+    // Some servers begin their work with the first file they are given.
+    client.sync(path, text)?;
     let Command::Symbol {
         line, column, ask, ..
     } = *command
     else {
-        // Diagnostics: given the text, the server publishes for it.
-        let published = client.published();
-        let held = client.holds(path, text);
-        client.sync(path, text)?;
-        let waited = std::time::Instant::now();
+        let indexing = finished(client, Client::busy, fresh, until);
+        // Given the text, the server publishes for it.
+        let waited = Instant::now();
         while !held && client.published() == published && waited.elapsed() < PUBLISH_WAIT {
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -981,54 +1031,67 @@ fn ask_client(
             .filter(|problem| problem.location.path == path)
             .map(diagnostic)
             .collect();
-        return Ok(Outcome::Diagnostics { diagnostics });
+        return Ok(Outcome::Diagnostics {
+            diagnostics,
+            indexing,
+        });
     };
     let offset =
         detente_core::vim::line_byte(text, line.saturating_sub(1), column.saturating_sub(1))
             .ok_or(format!("{} has no line {line}", path.display()))?;
-    Ok(match ask {
-        SymbolAsk::Definition => Outcome::Places {
-            places: (client
-                .definitions(path, text, offset, AGENT_WAIT)?
-                .into_iter())
-            .map(place)
-            .collect(),
-        },
-        SymbolAsk::References => Outcome::Places {
-            places: (client
-                .references(path, text, offset, AGENT_WAIT)?
-                .into_iter())
-            .map(place)
-            .collect(),
-        },
-        SymbolAsk::Hover => Outcome::Hover {
-            hover: client
-                .hover(path, text, offset, AGENT_WAIT)?
-                .map(|hover| hover_markdown(hover.contents))
-                .filter(|text| !text.trim().is_empty()),
-        },
-        SymbolAsk::Implementations => Outcome::Places {
-            places: (client
-                .implementations(path, text, offset, AGENT_WAIT)?
-                .0
-                .into_iter())
-            .map(place)
-            .collect(),
-        },
-        SymbolAsk::TypeDefinition => Outcome::Places {
-            places: (client
-                .type_definitions(path, text, offset, AGENT_WAIT)?
-                .0
-                .into_iter())
-            .map(place)
-            .collect(),
-        },
-        SymbolAsk::Callers => Outcome::Places {
-            places: (client.callers(path, text, offset, AGENT_WAIT)?.into_iter())
-                .map(place)
-                .collect(),
-        },
+    let indexing = finished(client, Client::indexing, fresh, until);
+    let found = match ask {
+        SymbolAsk::Hover => {
+            return Ok(Outcome::Hover {
+                hover: client
+                    .hover(path, text, offset, AGENT_WAIT)?
+                    .map(|hover| hover_markdown(hover.contents))
+                    .filter(|text| !text.trim().is_empty()),
+                indexing,
+            });
+        }
+        SymbolAsk::Definition => client.definitions(path, text, offset, AGENT_WAIT),
+        SymbolAsk::References => client.references(path, text, offset, AGENT_WAIT),
+        SymbolAsk::Implementations => {
+            (client.implementations(path, text, offset, AGENT_WAIT)).map(|(found, _)| found)
+        }
+        SymbolAsk::TypeDefinition => {
+            (client.type_definitions(path, text, offset, AGENT_WAIT)).map(|(found, _)| found)
+        }
+        SymbolAsk::Callers => client.callers(path, text, offset, AGENT_WAIT),
+    };
+    let none = found.as_ref().map_or(true, Vec::is_empty);
+    // The search by name knows what an unfinished server does not yet.
+    let named = (none && indexing.is_some())
+        .then(|| by_name(repo, ask, text, offset))
+        .flatten();
+    let by_name = named.is_some();
+    let places = match named {
+        Some(named) => named,
+        None => found?,
+    };
+    let place = |l: Location| SourcePlace {
+        path: l.path,
+        line: l.line + 1,
+        column: l.column + 1,
+    };
+    Ok(Outcome::Places {
+        places: places.into_iter().map(place).collect(),
+        indexing,
+        by_name,
     })
+}
+
+/// What a search of `repo`'s work tree finds of the name at byte `offset` of `text`, when `ask`
+/// is something one finds, and it finds some.
+fn by_name(repo: &Repo, ask: SymbolAsk, text: &str, offset: usize) -> Option<Vec<Location>> {
+    let (_, name) = detente_core::navigate::word_at(text, offset)?;
+    let found = match ask {
+        SymbolAsk::Definition => repo.definitions(None, name),
+        SymbolAsk::References => repo.references(None, name),
+        _ => return None,
+    };
+    found.ok().filter(|found| !found.is_empty())
 }
 
 /// `problem` as a command's outcome names it.

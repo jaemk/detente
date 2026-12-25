@@ -129,7 +129,8 @@ bar the user can follow. Do not repeat the call.
   ```
 - `definition`, `references`, `hover`, `implementations`, `type_definition`, `callers`
   (`path`, `line`, `column`) and `diagnostics` (`path` optional): the app's language server,
-  with the user's unsaved edits.
+  with the user's unsaved edits. With `indexing` in a result the server was still reading the
+  repository after 20 seconds: an empty list then does not mean there is none. Ask again later.
 - `list_issues`, `get_issue`, `get_checks` (`pull`): issues and a pull request's checks on
   GitHub.
 - `list_pull_requests`: those that ask for the user's review, and their own. With `query` or

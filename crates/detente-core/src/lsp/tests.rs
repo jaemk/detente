@@ -805,7 +805,7 @@ fn a_server_says_what_it_is_busy_with_and_can_be_removed() {
                     "a/index" => progress("i", json!({"kind": "begin", "title": "Indexing"})),
                     "a/check" => progress(
                         "c",
-                        json!({"kind": "begin", "title": "check", "message": "a"}),
+                        json!({"kind": "begin", "title": "cargo check", "message": "a"}),
                     ),
                     "a/report" => progress("i", json!({"kind": "report", "message": "3/10"})),
                     "a/more" => progress("i", json!({"kind": "report", "percentage": 40})),
@@ -841,7 +841,9 @@ fn a_server_says_what_it_is_busy_with_and_can_be_removed() {
     said("a/check", busy("Indexing"));
     said("a/report", busy("Indexing: 3/10"));
     said("a/more", busy("Indexing: 3/10"));
-    said("a/done", busy("check: a"));
+    assert_eq!(client.indexing().as_deref(), Some("Indexing: 3/10"));
+    said("a/done", busy("cargo check: a"));
+    assert_eq!(client.indexing(), None, "a check is not of the symbols");
     said("a/checked", State::Ready);
 
     let removed = servers.remove(&root, a).expect("the running one");
