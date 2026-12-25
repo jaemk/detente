@@ -504,6 +504,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An agent connected before an upgrade can still start the app and wait for you afterwards: it looked for
   `detente (deleted)`. When the app and a command or an agent's server do not understand each other, the
   error says which of them is older and what to restart.
+- A tour of the open findings leaves out those you asked the agent to fix, and `/detente fix` fixes them.
+  It found none, as sending them unticks them.
 
 ## [0.16.0] - 2026-12-24
 

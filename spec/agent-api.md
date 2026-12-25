@@ -187,7 +187,7 @@ place, title, and note (`Workspace::ask_to_fix`). Those named are unticked and m
 note. A selected finding has Remove, and the list has Remove all dismissed, each confirmed
 first; `remove_findings` (the command and the MCP tool) does the same, all of the ids or none,
 and a tour of a removed finding goes on. `tour_findings` (the command and the MCP tool, and the panel's "Tour the
-open findings" button) starts a tour with a step per open finding, most severe first: agreeing
+open findings" button) starts a tour with a step per open finding not sent to the agent, most severe first: agreeing
 with a step accepts its finding, dismissing it dismisses the finding, and the comment written
 on the step becomes the finding's comment (`crates/detente-gui/src/tours.rs`). With a pull
 request shown (the focused pane's, else the first), the panel's "Add N chosen to the review"

@@ -2445,7 +2445,7 @@ pub fn tools() -> Value {
         {
             "name": "tour_findings",
             "title": "Walk the user through the findings",
-            "description": "Start a tour of this session's open findings, most severe first: each step shows a finding's code beside its title and body. Agreeing with a step accepts its finding, dismissing it dismisses the finding, and the step's comment is the finding's comment, so list_findings reads the triage afterwards. Returns as tour does, at once with `wait` to run in the background; await_tour and cancel_tour take the tour id. Fails when no finding is open.",
+            "description": "Start a tour of this session's open findings, but for those sent to you to fix, most severe first: each step shows a finding's code beside its title and body. Agreeing with a step accepts its finding, dismissing it dismisses the finding, and the step's comment is the finding's comment, so list_findings reads the triage afterwards. Returns as tour does, at once with `wait` to run in the background; await_tour and cancel_tour take the tour id. Fails when no finding is open.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

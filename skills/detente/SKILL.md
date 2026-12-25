@@ -20,8 +20,9 @@ of the task in progress (else start one), then report briefly:
   `await_tour`, or `await_patch` and `"timeout_seconds": 0`, which returns at once (still
   `pending` when the user has not decided), and `list_findings`. Act on what they answered,
   sent, ticked, or noted.
-- `fix`: fix the findings the user ticked (`accepted` in `list_findings` and not yet in the review),
-  taking their `comment` notes into account, and leave the rest alone.
+- `fix`: fix the findings the user ticked (`accepted` in `list_findings` and not yet in the review)
+  or sent to you with "Ask the agent to fix" (`sent`) and you have not fixed yet, taking their
+  `comment` notes into account, and leave the rest alone.
 - `review [BASE | #PULL]`: review the changes (the work tree against BASE, default `main`, or the
   pull request with `open_pr`), add what you find with `add_findings`, and tell the user to tick
   the ones to act on.
@@ -199,8 +200,8 @@ The pending result repeats this in its `next` field.
   "src/auth.rs", "start_line": 44}]}`. Severities: high, medium, low.
 - `list_findings` reads the user's triage: `accepted` is a finding the user ticked to act on,
   `dismissed` one they marked not an issue, and `comment` their note to you about it.
-  `tour_findings` walks the user through the open ones. `sent` marks those the user asked you to
-  fix.
+  `sent` marks those the user asked you to fix. `tour_findings` walks the user through the other
+  open ones.
 - `update_finding`: `{"finding": 1, "severity": "low"}` changes a finding; the user's triage stays.
 - `remove_findings`: `{"ids": [1, 2]}` takes fixed or withdrawn findings off the list.
 - The panel's "Ask the agent to fix N" sends a `get_messages` note starting "Fix these

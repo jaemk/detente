@@ -87,12 +87,15 @@ impl Workspace {
     ) -> Result<u64, String> {
         // The comment being written on the selected finding counts.
         let states = self.finding_states(cx);
-        let mut open: Vec<_> = states
+        let (sent, mut open): (Vec<_>, Vec<_>) = states
             .into_iter()
             .filter(|f| f.status == Triage::Open)
-            .collect();
+            .partition(|f| f.sent);
         if open.is_empty() {
-            return Err("no findings are open".into());
+            return Err(match sent.is_empty() {
+                true => "no findings are open".into(),
+                false => "every open finding was sent to the agent to fix".into(),
+            });
         }
         open.sort_by_key(|f| (f.finding.severity, f.id));
         let steps = open

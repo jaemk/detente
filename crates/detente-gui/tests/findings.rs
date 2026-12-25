@@ -293,6 +293,18 @@ fn findings_are_chosen_and_sent_to_the_agent_to_fix(cx: &mut TestAppContext) {
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.choose_all(true, None, cx)));
     assert_eq!(triage(vcx), [Triage::Open, Triage::Open, Triage::Dismissed]);
     assert_eq!(sent(vcx), [true, true, false]);
+    // Nor does a tour go through them.
+    assert_eq!(
+        run(vcx, Command::TourFindings),
+        Err("every open finding was sent to the agent to fix".into())
+    );
+    let more = vec![finding(d, Severity::Low, "a.rs", 1, false)];
+    run(vcx, Command::AddFindings { findings: more }).unwrap();
+    run(vcx, Command::TourFindings).unwrap();
+    let toured = vcx.update(|_, cx| ws.read(cx).tours[0].findings.clone());
+    assert_eq!(toured, [4]);
+    run(vcx, Command::CancelTour { tour: 1 }).unwrap();
+    run(vcx, Command::RemoveFindings { ids: vec![4] }).unwrap();
     // Rewriting the selected one's note, or triaging one, takes the mark off.
     vcx.update(|window, cx| {
         let comment = ws.read(cx).finding_comment.clone().unwrap();
@@ -331,18 +343,18 @@ fn findings_are_chosen_and_sent_to_the_agent_to_fix(cx: &mut TestAppContext) {
     run(vcx, Command::AddFindings { findings }).unwrap();
     run(vcx, Command::TourFindings).unwrap();
     assert_eq!(
-        run(vcx, Command::RemoveFindings { ids: vec![4, 9] }),
+        run(vcx, Command::RemoveFindings { ids: vec![5, 9] }),
         Err("no finding 9".into())
     );
-    assert_eq!(ids(vcx), [4, 5]);
-    run(vcx, Command::RemoveFindings { ids: vec![4] }).unwrap();
-    assert_eq!(ids(vcx), [5]);
+    assert_eq!(ids(vcx), [5, 6]);
+    run(vcx, Command::RemoveFindings { ids: vec![5] }).unwrap();
+    assert_eq!(ids(vcx), [6]);
     vcx.update(|window, cx| {
         ws.update(cx, |ws, cx| {
-            ws.judge(1, detente_core::command::Verdict::Agree, cx)
+            ws.judge(2, detente_core::command::Verdict::Agree, cx)
                 .unwrap();
             ws.step_tour(1, window, cx);
-            ws.finish_tour(1, cx).unwrap();
+            ws.finish_tour(2, cx).unwrap();
         })
     });
     assert_eq!(triage(vcx), [Triage::Open]);
