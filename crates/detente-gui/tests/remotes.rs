@@ -161,7 +161,25 @@ fn a_pull_that_conflicts_shows_the_conflicts(cx: &mut TestAppContext) {
     let (ws, vcx) = open(cx, &ours);
     vcx.dispatch_action(detente_gui::PullBranch);
     vcx.run_until_parked();
-    let conflicts =
-        vcx.update(|_, cx| (ws.read(cx).active_view()).is_some_and(|v| v.conflicts().is_some()));
-    assert!(conflicts, "{}", notice(vcx, &ws));
+    assert!(shows_conflicts(vcx, &ws), "{}", notice(vcx, &ws));
+}
+
+fn shows_conflicts(vcx: &mut VisualTestContext, ws: &Entity<Workspace>) -> bool {
+    vcx.update(|_, cx| (ws.read(cx).active_view()).is_some_and(|v| v.conflicts().is_some()))
+}
+
+#[gpui::test]
+fn a_pull_that_conflicts_with_stashed_changes_says_so(cx: &mut TestAppContext) {
+    let (_dir, ours, theirs) = clones();
+    git(&ours, &["config", "merge.autoStash", "true"]);
+    commit(&theirs, "theirs\n");
+    git(&theirs, &["push", "-q"]);
+    std::fs::write(ours.join("a.rs"), "mine\n").unwrap();
+    let (ws, vcx) = open(cx, &ours);
+    vcx.dispatch_action(detente_gui::PullBranch);
+    vcx.run_until_parked();
+    assert!(shows_conflicts(vcx, &ws));
+    let said = notice(vcx, &ws);
+    assert!(said.starts_with("pulled 1 commit from origin/main into main, but your uncommitted"));
+    assert!(!vcx.update(|_, cx| ws.read(cx).notice_is_good()));
 }

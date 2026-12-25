@@ -59,14 +59,22 @@ impl fmt::Display for Operation {
     }
 }
 
-/// What starting an operation did (GITOPS-5).
+/// What starting an operation (GITOPS-5), or a pull (GITOPS-3), did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Started {
     /// It went through; said in a line.
     Done(String),
     /// It stopped for conflicts, to be resolved and continued.
     Conflicts,
+    /// It went through, said in a line, but the changes git had stashed for it
+    /// (`rebase.autoStash`, `merge.autoStash`) conflicted when it put them back: their files are
+    /// unmerged.
+    StashConflicts(String),
 }
+
+/// What is said of [`Started::StashConflicts`], after what was done.
+pub const STASH_CONFLICTS: &str =
+    "but your uncommitted changes conflict with it: they are kept in the stash too";
 
 impl Repo {
     /// Starts `op` with `rev`: merges it, rebases the branch checked out onto it, or makes what
@@ -96,7 +104,7 @@ impl Repo {
         args.push(rev);
         let before = self.head_id();
         let Err(error) = self.git(&args) else {
-            return Ok(Started::Done(match self.head_id() == before {
+            return Ok(self.went_through(match self.head_id() == before {
                 true => format!("nothing to do: {shown} is in the branch already"),
                 false => op.done(shown),
             }));
@@ -114,11 +122,24 @@ impl Repo {
         })
     }
 
+    /// What an operation git did came to, `said` in a line. The only files git then leaves
+    /// unmerged are those of the changes it had stashed, which it says on its standard error alone.
+    pub(crate) fn went_through(&self, said: String) -> Started {
+        match self.has_unmerged() {
+            true => Started::StashConflicts(format!("{said}, {STASH_CONFLICTS}")),
+            false => Started::Done(said),
+        }
+    }
+
+    pub(crate) fn has_unmerged(&self) -> bool {
+        self.unmerged().is_ok_and(|files| !files.is_empty())
+    }
+
     /// What starting an operation came to when git failed with `error`: conflicts to resolve, or
     /// else why, once what it left in progress is aborted.
     pub(crate) fn stopped(&self, error: Error) -> Result<Started, String> {
         if let Some(op) = self.operation() {
-            if self.unmerged().is_ok_and(|files| !files.is_empty()) {
+            if self.has_unmerged() {
                 return Ok(Started::Conflicts);
             }
             self.abort_operation(op).map_err(|e| e.message)?;
@@ -386,6 +407,28 @@ mod tests {
             let refused = repo.start_operation(Operation::Merge, "topic");
             let why = format!("could not merge topic: a {op} is in progress");
             assert_eq!(refused, Err(why));
+        }
+    }
+
+    #[test]
+    fn stashed_changes_that_conflict_are_said() {
+        for (op, key, done) in [
+            (Operation::Rebase, "rebase.autoStash", "rebased onto main"),
+            (Operation::Merge, "merge.autoStash", "merged main"),
+        ] {
+            let (dir, repo) = diverged();
+            let d = dir.path();
+            git(d, &["config", key, "true"]);
+            git(d, &["checkout", "-qb", "side", "topic~2"]);
+            std::fs::write(d.join("g"), "side\n").unwrap();
+            git(d, &["commit", "-qam", "side g"]);
+            std::fs::write(d.join("f"), "mine\n").unwrap();
+            let said = format!("{done}, {STASH_CONFLICTS}");
+            let started = repo.start_operation(op, "main");
+            assert_eq!(started, Ok(Started::StashConflicts(said)), "{op}");
+            assert_eq!(repo.operation(), None);
+            assert_eq!(repo.unmerged().unwrap(), [Path::new("f")]);
+            assert_eq!(repo.stashes().unwrap().len(), 1, "kept");
         }
     }
 

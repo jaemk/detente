@@ -304,6 +304,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   then the language.
 - The names of the declarations around the cursor, over a file, were cut within a letter when it is narrow,
   while its folders had room. The file's name and the innermost one stay, and the others go first.
+- A pull, merge, or rebase with git's `autoStash` on, after which the changes you had not committed
+  conflict, was reported as done. The conflicts open, saying that the changes are kept in the stash too.
 
 ## [0.16.0] - 2026-12-24
 

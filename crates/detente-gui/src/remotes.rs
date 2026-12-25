@@ -2,7 +2,7 @@
 //! and the counts in the file tree's header.
 
 use detente_core::git::Repo;
-use detente_core::remotes::Pulled;
+use detente_core::operation::Started;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::{Disableable as _, Sizable as _};
@@ -30,12 +30,12 @@ impl Sync {
         }
     }
 
-    fn run(self, repo: &Repo) -> Result<Pulled, String> {
+    fn run(self, repo: &Repo) -> Result<Started, String> {
         match self {
-            Sync::Fetch => repo.fetch().map(Pulled::Done),
+            Sync::Fetch => repo.fetch().map(Started::Done),
             Sync::Pull => repo.pull(),
-            Sync::Push => repo.push_branch(false).map(Pulled::Done),
-            Sync::Force => repo.push_branch(true).map(Pulled::Done),
+            Sync::Push => repo.push_branch(false).map(Started::Done),
+            Sync::Force => repo.push_branch(true).map(Started::Done),
         }
     }
 }
@@ -115,11 +115,12 @@ impl Workspace {
             let done = done.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.syncing = false;
-                this.read_marks_now(cx);
                 match done {
-                    Ok(Pulled::Done(said)) => this.tell_done(said, cx),
-                    Ok(Pulled::Conflicts) => this.show_conflicts_of(shown, window, cx),
-                    Err(error) => this.tell_failed(error, cx),
+                    Ok(done) => this.started(done, shown, window, cx),
+                    Err(error) => {
+                        this.read_marks_now(cx);
+                        this.tell_failed(error, cx)
+                    }
                 }
             });
         })

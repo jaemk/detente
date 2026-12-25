@@ -75,7 +75,8 @@ is for a branch with no upstream.
 
 - A pull is `git pull`, so it merges or rebases as configured. A branch with commits its upstream
   does not have, with neither configured, is left as it is, saying how to choose. One that
-  conflicts opens the conflict view (GITOPS-6).
+  conflicts opens the conflict view (GITOPS-6), also when only the changes git stashed for it do
+  (GITOPS-5).
 - A push of a branch without an upstream, or made from another branch's (`fix` from
   `origin/main`), goes to a branch of its own name, which becomes its upstream. The remote is git's
   configured one, `origin`, or the only one. With `push.default` set, git decides.
@@ -124,6 +125,11 @@ conflicts opens the conflict view (GITOPS-6). One that fails for another reason,
 cherry-pick that changes nothing, is aborted, so nothing is left in progress, and none starts
 while another is. Of a merge commit, cherry-pick and revert take what it changed in the branch it
 was merged into.
+
+With `rebase.autoStash` or `merge.autoStash` git stashes the changes that are not committed and puts
+them back at the end. When they conflict then, git says so only on its standard error and exits 0:
+the unmerged files tell (`Started::StashConflicts`). The conflict view opens on them, and the notice, or
+the view's status when the operation ended there, says that the stash is kept.
 
 Interactive rebase (`detente_core::rebase`, `crates/detente-gui/src/graph/rebase.rs`): InteractiveRebase
 (Git menu) lists the commits the branch's upstream does not have (without one, the remote's default
@@ -176,7 +182,7 @@ done in between (anything else drops the question). Closing the
 tab or its window, or quitting, while a conflict is settled in a file not yet written and staged, or the
 result editor is open, asks before discarding it (as NAVIGA-9 does for edits). The command runs off the UI thread, then the view reads the unmerged files again: a
 rebase or sequence that stops on a later commit shows its conflicts, otherwise the status says
-the operation finished or was aborted.
+the operation finished or was aborted, and shows any conflicts of the changes git had stashed for it.
 
 A work tree diff marks its files that conflict in place of their stage box, and says over the commit
 message how many there are, with Resolve. Either, or the operation's name beside the branch in the file

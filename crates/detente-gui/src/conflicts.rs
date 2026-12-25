@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use detente_core::diff::Diff;
 use detente_core::git::{self, Keep, Repo};
-use detente_core::operation::Operation;
+use detente_core::operation::{Operation, STASH_CONFLICTS};
 use detente_core::resolution::{Choice, Cursor, FileResolution, Region, Session, State};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
@@ -1178,16 +1178,24 @@ impl ConflictView {
         };
         let conflicts = !session.files.is_empty() || !session.other.is_empty();
         self.replace(session);
+        let ended = match step {
+            Step::Abort => "aborted",
+            _ => "finished",
+        };
         self.status = match (done, now) {
-            (Err(_), Some(_)) | (Ok(()), _) if conflicts && moved => {
+            (Err(_), Some(_)) if conflicts && moved => {
                 format!("the {op} stopped again; {}", self.summary())
             }
             // Where it was: git refused, and says why.
             (Err(error), _) => error.to_string(),
-            _ if conflicts => format!("the {op} stopped again; {}", self.summary()),
+            (Ok(()), Some(_)) if conflicts => {
+                format!("the {op} stopped again; {}", self.summary())
+            }
             (Ok(()), Some(now)) => format!("the {now} stopped without conflicts"),
-            (Ok(()), None) if step == Step::Abort => format!("{op} aborted"),
-            (Ok(()), None) => format!("{op} finished"),
+            (Ok(()), None) if conflicts => {
+                format!("{op} {ended}, {STASH_CONFLICTS}; {}", self.summary())
+            }
+            (Ok(()), None) => format!("{op} {ended}"),
         };
     }
 

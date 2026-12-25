@@ -3,16 +3,8 @@
 //! says what it did in a line.
 
 use crate::git::{Error, Head, Repo};
+use crate::operation::Started;
 use crate::wait::CANCELLED;
-
-/// What a pull did.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Pulled {
-    /// The branch has what its upstream has; said in a line.
-    Done(String),
-    /// The merge or rebase stopped for conflicts, to be resolved and continued (GITOPS-6).
-    Conflicts,
-}
 
 /// `1 commit`, `2 commits`.
 fn commits(count: usize) -> String {
@@ -102,7 +94,7 @@ impl Repo {
     /// Brings the branch up to its upstream (`git pull`), by a merge or a rebase as git is
     /// configured. A branch that has commits of its own, with neither configured, is left as it
     /// is.
-    pub fn pull(&self) -> Result<Pulled, String> {
+    pub fn pull(&self) -> Result<Started, String> {
         let head = self.head()?;
         let Some(branch) = head.branch else {
             return Err("could not pull: no branch is checked out".into());
@@ -113,8 +105,8 @@ impl Repo {
         let before = self.head_id();
         if let Err(error) = self.git_transfer(&["pull", "--quiet"]) {
             // What git says of conflicts is not on its standard error.
-            if self.operation().is_some() && self.unmerged().is_ok_and(|files| !files.is_empty()) {
-                return Ok(Pulled::Conflicts);
+            if self.operation().is_some() && self.has_unmerged() {
+                return Ok(Started::Conflicts);
             }
             let now = self.head()?;
             let rebase = format!("branch.{branch}.rebase");
@@ -139,7 +131,7 @@ impl Repo {
                 .and_then(|out| String::from_utf8_lossy(&out).trim().parse().ok())
                 .unwrap_or(0)
         });
-        Ok(Pulled::Done(match new {
+        Ok(self.went_through(match new {
             0 => format!("{branch} is up to date with {upstream}"),
             new => format!("pulled {} from {upstream} into {branch}", commits(new)),
         }))
@@ -234,6 +226,7 @@ impl Repo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::operation::STASH_CONFLICTS;
     use std::path::Path;
     use std::process::Command;
 
@@ -292,7 +285,7 @@ mod tests {
             ours.fetch().unwrap(),
             "fetched: main is 2 commits behind origin/main"
         );
-        let done = |said: &str| Ok(Pulled::Done(said.into()));
+        let done = |said: &str| Ok(Started::Done(said.into()));
         assert_eq!(
             ours.pull(),
             done("pulled 2 commits from origin/main into main")
@@ -398,7 +391,7 @@ mod tests {
         git(d, &["config", "pull.rebase", "true"]);
         assert_eq!(
             ours.pull(),
-            Ok(Pulled::Done(
+            Ok(Started::Done(
                 "pulled 1 commit from origin/main into main".into()
             ))
         );
@@ -412,10 +405,24 @@ mod tests {
         commit(&theirs, "a", "theirs again\n");
         git(&theirs, &["push", "-q"]);
         commit(d, "a", "ours\n");
-        assert_eq!(ours.pull(), Ok(Pulled::Conflicts));
+        assert_eq!(ours.pull(), Ok(Started::Conflicts));
         assert_eq!(ours.unmerged().unwrap(), [Path::new("a")]);
         // Again, while it is in progress.
-        assert_eq!(ours.pull(), Ok(Pulled::Conflicts));
+        assert_eq!(ours.pull(), Ok(Started::Conflicts));
+    }
+
+    #[test]
+    fn a_pull_says_that_stashed_changes_conflict_with_it() {
+        let (_dir, ours, theirs) = clones();
+        let d = ours.root();
+        git(d, &["config", "pull.rebase", "true"]);
+        git(d, &["config", "rebase.autoStash", "true"]);
+        commit(&theirs, "a", "theirs\n");
+        git(&theirs, &["push", "-q"]);
+        std::fs::write(d.join("a"), "mine\n").unwrap();
+        let said = format!("pulled 1 commit from origin/main into main, {STASH_CONFLICTS}");
+        assert_eq!(ours.pull(), Ok(Started::StashConflicts(said)));
+        assert_eq!(ours.unmerged().unwrap(), [Path::new("a")]);
     }
 
     #[test]

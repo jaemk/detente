@@ -1687,6 +1687,29 @@ fn rebase_continues_into_the_next_conflict(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_finished_rebase_shows_the_conflicts_of_stashed_changes(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["config", "rebase.autoStash", "true"]);
+    git(d, &["checkout", "-qb", "one", "topic~1"]);
+    std::fs::write(d.join("g"), "mine\n").unwrap();
+    git(d, &["rebase", "-q", "main"]);
+
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.simulate_keystrokes("alt-right");
+    go_on(cx);
+    let said = status(&view, cx);
+    let done = "rebase finished, but your uncommitted changes conflict with it";
+    assert!(said.starts_with(done), "{said}");
+    assert!(said.ends_with("stash too; 1 conflict left"), "{said}");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.operation, None);
+        assert_eq!(v.session.files[0].path, Path::new("g"));
+    });
+}
+
+#[gpui::test]
 fn rebase_skips_a_commit(cx: &mut TestAppContext) {
     let dir = two_conflicting_commits();
     let d = dir.path();

@@ -265,12 +265,11 @@ impl Repo {
         match self.git_with(&args, &env, &[]) {
             Ok(_) => {
                 let _ = std::fs::remove_dir_all(&dir);
-                Ok(Started::Done(
-                    match self.head_id().as_ref() == Some(&plan.head) {
-                        true => "the rebase changed nothing".into(),
-                        false => format!("rebased: the branch was at {}", &plan.head[..8]),
-                    },
-                ))
+                let same = self.head_id().as_ref() == Some(&plan.head);
+                Ok(self.went_through(match same {
+                    true => "the rebase changed nothing".into(),
+                    false => format!("rebased: the branch was at {}", &plan.head[..8]),
+                }))
             }
             Err(error) => self.stopped(error).map_err(failed),
         }
