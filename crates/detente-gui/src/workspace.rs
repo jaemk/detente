@@ -35,7 +35,7 @@ use crate::reopen::Reopen;
 use crate::restore::Waiting;
 use crate::run_page::RunTab;
 use crate::settings_view::SettingsView;
-use crate::test_run::TestRun;
+use crate::test_run::{State as TestState, TestRun};
 use crate::tours::Touring;
 use crate::{
     AcceptFinding, CloseTab, DismissFinding, GoBack, GoForward, MessageAgent, MoveTabToNextPane,
@@ -1908,6 +1908,31 @@ impl Workspace {
         notify(active, self.id, subject, title, &body, cx);
     }
 
+    /// Notifies that `run`'s tests ended.
+    pub(crate) fn notify_tests(
+        &mut self,
+        run: &Entity<TestRun>,
+        _: &crate::test_run::Finished,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The color of its tab's icon.
+        cx.notify();
+        let mut tabs = self.tabs();
+        let tab = tabs.find(|tab| matches!(&tab.view, View::TestRun(shown) if shown == run));
+        let Some(view) = tab.map(|tab| tab.id) else {
+            return;
+        };
+        let shown = run.read(cx);
+        let title = match shown.state {
+            TestState::Ended(detente_core::runs::End::Passed) => "detente: tests passed",
+            _ => "detente: tests failed",
+        };
+        let body = format!("{}: {}", shown.title(), shown.status());
+        let active = window.is_window_active();
+        notify(active, self.id, Subject::Tests(view), title, &body, cx);
+    }
+
     /// Shows what a clicked notification is about. A pull request whose checks finished is read.
     pub(crate) fn show_notified(
         &mut self,
@@ -1930,6 +1955,10 @@ impl Workspace {
                         diff.update(cx, |diff, cx| diff.read_finished_checks(window, cx));
                     }
                 }
+                return;
+            }
+            Subject::Tests(id) => {
+                let _ = self.focus_view(Some(id), None, window, cx);
                 return;
             }
         };
@@ -4254,7 +4283,7 @@ impl Workspace {
                 .child(
                     Icon::from(tab_icon(&tab.view, cx))
                         .xsmall()
-                        .text_color(muted),
+                        .text_color(tab_icon_color(&tab.view, cx).unwrap_or(muted)),
                 )
                 .when(self.by_agent(view), |d| {
                     d.child(
@@ -4576,6 +4605,14 @@ fn tab_icon(view: &View, cx: &gpui::App) -> IconName {
             Reopen::Issue { .. } => IconName::CircleDot,
             Reopen::Run { .. } => IconName::Play,
         },
+    }
+}
+
+/// The color of a tab's icon, when it says how what it shows went.
+fn tab_icon_color(view: &View, cx: &gpui::App) -> Option<gpui::Hsla> {
+    match view {
+        View::TestRun(run) => run.read(cx).color(cx),
+        _ => None,
     }
 }
 

@@ -15,8 +15,8 @@ use detente_gui::hidden::HiddenTrees;
 use detente_gui::instance::Instance;
 use detente_gui::test_run::{State, TestRun};
 use detente_gui::workspace::{View, Workspace};
-use detente_gui::{Confirm, RunTests, SelectNext, SelectPrevious};
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use detente_gui::{Confirm, RunFailedTests, RunTests, SelectNext, SelectPrevious};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use serde_json::json;
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -181,6 +181,102 @@ fn the_work_trees_tests_run_in_a_tab_whose_places_open(cx: &mut TestAppContext) 
         assert_eq!(run.lines.last().map(String::as_str), Some("fine"));
         assert!(run.places.is_empty() && run.selected.is_none());
     });
+}
+
+#[gpui::test]
+fn the_tests_that_failed_are_counted_listed_and_run_again(cx: &mut TestAppContext) {
+    // Stands for cargo: what it writes is by the tests asked for.
+    let bin = tempfile::tempdir().unwrap();
+    let cargo = bin.path().join("cargo");
+    let script = "#!/bin/sh
+if [ \"$3\" = --exact ]; then
+    echo \"test $4 ... ok\"; echo \"test $5 ... FAILED\"; echo
+    echo \"---- $5 stdout ----\"; echo 'panicked at a.rs:3:1'; echo
+    echo 'test result: FAILED. 1 passed; 1 failed; 0 ignored'
+    exit 101
+fi
+echo 'warning: unused'; echo ' --> a.rs:1:1'
+echo 'test a ... ok'; echo 'test b ... FAILED'; echo 'test c ... FAILED'; echo
+echo '---- b stdout ----'; echo 'panicked at a.rs:2:3'; echo
+echo '---- c stdout ----'; echo 'no place'; echo
+echo 'failures:'; echo '    b'; echo '    c'; echo
+echo 'test result: FAILED. 1 passed; 2 failed; 0 ignored'; echo 'see a.rs:1:1'
+exit 101
+";
+    std::fs::write(&cargo, script).unwrap();
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let command = format!("{} test", cargo.display());
+    let mut s = setup(&command, cx);
+    s.vcx.dispatch_action(RunTests);
+    let run = s.shown();
+    s.wait(&run, ended);
+    let selected = |s: &mut Setup| {
+        s.vcx.run_until_parked();
+        s.vcx.update(|_, cx| {
+            let run = run.read(cx);
+            (run.lines[run.selected.unwrap()].clone(), run.failure)
+        })
+    };
+    let status = |s: &mut Setup| s.vcx.update(|_, cx| run.read(cx).status());
+    assert!(status(&mut s).starts_with("2 failed, 1 passed in "));
+    assert_eq!(selected(&mut s), ("panicked at a.rs:2:3".into(), Some(0)));
+    let click = |s: &mut Setup, selector: &'static str| {
+        s.vcx.run_until_parked();
+        let at = s.vcx.debug_bounds(selector).unwrap().center();
+        s.vcx.simulate_click(at, Modifiers::none());
+        s.vcx.run_until_parked();
+    };
+    // One that names no place shows where it is said to have failed.
+    click(&mut s, "failed-test-1");
+    assert_eq!(selected(&mut s), ("---- c stdout ----".into(), Some(1)));
+    click(&mut s, "failed-test-0");
+    assert_eq!(selected(&mut s).1, Some(0));
+
+    // A command of a path is not known to be cargo's.
+    s.vcx.update(|_, cx| assert_eq!(run.read(cx).again(), None));
+    let path = format!("PATH={}:$PATH", bin.path().display());
+    let command = format!("{path} cargo test");
+    s.vcx.update(|window, cx| {
+        run.update(cx, |run, cx| {
+            let command = command.clone();
+            (run.command).update(cx, |input, cx| input.set_value(command, window, cx));
+            run.start(window, cx);
+        })
+    });
+    s.wait(&run, ended);
+    s.vcx.run_until_parked();
+    s.vcx.dispatch_action(RunFailedTests);
+    s.wait(&run, |run| ended(run) && run.only_failed);
+    assert!(status(&mut s).starts_with("1 failed, 1 passed in "));
+    s.vcx.update(|_, cx| {
+        let run = run.read(cx);
+        assert_eq!(run.results.failures()[0].name, "c");
+        // The box keeps the command for all of them, and what failed is run of that.
+        assert_eq!(run.command.read(cx).value(), command);
+        let again = format!("{command} -- --exact c");
+        assert_eq!(run.again(), Some(again));
+    });
+
+    // Behind other windows it says when it ends, and a click shows its tab.
+    assert_eq!(s.vcx.cx.shown_system_notifications(), []);
+    s.vcx.dispatch_action(Confirm);
+    assert_eq!(s.code_shown().0.line, 2);
+    s.vcx.deactivate_window();
+    (s.vcx).update(|window, cx| run.update(cx, |run, cx| run.start_failed(window, cx)));
+    s.wait(&run, ended);
+    s.vcx.run_until_parked();
+    let told = s.vcx.cx.shown_system_notifications();
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].title, "detente: tests failed");
+    assert!(told[0].body.contains(": 1 failed, 1 passed in "));
+    s.vcx
+        .cx
+        .simulate_system_notification_response(gpui::SystemNotificationResponse {
+            tag: told[0].tag.clone(),
+            action_id: None,
+        });
+    assert_eq!(s.shown(), run);
 }
 
 #[gpui::test]

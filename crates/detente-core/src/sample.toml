@@ -24,7 +24,7 @@
 
 [notify]               # desktop notifications
 # agent = true         # a question, tour, or patch from the agent
-# checks = true        # the checks of the pull request in front finished
+# checks = true        # the checks of the pull request in front, or tests you ran, finished
 # reviews = true       # your review is asked for, a reply in a thread of yours, or a review of
                        # your pull request
 

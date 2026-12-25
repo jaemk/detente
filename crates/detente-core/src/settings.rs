@@ -332,7 +332,7 @@ pub struct Tests {
 pub struct Notify {
     /// A question, tour, or patch from the agent.
     pub agent: bool,
-    /// The checks of the pull request in front finished.
+    /// The checks of the pull request in front, or tests the user ran, finished.
     pub checks: bool,
     /// A review asked of you, a reply in a thread of yours, or a review of your pull request.
     pub reviews: bool,

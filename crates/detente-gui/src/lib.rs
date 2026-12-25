@@ -355,6 +355,8 @@ actions!(
         /// Run the tests of the pull request in front, else of the shown repository's work tree,
         /// in a tab (REVIEW-12).
         RunTests,
+        /// Run again only the tests that failed in the run shown.
+        RunFailedTests,
         /// Show the shown repository's commit graph (GITOPS-8).
         ShowGraph,
         /// List branches to merge one into the one checked out (GITOPS-5).
@@ -1539,6 +1541,7 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Compare With...", CompareWith),
                 MenuItem::action("Mark Work Tree Reviewed", MarkReviewed),
                 MenuItem::action("Run Tests", RunTests),
+                MenuItem::action("Run Failed Tests Again", RunFailedTests),
                 MenuItem::separator(),
                 MenuItem::action("Mark File Viewed", ToggleViewed),
                 MenuItem::action("Mark File Viewed and Go to Next", MarkViewedAndNext),
