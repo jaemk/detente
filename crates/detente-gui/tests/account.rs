@@ -332,6 +332,7 @@ fn a_log_that_cannot_be_read_links_to_github(cx: &mut TestAppContext) {
         job: 7,
         name: "build".into(),
         step: None,
+        failed: false,
     });
     click(vcx, "notice-page");
     assert_eq!(

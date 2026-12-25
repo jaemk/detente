@@ -2551,7 +2551,7 @@ impl Workspace {
     }
 
     /// Reads the log of job `show.job` off the UI thread and shows it in a code view, at its
-    /// first error (REVIEW-2).
+    /// first error or at a step (REVIEW-2).
     fn show_check_log(
         &mut self,
         show: &crate::ShowCheckLog,
@@ -2564,6 +2564,7 @@ impl Workspace {
             job,
             name,
             step,
+            failed,
         } = show.clone();
         let connect = cx.default_global::<crate::diff::GitHub>().clone();
         let page = format!("{}/runs/{job}", repository.url());
@@ -2573,7 +2574,9 @@ impl Workspace {
             let mut client = connect.0(&repository.host)?;
             let (log, line) = client.check_log_since(&repository, job, step.as_deref())?;
             let log = JobLog::new(&log);
-            let line = line.map(|line| log.row_of(line)).or(log.first_error);
+            let began = line.map(|line| log.row_of(line));
+            let error = began.filter(|_| failed).and_then(|row| log.error_from(row));
+            let line = error.or(began).or(log.first_error);
             Ok::<_, String>((repo, log, line))
         });
         self.tell(format!("reading the log of {name}..."), cx);

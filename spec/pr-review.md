@@ -784,7 +784,8 @@ Built: a tab of a run (`crates/detente-gui/src/run_page.rs`, read by `Client::ac
 requests, and commit, how long it ran, its jobs, those that failed first, with their steps and logs, its artifacts (which open
 in the browser: GitHub serves them to those signed in), and each environment it waits to deploy to,
 with who can approve it. A step opens the job's log at the line where it began
-(`Client::check_log_since`, by the times of the log's lines), and Show Log at the first error. Buttons approve or reject a
+(`Client::check_log_since`, by the times of the log's lines), one that failed at its first error
+(`JobLog::error_from`), and Show Log at that of the first step that failed. Buttons approve or reject a
 deployment with a comment, let a run of a contributor new to the repository start, cancel the run,
 and start all of it, its failed jobs, or one job again. Those that start or stop a run are left out
 for a user without write access (`Client::can_write`), and shown when that could not be read. Rejecting, approving a deployment, and

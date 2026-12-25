@@ -76,6 +76,13 @@ impl JobLog {
         read
     }
 
+    /// The row of the first error at `row` or after it.
+    pub fn error_from(&self, row: usize) -> Option<usize> {
+        let mut marks = self.marks.iter();
+        let found = marks.find(|(at, mark)| *at >= row && *mark == Mark::Error);
+        found.map(|(at, _)| *at)
+    }
+
     /// The row here of row `at` of the log as Actions has it: the next one's when it is left out.
     pub fn row_of(&self, at: usize) -> usize {
         at - self.left_out.partition_point(|out| *out < at)
@@ -119,6 +126,8 @@ mod tests {
         assert_eq!(log.first_error, Some(9));
         // The second step's title, and a line left out.
         assert_eq!((log.row_of(0), log.row_of(5), log.row_of(7)), (0, 4, 6));
+        let from = [0, 4, 11, 12].map(|row| log.error_from(row));
+        assert_eq!(from, [Some(3), Some(9), Some(11), None]);
     }
 
     #[test]
