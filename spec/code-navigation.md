@@ -223,7 +223,10 @@ Language Server starts it in any case. Definitions (NAVIGA-1, NAVIGA-4)
 and references (NAVIGA-2) ask the running server first (in a diff of the work tree too, REVIEW-8), sending the shown text (unsaved edits
 included) when it changed; an empty answer, an error, or none within 5 seconds falls back to the
 search, as does a server still starting. References outside the work tree (a dependency's, the
-standard library's) are left out; definitions there open as NAVIGA-1 says. Positions are converted between the editor's characters and
+standard library's) are left out; definitions there open as NAVIGA-1 says. What a search found says
+so in the status and in the title of the list, in files and in diffs, with why no server answered (`lsp::ByName`):
+`3 references to helper by name (the language server is starting)`. In another revision, which no server
+reads, it says `by name` alone. Positions are converted between the editor's characters and
 the server's UTF-8 or UTF-16 units (`detente_core::lsp::Client`, tests in
 `crates/detente-core/src/lsp/tests.rs` and `crates/detente-gui/tests/lsp.rs`). The servers
 and their commands are WORKSP-12's `[lsp]` settings.

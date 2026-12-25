@@ -2367,16 +2367,18 @@ impl Workspace {
                         format!("no definition of {name} in {shown}")
                     }
                     Ok(found) => {
+                        let by = crate::lsp::found_by(found.by_name);
                         let (mut found, read) = (found.places, found.read);
                         found.sort_by_key(|l| l.path != here);
                         let status = match found.as_slice() {
-                            many if listed => {
-                                format!("{name}: {} {} in {shown}", many.len(), wanted_ask.noun())
+                            [to] if !listed => {
+                                let (path, line) = (to.path.display(), to.line + 1);
+                                format!("{name}: {path}:{line} in {shown}{by}")
                             }
-                            [to] => {
-                                format!("{name}: {}:{} in {shown}", to.path.display(), to.line + 1)
+                            many => {
+                                let (n, noun) = (many.len(), wanted_ask.noun());
+                                format!("{name}: {n} {noun} in {shown}{by}")
                             }
-                            many => format!("{name}: {} definitions in {shown}", many.len()),
                         };
                         if moved {
                             format!("{status} (not opened: the focus moved)")
@@ -2388,13 +2390,9 @@ impl Workspace {
                                     if (found.len() > 1 || listed)
                                         && let Some(code) = this.view(view).cloned()
                                     {
+                                        let what = format!("{what} {name}{by}");
                                         code.update(cx, |code, cx| {
-                                            let count = found.len();
-                                            code.choose(found, window, cx);
-                                            if listed {
-                                                code.status = format!("{count} {what} {name}");
-                                                code.choices_title = code.status.clone();
-                                            }
+                                            code.choose(found, &what, window, cx);
                                         });
                                     }
                                     status
@@ -3559,17 +3557,11 @@ impl Workspace {
         );
         match shown {
             Ok(view) => {
-                if (event.found.len() > 1 || event.listed.is_some())
+                if (event.found.len() > 1 || event.listed)
                     && let Some(code) = self.view(view).cloned()
                 {
                     let found = event.found.clone();
-                    code.update(cx, |code, cx| {
-                        code.choose(found, window, cx);
-                        if let Some(title) = event.listed.clone() {
-                            code.status = title.clone();
-                            code.choices_title = title;
-                        }
-                    });
+                    code.update(cx, |code, cx| code.choose(found, &event.what, window, cx));
                 }
             }
             Err(error) => conflicts.update(cx, |conflicts, cx| {

@@ -27,9 +27,10 @@ pub struct ShowDefinitions {
     pub repo: Repo,
     pub rev: Option<String>,
     pub found: Vec<Location>,
-    /// What the picker is titled when what was found is not gone to but listed, as references
-    /// are.
-    pub listed: Option<String>,
+    /// What they are: `references to x in HEAD`.
+    pub what: String,
+    /// Whether one alone is listed too rather than gone to, as references are.
+    pub listed: bool,
 }
 
 impl gpui::EventEmitter<ShowDefinitions> for ConflictView {}
@@ -206,22 +207,23 @@ impl ConflictView {
                 };
                 let shown = found.shown();
                 let count = found.places.len();
-                let listed = (ask != Ask::Definitions)
-                    .then(|| format!("{count} {} {name} in {shown}", ask.of()));
-                this.status = match (found.places.as_slice(), &listed) {
-                    ([], None) => format!("no definition of {name} in {shown}"),
-                    ([], Some(_)) => format!("no {} {name} in {shown}", ask.of()),
-                    ([to], None) => {
+                let listed = ask != Ask::Definitions;
+                let what = format!("{} {name} in {shown}", ask.of());
+                this.status = match found.places.as_slice() {
+                    [] if listed => format!("no {what}"),
+                    [] => format!("no definition of {name} in {shown}"),
+                    [to] if !listed => {
                         format!("{name}: {}:{} in {shown}", to.path.display(), to.line + 1)
                     }
-                    (_, None) => format!("{name}: {count} definitions in {shown}"),
-                    (_, Some(listed)) => listed.clone(),
+                    _ if listed => format!("{count} {what}"),
+                    _ => format!("{name}: {count} definitions in {shown}"),
                 };
                 if count > 0 {
                     cx.emit(ShowDefinitions {
                         repo: found.repo,
                         rev: found.rev,
                         found: found.places,
+                        what,
                         listed,
                     });
                 }
@@ -324,7 +326,8 @@ impl ConflictView {
                 repo: open.repo,
                 rev: open.rev,
                 found: vec![to.clone()],
-                listed: None,
+                what: "definitions".into(),
+                listed: false,
             });
         }
         cx.notify();

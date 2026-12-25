@@ -389,12 +389,13 @@ impl DiffView {
                     Err(error) => return this.status = Some(error),
                 };
                 found.places.sort_by_key(|to| to.path != here);
+                let by = crate::lsp::found_by(found.by_name);
                 this.status = Some(match found.places.len() {
                     _ if found.outside => format!("{name} is defined outside the work tree"),
                     0 => format!("no definition of {name} in {shown}"),
                     // It opens, and takes the focus, only where it was asked.
                     _ if window.focused(cx) != focused || this.path() != here => {
-                        format!("definition of {name} (not shown: you went on)")
+                        format!("definition of {name}{by} (not shown: you went on)")
                     }
                     count => {
                         this.glance.peek = Some(Peeking {
@@ -405,8 +406,8 @@ impl DiffView {
                         window.focus(&this.glance.focus, cx);
                         this.read_peek(cx);
                         match count {
-                            1 => format!("definition of {name} in {shown}"),
-                            _ => format!("{count} definitions of {name} in {shown}"),
+                            1 => format!("definition of {name} in {shown}{by}"),
+                            _ => format!("{count} definitions of {name} in {shown}{by}"),
                         }
                     }
                 });

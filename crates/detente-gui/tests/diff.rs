@@ -2225,13 +2225,13 @@ fn definitions_open_from_the_revision_of_the_row(cx: &mut TestAppContext) {
     assert_eq!(code, Some((2, Some(base.clone()), "b.rs".into(), 1, 0)));
     assert_eq!(
         status,
-        format!("main: b.rs:2 in {}", &base[..base.len().min(7)])
+        format!("main: b.rs:2 in {} by name", &base[..base.len().min(7)])
     );
 
     // An added line is in the work tree; the shown file's definition comes first.
     let (code, status) = definition(cx, added, "fresh");
     assert_eq!(code, Some((3, None, "b.rs".into(), 0, 2)));
-    assert_eq!(status, "fresh: 2 definitions in the work tree");
+    assert_eq!(status, "fresh: 2 definitions in the work tree by name");
 
     let (_, status) = definition(cx, added, "nowhere");
     assert_eq!(status, "no definition of nowhere in the work tree");
@@ -2296,11 +2296,11 @@ fn definitions_open_from_the_revision_of_the_row(cx: &mut TestAppContext) {
     };
     assert_eq!(
         at_caret(vcx, added, 4, "f12"),
-        "fresh: 2 definitions in the work tree"
+        "fresh: 2 definitions in the work tree by name (no language server)"
     );
     assert_eq!(
         at_caret(vcx, added, 0, "right right right f12"),
-        "fresh: 2 definitions in the work tree",
+        "fresh: 2 definitions in the work tree by name (no language server)",
         "the caret moved by keys"
     );
     assert_eq!(
@@ -2309,19 +2309,20 @@ fn definitions_open_from_the_revision_of_the_row(cx: &mut TestAppContext) {
     );
     assert_eq!(
         at_caret(vcx, added, 5, "shift-f12"),
-        "fresh: 3 references in the work tree"
+        "fresh: 3 references in the work tree by name (no language server)"
     );
     let (choices, status) = vcx.update(|_, cx| {
         let ws = w.workspace.read(cx);
         let code = ws.active_view().unwrap().code().unwrap().read(cx);
         (code.choices.len(), code.status.clone())
     });
-    assert_eq!((choices, status.as_str()), (3, "3 references to fresh"));
+    let listed = "3 references to fresh by name (no language server)";
+    assert_eq!((choices, status.as_str()), (3, listed));
 
     // Escape removes the caret, and F12 shows the line again.
     assert_eq!(
         at_caret(vcx, added, 4, "escape f12"),
-        "fresh: 3 references in the work tree",
+        "fresh: 3 references in the work tree by name (no language server)",
         "no search ran"
     );
     assert_eq!(code(vcx), (None, "b.rs".into(), 0));
@@ -2380,7 +2381,7 @@ fn definitions_open_from_the_revision_of_the_row(cx: &mut TestAppContext) {
     assert_eq!(shown, Some(2));
     assert_eq!(
         status,
-        "fresh: 2 definitions in the work tree (not opened: the focus moved)"
+        "fresh: 2 definitions in the work tree by name (not opened: the focus moved)"
     );
 }
 

@@ -48,7 +48,7 @@ use place::Landing;
 pub use place::Visited;
 pub use symbols::RunTestAt;
 
-use crate::lsp::Ask;
+use crate::lsp::{Ask, ByName, found_by};
 use crate::peek::Peek;
 use crate::picture::{self, Picture};
 use crate::{
@@ -101,10 +101,18 @@ struct Definitions {
     rev: Option<String>,
     /// The file shown, ranked first among candidates.
     path: Rc<RefCell<PathBuf>>,
-    /// The candidates of the last request, ranked.
-    found: Rc<RefCell<Vec<Location>>>,
+    found: Rc<RefCell<Defined>>,
     /// The view, told while a search runs and when it finds nothing.
     view: WeakEntity<CodeView>,
+}
+
+/// What the last request for a definition found.
+#[derive(Default)]
+struct Defined {
+    name: String,
+    by_name: Option<ByName>,
+    /// The candidates, ranked.
+    places: Vec<Location>,
 }
 
 impl DefinitionProvider for Definitions {
@@ -141,15 +149,17 @@ impl DefinitionProvider for Definitions {
             self.path.borrow().clone(),
         );
         // The language server that reads the revision answers first (NAVIGA-8).
-        let client = crate::hidden::root(&repo, rev.as_deref(), cx)
-            .and_then(|root| crate::lsp::running(&root, &here, cx));
+        let root = crate::hidden::root(&repo, rev.as_deref(), cx);
+        let client = crate::lsp::reading(root.as_deref(), &here, cx);
         let file = here.clone();
         let query = name.clone();
-        // An empty answer from the server: defined outside the work tree only.
         let search = cx.background_spawn(async move {
-            let found = match crate::lsp::ask(client, Ask::Definitions, &file, &text, offset) {
-                Some(found) => Ok((found.is_empty(), found)),
-                None => repo.definitions(rev.as_deref(), &query).map(|f| (false, f)),
+            let asked = client.and_then(|client| {
+                crate::lsp::ask(&client, Ask::Definitions, &file, &text, offset)
+            });
+            let found = match asked {
+                Ok(found) => Ok((None, found)),
+                Err(why) => (repo.definitions(rev.as_deref(), &query)).map(|f| (Some(why), f)),
             };
             let read = match &found {
                 Ok((_, found)) => read_outside(found),
@@ -179,7 +189,8 @@ impl DefinitionProvider for Definitions {
                         view.searching = None;
                         view.read_ahead = read;
                         match &found {
-                            Ok((true, _)) => {
+                            // An empty answer from the server: defined outside the work tree only.
+                            Ok((None, f)) if f.is_empty() => {
                                 view.status = format!("{name} is defined outside the work tree")
                             }
                             Ok((_, f)) if f.is_empty() => {
@@ -196,10 +207,14 @@ impl DefinitionProvider for Definitions {
                 // Cancelled, or another search started: its result is not shown.
                 (false, _) => Ok(Vec::new()),
                 (true, Err(error)) => Err(error),
-                (true, Ok((_, mut found))) => {
-                    found.sort_by_key(|l| l.path != here);
-                    *shared.borrow_mut() = found.clone();
-                    Ok(links(found))
+                (true, Ok((by_name, mut places))) => {
+                    places.sort_by_key(|l| l.path != here);
+                    *shared.borrow_mut() = Defined {
+                        name,
+                        by_name,
+                        places: places.clone(),
+                    };
+                    Ok(links(places))
                 }
             };
             let _ = sent.send(links).await;
@@ -711,7 +726,7 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> Self {
         let shown = Rc::new(RefCell::new(PathBuf::new()));
-        let found = Rc::new(RefCell::new(Vec::new()));
+        let found = Rc::new(RefCell::new(Defined::default()));
         let view = cx.entity().downgrade();
         let provider = Rc::new(Definitions {
             repo: repo.clone(),
@@ -981,9 +996,15 @@ impl CodeView {
         self.repo.read(self.rev.as_deref(), path).ok()
     }
 
-    /// Shows `choices` to pick a definition from.
-    pub fn choose(&mut self, choices: Vec<Location>, window: &mut Window, cx: &mut Context<Self>) {
-        self.list_choices(choices, cx);
+    /// Shows `choices`, which are `what` (`references to x`), to pick one from.
+    pub fn choose(
+        &mut self,
+        choices: Vec<Location>,
+        what: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.list_choices(choices, what, cx);
         window.focus(&self.picker, cx);
     }
 
@@ -992,10 +1013,10 @@ impl CodeView {
         !self.choices.is_empty() || self.finding
     }
 
-    /// Lists `choices` to pick a definition from, leaving the focus where it is.
-    fn list_choices(&mut self, choices: Vec<Location>, cx: &mut Context<Self>) {
+    /// Lists `choices`, which are `what`, to pick one from, leaving the focus where it is.
+    fn list_choices(&mut self, choices: Vec<Location>, what: &str, cx: &mut Context<Self>) {
         self.close_find();
-        self.status = format!("{} definitions", choices.len());
+        self.status = format!("{} {what}", choices.len());
         self.choices_title = self.status.clone();
         self.found_query.clear();
         self.list(choices, None, cx);
@@ -1033,19 +1054,19 @@ impl CodeView {
     }
 
     /// What a language server is asked about the cursor's symbol: the server for the shown
-    /// file, if one runs that reads this revision, the file, its text, and the cursor's byte
-    /// offset.
+    /// file, if one runs that reads this revision, else why names are searched for, the file, its
+    /// text, and the cursor's byte offset.
     fn at_cursor(
         &self,
         cx: &App,
     ) -> (
-        Option<Arc<detente_core::lsp::Client>>,
+        Result<Arc<detente_core::lsp::Client>, ByName>,
         PathBuf,
         String,
         usize,
     ) {
         let path = self.shown.borrow().clone();
-        let client = (self.server_root(cx)).and_then(|root| crate::lsp::running(&root, &path, cx));
+        let client = crate::lsp::reading(self.server_root(cx).as_deref(), &path, cx);
         let editor = self.editor.read(cx);
         (client, path, editor.text().to_string(), editor.cursor())
     }
@@ -1066,11 +1087,14 @@ impl CodeView {
         let (client, path, text, offset) = self.at_cursor(cx);
         let found = cx.background_spawn(async move {
             if !ask.searched() {
-                return crate::lsp::ask_server(client, ask, &path, &text, offset);
+                return crate::lsp::ask_server(client.ok(), ask, &path, &text, offset)
+                    .map(|found| (None, found));
             }
-            match crate::lsp::ask(client, ask, &path, &text, offset) {
-                Some(found) => Ok(found),
-                None => (repo.references(rev.as_deref(), &query)).map_err(|e| e.to_string()),
+            match client.and_then(|client| crate::lsp::ask(&client, ask, &path, &text, offset)) {
+                Ok(found) => Ok((None, found)),
+                Err(why) => (repo.references(rev.as_deref(), &query))
+                    .map(|found| (Some(why), found))
+                    .map_err(|e| e.to_string()),
             }
         });
         self.search_id += 1;
@@ -1097,19 +1121,17 @@ impl CodeView {
                     return;
                 }
                 match found {
-                    Ok(found) if found.is_empty() => {
+                    Ok((_, found)) if found.is_empty() => {
                         this.status = format!("no {} {name}", ask.of());
                     }
-                    Ok(found) => {
-                        let n = found.len();
+                    Ok((by_name, found)) => {
+                        let what = format!("{} {name}{}", ask.of(), found_by(by_name));
                         match moved {
-                            true => this.list_choices(found, cx),
-                            false => this.choose(found, window, cx),
+                            true => this.list_choices(found, &what, cx),
+                            false => this.choose(found, &what, window, cx),
                         }
                         this.found_query = name.clone();
                         this.found_word = true;
-                        this.status = format!("{n} {} {name}", ask.of());
-                        this.choices_title = this.status.clone();
                     }
                     Err(error) => this.status = error,
                 }
@@ -1131,9 +1153,12 @@ impl CodeView {
         let (repo, rev, query) = (self.repo.clone(), self.rev.clone(), name.clone());
         let (client, path, text, offset) = self.at_cursor(cx);
         let found = cx.background_spawn(async move {
-            match crate::lsp::ask(client, Ask::Definitions, &path, &text, offset) {
-                Some(found) => Ok((found.is_empty(), found)),
-                None => repo.definitions(rev.as_deref(), &query).map(|f| (false, f)),
+            let asked = client.and_then(|client| {
+                crate::lsp::ask(&client, Ask::Definitions, &path, &text, offset)
+            });
+            match asked {
+                Ok(found) => Ok((None, found)),
+                Err(why) => (repo.definitions(rev.as_deref(), &query)).map(|f| (Some(why), f)),
             }
         });
         self.search_id += 1;
@@ -1162,17 +1187,18 @@ impl CodeView {
                     return;
                 }
                 match found {
-                    Ok((true, _)) => {
+                    Ok((None, found)) if found.is_empty() => {
                         this.status = format!("{name} is defined outside the work tree");
                     }
                     Ok((_, found)) if found.is_empty() => {
                         this.status = format!("no definition of {name}");
                     }
-                    Ok((_, mut found)) => {
+                    Ok((by_name, mut found)) => {
                         found.sort_by_key(|l| l.path != this.location.path);
+                        let by = found_by(by_name);
                         this.status = match found.len() {
-                            1 => format!("definition of {name}"),
-                            n => format!("{n} definitions of {name}"),
+                            1 => format!("definition of {name}{by}"),
+                            n => format!("{n} definitions of {name}{by}"),
                         };
                         if moved {
                             this.status.push_str(" (not shown: the focus moved)");
@@ -1404,9 +1430,12 @@ impl CodeView {
     /// [`Repo::symbols`] finds. A search another one replaced is dropped when it finishes.
     fn symbols_run(&mut self, query: String, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let (repo, rev) = (self.repo.clone(), self.rev.clone());
-        let clients = (self.server_root(cx).zip(crate::lsp::servers(cx)))
-            .map(|(root, servers)| servers.clients(&root))
+        let root = self.server_root(cx);
+        let clients = (root.as_deref().zip(crate::lsp::servers(cx)))
+            .map(|(root, servers)| servers.clients(root))
             .unwrap_or_default();
+        let shown = crate::lsp::reading(root.as_deref(), &self.shown.borrow(), cx);
+        let none = shown.err().unwrap_or(ByName::NoServer);
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(FIND_DELAY).await;
             if this
@@ -1419,16 +1448,11 @@ impl CodeView {
             let found = cx
                 .background_executor()
                 .spawn(async move {
-                    let found = detente_core::lsp::workspace_symbols(
-                        &clients,
-                        &asked,
-                        FIND_LIMIT,
-                        crate::lsp::WAIT,
-                    );
-                    if let Some(found) = found.filter(|found| !found.is_empty()) {
-                        return Ok((found, true));
+                    match crate::lsp::symbols(&clients, none, &asked, FIND_LIMIT) {
+                        Ok(found) => Ok((None, found)),
+                        Err(why) => (repo.symbols(rev.as_deref(), &asked, FIND_LIMIT))
+                            .map(|found| (Some(why), found)),
                     }
-                    (repo.symbols(rev.as_deref(), &asked, FIND_LIMIT)).map(|found| (found, false))
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -1438,11 +1462,9 @@ impl CodeView {
                 this.searching = None;
                 let pick = std::mem::take(&mut this.pick_found);
                 match found {
-                    Ok((found, served)) => {
-                        this.choices_title = match (found.len(), served) {
-                            (n, true) => format!("Symbols: {n} from the language server"),
-                            (n, false) => format!("Symbols: {n} by name"),
-                        };
+                    Ok((by_name, found)) => {
+                        let by = by_name.map_or(" from the language server", ByName::said);
+                        this.choices_title = format!("Symbols: {}{by}", found.len());
                         this.found_query = query.clone();
                         this.found_word = false;
                         this.list_symbols(found, cx);
@@ -3113,7 +3135,7 @@ fn on_address(editor: &EditorState) -> bool {
 /// after the editor's update ends. A web address is opened.
 fn follow(
     view: WeakEntity<CodeView>,
-    found: &[Location],
+    found: &Defined,
     params: &ShowDocumentParams,
     window: &mut Window,
     cx: &mut App,
@@ -3131,17 +3153,21 @@ fn follow(
         line: at.line as usize,
         column: at.character as usize,
     };
-    let choices = if found.len() > 1 && found.first() == Some(&to) {
-        found.to_vec()
+    let choices = if found.places.len() > 1 && found.places.first() == Some(&to) {
+        found.places.clone()
     } else {
         Vec::new()
     };
+    let (name, by) = (found.name.clone(), found_by(found.by_name));
     window.defer(cx, move |window, cx| {
         let _ = view.update(cx, |view, cx| {
             if choices.is_empty() {
-                view.navigate(to, window, cx);
+                view.navigate(to.clone(), window, cx);
+                if !by.is_empty() && view.location == to {
+                    view.status = format!("definition of {name}{by}");
+                }
             } else {
-                view.choose(choices, window, cx);
+                view.choose(choices, &format!("definitions of {name}{by}"), window, cx);
             }
             cx.notify();
         });
@@ -3719,7 +3745,7 @@ pub fn open_choices(
     crate::open_window("detente", cx, move |window, cx| {
         let mut code = CodeView::new(repo, rev, first, window, cx);
         if !choices.is_empty() {
-            code.choose(choices, window, cx);
+            code.choose(choices, "definitions", window, cx);
         }
         let this = cx.entity().downgrade();
         let saving = this.clone();

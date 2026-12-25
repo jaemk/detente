@@ -545,6 +545,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in view lands a third down it, not near its bottom edge, and one in view is gone to without scrolling.
 - A language server that hangs, or is slow to read, does not hold up the window while a file is typed in,
   shown, or closed. One that does not shut down when asked is killed.
+- Definitions, references, and symbols found by searching for the name say so, and why: no language server, one
+  that is starting, or one that did not answer or found none. They looked like the language server's.
 - Go to Symbol lists functions, constants, and the like with rust-analyzer. It listed types only when one
   matched. Exact names come first, also with a language server, and several servers are asked at once.
 - A language server that stopped said nothing, and was started again without end, or not at all. The status
