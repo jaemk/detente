@@ -2,7 +2,7 @@
 //! the timeline of events, with a box for a top-level comment (REVIEW-2).
 
 use crate::chrome::PathText;
-use detente_core::github::{Check, Event, PullRequest};
+use detente_core::github::{Check, Event, PullRequest, ReviewThread, Reviewer};
 use detente_core::outbox::Write;
 use detente_core::recent::Section;
 use gpui::assets::IconName;
@@ -92,7 +92,9 @@ fn event_icon(event: &Event) -> IconName {
 /// An avatar, or an icon in the same space, leading a row.
 fn lead(event: &Event, badge: crate::avatars::Badge, color: Hsla) -> AnyElement {
     match event {
-        Event::Review { .. } | Event::Comment { .. } => badge.into_any_element(),
+        Event::Review { .. } | Event::Comment { .. } | Event::Commit { .. } => {
+            badge.into_any_element()
+        }
         event => div()
             .flex_none()
             .size(px(18.))
@@ -103,6 +105,9 @@ fn lead(event: &Event, badge: crate::avatars::Badge, color: Hsla) -> AnyElement 
             .into_any_element(),
     }
 }
+
+/// The most resolved threads the conversation lists without being asked to.
+const RESOLVED_LISTED: usize = 5;
 
 /// A place in a pull request to go to once it is read.
 #[derive(Debug, Clone)]
@@ -530,6 +535,7 @@ impl DiffView {
             .unwrap_or_default();
         let head = v_flex()
             .id(("thread-link", i))
+            .debug_selector(move || format!("thread-link-{i}"))
             .px_1()
             .rounded_md()
             .cursor_pointer()
@@ -695,12 +701,14 @@ impl DiffView {
         let theme = cx.theme();
         [
             (
+                Reviewer::approves as fn(&Reviewer) -> bool,
                 "approved",
                 "Approved by",
                 IconName::CircleCheck,
                 theme.success,
             ),
             (
+                Reviewer::against,
                 "changes_requested",
                 "Changes requested by",
                 IconName::CircleX,
@@ -708,9 +716,9 @@ impl DiffView {
             ),
         ]
         .into_iter()
-        .filter_map(|(state, what, icon, color)| {
+        .filter_map(|(is, state, what, icon, color)| {
             let names: Vec<&str> = (pull.reviewers.iter())
-                .filter(|r| r.state.as_deref() == Some(state))
+                .filter(|r| is(r))
                 .map(|r| r.name.as_str())
                 .collect();
             if names.is_empty() {
@@ -940,9 +948,31 @@ impl DiffView {
             );
         }
         let count = pull.threads.len();
+        // Many threads done with would push the timeline out of view.
+        let done =
+            |thread: &ReviewThread| thread.resolved && !self.pr.panel_threads.contains(&thread.id);
+        let done_count = pull.threads.iter().filter(|t| done(t)).count();
+        let fold_done = done_count > RESOLVED_LISTED && !self.pr.unresolved_only;
+        let hide_done = fold_done && !self.pr.resolved_shown;
         let links: Vec<_> = (0..count)
+            .filter(|&i| !(hide_done && done(&pull.threads[i])))
             .filter_map(|i| self.panel_thread(i, false, cx))
             .collect();
+        let done_button = fold_done.then(|| {
+            let shown = self.pr.resolved_shown;
+            Button::new("resolved-threads")
+                .debug_selector(|| "resolved-threads".into())
+                .ghost()
+                .xsmall()
+                .label(match shown {
+                    true => "Hide the resolved ones".to_owned(),
+                    false => format!("Show {done_count} resolved"),
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.pr.resolved_shown = !shown;
+                    cx.notify();
+                }))
+        });
         let edit_buttons =
             (self.pr.editing_pull).then(|| self.pull_edit_buttons("description", cx));
         let theme = cx.theme();
@@ -1137,7 +1167,23 @@ impl DiffView {
                 .gap_1()
                 .child(titled(section, folded, count, Pick::Reviewer, cx))
                 .children(listed.iter().map(|reviewer| {
-                    let state = reviewer.state.clone().unwrap_or("requested".into());
+                    let state = match reviewer.still_against {
+                        true => "changes_requested".into(),
+                        false => reviewer.state.clone().unwrap_or("requested".into()),
+                    };
+                    let again = reviewer.still_against.then(|| {
+                        let name = reviewer.name.split(" (").next().unwrap_or_default();
+                        let said = SharedString::from(format!("{name} is asked to review again"));
+                        div()
+                            .id(SharedString::from(format!("asked-again-{name}")))
+                            .debug_selector(|| "asked-again".into())
+                            .flex_none()
+                            .child(Icon::from(IconName::Clock).xsmall().text_color(muted))
+                            .tooltip(move |window, cx| {
+                                gpui::component::tooltip::Tooltip::new(said.clone())
+                                    .build(window, cx)
+                            })
+                    });
                     h_flex()
                         .gap_2()
                         .text_sm()
@@ -1159,6 +1205,7 @@ impl DiffView {
                             state.replace('_', " "),
                             state_color(&state, cx),
                         ))
+                        .children(again)
                         .children(
                             reviewer
                                 .user_id
@@ -1239,6 +1286,7 @@ impl DiffView {
                         .children((!folded).then_some(filter)),
                 )
                 .children(links)
+                .children(done_button.filter(|_| !folded).map(|b| h_flex().child(b)))
         });
         let shown = self.limited_commits();
         let active = theme.list_active;
@@ -1248,8 +1296,29 @@ impl DiffView {
             after += row.len();
             (at, row)
         });
+        let mut after_commit = false;
         let items = rows.map(|(i, row)| {
             let item = &row[0];
+            // Commits one after the other are a list, closer than what else happened.
+            let committed = match &item.event {
+                Event::Commit { oid, headline } => {
+                    let (short, headline) = (crate::short_rev(oid), headline.clone());
+                    let title = move |_: &App| div().truncate().child(headline.clone());
+                    let line = h_flex()
+                        .debug_selector(move || format!("commit-{i}"))
+                        .gap_2()
+                        .child(crate::chrome::whole_on_hover(item.summary(), title, cx))
+                        .child(
+                            (div().flex_none().text_xs().text_color(muted))
+                                .font_family(theme.mono_font_family.clone())
+                                .child(short),
+                        );
+                    Some(line)
+                }
+                _ => None,
+            };
+            let joined = committed.is_some() && after_commit;
+            after_commit = committed.is_some();
             let labels = detente_core::github::row_labels(row).map(|(added, names)| {
                 let who = item.actor.as_deref().unwrap_or("ghost");
                 let color = |name: &str| {
@@ -1333,6 +1402,7 @@ impl DiffView {
             v_flex()
                 .id(("timeline-item", i))
                 .gap_1()
+                .when(joined, |d| d.mt(px(-8.)))
                 .when(limited, |d| d.bg(active).rounded_md())
                 .when_some(commit, |d, oid| {
                     d.cursor_pointer()
@@ -1385,16 +1455,13 @@ impl DiffView {
                             self.badge(item.actor.as_deref().unwrap_or("ghost")),
                             muted,
                         ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_color(color)
-                                .map(|d| match labels {
-                                    Some(labels) => d.child(labels),
-                                    None => d.child(detente_core::github::row_summary(row)),
-                                }),
-                        )
+                        .child(div().flex_1().min_w_0().text_color(color).map(|d| {
+                            match (labels, committed) {
+                                (Some(labels), _) => d.child(labels),
+                                (_, Some(commit)) => d.child(commit),
+                                _ => d.child(detente_core::github::row_summary(row)),
+                            }
+                        }))
                         .children(
                             (comment.as_ref()).and_then(|said| crate::outbox::chip(said.id, cx)),
                         )

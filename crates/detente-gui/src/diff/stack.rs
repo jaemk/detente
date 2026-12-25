@@ -2,7 +2,8 @@
 //! and stepped through.
 
 use detente_core::github::{
-    Client, Joining, MergeState, PullRequest, PullState, Repository, Reviews, Stack, Stacked,
+    Client, Joining, MergeState, PullRequest, PullState, Repository, Reviewer, Reviews, Stack,
+    Stacked,
 };
 use detente_core::recent::Section;
 use gpui::assets::IconName;
@@ -194,10 +195,8 @@ impl DiffView {
         if folded {
             return Some(v_flex().child(heading));
         }
-        let said = |what: &str| {
-            let of = pull.reviewers.iter();
-            of.filter(|r| r.state.as_deref() == Some(what)).count() as u64
-        };
+        let said =
+            |what: fn(&Reviewer) -> bool| pull.reviewers.iter().filter(|r| what(r)).count() as u64;
         let shown = Layer {
             number: pull.number,
             title: &pull.title,
@@ -207,8 +206,8 @@ impl DiffView {
             deletions: pull.deletions,
             checks: pull.checks_state.as_deref(),
             reviews: Reviews {
-                approved: said("approved"),
-                changes_requested: said("changes_requested"),
+                approved: said(Reviewer::approves),
+                changes_requested: said(Reviewer::against),
             },
             unfit: None,
         };

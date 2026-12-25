@@ -871,7 +871,7 @@ impl<'a> Server<'a> {
         });
         // Without the node ids and marks only the window uses.
         let reviewers: Vec<Value> = (pull.reviewers.iter())
-            .map(|r| json!({ "name": r.name, "state": r.state }))
+            .map(|r| json!({ "name": r.name, "state": r.state, "blocks": r.against() }))
             .collect();
         let labels: Vec<&str> = pull.labels.iter().map(|l| l.name.as_str()).collect();
         let files: Vec<Value> = (pull.files.iter())

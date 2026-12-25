@@ -2339,9 +2339,10 @@ pub struct PullRequest {
     /// What its base branch's rules ask of it.
     #[serde(default)]
     pub rules: Rules,
-    /// Whether the viewer can write to its repository, which dismissing a review takes.
+    /// What the viewer may do in its repository (`read`, `triage`, `write`, `maintain`, or
+    /// `admin`); empty when it is not known.
     #[serde(default)]
-    pub can_write: bool,
+    pub permission: String,
 }
 
 /// A merge GitHub is to make once a pull request's requirements are met.
@@ -2411,7 +2412,7 @@ impl PullRequest {
             can_edit: false,
             assignees: Vec::new(),
             rules: Rules::default(),
-            can_write: false,
+            permission: String::new(),
         }
     }
 }
@@ -2952,8 +2953,8 @@ impl Client {
         }
         let mut pull = overview(repository, &node)?;
         pull.merge_methods = merge_methods(&data["repository"]);
-        pull.can_write = (data["repository"]["viewerPermission"].as_str())
-            .is_some_and(|may| matches!(may, "WRITE" | "MAINTAIN" | "ADMIN"));
+        let permission = data["repository"]["viewerPermission"].as_str();
+        pull.permission = permission.unwrap_or_default().to_lowercase();
         pull.pending_review = node["reviews"]["nodes"][0]["id"]
             .as_str()
             .map(str::to_owned);
@@ -4177,7 +4178,7 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         can_edit: node["viewerCanUpdate"].as_bool() == Some(true),
         assignees: timeline::people(&node["assignees"]),
         rules: rules::rules(node),
-        can_write: false,
+        permission: String::new(),
     })
 }
 
@@ -5699,6 +5700,7 @@ mod tests {
             name: name.into(),
             state: state.map(Into::into),
             user_id: user.map(Into::into),
+            still_against: name == "bob",
         };
         assert_eq!(
             pull.reviewers,
@@ -5708,8 +5710,8 @@ mod tests {
                 reviewer("bob", None, Some("U_bob")),
                 reviewer("core", None, None)
             ],
-            "an approval stands past a comment; a re-requested reviewer shows as requested; a \
-             team has no user id"
+            "an approval stands past a comment; one asked to review again shows as \
+             requested and still asks for changes; a team has no user id"
         );
         assert_eq!(pull.checks_state.as_deref(), Some("failure"));
         let checks: Vec<(&str, &str)> = pull
@@ -6553,7 +6555,7 @@ mod tests {
             can_edit: false,
             assignees: Vec::new(),
             rules: Rules::default(),
-            can_write: false,
+            permission: String::new(),
         }
     }
 

@@ -194,11 +194,15 @@ then are; a blank title is refused, and edited text counts as not sent (`has_uns
 branch after merging, unchecked, shows when the viewer can delete the head branch and it is in the
 repository, not a fork: after the merge it is deleted on GitHub (`Client::delete_ref`), and when
 that fails the merge stands and the notice says the branch was not deleted. Local branches are not
-touched. Over the rows a line says what GitHub says of merging, where the first line does not
+touched. A viewer known to have only read or triage access (`PullRequest::permission`) is offered no
+merge and told who can (`may_merge`); converting to a draft and back is offered to the author and those
+who can write (`may_edit`), and closing to those with triage access too (`may_close`). When the
+permission is not known everything is offered, and GitHub's refusal is shown. Over the rows a line says what GitHub says of merging, where the first line does not
 (`PullRequest::merge_state`): conflicts with the base, which disable the merge buttons; a branch
 behind the base; what its base branch's rules still want (`PullRequest::missing`, from the
 rulesets and branch protection in `PullRequest::rules`: approving reviews needed and given, who
-requested changes, the required checks that failed or have not finished, by name, threads to
+requested changes, also once asked to review again (`Reviewer::against`), the required checks that
+failed or have not finished, by name, threads to
 resolve, a code owner's approval), or that a required review or check is missing when they cannot
 be read; checks that are not required failing or running; or that it is still being worked out.
 Agents read the same as `missing` in `get_checks` and `get_pull_request`. The first three also show as a chip beside the
@@ -288,7 +292,10 @@ A check that a later run of the same workflow has again, for the same event, is 
 as on GitHub; with a token that may not read workflow runs, every run's checks are listed. A
 reviewer who reviewed has a button requesting their review again
 (`Client::request_review`, by the user's node id; not for a team), after which they show as
-requested.
+requested, or, when they had requested changes, as that with a clock, since it stands until they
+review again (`Reviewer::still_against`).
+A commit in the timeline is a line: its author's picture, its subject, cut with the whole on hover,
+and its hash.
 The Conversation button shows them in the workspace's side panel (REVIEW-5), led by the
 description as Markdown in a card, with review and comment bodies as
 Markdown cards, and a box at its foot posts a top-level comment (`addComment`) that ends the
@@ -453,7 +460,8 @@ down, enter, tab, and escape act on the list only while it shows, and a click ta
 
 Built: the panel lists the review threads (where, the first author and comment line, its state:
 open, outdated, or resolved, pending when it has a pending comment, its comment count, and the
-count open), and Unresolved only leaves out resolved ones. The description, checks, reviewers,
+count open), and Unresolved only leaves out resolved ones. More than 5 resolved ones not open there
+are left out until Show N resolved is clicked. The description, checks, reviewers,
 labels, threads, and the timeline are cards under bold headings on a tinted panel, so the
 areas tell apart. A click on the heading of any but the timeline folds the section to that line,
 in every pull request and after a restart (`layout::toggle_fold`). Checks are listed failed first, then unfinished, then the rest, and lead
@@ -544,7 +552,9 @@ beside its copy): opened again, also by a command, it shows that file at that li
 file when that one is no longer changed (`DiffView::note_left`). When its head is another by
 then, "N files changed since you were here" limits the diff to the changes between the two
 heads; when the one left was the reviewed one, Since my review gives the count instead
-(`PullViewState::since_left`). While limited, the header shows the range with All changes, the commits
+(`PullViewState::since_left`). NextCommit and PreviousCommit (f4, shift-f4, arrows beside what is shown, or a click on the revisions
+over the diff) limit it to one commit after the other (`DiffView::step_commit`). While limited, the
+header shows which commits it is limited to (`DiffView::limited_to`) with All changes, the commits
 shown are marked in the timeline, review threads are hidden, and new comments are refused;
 going to a thread shows all the changes again (`crates/detente-gui/tests/pulls.rs`). The
 reviewed commit and the commits before and after each force-push are fetched when missing,

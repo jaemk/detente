@@ -160,6 +160,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-shift-o` | `ChangedDeclarations` | List the functions, types, and other declarations a diff changes, in all of its files, in a picker (REVIEW-3). |
 | `f6` | `NextComment` | Go to a pull request's next unresolved thread, across files (REVIEW-5). |
 | `shift-f6` | `PreviousComment` | Go to a pull request's previous unresolved thread, across files. |
+| `f4` | `NextCommit` | Limit a pull request's diff to its next commit, or its first one (REVIEW-7). |
+| `shift-f4` | `PreviousCommit` | Limit a pull request's diff to its previous commit, or its last one (REVIEW-7). |
 | `down` | `LineDown` | Move a diff's cursor down a line. |
 | `up` | `LineUp` | Move a diff's cursor up a line. |
 | `pagedown` | `PageDown` | Move a diff's cursor down a page. |

@@ -275,6 +275,10 @@ actions!(
         NextComment,
         /// Go to a pull request's previous unresolved thread, across files.
         PreviousComment,
+        /// Limit a pull request's diff to its next commit, or its first one (REVIEW-7).
+        NextCommit,
+        /// Limit a pull request's diff to its previous commit, or its last one (REVIEW-7).
+        PreviousCommit,
         /// Move a diff's cursor down a line.
         LineDown,
         /// Move a diff's cursor up a line.
@@ -977,6 +981,8 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         ),
         KeyBinding::new("f6", NextComment, d),
         KeyBinding::new("shift-f6", PreviousComment, d),
+        KeyBinding::new("f4", NextCommit, d),
+        KeyBinding::new("shift-f4", PreviousCommit, d),
         KeyBinding::new("down", LineDown, d),
         KeyBinding::new("up", LineUp, d),
         KeyBinding::new("pagedown", PageDown, d),
@@ -1389,6 +1395,8 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Filter Files", FilterFiles),
                 MenuItem::action("Next Comment", NextComment),
                 MenuItem::action("Previous Comment", PreviousComment),
+                MenuItem::action("Next Commit", NextCommit),
+                MenuItem::action("Previous Commit", PreviousCommit),
                 MenuItem::separator(),
                 MenuItem::action("Next Activity", NextActivity),
                 MenuItem::action("Previous Activity", PreviousActivity),

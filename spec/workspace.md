@@ -444,6 +444,7 @@ in the diff has the focus):
 | ChangedDeclarations (REVIEW-3) | secondary-shift-o |
 | NextDeclaration / PreviousDeclaration (across files, REVIEW-3) | alt-shift-down / alt-shift-up |
 | NextComment / PreviousComment (a pull request's unresolved threads, across files and around, REVIEW-5) | f6 / shift-f6 |
+| NextCommit / PreviousCommit (a pull request's diff limited to one commit, REVIEW-7) | f4 / shift-f4 |
 | NextFile / PreviousFile | f8 / shift-f8 |
 | ToggleViewed (the shown file of a pull request or work tree diff, REVIEW-3) | alt-v |
 | MarkViewedAndNext (then the next file not viewed, REVIEW-3) | alt-shift-v, v |

@@ -15,6 +15,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   open with every file in one scroll).
 - The other places of the name at the cursor are filled, in files and in diffs.
 - Setting `tab_width` (4): the columns between the tab stops of code, in files, diffs, and conflicts.
+- `f4` and `shift-f4` (Go > Next Commit, Previous Commit), a click on the revisions over a pull request's
+  diff, or the arrows beside the commit shown go through a pull request one commit at a time.
 - The file tree's right-click menu lists the commits that changed a file or, in the commit graph, a
   folder.
 - A click on the commit in the header of its diff shows its whole message, author, and date above the
@@ -27,6 +29,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   on hover. They were clipped within a word.
 - Long titles in the commit graph, a stack, and a pull request's header show whole on hover, and titles
   that fit have no tooltip.
+- A pull request's timeline lists its commits a line each, with the author's picture and the hash.
+- More than 5 resolved threads in a pull request's conversation are listed on Show N resolved.
+- Actions of a pull request offers merging, closing, and drafts only to those who may, and says who can
+  merge it to the others.
 - A run's row in the Runs tab always shows its number.
 - `ctrl-,` (`cmd-,` on macOS) and Settings on the welcome page show the Settings tab. They opened the settings file in the system's
   editor, which detente > Open Settings File still does.
@@ -46,6 +52,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   comment or one line aligned otherwise no longer decides it.
 - Long lines in the results of a search or of references no longer push the preview beside them out.
 - Conflicts show tabs with their width.
+- A reviewer who asked for changes and is asked to review again still counts as asking for changes, as on
+  GitHub, in the header, the reviewers, what merging waits on, and `get_pull_request` (`blocks`).
 - A change made in the settings tab replaces the settings file in one step, so a full disk or a crash
   cannot leave half of it. A settings file that is a link stays one.
 

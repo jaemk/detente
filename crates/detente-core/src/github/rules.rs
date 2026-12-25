@@ -72,6 +72,28 @@ fn counted(n: usize, thing: &str) -> String {
 }
 
 impl PullRequest {
+    /// Whether the viewer can write to its repository, which dismissing a review takes.
+    pub fn can_write(&self) -> bool {
+        matches!(&*self.permission, "write" | "maintain" | "admin")
+    }
+
+    /// Whether the viewer may merge it. Yes when what they may do is not known: GitHub refuses
+    /// those who may not.
+    pub fn may_merge(&self) -> bool {
+        self.permission.is_empty() || self.can_write()
+    }
+
+    /// Whether the viewer may make it a draft or ready for review: its author, and those who can
+    /// write.
+    pub fn may_edit(&self) -> bool {
+        self.can_edit || self.may_merge()
+    }
+
+    /// Whether the viewer may close it or open it again.
+    pub fn may_close(&self) -> bool {
+        self.may_edit() || self.permission == "triage"
+    }
+
     /// Whether the rules want the check named `name` to pass.
     pub fn requires_check(&self, name: &str) -> bool {
         self.rules.checks.iter().any(|check| check == name)
@@ -84,14 +106,12 @@ impl PullRequest {
             return Vec::new();
         }
         let mut missing = Vec::new();
-        let by = |state: &str| -> Vec<&str> {
-            (self.reviewers.iter())
-                .filter(|reviewer| reviewer.state.as_deref() == Some(state))
-                .map(|reviewer| reviewer.name.as_str())
-                .collect()
-        };
         if self.rules.approvals > 0 || self.rules.owners {
-            let (approved, against) = (by("approved").len(), by("changes_requested"));
+            let approved = self.reviewers.iter().filter(|r| r.approves()).count();
+            let against: Vec<&str> = (self.reviewers.iter())
+                .filter(|r| r.against())
+                .map(|r| r.name.as_str())
+                .collect();
             let wanted = self.rules.approvals as usize;
             if !against.is_empty() {
                 missing.push(format!("{} requested changes", against.join(", ")));
@@ -183,12 +203,35 @@ mod tests {
     }
 
     #[test]
+    fn what_a_permission_lets_the_viewer_do() {
+        let mut pull = PullRequest::unread(Repository::new("o", "n"), 1);
+        let may = |pull: &PullRequest| {
+            let merge = (pull.can_write(), pull.may_merge());
+            (merge, pull.may_edit(), pull.may_close())
+        };
+        assert_eq!(may(&pull), ((false, true), true, true), "not known");
+        for (permission, expected) in [
+            ("read", ((false, false), false, false)),
+            ("triage", ((false, false), false, true)),
+            ("write", ((true, true), true, true)),
+            ("admin", ((true, true), true, true)),
+        ] {
+            pull.permission = permission.into();
+            assert_eq!(may(&pull), expected, "{permission}");
+        }
+        // Its author.
+        (pull.permission, pull.can_edit) = ("read".into(), true);
+        assert_eq!(may(&pull), ((false, false), true, true));
+    }
+
+    #[test]
     fn what_is_missing_is_said_by_name() {
         let mut pull = PullRequest::unread(Repository::new("o", "n"), 1);
         let reviewer = |name: &str, state: &str| Reviewer {
             name: name.into(),
             state: Some(state.into()),
             user_id: None,
+            still_against: false,
         };
         let check = |name: &str, state: &str| Check {
             name: name.into(),
@@ -225,6 +268,9 @@ mod tests {
                 "required checks have not finished: docs, test",
             ]
         );
+        // Asked to review again, bo blocks it still.
+        (pull.reviewers[1].state, pull.reviewers[1].still_against) = (None, true);
+        assert_eq!(pull.missing()[0], "bo requested changes");
         assert!(pull.requires_check("lint") && !pull.requires_check("fmt"));
 
         pull.rules.checks.clear();

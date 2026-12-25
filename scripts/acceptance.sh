@@ -393,27 +393,30 @@ scenario_pull() {
   shot review "the header's Review opened a panel under the header: a summary box holding 'Mostly fine.', then Comment (primary), Approve, Request changes, and Cancel (no Discard: nothing is pending)"
   gui click 635 289
   sleep 0.3
-  shot conversation "the conversation, open since the pull request opened, in the side panel (tabs Conversation, selected, and Activity), from its left edge to its right (no strip with a hide button): the Description card, then Checks with 'failure' in a red chip, then test (a red x icon, 'failure') and lint (a green check icon, 'success'); Reviewers, each with an avatar: reviewer 'changes requested' (red chip), ann 'approved' (green chip), and core 'requested' (gray chip); Labels bug (red) and needs review (green); Threads '2 open of 3' with Unresolved only, then src/lib.rs:12 ('2 comments', 'open' in a green chip; an R avatar then 'Why multiply here?', without the Markdown stars), src/lib.rs:80 ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in a yellow chip; a G avatar then 'Typo.'); the Timeline below them, scrolled, each event led by an icon (commits, review requests) or the author's avatar (comments, reviews) with its date on the right; a comment box with Comment at the bottom"
+  shot conversation "the conversation, open since the pull request opened, in the side panel (tabs Conversation, selected, and Activity), from its left edge to its right (no strip with a hide button): the Description card, then Checks with 'failure' in a red chip, then test (a red x icon, 'failure') and lint (a green check icon, 'success'); Reviewers, each with an avatar: reviewer 'changes requested' (red chip), ann 'approved' (green chip), and core 'requested' (gray chip); Labels bug (red) and needs review (green); Details with 'no GitHub token' in red, Sign In to GitHub..., and Try Again; Threads '2 open of 3' with Unresolved only, then src/lib.rs:12 ('2 comments', 'open' in a green chip; an R avatar then 'Why multiply here?', without the Markdown stars), src/lib.rs:80 ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in a yellow chip; a G avatar then 'Typo.'); the heading Timeline below them; a comment box with Comment at the bottom"
   # Line 12 in the diff, clear of the conversation panel.
   gui click 680 368
   key F7
   sleep 0.5
   shot resolved "F7 moved to the f20 change (old lines 79-80); under it the resolved thread is one dimmed line: 'old lines 79-80', 'resolved', 'reviewer', '1 comment' (cut short with ... when narrow), and a show button on the right"
-  gui click 1230 590
+  # The card over the threads, folded so that the timeline is in view.
+  gui click 1190 520
+  sleep 0.3
+  gui click 1230 625
   sleep 0.5
   shot thread-link "clicking the resolved src/lib.rs:80 thread in the conversation's Threads opened it there in a card: 'src/lib.rs:80', '1 comment', 'resolved', then 'reviewer 2026-12-01', 'Overflows.', Go to code, Reply, and Unresolve; the diff did not move (the thread under line 80 is still one line with Show)"
-  gui click 1229 675
+  gui click 1203 717
   sleep 0.5
   shot thread-go "Go to code put the cursor on line 79 and expanded the thread under it in full (with a hide button, and Unresolve)"
-  gui click 1440 520
+  gui click 1440 562
   sleep 0.5
   shot thread-filter "Unresolved only (now Show all) left src/lib.rs:12 (open) and src/lib.rs:5 (outdated, 'Typo.' after a G avatar) in Threads, still '2 open of 3'"
   gui click 311 131
   sleep 0.5
   shot unviewed "with Unviewed checked (the crossed eye over the 'Filter: path, *.rs, !test' box in the left column) the file list holds only src/new.rs; src/lib.rs (viewed) is left out but still shown"
-  gui click 1300 677
+  gui click 1300 710
   sleep 0.5
-  shot commit "clicking the timeline's commit limited the diff to it: the header shows 'showing <oid>^..<oid>' in amber with All changes, the commit is marked in the timeline, and no review threads show under the lines"
+  shot commit "clicking the timeline's commit limited the diff to it: the header shows 'commit 1 of 1: <oid> fix f3 and f20, add new' in amber with All changes, the commit (the author's avatar, 'fix f3 and f20, add new', its hash, and '23d ago' or older, in a line) is marked in the Timeline, over 'someone requested a review from reviewer' led by an icon, and no review threads show under the lines"
   # The header's Threads button, left of Conversation (which is open and takes its place).
   gui click 865 168
   reaches "the header's button shows the threads" '.side.section == "threads"'

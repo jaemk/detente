@@ -292,7 +292,7 @@ impl DiffView {
     /// pull request, which is open, and they can write to its repository.
     pub(super) fn can_dismiss(&self, state: &str) -> bool {
         matches!(state, "approved" | "changes_requested")
-            && (self.pull.as_ref()).is_some_and(|p| p.can_write && p.state == PullState::Open)
+            && (self.pull.as_ref()).is_some_and(|p| p.can_write() && p.state == PullState::Open)
     }
 
     /// Opens the box asking why review `id` is dismissed, or closes it with `None`.
