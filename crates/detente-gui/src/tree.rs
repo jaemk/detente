@@ -1,7 +1,7 @@
 //! The file tree (WORKSP-13): the shown repository's files as a collapsible tree on the window's
 //! left, collapsible to a strip.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -92,6 +92,8 @@ pub struct FileTree {
     made: Vec<PathBuf>,
     /// The directories that are open, from the repository root.
     pub expanded: HashSet<PathBuf>,
+    /// Those open in the repositories the tree listed before, by root.
+    others: HashMap<PathBuf, HashSet<PathBuf>>,
     /// What the tree lists: `files` with the open directories' contents.
     pub(crate) rows: Rc<[Row]>,
     /// The file the tree last opened the directories of, so one the user closed stays closed.
@@ -248,6 +250,7 @@ impl Default for FileTree {
             files: Vec::new(),
             made: Vec::new(),
             expanded: HashSet::new(),
+            others: HashMap::new(),
             dir: Dir::default(),
             rows: Rc::default(),
             revealed: None,
@@ -279,6 +282,25 @@ impl FileTree {
     /// What the tree lists now.
     pub fn rows(&self) -> &[Row] {
         &self.rows
+    }
+
+    /// The directories open in the repository at `root`, by path.
+    pub(crate) fn expanded_in(&self, root: &Path) -> Vec<PathBuf> {
+        let expanded = match self.root() == Some(root) {
+            true => Some(&self.expanded),
+            false => self.others.get(root),
+        };
+        let mut expanded: Vec<PathBuf> = expanded.into_iter().flatten().cloned().collect();
+        expanded.sort();
+        expanded
+    }
+
+    /// Has `expanded` open in the repository at `root` once it is listed.
+    pub(crate) fn expand_in(&mut self, root: &Path, expanded: Vec<PathBuf>) {
+        if self.root() != Some(root) {
+            let expanded = expanded.into_iter().collect();
+            self.others.insert(root.to_path_buf(), expanded);
+        }
     }
 
     fn rebuild(&mut self) {
@@ -572,7 +594,11 @@ impl Workspace {
             }
         }
         if !same_repo {
-            self.tree.expanded.clear();
+            let expanded = self.tree.others.remove(&key.0).unwrap_or_default();
+            let before = std::mem::replace(&mut self.tree.expanded, expanded);
+            if let Some((root, _)) = &self.tree.shown {
+                self.tree.others.insert(root.clone(), before);
+            }
             self.tree.made.clear();
             self.tree.revealed = None;
         }

@@ -244,6 +244,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `cmd-alt-z` wraps lines, `cmd-ctrl-h` and `cmd-ctrl-shift-h` highlight and note lines, and `cmd-ctrl-g`
   goes to the agent.
 - The panel of a newer release has Later, and `escape` closes it wherever the keys are.
+- A repository opened again has its panes as wide as they were and the directories open that were in its file
+  tree, which going to another repository and back keeps too.
 
 ### Fixed
 

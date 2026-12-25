@@ -41,8 +41,8 @@ request's conversation that were folded (REVIEW-5). Without the file, windows
 open at 1400x860, centered (`crates/detente-gui/tests/workspace.rs`).
 
 A window the user opens on a repository (WORKSP-14, not on a file, and not an agent's) keeps its
-panes and tabs for it: splits, each pane's tabs and shown one, the focused pane, and each code
-view's line. They are written half a second after a change and when the window closes, to a file
+panes and tabs for it: splits and how they share their room, each pane's tabs and shown one, the
+focused pane, each code view's line, and the directories open in the file tree. They are written half a second after a change and when the window closes, to a file
 per repository in `tabs/` beside `layout.json`, named by a hash of the root; at most 50 are
 kept. Conflict views, diffs of patches, and unsaved text are not kept (`detente_gui::restore`,
 `detente_core::recent::SavedTabs`). Opening the repository again in a window without tabs shows
@@ -391,7 +391,9 @@ or a pull request's) shows, the column lists its changed files instead, with Cha
 over it to switch to the repository's tree and back (`FileTree::all_files`), so a diff has one
 file list. Directories sort before files, each by name, and
 are closed until opened, except those holding the shown file, which open once when the shown
-file changes (a directory the user closed stays closed while that file stays shown). Clicking a
+file changes (a directory the user closed stays closed while that file stays shown). Those open are
+as they were when a repository is listed again (`FileTree::expanded_in`), in another window or run too
+where its tabs are kept (WORKSP-1). Clicking a
 directory opens or closes it; clicking a file shows it in a code view of the focused pane, in the
 tree's revision. The header's icon buttons (each with a tooltip) show the shown file (RevealInTree, also View > Reveal in File Tree: the directories above it open, the cursor goes to it, and the tree takes the keys; `Workspace::reveal_in_tree`), open or close every directory, list the files again
 (they are listed when the repository or revision shown changes), a click on a part of the path above a code or diff view (`chrome::breadcrumb`) reveals that directory, opened, or the file the same way (RevealPath), and a right-click there offers Copy Path, Copy Relative Path, and Reveal in File Tree; and the tree's width is as its
