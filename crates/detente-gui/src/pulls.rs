@@ -621,7 +621,11 @@ impl Workspace {
     fn read_for_viewer(&mut self, quiet: bool, cx: &mut Context<Self>) {
         match self.pull_list.as_ref().is_some_and(|l| l.inbox.shown) {
             true => self.read_inbox(quiet, cx),
-            false => self.read_for_you(quiet, cx),
+            false => {
+                self.read_for_you(quiet, cx);
+                // For how many it has.
+                self.read_inbox(true, cx);
+            }
         }
     }
 
@@ -2016,7 +2020,7 @@ impl Workspace {
                         true => b.secondary().selected(true),
                         false => b.ghost(),
                     })
-                    .label("Inbox")
+                    .label(list.inbox.label())
                     .tooltip("Your unread notifications on GitHub")
                     .debug_selector(|| "show-inbox".into())
                     .on_click(cx.listener(|this, _, _, cx| this.show_inbox(cx))),
@@ -2150,11 +2154,21 @@ impl Workspace {
         let panel = v_flex()
             .id("pull-list")
             .track_focus(&list.focus)
-            // Vim's keys only while no box in it is typed in.
-            .key_context(match crate::settings::settings(cx).vim && focused {
-                true => concat!("PullList", " ", "VimList"),
-                false => crate::PULL_LIST_CONTEXT,
+            .key_context({
+                let mut keys = gpui::KeyContext::default();
+                keys.add(crate::PULL_LIST_CONTEXT);
+                // Letters are keys only while no box in it is typed in.
+                if crate::settings::settings(cx).vim && focused {
+                    keys.add(crate::vim::LIST_CONTEXT);
+                }
+                if focused && list.tab == ListTab::ForYou && list.inbox.shown && list.listing() {
+                    keys.add(crate::INBOX_CONTEXT);
+                }
+                keys
             })
+            .on_action(
+                cx.listener(|this, _: &crate::FinishNotice, _, cx| this.finish_notice_at_keys(cx)),
+            )
             .on_action(
                 cx.listener(|this, _: &crate::SelectNext, window, cx| {
                     this.list_move(1, window, cx)

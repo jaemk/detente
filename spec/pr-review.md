@@ -73,7 +73,11 @@ each row naming its repository. Its Inbox lists the viewer's unread notification
 last (`Client::notices`, `crates/detente-gui/src/pulls/inbox.rs`): a click opens what one is about, at its latest comment unless a review is asked for,
 in the browser when the app has no tab for it, and marks it read on GitHub, and its Done button
 takes it out (back, with why, when GitHub refuses). GitHub gives them to a classic token only (the
-`gh` CLI's too), and with another the tab says so. The tab is read again with the lists and stays when another work tree
+`gh` CLI's too), and with another the tab says so. Those of a repository are together under its
+name and how many it has, whose Done takes them all out, one after the other; `e` takes out the one
+at the keys (`FinishNotice`). One taken out is not listed again until something new happens there,
+though GitHub's list may lag. The Inbox button says how many are unread, read with For You's
+pull requests. The tab is read again with the lists and stays when another work tree
 is listed. Opening one shows it from the listed work tree, else from a folder shown lately, whose
 remote is its repository, or its clone (`Workspace::open_request`); with none, the tab says so
 and offers to clone it (REVIEW-11) or its page in the browser

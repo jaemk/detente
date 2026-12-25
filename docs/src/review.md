@@ -19,7 +19,7 @@ A dot marks a pull request that changed since you last viewed it. Above a search
 
 For You lists the pull requests of every repository that ask for your review, leaving out archived repositories. Created, Assigned, and Mentioned there list your own, those assigned to you, and those that mention you or have a comment that does. One opens from the listed repository or a folder you opened lately whose remote is its repository. With neither, Clone puts the repository in `~/src/OWNER/NAME` ([`detente clone`](cli.md) does the same) and opens the pull request, or Open in Browser shows it on GitHub.
 
-Inbox there lists your unread GitHub notifications. A click opens one, at its latest comment, and marks it read, and the check mark takes it out of the inbox. GitHub does not give notifications to a sign in with the GitHub App or to a fine-grained token: use the `gh` CLI's sign in or a classic token.
+Inbox there lists your unread GitHub notifications by repository, and its button says how many there are. A click opens one, at its latest comment, and marks it read. The check mark, or `e` at the one chosen with the arrows, takes it out of the inbox, and the check marks beside a repository's name take out all of its. GitHub does not give notifications to a sign in with the GitHub App or to a fine-grained token: use the `gh` CLI's sign in or a classic token.
 
 `secondary-alt-n`, or Review > Next Review, opens the next pull request that asks for your review, of those For You lists while it shows, else of the listed repository. A stack is gone through from its lowest up. Once you submit a review, the header offers the next one and says how many are left.
 

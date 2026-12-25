@@ -341,6 +341,12 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
 | `escape` | `Cancel` | Close a picker, or leave a list. |
 
+## `Inbox`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `e` | `FinishNotice` | Take the notification at the inbox's cursor out of it. |
+
 ## `PullSearch > Input`
 
 | Keys | Action | Does |
