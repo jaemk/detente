@@ -2890,6 +2890,22 @@ fn labels_without_room_are_counted(cx: &mut TestAppContext) {
     assert!(more.is_some());
 }
 
+#[test]
+fn an_empty_search_says_what_there_is_none_of() {
+    use detente_core::github::Open;
+    use detente_gui::pulls::none_found;
+    assert_eq!(none_found(true, Open::Open, ""), "No open issues");
+    assert_eq!(
+        none_found(false, Open::Closed, " sort:created-asc "),
+        "No closed pull requests"
+    );
+    assert_eq!(
+        none_found(false, Open::All, "label:bug"),
+        "No pull request matches"
+    );
+    assert_eq!(none_found(true, Open::Open, "x"), "No open issue matches");
+}
+
 /// A title as wide as the window.
 struct Title;
 
