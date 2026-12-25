@@ -272,7 +272,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-]` | `NextActivity` | Go to the next entry of the activity list. |
 | `alt-[` | `PreviousActivity` | Go to the previous entry of the activity list. |
 | `alt-cmd-m / ctrl-alt-m` | `MessageAgent` | Write a message to the agent with the selection. |
-| `alt-cmd-p / ctrl-alt-p` | `ListPulls` | List the shown repository's pull requests, or close the list. |
+| `alt-cmd-p / ctrl-alt-p` | `ListPulls` | List the shown repository's pull requests, bring the list to the front, or close the one in front. |
 | `alt-cmd-n / ctrl-alt-n` | `NextReview` | Open the next pull request that asks for your review. |
 | `alt-cmd-o / ctrl-alt-o` | `ListIssues` | List the shown repository's issues, or close the list. |
 | `alt-cmd-u / ctrl-alt-u` | `ListRuns` | List the shown repository's GitHub Actions runs, or close the list. |

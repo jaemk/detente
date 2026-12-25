@@ -222,6 +222,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Highlights kept the colors of the theme they were made in when it changed. The one around lines opened did
   not show after going from dark to light.
 - In vim's visual modes the view scrolls with the end of the selection that moves.
+- `ctrl-alt-p` (`alt-cmd-p` on macOS) closed a list of pull requests that was behind another section or in
+  a hidden side panel. It brings it to the front.
+- The tabs of a narrow GitHub panel were cut to a few letters each, and the Changes button of a new pull
+  request ran out of it.
 
 ## [0.16.0] - 2026-12-24
 

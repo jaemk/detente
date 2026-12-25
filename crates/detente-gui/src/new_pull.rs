@@ -250,6 +250,7 @@ fn new_pull_commits(form: &NewPullForm, cx: &Context<Workspace>) -> AnyElement {
             .child(button)
     });
     let summary = h_flex()
+        .flex_wrap()
         .justify_between()
         .child(
             h_flex()

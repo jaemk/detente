@@ -572,6 +572,15 @@ fn what_it_changes_is_shown_before_it_is_opened(cx: &mut TestAppContext) {
     );
     assert_eq!(brings.conflicts, ["a.rs"]);
     assert!(vcx.debug_bounds("new-pull-conflicts").is_some());
+    // In a narrow panel the button goes under the counts, and stays in the panel.
+    let wide = vcx.debug_bounds("new-pull-changes").unwrap();
+    vcx.simulate_resize(gpui::size(gpui::px(600.), gpui::px(900.)));
+    vcx.run_until_parked();
+    let narrow = vcx.debug_bounds("new-pull-changes").unwrap();
+    assert!(narrow.right() <= gpui::px(600.), "{narrow:?}");
+    assert!(narrow.top() > wide.top(), "{narrow:?} under {wide:?}");
+    vcx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(900.)));
+    vcx.run_until_parked();
     let there = vcx.debug_bounds("new-pull-on-github");
     assert!(there.is_none(), "GitHub does not have the branch");
 
