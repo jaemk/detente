@@ -62,6 +62,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The form for a new pull request says how many files and lines it changes and which files conflict with
   the base, shows its changes or one commit's in a diff, and reads the branch again when it moves. A button
   opens GitHub's page for it.
+- The description of a new pull request can start from any of the repository's templates, or from the
+  commits.
 - The header of a pull request says how many commits it has. A click there, or Pull Request > Commits...,
   lists them to show only what one changes, now with its whole message over the diff.
 - The buttons that merge a pull request say how many commits they take, and into which branch.
@@ -140,6 +142,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The description of a new pull request started from a template of the repository that is not its usual
+  one, when that came first.
 - The bar over the changed files was full with nothing viewed when only pictures or renames changed.
 - The GitHub panel said twice why GitHub could not be read, and "0 results" under it.
 - The highlighted row of a list of results stays in view with the arrow keys, and the outline opens with

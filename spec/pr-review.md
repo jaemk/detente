@@ -628,9 +628,12 @@ lists. It has the branch (`owner:branch` from a fork), a button choosing the bra
 into from those fetched (the repository's default until one is chosen), and the commits
 the base does not have, the first 8 until the rest are asked for, as last fetched (`Repo::head_branch`, `Repo::commits_over`,
 `Client::pull_target`, read off the UI thread). The title and description start as a single
-commit's message, else the first commit's subject and a list of them; the repository's pull
-request template takes the description's place (`github::suggest`). Reading the branch again, or
-choosing another base, replaces them only while nothing else is typed. It says when changes are
+commit's message, else the first commit's subject and a list of them; the repository's
+`pull_request_template.md` takes the description's place (`github::suggest`). When it has templates,
+that one or a folder of others, a button for each and one for the commits choose what the
+description starts from (`Workspace::use_pull_template`), asking first when that would replace what
+is written. Reading the branch again, or choosing another base, replaces the title and description
+only while nothing else is typed. It says when changes are
 not committed, with a button showing them, when the branch has nothing the base lacks or is the
 base, and when a pull request is open from the branch, with a button showing that one.
 

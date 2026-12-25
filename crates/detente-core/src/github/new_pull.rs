@@ -72,6 +72,37 @@ impl OpenBranch {
     }
 }
 
+/// A template a pull request's description can start from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullTemplate {
+    /// What its file name says: "Bug fix" of `bug_fix.md`.
+    pub name: String,
+    pub body: String,
+    /// Whether it is the one GitHub fills in without being asked, `pull_request_template.md`,
+    /// not one of a folder of them.
+    pub usual: bool,
+}
+
+impl PullTemplate {
+    fn read(node: &serde_json::Value) -> Option<Self> {
+        let body = node["body"].as_str().filter(|b| !b.trim().is_empty())?;
+        let file = node["filename"].as_str().unwrap_or("pull_request_template");
+        let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+        let words = stem.to_lowercase().replace(['-', '_'], " ");
+        let own = words.strip_suffix("pull request template");
+        let own = own.unwrap_or(&words).trim();
+        let name = match own.chars().next() {
+            Some(first) => format!("{}{}", first.to_uppercase(), &own[first.len_utf8()..]),
+            None => "Template".to_owned(),
+        };
+        Some(Self {
+            name,
+            body: body.to_owned(),
+            usual: own.is_empty(),
+        })
+    }
+}
+
 /// What GitHub says of the repository a pull request is opened on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullTarget {
@@ -80,8 +111,8 @@ pub struct PullTarget {
     pub default_branch: Option<String>,
     /// The number of the pull request already open from the branch.
     pub open: Option<u64>,
-    /// The repository's pull request template.
-    pub template: Option<String>,
+    /// The repository's pull request templates that say something.
+    pub templates: Vec<PullTemplate>,
     /// The user signed in, the pull request's author to be.
     pub viewer: Option<Person>,
     /// What the viewer may do in the repository, as [`PullRequest::permission`].
@@ -105,6 +136,11 @@ pub struct Brings {
 }
 
 impl PullTarget {
+    /// The template a description starts from unless another is chosen.
+    pub fn usual_template(&self) -> Option<&PullTemplate> {
+        self.templates.iter().find(|template| template.usual)
+    }
+
     /// Whether the viewer may label and assign pull requests there, and ask for reviews. Yes
     /// when what they may do is not known.
     pub fn may_triage(&self) -> bool {
@@ -295,14 +331,14 @@ impl Repo {
 }
 
 impl Client {
-    /// What GitHub says of `head`'s repository: its default branch and template, and the pull
+    /// What GitHub says of `head`'s repository: its default branch and templates, and the pull
     /// request open from the branch already.
     pub fn pull_target(&mut self, head: &HeadBranch) -> Result<PullTarget, String> {
         let query = format!(
             "query($owner: String!, $name: String!, $branch: String!) {{ \
              viewer {{ id login }} \
              repository(owner: $owner, name: $name) {{ id viewerPermission defaultBranchRef {{ name }} \
-             pullRequestTemplates {{ body }} \
+             pullRequestTemplates {{ filename body }} \
              pullRequests(headRefName: $branch, states: OPEN, first: 20) {{ \
                nodes {{ number headRepositoryOwner {{ login }} }} }} \
              others: pullRequests(states: OPEN, first: 100, \
@@ -328,10 +364,9 @@ impl Client {
                         .is_some_and(|o| o.eq_ignore_ascii_case(&head.push_repository.owner))
                 })
                 .and_then(|pull| pull["number"].as_u64()),
-            template: (nodes(&node["pullRequestTemplates"]).iter())
-                .filter_map(|t| t["body"].as_str())
-                .find(|body| !body.trim().is_empty())
-                .map(str::to_owned),
+            templates: (nodes(&node["pullRequestTemplates"]).iter())
+                .filter_map(PullTemplate::read)
+                .collect(),
             viewer: timeline::person(&data["viewer"]),
             permission: (node["viewerPermission"].as_str().unwrap_or_default()).to_lowercase(),
             pulls: (nodes(&node["others"]["nodes"]).iter())
@@ -649,7 +684,11 @@ mod tests {
                 false => json!({"data": {"viewer": {"id": "U_me", "login": "me"}, "repository": {
                     "id": "R_1", "viewerPermission": "WRITE",
                     "defaultBranchRef": {"name": "dev"},
-                    "pullRequestTemplates": [{"body": ""}, {"body": "## What"}],
+                    "pullRequestTemplates": [
+                        {"filename": "empty.md", "body": " "},
+                        {"filename": "agent_pull_request_template.md", "body": "By an agent"},
+                        {"filename": "PULL_REQUEST_TEMPLATE.md", "body": "## What"},
+                        {"filename": "bug-fix.md", "body": "## Bug"}],
                     "others": {"nodes": [
                         {"number": 7, "title": "Seven", "headRefName": "seven",
                          "isCrossRepository": false, "stackEntry": null},
@@ -671,7 +710,17 @@ mod tests {
                 id: "R_1".into(),
                 default_branch: Some("dev".into()),
                 open: Some(5),
-                template: Some("## What".into()),
+                templates: [
+                    ("Agent", "By an agent", false),
+                    ("Template", "## What", true),
+                    ("Bug fix", "## Bug", false),
+                ]
+                .map(|(name, body, usual)| PullTemplate {
+                    name: name.into(),
+                    body: body.into(),
+                    usual,
+                })
+                .into(),
                 viewer: Some(Person {
                     id: "U_me".into(),
                     login: "me".into(),
