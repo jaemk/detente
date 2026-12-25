@@ -25,6 +25,7 @@
 #   GUI_DISPLAY  X display (default :99)
 #   GUI_SCREEN   screen of an Xvfb this starts (default 1600x1000x24; windows are 1400x860)
 #   GUI_OFFLINE  when 1, the app gets no GitHub token, so nothing reaches GitHub
+#   GUI_HOME     with GUI_OFFLINE, the home directory the app sees (default: the user's)
 #   GUI_PROFILE  the cargo profile to build and run: debug (default) or release, for timing
 #   DETENTE_CONFIG  settings file (default config.toml in the state directory, which starts
 #                with language servers off), not the user's own
@@ -88,6 +89,7 @@ start() {
     chmod +x "$state/offline/gh" "$state/offline/xdg-open"
     # Requests without a token, e.g. for the pictures of accounts, go to a proxy that is not there.
     env -u GH_TOKEN -u GITHUB_TOKEN PATH="$state/offline:$PATH" RUST_LOG="${RUST_LOG:-info}" \
+      HOME="${GUI_HOME:-$HOME}" \
       ALL_PROXY="http://127.0.0.1:9" \
       DBUS_SESSION_BUS_ADDRESS="unix:path=$state/offline/no-bus" \
       "$bin" serve >"$state/app.log" 2>&1 &
