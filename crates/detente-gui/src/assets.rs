@@ -33,6 +33,7 @@ gpui::assets::icon_assets!(
         Cloud,
         ArrowUp,
         ArrowDown,
+        ArrowDownUp,
         Tag,
         UserMinus,
         UserPlus,

@@ -3248,12 +3248,16 @@ impl Client {
             })
             .collect::<Vec<_>>()
             .join(" ");
+        let sorted = scoped.split(' ').any(|word| {
+            let word = word.to_ascii_lowercase();
+            word.starts_with("sort:") && word != "sort:"
+        });
         let q = [
             repo.as_str(),
             kind,
             open,
             scoped.as_str(),
-            "sort:updated-desc",
+            if sorted { "" } else { "sort:updated-desc" },
         ]
         .into_iter()
         .filter(|part| !part.is_empty())
@@ -3395,16 +3399,13 @@ impl Client {
         self.graphql(query, json!({ "issue": issue })).map(drop)
     }
 
-    /// The labels of `repository` as (node id, name), by name: all of them, a page at a time.
-    pub fn repo_labels(
-        &mut self,
-        repository: &Repository,
-    ) -> Result<Vec<(String, String)>, String> {
+    /// The labels of `repository`, by name: all of them, a page at a time.
+    pub fn repo_labels(&mut self, repository: &Repository) -> Result<Vec<Label>, String> {
         self.owns(repository)?;
         let query = "query($owner: String!, $name: String!, $after: String) { \
              repository(owner: $owner, name: $name) { \
              labels(first: 100, after: $after, orderBy: {field: NAME, direction: ASC}) { \
-             pageInfo { hasNextPage endCursor } nodes { id name } } } }";
+             pageInfo { hasNextPage endCursor } nodes { id name color } } } }";
         let mut labels = Vec::new();
         let mut after = Value::Null;
         loop {
@@ -3413,15 +3414,8 @@ impl Client {
                 json!({ "owner": repository.owner, "name": repository.name, "after": after }),
             )?;
             let page = &data["repository"]["labels"];
-            labels.extend(
-                page["nodes"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|n| {
-                        Some((n["id"].as_str()?.to_owned(), n["name"].as_str()?.to_owned()))
-                    }),
-            );
+            let read = timeline::labels(&data["repository"]).into_iter();
+            labels.extend(read.filter(|label| !label.id.is_empty()));
             if page["pageInfo"]["hasNextPage"].as_bool() != Some(true) {
                 return Ok(labels);
             }
@@ -6310,7 +6304,7 @@ mod tests {
             json!({"data": {"updateIssue": {"clientMutationId": null}}}),
             json!({"data": {"repository": {"labels": {
                 "pageInfo": {"hasNextPage": true, "endCursor": "l1"},
-                "nodes": [{"id": "L1", "name": "bug"}, {"name": "no id"}]}}}}),
+                "nodes": [{"id": "L1", "name": "bug", "color": "d73a4a"}, {"name": "no id"}]}}}}),
             json!({"data": {"repository": {"labels": {
                 "pageInfo": {"hasNextPage": false, "endCursor": null},
                 "nodes": [{"id": "L2", "name": "ui"}]}}}}),
@@ -6322,12 +6316,14 @@ mod tests {
         client.close_issue("I_1", CloseReason::NotPlanned).unwrap();
         client.reopen_issue("I_1").unwrap();
         client.update_issue("I_1", "New", "Text").unwrap();
+        let label = |id: &str, name: &str, color: &str| Label {
+            id: id.into(),
+            name: name.into(),
+            color: color.into(),
+        };
         assert_eq!(
             client.repo_labels(&repository).unwrap(),
-            [
-                ("L1".to_string(), "bug".to_string()),
-                ("L2".to_string(), "ui".to_string())
-            ]
+            [label("L1", "bug", "d73a4a"), label("L2", "ui", "")]
         );
         client.set_labels("I_1", &["L1".into()], true).unwrap();
         client.set_labels("I_1", &["L2".into()], false).unwrap();

@@ -3,7 +3,7 @@
 
 use detente_core::git::Repo;
 use detente_core::github::{
-    self, CloseReason, CommentKind, Event, Hiding, Issue, Reaction, Repository, TimelineItem,
+    self, CloseReason, CommentKind, Event, Hiding, Issue, Label, Reaction, Repository, TimelineItem,
 };
 use detente_core::github::{Described, Task};
 use detente_core::unsent::Unsent;
@@ -44,7 +44,7 @@ pub struct ShownIssue {
     /// The box a comment is written in.
     pub reply: Entity<TextareaState>,
     /// The repository's labels as (node id, name), read with the issue.
-    pub repo_labels: Vec<(String, String)>,
+    pub repo_labels: Vec<Label>,
     /// Whether the labels to add are listed.
     pub picking: bool,
     /// Whether the issue is being closed, reopened, or labeled.
@@ -916,8 +916,8 @@ impl Workspace {
             None => shown
                 .repo_labels
                 .iter()
-                .find(|(_, n)| n == name)
-                .map(|(id, _)| id),
+                .find(|label| label.name == name)
+                .map(|label| &label.id),
         };
         let Some(label) = label else {
             shown.error = Some(format!("no label {name} in the repository"));
@@ -1818,11 +1818,6 @@ impl Workspace {
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         // A label as a pill that adds or removes it, with `icon` after its name.
-        let pill = |id: (&'static str, usize), name: &String, icon: IconName, tip: &'static str| {
-            let label = name.clone();
-            crate::picker::pill(id, name, icon, tip, cx)
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_issue_label(&label, cx)))
-        };
         let applied: Vec<_> = issue
             .labels
             .iter()
@@ -1855,22 +1850,18 @@ impl Workspace {
                     })
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_label_picker(cx))),
             );
-        let others: Vec<&String> = shown
-            .repo_labels
-            .iter()
-            .map(|(_, name)| name)
-            .filter(|name| !issue.labels.contains(name))
+        let others: Vec<&Label> = (shown.repo_labels.iter())
+            .filter(|label| !issue.labels.contains(&label.name))
             .collect();
         let picker = shown.picking.then(|| {
             h_flex()
                 .flex_wrap()
                 .gap_1()
-                .children(others.iter().enumerate().map(|(i, name)| {
-                    pill(
-                        ("issue-pick-label", i),
-                        name,
-                        IconName::Plus,
-                        "Add the label",
+                .children(others.iter().enumerate().map(|(i, label)| {
+                    let (id, name) = (("issue-pick-label", i), label.name.clone());
+                    let (color, tip) = (&label.color, "Add the label");
+                    crate::picker::label_pill(id, &name, color, IconName::Plus, tip, cx).on_click(
+                        cx.listener(move |this, _, _, cx| this.toggle_issue_label(&name, cx)),
                     )
                 }))
                 .when(others.is_empty(), |d| {

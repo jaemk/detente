@@ -99,8 +99,8 @@ pub(crate) struct Picking {
     pub(crate) of: Pick,
     /// What is typed to narrow the list.
     filter: Entity<InputState>,
-    /// The repository's labels, or the users matching what is typed, as (node id, name).
-    found: Vec<(String, String)>,
+    /// The repository's labels, or the users matching what is typed.
+    found: Vec<Choice>,
     loading: bool,
     error: Option<String>,
     /// Counts reads, so one another replaced is dropped.
@@ -109,7 +109,15 @@ pub(crate) struct Picking {
 }
 
 /// What a read of the list finds.
-pub(crate) type Found = Result<Vec<(String, String)>, String>;
+pub(crate) type Found = Result<Vec<Choice>, String>;
+
+/// One that can be added: its node id, its name, and a label's color.
+#[derive(Clone)]
+pub(crate) struct Choice {
+    id: String,
+    name: String,
+    color: Option<String>,
+}
 
 impl Picking {
     /// A list of `of`, its filter box focused. `ask` runs when what is typed asks GitHub again:
@@ -153,11 +161,21 @@ impl Picking {
         let read = crate::busy::read("Reading from GitHub...", cx, async move {
             let mut client = connect.0(&repository.host)?;
             Ok(match of {
-                Pick::Label => client.repo_labels(&repository)?,
+                Pick::Label => (client.repo_labels(&repository)?.into_iter())
+                    .map(|label| Choice {
+                        id: label.id,
+                        name: label.name,
+                        color: Some(label.color),
+                    })
+                    .collect(),
                 Pick::Assignee | Pick::Reviewer => (client
                     .assignable_users(&repository, &typed)?)
                 .into_iter()
-                .map(|Person { id, login }| (id, login))
+                .map(|Person { id, login }| Choice {
+                    id,
+                    name: login,
+                    color: None,
+                })
                 .collect(),
             })
         });
@@ -186,9 +204,9 @@ impl Picking {
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let typed = self.filter.read(cx).value().trim().to_lowercase();
-        let choices: Vec<&(String, String)> = (self.found.iter())
-            .filter(|(id, name)| !applied(id, name))
-            .filter(|(_, name)| self.of != Pick::Label || name.to_lowercase().contains(&typed))
+        let choices: Vec<&Choice> = (self.found.iter())
+            .filter(|c| !applied(&c.id, &c.name))
+            .filter(|c| self.of != Pick::Label || c.name.to_lowercase().contains(&typed))
             .collect();
         let none = choices.is_empty().then(|| {
             let why = match (&self.error, self.loading) {
@@ -200,11 +218,22 @@ impl Picking {
         });
         let choices = choices.into_iter().enumerate().map(|(i, choice)| {
             let (choice, pick) = (choice.clone(), pick.clone());
-            let selector = format!("pick-{}", choice.0);
-            let pill = pill(("pick", i), &choice.1, IconName::Plus, "Add it", cx);
+            let selector = format!("pick-{}", choice.id);
+            let pill = match &choice.color {
+                Some(color) => label_pill(
+                    ("pick", i),
+                    &choice.name,
+                    color,
+                    IconName::Plus,
+                    "Add it",
+                    cx,
+                ),
+                None => pill(("pick", i), &choice.name, IconName::Plus, "Add it", cx),
+            };
             pill.debug_selector(move || selector).on_click(cx.listener(
                 move |this, _, window, cx| {
-                    pick(this, choice.clone(), window, cx);
+                    let Choice { id, name, .. } = choice.clone();
+                    pick(this, (id, name), window, cx);
                 },
             ))
         });
