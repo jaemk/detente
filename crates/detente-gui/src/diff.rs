@@ -3353,6 +3353,7 @@ impl DiffView {
             ("Open in Code View", Box::new(crate::OpenLineInCode)),
             ("Pull Request of Line", Box::new(crate::PullOfLine)),
             ("Open in GitHub", Box::new(crate::OpenInGitHub)),
+            ("Copy GitHub Link", Box::new(crate::CopyGitHubLink)),
         ]);
         groups
     }

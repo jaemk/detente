@@ -470,7 +470,7 @@ in the diff has the focus):
 | RefreshPull (read the shown pull request again, REVIEW-1) | f5, secondary-r |
 | ToggleSidePanel (hide the side panel to a strip, or show it, WORKSP-10) | secondary-alt-b |
 | OpenInCode (the definitions of the caret's identifier, or the cursor's line in a code view, REVIEW-8) | f12 |
-| OpenInGitHub (in any view, `Workspace` context: the selected lines at the commit, `Workspace::github_link`) | cmd-ctrl-b (macOS), ctrl-shift-b |
+| OpenInGitHub (in any view, `Workspace` context: the selected lines at the commit, `Workspace::github_link`; `CopyGitHubLink` copies it, no key) | cmd-ctrl-b (macOS), ctrl-shift-b |
 | FindReferences (the references to the caret's identifier) | shift-f12 |
 | CaretLeft / CaretRight | left / right |
 | ToggleSplit (a diff side by side or unified, WORKSP-8) | alt-s |

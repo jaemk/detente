@@ -1118,17 +1118,19 @@ fn a_definition_is_peeked_at_over_the_conflict(cx: &mut TestAppContext) {
         view.read_with(cx, |v, _| {
             let peek = v.peek()?;
             let to = peek.shown()?;
-            Some((to.line, peek.lines.first().cloned()?))
+            let lines = peek.lines();
+            let (_, text) = lines.iter().find(|(number, _)| *number == to.line + 1)?;
+            Some((to.line, text.trim().to_owned()))
         })
     };
     click_line("Ours-0-0", gpui::MouseButton::Left, cx);
     cx.simulate_keystrokes("alt-f12");
-    assert_eq!(peeked(cx), Some((3, (2, "// b".into()))));
+    assert_eq!(peeked(cx), Some((3, "fn ours_fn() {}".into())));
     assert!(cx.debug_bounds("conflict-peek").is_some());
     assert!(shown_code(cx).is_none(), "the conflicts stay in front");
     // Keys go to the peek: `down` is its next definition.
     cx.simulate_keystrokes("down");
-    assert_eq!(peeked(cx), Some((6, (5, String::new()))));
+    assert_eq!(peeked(cx), Some((6, "fn ours_fn() {}".into())));
     cx.simulate_keystrokes("down");
     assert_eq!(peeked(cx).map(|(line, _)| line), Some(3), "around");
     cx.simulate_keystrokes("escape");

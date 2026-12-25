@@ -2420,6 +2420,7 @@ fn a_right_click_is_for_the_selection_or_the_row_under_it(cx: &mut TestAppContex
         "Open in Code View",
         "Pull Request of Line",
         "Open in GitHub",
+        "Copy GitHub Link",
     ];
     // On a changed row too.
     let read = &["Mark Change Read or Unread"][..];

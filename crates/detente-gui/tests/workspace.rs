@@ -913,6 +913,20 @@ fn open_in_github_opens_the_selected_lines_at_the_commit(cx: &mut TestAppContext
         Some(format!("https://github.com/o/n/blob/{head}/b.rs#L1"))
     );
     assert_eq!(notice(vcx), None);
+    vcx.dispatch_action(detente_gui::CopyGitHubLink);
+    assert_eq!(
+        vcx.read_from_clipboard().and_then(|c| c.text()),
+        Some(format!("https://github.com/o/n/blob/{head}/b.rs#L1"))
+    );
+    assert_eq!(notice(vcx).as_deref(), Some("copied the link to GitHub"));
+
+    // The file tree's rows link to the file or folder at the commit listed.
+    for (path, dir, kind) in [("a.rs", false, "blob"), ("src", true, "tree")] {
+        let link = format!("https://github.com/o/n/{kind}/{head}/{path}");
+        let path = path.into();
+        vcx.dispatch_action(detente_gui::PathInGitHub { path, dir });
+        assert_eq!(vcx.opened_url(), Some(link));
+    }
 
     git(d, &["remote", "remove", "origin"]);
     vcx.simulate_keystrokes(key);
@@ -4288,6 +4302,35 @@ fn a_tree_row_s_menu_opens_a_file_beside(cx: &mut TestAppContext) {
     // its other tab stays.
     open_from_tree(vcx, "a.rs", true);
     assert_eq!(panes(vcx), [vec!["a.rs"], vec!["a.rs"], vec!["b.rs"]]);
+}
+
+#[gpui::test]
+fn a_folder_of_the_tree_is_searched_from_its_menu(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::create_dir_all(d.join("sub")).unwrap();
+    std::fs::write(d.join("sub/c.rs"), "one\n").unwrap();
+    git(d, &["add", "."]);
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let path = "sub".into();
+    vcx.dispatch_action(detente_gui::FindInFolder { path });
+    vcx.simulate_input("one");
+    (vcx.executor()).advance_clock(std::time::Duration::from_secs(1));
+    vcx.run_until_parked();
+    let (within, found) = vcx.update(|_, cx| {
+        let code = match w.workspace.read(cx).active_view() {
+            Some(View::Code(code)) => code.read(cx),
+            _ => panic!("not a file"),
+        };
+        let found: Vec<_> = (code.choices.iter()).map(|at| at.path.clone()).collect();
+        (code.within_box.read(cx).value().to_string(), found)
+    });
+    assert_eq!(within, "/sub");
+    assert_eq!(found, [std::path::PathBuf::from("sub/c.rs")]);
 }
 
 #[gpui::test]

@@ -195,6 +195,23 @@ fn text_is_replaced_in_the_files_chosen_and_taken_back_one_by_one(cx: &mut TestA
 }
 
 #[gpui::test]
+fn text_is_replaced_in_the_files_named(cx: &mut TestAppContext) {
+    let mut s = shown(cx, None);
+    s.replace("old", "new");
+    s.vcx.simulate_keystrokes("tab");
+    s.vcx.simulate_input("*.rs, !/src, !b.rs");
+    let (title, lines) = s.listed();
+    assert_eq!(title, "Replace everywhere: 2 lines in 1 file");
+    assert_eq!(lines, ["a.rs:1", "a.rs:2"]);
+    s.vcx.simulate_keystrokes("enter");
+    let title = "\"old\" with \"new\" in *.rs, !/src, !b.rs".to_string();
+    assert_eq!(s.pending(), Some((Some(title), Some(2))));
+    s.click("accept-patch");
+    assert_eq!(s.read("a.rs"), "new one\nOld newer\n");
+    assert_eq!(s.read("b.rs"), "b old\n");
+}
+
+#[gpui::test]
 fn enter_previews_and_cancel_drops_the_replacement(cx: &mut TestAppContext) {
     let mut s = shown(cx, None);
     // In the first box it goes to the line instead.

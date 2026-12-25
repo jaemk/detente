@@ -244,7 +244,7 @@ fn peek_shows_definitions_without_leaving(cx: &mut TestAppContext) {
     let peeked = |cx: &mut VisualTestContext| {
         view.read_with(cx, |v, _| {
             let peek = v.peek.as_ref()?;
-            Some((peek.choices[peek.chosen].clone(), peek.lines.clone()))
+            Some((peek.choices[peek.chosen].clone(), peek.lines()))
         })
     };
     let numbered =
@@ -1010,6 +1010,53 @@ fn find_everywhere_lists_files_and_lines_as_typed(cx: &mut TestAppContext) {
         assert!(!v.finding);
         assert_eq!(v.location, at("helper_notes.md", 0, 0));
     });
+}
+
+#[gpui::test]
+fn find_everywhere_looks_in_the_files_named(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let d = dir.path();
+    std::fs::create_dir(d.join("docs")).unwrap();
+    std::fs::write(d.join("docs/helper.md"), "a helper\n").unwrap();
+    git(d, &["add", "."]);
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 4));
+    let settle = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+    };
+    let found = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.choices.clone());
+    let key = format!("{}-shift-f", detente_gui::SECONDARY);
+    cx.simulate_keystrokes(&key);
+    settle(cx);
+    assert_eq!(found(cx).len(), 4);
+
+    // Tab goes to the box of the files, which are searched again as they are named.
+    cx.simulate_keystrokes("tab");
+    cx.simulate_input("docs");
+    settle(cx);
+    let in_docs = [at("docs/helper.md", 0, 0), at("docs/helper.md", 0, 2)];
+    assert_eq!(found(cx), in_docs);
+    cx.simulate_input(", *.rs, !main.rs");
+    settle(cx);
+    let [name, line] = in_docs;
+    assert_eq!(found(cx), [name, line, at("lib.rs", 0, 7)]);
+    cx.simulate_keystrokes("down down enter");
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert!(!v.finding);
+        assert_eq!(v.location, at("lib.rs", 0, 7));
+    });
+
+    // The next search is of every file again.
+    cx.simulate_keystrokes(&key);
+    settle(cx);
+    assert_eq!(found(cx).len(), 4);
+    cx.debug_bounds("picker-within").expect("the files' box");
+    cx.simulate_keystrokes("escape");
+    let outline = format!("{}-shift-o", detente_gui::SECONDARY);
+    cx.simulate_keystrokes(&outline);
+    assert!(cx.debug_bounds("picker-within").is_none(), "one file's");
 }
 
 #[gpui::test]

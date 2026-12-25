@@ -428,6 +428,24 @@ impl Repo {
         path: &Path,
         lines: Option<(usize, usize)>,
     ) -> Result<Permalink, String> {
+        self.linked(rev, |repository, commit| {
+            permalink(repository, commit, path, lines)
+        })
+    }
+
+    /// The link to folder `path` at the commit `rev` names, as [`Repo::permalink`] has a file's.
+    pub fn folder_permalink(&self, rev: Option<&str>, path: &Path) -> Result<Permalink, String> {
+        self.linked(rev, |repository, commit| {
+            permalink(repository, commit, path, None).replacen("/blob/", "/tree/", 1)
+        })
+    }
+
+    /// What `url` makes of the repository on GitHub and the commit `rev` names.
+    fn linked(
+        &self,
+        rev: Option<&str>,
+        url: impl FnOnce(&Repository, &str) -> String,
+    ) -> Result<Permalink, String> {
         let (remote, repository) = self.github()?;
         let commit = self.commit_hash(rev.unwrap_or("HEAD"))?;
         let pattern = format!("refs/remotes/{remote}/");
@@ -436,7 +454,7 @@ impl Repo {
             .map(|out| !out.is_empty())
             .unwrap_or(false);
         Ok(Permalink {
-            url: permalink(&repository, &commit, path, lines),
+            url: url(&repository, &commit),
             unpushed: (!on).then_some(remote),
         })
     }
@@ -4771,6 +4789,9 @@ mod tests {
             .unwrap();
         assert_eq!(link.url, format!("https://github.com/o/n/blob/{one}/x.rs"));
         assert_eq!(link.unpushed, None);
+        let folder = repo.folder_permalink(Some("HEAD~1"), Path::new("a b/c"));
+        let url = format!("https://github.com/o/n/tree/{one}/a%20b/c");
+        assert_eq!(folder.map(|link| link.url), Ok(url));
         assert_eq!(
             repo.permalink(Some("-x"), Path::new("x.rs"), None),
             Err("git rev-parse -x: not a revision".into())

@@ -400,6 +400,8 @@ actions!(
         /// Open the selected lines (the cursor's when nothing is selected) of the focused view's
         /// file on GitHub, at the shown revision's commit, or `HEAD`'s for the work tree.
         OpenInGitHub,
+        /// Copy the link that `OpenInGitHub` opens.
+        CopyGitHubLink,
         /// Move a diff's caret a character left in the cursor's line.
         CaretLeft,
         /// Move a diff's caret a character right in the cursor's line.
@@ -616,6 +618,23 @@ pub struct RevealPath {
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
 pub struct PathHistory {
+    pub path: std::path::PathBuf,
+    pub dir: bool,
+}
+
+/// Search everywhere in the folder at `path` (from the repository root) alone: a tree row's
+/// right-click menu.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct FindInFolder {
+    pub path: std::path::PathBuf,
+}
+
+/// Open the page of the file or folder at `path` (from the repository root) on GitHub, at the
+/// commit the file tree lists.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct PathInGitHub {
     pub path: std::path::PathBuf,
     pub dir: bool,
 }
@@ -1434,6 +1453,7 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Open in Code", OpenInCode),
                 MenuItem::action("Open in GitHub", OpenInGitHub),
+                MenuItem::action("Copy GitHub Link", CopyGitHubLink),
                 MenuItem::action("Pull Request of Line", PullOfLine),
                 MenuItem::action("Blame Before Line's Commit", BlameBefore),
                 MenuItem::action("History...", ShowHistory),

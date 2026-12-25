@@ -1697,7 +1697,10 @@ mod tests {
         refused(repo.changed("HEAD", Some(&output), None).unwrap_err());
         refused(repo.read(Some(&output), Path::new("a")).unwrap_err());
         refused(repo.references(Some(&pager), "a").unwrap_err());
-        refused(repo.find(Some(&pager), "aa", 5).unwrap_err());
+        refused(
+            repo.find(Some(&pager), "aa", &Default::default(), 5)
+                .unwrap_err(),
+        );
         refused(repo.files(Some("-x")).unwrap_err());
         assert!(!out.exists(), "git took a revision for an option");
     }

@@ -7,6 +7,7 @@ use super::*;
 use crate::chrome::PathText;
 use crate::excerpt::{self, Colors};
 use gpui::component::spinner::Spinner;
+use gpui::component::tooltip::Tooltip;
 use gpui::{
     AnyElement, HighlightStyle, ListSizingBehavior, ScrollStrategy, StyledText,
     UniformListScrollHandle, uniform_list,
@@ -104,9 +105,9 @@ impl Files {
         Texts { previews, texts }
     }
 
-    /// Runs a search everywhere for `query`, reading the files it lists.
-    pub(super) fn find(self, query: &str) -> Result<Searched, Error> {
-        let mut found = self.repo.find(self.rev.as_deref(), query, FIND_LIMIT)?;
+    /// Runs a search for `query` in the files of `within`, reading the files it lists.
+    pub(super) fn find(self, query: &str, within: &Within) -> Result<Searched, Error> {
+        let mut found = (self.repo).find(self.rev.as_deref(), query, within, FIND_LIMIT)?;
         // Many names would leave the lines out of view.
         let left = match found.text.is_empty() || found.files.len() <= NAMES + 2 {
             true => Vec::new(),
@@ -115,14 +116,16 @@ impl Files {
         Ok(self.searched(found, left))
     }
 
-    /// Finds the lines holding `query` as `matching` has it, reading their files.
+    /// Finds the lines holding `query` as `matching` has it in the files of `within`, reading
+    /// them.
     pub(super) fn find_lines(
         self,
         query: &str,
         matching: detente_core::replace::Matching,
+        within: &Within,
     ) -> Result<Searched, Error> {
         let found = detente_core::navigate::Found {
-            text: self.repo.lines_holding(query, matching, FIND_LIMIT)?,
+            text: (self.repo).lines_holding(query, matching, within, FIND_LIMIT)?,
             ..Default::default()
         };
         Ok(self.searched(found, Vec::new()))
@@ -173,6 +176,25 @@ fn parts(path: &Path) -> (String, Option<String>) {
 }
 
 impl CodeView {
+    /// The box of the files to look in.
+    pub(super) fn within_part(&self, muted: Hsla) -> impl IntoElement + use<> {
+        h_flex()
+            .id("picker-within")
+            .debug_selector(|| "picker-within".into())
+            .min_w_0()
+            .gap_2()
+            .child(div().text_xs().text_color(muted).child("in"))
+            .child(
+                (div().w(px(220.)).min_w_0())
+                    .child(Input::new(&self.within_box).small().cleanable(true)),
+            )
+            .tooltip(|window, cx| {
+                let says = "Folders, files, or patterns to look in, with commas between them. \
+                            One starting with ! is left out.";
+                Tooltip::new(says).build(window, cx)
+            })
+    }
+
     /// Where the picker reads its files.
     pub(super) fn files(&self, cx: &App) -> Files {
         let mut edited: HashMap<PathBuf, String> = (self.unsaved.iter())
@@ -415,7 +437,7 @@ impl CodeView {
         let Some((to, text)) = self.choice_text() else {
             return Vec::new();
         };
-        excerpt::around(text, to.line, self.preview_lines())
+        excerpt::around(text, self.preview_of(to.line))
             .into_iter()
             .map(|(number, bytes)| (number, &text[bytes]))
             .collect()
@@ -597,6 +619,16 @@ impl CodeView {
         }
     }
 
+    /// The lines the preview shows for line `line`: a third of them before it.
+    fn preview_of(&self, line: usize) -> excerpt::Around {
+        let count = self.preview_lines();
+        excerpt::Around {
+            line,
+            before: count / 3,
+            count,
+        }
+    }
+
     /// The list with its box and preview, over the top of the editor, so the text does not move when
     /// it opens or closes.
     pub(super) fn picker(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -610,8 +642,7 @@ impl CodeView {
             };
             excerpt::draw(
                 (&to.path, text),
-                to.line,
-                self.preview_lines(),
+                self.preview_of(to.line),
                 &self.listed.colors,
                 fills,
                 cx,
@@ -631,7 +662,9 @@ impl CodeView {
         let nothing = self.finding && self.choices.is_empty() && self.searching.is_none();
         let nothing = nothing.then(|| {
             let typed = !self.find_box.read(cx).value().trim().is_empty();
+            let everywhere = !self.finds_in_files() || self.within(cx).is_everything();
             let says = match (typed, self.outlining) {
+                (true, _) if !everywhere => "no matches in these files",
                 (true, _) => "no matches",
                 (false, true) => "no declarations found",
                 (false, false) => "type to search",
@@ -639,7 +672,7 @@ impl CodeView {
             div().px_2().py_1().text_color(muted).child(says)
         });
         let hint = if self.is_replacing() {
-            "tab to the other box, enter there to preview, esc to close"
+            "tab to the other boxes, enter there to preview, esc to close"
         } else if self.finding {
             "type to search, up and down to choose, enter to open, esc to close"
         } else {
@@ -702,11 +735,17 @@ impl CodeView {
             .border_color(border)
             .child(header)
             .when(self.finding, |d| {
+                let find = Input::new(&self.find_box).small().cleanable(true);
                 d.child(
-                    div()
+                    h_flex()
+                        .gap_2()
                         .px_2()
                         .pb_1()
-                        .child(Input::new(&self.find_box).small().cleanable(true)),
+                        .child(div().flex_1().child(find))
+                        // Replacing, it is after the box that tab goes to.
+                        .when(self.finds_in_files() && !self.replacing, |d| {
+                            d.child(self.within_part(muted))
+                        }),
                 )
             })
             .when(self.is_replacing(), |d| d.child(self.replace_row(cx)))

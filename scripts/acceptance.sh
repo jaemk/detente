@@ -162,7 +162,7 @@ scenario_open() {
   key ctrl+shift+F
   gui type "new"
   sleep 1
-  shot find "over the top of the editor (the code does not move), a shadowed box titled '1 file named, 1 line in 1 file' with a box holding 'new' under it; a 'File names' heading with new.rs and src after it, then a heading for new.rs in src with its line under it, the first row highlighted; to its right a numbered preview of the highlighted row's lines in syntax colors"
+  shot find "over the top of the editor (the code does not move), a shadowed box titled '1 file named, 1 line in 1 file' with a box holding 'new' under it and, after 'in', an empty one saying 'src, *.rs, !*.snap'; a 'File names' heading with new.rs and src after it, then a heading for new.rs in src with its line under it, the first row highlighted; to its right a numbered preview of the highlighted row's lines in syntax colors"
   key Escape
   # The side panel holds only the activity, so it starts hidden: its '<' at the strip's top.
   gui click 1486 112

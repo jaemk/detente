@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use crate::git::{Error, Repo};
 use crate::navigate::{Location, is_word};
+use crate::within::Within;
 
 /// The most files one replacement changes.
 pub const MOST_FILES: usize = 1000;
@@ -111,12 +112,13 @@ fn file_patch(path: &str, text: &str, changed: &[(usize, String)]) -> String {
 }
 
 impl Repo {
-    /// The lines of the work tree's tracked files holding `query`, each at its first occurrence,
-    /// cut to `limit`.
+    /// The lines of the work tree's tracked files in `within` holding `query`, each at its first
+    /// occurrence, cut to `limit`.
     pub fn lines_holding(
         &self,
         query: &str,
         matching: Matching,
+        within: &Within,
         limit: usize,
     ) -> Result<Vec<Location>, Error> {
         let Some(pattern) = pattern(query, matching) else {
@@ -127,7 +129,7 @@ impl Repo {
             args.push("-i");
         }
         args.extend(["-e", query]);
-        let mut found = self.search(None, &args, |line| {
+        let mut found = self.search(None, &args, within, |line| {
             (places_of(line, &pattern, matching.word).first())
                 .map(|at| line[..at.start].chars().count())
                 .into_iter()
@@ -137,13 +139,14 @@ impl Repo {
         Ok(found)
     }
 
-    /// Replaces `query` with `with` in the work tree's tracked files, as a patch; nothing is
-    /// written. Both are parts of a line.
+    /// Replaces `query` with `with` in the work tree's tracked files that are in `within`, as a
+    /// patch; nothing is written. Both are parts of a line.
     pub fn replacement(
         &self,
         query: &str,
         with: &str,
         matching: Matching,
+        within: &Within,
     ) -> Result<Replacement, Error> {
         let failed = |message: String| Error {
             command: "replace".into(),
@@ -160,6 +163,8 @@ impl Repo {
             args.push("-i");
         }
         args.extend(["-e", query, "--"]);
+        let within = within.pathspecs();
+        args.extend(within.iter().map(String::as_str));
         let mut paths: Vec<PathBuf> = (self.grep(&args)?.split(|b| *b == 0))
             .filter(|path| !path.is_empty())
             .map(|path| PathBuf::from(String::from_utf8_lossy(path).into_owned()))
@@ -318,7 +323,9 @@ mod tests {
         ]);
         std::fs::write(dir.path().join("untracked.txt"), "old\n").unwrap();
 
-        let made = repo.replacement("old", "$1", AS_TYPED).unwrap();
+        let made = repo
+            .replacement("old", "$1", AS_TYPED, &Within::default())
+            .unwrap();
         assert_eq!((made.places, made.skipped.len()), (7, 0));
         assert_eq!(
             repo.patch_paths(&made.patch).unwrap(),
@@ -329,6 +336,12 @@ mod tests {
             hunks.collect::<Vec<_>>(),
             ["@@ -1,12 +1,12 @@", "@@ -15,6 +15,6 @@", "@@ -1,3 +1,3 @@"]
         );
+        let within = |typed| {
+            let made = (repo.replacement("old", "new", AS_TYPED, &Within::read(typed))).unwrap();
+            repo.patch_paths(&made.patch).unwrap()
+        };
+        assert_eq!(within("src"), [PathBuf::from("src/my file.txt")]);
+        assert_eq!(within("!src, *.txt"), [PathBuf::from("far.txt")]);
         let read = |path: &str| std::fs::read_to_string(dir.path().join(path)).unwrap();
         assert_eq!(read("far.txt"), far, "nothing is written");
         repo.patch_trees(&made.patch).unwrap();
@@ -344,12 +357,19 @@ mod tests {
     #[test]
     fn a_replacement_of_nothing_is_empty_and_of_lines_refused() {
         let (_dir, repo) = repo(&[("a.txt", b"one\n")]);
-        let none = repo.replacement("two", "three", AS_TYPED).unwrap();
+        let none = repo
+            .replacement("two", "three", AS_TYPED, &Within::default())
+            .unwrap();
         assert_eq!((none.patch.as_str(), none.places), ("", 0));
-        let same = repo.replacement("one", "one", AS_TYPED).unwrap();
+        let same = repo
+            .replacement("one", "one", AS_TYPED, &Within::default())
+            .unwrap();
         assert_eq!((same.patch.as_str(), same.places), ("", 0));
         for (query, with) in [("", "x"), ("a\nb", "x"), ("one", "a\nb")] {
-            assert!(repo.replacement(query, with, AS_TYPED).is_err());
+            assert!(
+                repo.replacement(query, with, AS_TYPED, &Within::default())
+                    .is_err()
+            );
         }
     }
 
@@ -362,7 +382,9 @@ mod tests {
             ("latin.txt", b"old \xe9\n"),
             ("a.txt", b"old\n"),
         ]);
-        let made = repo.replacement("old", "new", AS_TYPED).unwrap();
+        let made = repo
+            .replacement("old", "new", AS_TYPED, &Within::default())
+            .unwrap();
         assert_eq!(made.places, 2);
         assert_eq!(made.skipped, [Path::new("latin.txt"), Path::new("run.bat")]);
         repo.apply_patch(&made.patch, None).unwrap();
@@ -374,9 +396,12 @@ mod tests {
     fn lines_holding_the_text_are_listed_as_it_is_matched() {
         let (_dir, repo) = repo(&[("a.txt", b"Run\n rerun run\nrerun\n")]);
         let listed = |matching, limit| {
-            (repo.lines_holding("run", matching, limit).unwrap().iter())
-                .map(|at| (at.line, at.column))
-                .collect::<Vec<_>>()
+            (repo
+                .lines_holding("run", matching, &Within::default(), limit)
+                .unwrap()
+                .iter())
+            .map(|at| (at.line, at.column))
+            .collect::<Vec<_>>()
         };
         assert_eq!(listed(AS_TYPED, 9), [(1, 3), (2, 2)]);
         let words = Matching {
