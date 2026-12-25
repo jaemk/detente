@@ -76,6 +76,13 @@ pub struct About {
     pub linked: Vec<Linked>,
     /// The issue an issue is a part of.
     pub parent: Option<Linked>,
+    /// The type of an issue, e.g. `Bug`, where its organization has them.
+    pub kind: Option<String>,
+    /// The issue an issue was closed as a duplicate of.
+    pub duplicate_of: Option<Linked>,
+    /// The issues an issue waits for, and those that wait for it.
+    pub blocked_by: Vec<Linked>,
+    pub blocking: Vec<Linked>,
     /// The parts of an issue, the first 50 of `sub_issue_count`.
     pub sub_issues: Vec<Linked>,
     pub sub_issue_count: u64,
@@ -186,6 +193,10 @@ fn about(repository: &Value, host: &str) -> Option<About> {
             false => all(&node["closedBy"]),
         },
         parent: linked(&node["parent"], host),
+        kind: text(&node["issueType"]["name"]),
+        duplicate_of: linked(&node["duplicateOf"], host),
+        blocked_by: all(&node["blockedBy"]),
+        blocking: all(&node["blocking"]),
         sub_issues: all(&node["subIssues"]),
         sub_issue_count: node["subIssues"]["totalCount"].as_u64().unwrap_or(0),
         has_queue: is("isMergeQueueEnabled"),
@@ -208,6 +219,15 @@ impl Client {
     /// What issue or pull request `number` of `repository` has besides what is said on it.
     pub fn about(&mut self, repository: &Repository, number: u64) -> Result<About, String> {
         self.owns(repository)?;
+        // A GitHub Enterprise Server may be from before these, and refuses to be asked for them.
+        let newer = match self.is_cloud() {
+            true => format!(
+                "issueType {{ name }} duplicateOf {{ {ISSUE} }}
+        blockedBy(first: 20) {{ nodes {{ {ISSUE} }} }}
+        blocking(first: 20) {{ nodes {{ {ISSUE} }} }}"
+            ),
+            false => String::new(),
+        };
         let query = format!(
             "query($owner: String!, $name: String!, $number: Int!) {{
   repository(owner: $owner, name: $name) {{
@@ -215,7 +235,7 @@ impl Client {
     issueOrPullRequest(number: $number) {{
       __typename
       ... on Issue {{ {SHARED}
-        parent {{ {ISSUE} }}
+        parent {{ {ISSUE} }} {newer}
         subIssues(first: 50) {{ totalCount nodes {{ {ISSUE} }} }}
         closedBy: closedByPullRequestsReferences(first: 20, includeClosedPrs: true) {{
           nodes {{ {PULL} }} }} }}
@@ -229,7 +249,17 @@ impl Client {
         );
         let variables =
             json!({ "owner": repository.owner, "name": repository.name, "number": number });
-        let data = self.graphql(&query, variables)?;
+        // What is linked may be of a repository the token may not read.
+        let others = [
+            "parent",
+            "subIssues",
+            "closedBy",
+            "closes",
+            "duplicateOf",
+            "blockedBy",
+            "blocking",
+        ];
+        let data = self.graphql_skipping(&query, variables, &others)?;
         about(&data["repository"], &repository.host)
             .ok_or_else(|| format!("no issue or pull request {repository}#{number}"))
     }
@@ -535,8 +565,10 @@ mod tests {
         draft["isDraft"] = json!(true);
         let mut merged = part(10, "MERGED");
         merged["isDraft"] = json!(false);
-        let (mut client, _) = client(vec![json!({"repository": {"viewerPermission": "READ",
+        let (mut client, sent) = client(vec![json!({"repository": {"viewerPermission": "READ",
             "issueOrPullRequest": {"__typename": "Issue", "id": "I_1", "locked": true,
+                "issueType": {"name": "Bug"}, "duplicateOf": part(4, "OPEN"),
+                "blockedBy": {"nodes": [part(6, "OPEN")]}, "blocking": {"nodes": [part(7, "CLOSED")]},
                 "viewerSubscription": "SUBSCRIBED", "viewerCanSubscribe": true,
                 "milestone": null, "parent": part(1, "OPEN"),
                 "subIssues": {"totalCount": 60, "nodes": [part(2, "OPEN"), part(3, "CLOSED")]},
@@ -545,11 +577,33 @@ mod tests {
         assert!(!about.pull && about.locked && about.deleted.is_none() && !about.can_revert);
         assert_eq!(about.subscription, Subscription::Subscribed);
         assert_eq!(about.parent.unwrap().number, 1);
+        assert_eq!(about.kind.as_deref(), Some("Bug"));
+        assert_eq!(about.duplicate_of.unwrap().number, 4);
+        let numbers = |list: &[Linked]| list.iter().map(|l| l.number).collect::<Vec<_>>();
+        assert_eq!(
+            (numbers(&about.blocked_by), numbers(&about.blocking)),
+            (vec![6], vec![7])
+        );
+        let asks = |sent: &Value| sent["query"].as_str().unwrap().contains("blockedBy");
+        assert!(asks(&sent.lock().unwrap()[0]));
         assert_eq!((about.sub_issues.len(), about.sub_issue_count), (2, 60));
         let states: Vec<_> = (about.linked.iter())
             .map(|l| (l.number, l.state.as_str(), l.pull))
             .collect();
         assert_eq!(states, [(9, "draft", true), (10, "merged", true)]);
+
+        // A server of one's own may not have them.
+        let mut server = Repository::new("o", "n");
+        server.host = "ghe.example.com".into();
+        let old = Client::new(Box::new(move |body| {
+            assert!(!asks(&body));
+            Ok(json!({"data": {"repository": {"issueOrPullRequest": null}}}))
+        }));
+        let gone = old.with_host("ghe.example.com").about(&server, 5);
+        assert_eq!(
+            gone,
+            Err("no issue or pull request ghe.example.com/o/n#5".into())
+        );
     }
 
     #[test]

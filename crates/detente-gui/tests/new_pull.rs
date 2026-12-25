@@ -10,6 +10,7 @@ use detente_core::github::{Client, RestMethod};
 use detente_gui::diff::GitHub;
 use detente_gui::instance::Instance;
 use detente_gui::new_pull::{NewPullForm, SetNewPullBase};
+use detente_gui::picker::Choice;
 use detente_gui::pulls::Recent;
 use detente_gui::workspace::Workspace;
 use gpui::{App, Entity, Modifiers, TestAppContext, VisualTestContext};
@@ -140,7 +141,7 @@ fn a_pull_request_is_opened_from_the_branch_checked_out(cx: &mut TestAppContext)
                         {"id": "L_1", "name": "bug"}]}}}}));
                 }
                 if query.contains("pullRequestTemplates") {
-                    return Ok(json!({"data": {"viewer": {"login": "me"},
+                    return Ok(json!({"data": {"viewer": {"id": "U_me", "login": "Me"},
                         "repository": {"id": "R_1",
                         "defaultBranchRef": {"name": "main"}, "pullRequestTemplates": [],
                         "pullRequests": {"nodes": []}}}}));
@@ -329,13 +330,13 @@ fn a_pull_request_is_opened_from_the_branch_checked_out(cx: &mut TestAppContext)
     assert_eq!(vcx.debug_bounds("pick-U_me"), None);
     click(vcx, "pick-U_al");
     assert_eq!(vcx.debug_bounds("pick-U_al"), None, "chosen");
-    click(vcx, "add-assignee");
-    click(vcx, "pick-U_me");
+    click(vcx, "assign-yourself");
+    assert_eq!(vcx.debug_bounds("assign-yourself"), None);
     click(vcx, "add-label");
     click(vcx, "pick-L_1");
     let chosen = vcx.update(|_, cx| {
         let chosen = form(&ws, cx).chosen_people.clone();
-        let names = |all: &[(String, String)]| all.iter().map(|c| c.1.clone()).collect::<Vec<_>>();
+        let names = |all: &[Choice]| all.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
         (
             names(&chosen.reviewers),
             names(&chosen.assignees),

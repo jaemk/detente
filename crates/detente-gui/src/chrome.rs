@@ -295,6 +295,14 @@ pub fn chip(text: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
 }
 
 /// What stands for an open or closed issue, and its color.
+/// The icon of an issue closed for `reason`: `completed`, `not planned`, or `duplicate`.
+pub fn closed_icon(reason: Option<&str>) -> IconName {
+    match reason {
+        Some("not planned" | "duplicate") => IconName::CircleSlash,
+        _ => IconName::CircleCheck,
+    }
+}
+
 pub fn issue_icon(open: bool, cx: &App) -> (IconName, Hsla) {
     match open {
         true => (IconName::CircleDot, cx.theme().success),

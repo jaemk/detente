@@ -9,8 +9,10 @@ use detente_core::github::Client;
 use detente_gui::diff::GitHub;
 use detente_gui::instance::Instance;
 use detente_gui::new_issue::NewIssueForm;
+use detente_gui::picker::Choice;
 use detente_gui::pulls::{ListTab, Recent};
-use gpui::{App, Modifiers, TestAppContext, VisualTestContext};
+use detente_gui::workspace::Workspace;
+use gpui::{App, Entity, Modifiers, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 fn git(dir: &Path, args: &[&str]) {
@@ -29,18 +31,26 @@ fn git(dir: &Path, args: &[&str]) {
     );
 }
 
-/// What the faked GitHub was sent to open issues, and why it refuses to, if it does.
-#[derive(Default)]
+/// What the faked GitHub was sent to open issues, why it refuses to, if it does, and what the
+/// viewer may do in the repository.
 struct Fake {
     created: Vec<Value>,
     refuse: Option<String>,
+    permission: &'static str,
 }
 
-#[gpui::test]
-fn an_issue_is_opened_from_a_template(cx: &mut TestAppContext) {
+/// The issues of a repository `d` whose GitHub is faked, for a viewer with `permission` in it,
+/// with the form for a new one open.
+fn writing_one<'a>(
+    d: &Path,
+    permission: &'static str,
+    cx: &'a mut TestAppContext,
+) -> (
+    &'a mut VisualTestContext,
+    Entity<Workspace>,
+    Arc<Mutex<Fake>>,
+) {
     cx.update(detente_gui::init);
-    let dir = tempfile::tempdir().unwrap();
-    let d = dir.path();
     git(d, &["init", "-q", "-b", "main"]);
     std::fs::write(d.join("a.rs"), "one\n").unwrap();
     git(d, &["add", "."]);
@@ -50,7 +60,11 @@ fn an_issue_is_opened_from_a_template(cx: &mut TestAppContext) {
         &["remote", "add", "origin", "https://github.com/o/n.git"],
     );
 
-    let github = Arc::new(Mutex::new(Fake::default()));
+    let github = Arc::new(Mutex::new(Fake {
+        created: Vec::new(),
+        refuse: None,
+        permission,
+    }));
     let state = github.clone();
     cx.update(|cx| {
         cx.set_global(Recent(None));
@@ -67,14 +81,20 @@ fn an_issue_is_opened_from_a_template(cx: &mut TestAppContext) {
                     return Ok(json!({"data": {"createIssue": {"issue": {"number": 7}}}}));
                 }
                 if query.contains("issueTemplates") {
-                    return Ok(json!({"data": {"repository": {"id": "R_1",
+                    let labels = json!([{"id": "L_1", "name": "crash", "color": "d73a4a"},
+                        {"id": "L_2", "name": "new", "color": "0e8a16"}]);
+                    let assignees = json!([{"id": "U_al", "login": "al"}]);
+                    return Ok(json!({"data": {"viewer": {"id": "U_me", "login": "me"},
+                        "repository": {"id": "R_1", "viewerPermission": state.permission,
                         "hasIssuesEnabled": true, "issueTemplates": [
-                            {"name": "Bug", "title": "bug: ", "body": "## Seen"},
+                            {"name": "Bug", "about": "It fails", "title": "bug: ",
+                             "body": "## Seen", "labels": {"nodes": labels},
+                             "assignees": {"nodes": assignees}},
                             {"name": "Idea", "title": "", "body": "## Want"}]}}}));
                 }
                 if query.contains("orderBy: {field: NAME") {
                     return Ok(json!({"data": {"repository": {"labels": {"nodes": [
-                        {"id": "L_1", "name": "crash"}]}}}}));
+                        {"id": "L_1", "name": "crash"}, {"id": "L_3", "name": "docs"}]}}}}));
                 }
                 if query.contains("issue(number: $number)") {
                     return Ok(json!({"data": {"repository": {"issue": {
@@ -113,12 +133,43 @@ fn an_issue_is_opened_from_a_template(cx: &mut TestAppContext) {
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
     let ws = w.workspace.clone();
 
-    fn form<'a>(
-        ws: &gpui::Entity<detente_gui::workspace::Workspace>,
-        cx: &'a App,
-    ) -> &'a NewIssueForm {
-        ws.read(cx).new_issues.values().next().unwrap()
-    }
+    // The issues tab's + opens the form.
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.list_pulls(cx).unwrap();
+            ws.set_list_tab(ListTab::Issues, window, cx);
+        })
+    });
+    click(vcx, "list-new");
+    (vcx, ws, github)
+}
+
+fn form<'a>(ws: &Entity<Workspace>, cx: &'a App) -> &'a NewIssueForm {
+    ws.read(cx).new_issues.values().next().unwrap()
+}
+
+fn click(vcx: &mut VisualTestContext, selector: &'static str) {
+    vcx.run_until_parked();
+    let bounds = vcx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector}"));
+    vcx.simulate_click(bounds.center(), Modifiers::none());
+    vcx.run_until_parked();
+}
+
+/// The names of the labels and of the assignees chosen in the form.
+fn chosen(vcx: &mut VisualTestContext, ws: &Entity<Workspace>) -> (Vec<String>, Vec<String>) {
+    let names = |all: &[Choice]| all.iter().map(|c| c.name.clone()).collect();
+    vcx.update(|_, cx| {
+        let chosen = &form(ws, cx).chosen;
+        (names(&chosen.labels), names(&chosen.assignees))
+    })
+}
+
+#[gpui::test]
+fn an_issue_is_opened_from_a_template(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (vcx, ws, github) = writing_one(dir.path(), "WRITE", cx);
     // The title, the description, and the error shown.
     let shown = |vcx: &mut VisualTestContext| {
         vcx.run_until_parked();
@@ -142,36 +193,30 @@ fn an_issue_is_opened_from_a_template(cx: &mut TestAppContext) {
             body_box.update(cx, |state, cx| state.set_value(body.to_owned(), window, cx));
         });
     };
-    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
-        vcx.run_until_parked();
-        let bounds = vcx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector}"));
-        vcx.simulate_click(bounds.center(), Modifiers::none());
-        vcx.run_until_parked();
-    };
     let unsaved = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).has_unsaved(cx));
     let writing = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| ws.read(cx).pull_list.as_ref().map(|l| l.writing_issue))
     };
 
-    // The issues tab's + opens the form.
-    vcx.update(|window, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.list_pulls(cx).unwrap();
-            ws.set_list_tab(ListTab::Issues, window, cx);
-        })
-    });
-    click(vcx, "list-new");
     assert_eq!(writing(vcx), Some(true));
     assert_eq!(shown(vcx), texts("", ""));
 
-    // A template fills the boxes, which is nothing to lose; another replaces it unasked.
+    // A template fills the boxes, which is nothing to lose; another replaces it unasked. What
+    // it labels and assigns goes with it, and what was chosen besides stays.
+    let names = |all: &[&str]| all.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    click(vcx, "add-label");
+    click(vcx, "pick-L_3");
     click(vcx, "new-issue-template-0");
     assert_eq!(shown(vcx), texts("bug: ", "## Seen"));
+    assert_eq!(
+        chosen(vcx, &ws),
+        (names(&["docs", "crash", "new"]), names(&["al"]))
+    );
     assert!(!unsaved(vcx));
     click(vcx, "new-issue-template-1");
     assert_eq!(shown(vcx), texts("", "## Want"));
+    assert_eq!(chosen(vcx, &ws), (names(&["docs"]), names(&[])));
+    click(vcx, "unpick-L_3");
 
     // What was typed is replaced only when asked to; a template without a title keeps the
     // one typed.
@@ -224,6 +269,9 @@ fn an_issue_is_opened_from_a_template(cx: &mut TestAppContext) {
     );
     github.lock().unwrap().refuse = None;
 
+    // The viewer is assigned with one click, while nobody is.
+    click(vcx, "assign-yourself");
+    assert_eq!(vcx.debug_bounds("assign-yourself"), None);
     click(vcx, "add-label");
     click(vcx, "pick-L_1");
     create(vcx);
@@ -231,7 +279,7 @@ fn an_issue_is_opened_from_a_template(cx: &mut TestAppContext) {
         github.lock().unwrap().created,
         [
             json!({"repository": "R_1", "title": "bug: it fails", "body": "## Seen",
-            "labels": ["L_1"]})
+            "labels": ["L_1"], "assignees": ["U_me"], "template": null})
         ]
     );
     assert_eq!(writing(vcx), Some(false));
@@ -243,4 +291,33 @@ fn an_issue_is_opened_from_a_template(cx: &mut TestAppContext) {
         issue.number
     });
     assert_eq!(number, 7);
+}
+
+#[gpui::test]
+fn github_labels_the_issue_of_one_who_may_not(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (vcx, ws, github) = writing_one(dir.path(), "READ", cx);
+    for hidden in ["add-label", "add-assignee", "assign-yourself"] {
+        assert_eq!(vcx.debug_bounds(hidden), None, "{hidden}");
+    }
+    click(vcx, "new-issue-template-0");
+    assert_eq!(chosen(vcx, &ws), (Vec::new(), Vec::new()));
+    // GitHub is told the template, whose labels and assignees it adds.
+    click(vcx, "new-issue-create");
+    assert_eq!(
+        github.lock().unwrap().created,
+        [
+            json!({"repository": "R_1", "title": "bug:", "body": "## Seen", "labels": [],
+            "assignees": [], "template": "Bug"})
+        ]
+    );
+
+    // Its page there has the forms it does not give.
+    vcx.dispatch_action(detente_gui::NewIssue);
+    click(vcx, "new-issue-on-github");
+    let opened = vcx.opened_url();
+    assert_eq!(
+        opened.as_deref(),
+        Some("https://github.com/o/n/issues/new/choose")
+    );
 }

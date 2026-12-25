@@ -3,14 +3,15 @@
 
 use detente_core::git::Repo;
 use detente_core::github::{
-    self, CloseReason, CommentKind, Event, Hiding, Issue, Label, Reaction, Repository, TimelineItem,
+    self, CloseReason, CommentKind, Event, Hiding, Issue, Reaction, Repository, TimelineItem,
 };
 use detente_core::github::{Described, Task};
+use detente_core::links::Link;
 use detente_core::unsent::Unsent;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
-use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, StyledExt, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, ScrollHandle, WeakEntity, Window, div,
     prelude::*, px,
@@ -20,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use crate::comments::{self, Act, Comments, Found, Open, Said, flip};
 use crate::diff::GitHub;
-use crate::picker::{self, Pick, Picking};
+use crate::picker::{self, Choice, Pick, Picking};
 use crate::workspace::{View, Workspace};
 
 /// An issue shown in the list panel, or in a tab.
@@ -43,18 +44,14 @@ pub struct ShownIssue {
     pub error: Option<String>,
     /// The box a comment is written in.
     pub reply: Entity<TextareaState>,
-    /// The repository's labels as (node id, name), read with the issue.
-    pub repo_labels: Vec<Label>,
-    /// Whether the labels to add are listed.
-    pub picking: bool,
     /// Whether the issue is being closed, reopened, or labeled.
     pub changing: bool,
-    /// Whether why to close it is asked.
-    pub closing: bool,
+    /// What is asked before it is closed.
+    pub closing: Option<Closing>,
     /// The boxes its title and description are edited in, while they are.
     pub texts: Option<(Entity<InputState>, Entity<TextareaState>)>,
-    /// The list of who can be assigned, while it is open.
-    assigning: Option<Picking>,
+    /// The list of the labels to add or of who can be assigned, while one is open.
+    picking: Option<Picking>,
     /// Counts reads, so a read another one replaced is dropped.
     pub read_id: u64,
     /// Comments posted while it was read: the read may be from before them.
@@ -81,6 +78,36 @@ pub struct ShownIssue {
     led_to: Option<comments::LedTo>,
     /// Where its tab is scrolled to.
     scroll: ScrollHandle,
+}
+
+/// What is asked before an issue is closed.
+pub enum Closing {
+    /// Why.
+    Why,
+    /// The box for the issue it says the same as.
+    Duplicate(Entity<InputState>),
+}
+
+/// What an issue is made: closed or open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ending {
+    Close(CloseReason),
+    /// Closed as saying the same as this one.
+    Duplicate(Repository, u64),
+    Reopen,
+}
+
+impl Ending {
+    /// Makes the issue with node id `issue` this.
+    fn send(&self, client: &mut github::Client, issue: &str) -> Result<(), String> {
+        match self {
+            Ending::Close(reason) => client.close_issue(issue, *reason),
+            Ending::Duplicate(repository, number) => {
+                client.close_as_duplicate(issue, repository, *number)
+            }
+            Ending::Reopen => client.reopen_issue(issue),
+        }
+    }
 }
 
 impl ShownIssue {
@@ -161,9 +188,14 @@ impl ShownIssue {
         }
     }
 
+    /// Whether a comment is written in its box.
+    fn writes_comment(&self, cx: &App) -> bool {
+        !self.reply.read(cx).value().trim().is_empty()
+    }
+
     /// Whether something is written and not sent.
     fn unsent(&self, cx: &App) -> bool {
-        !self.reply.read(cx).value().trim().is_empty()
+        self.writes_comment(cx)
             || self.unsaved_edit(cx).is_some()
             || self.unsaved_texts(cx).is_some()
     }
@@ -226,6 +258,19 @@ struct Kept {
     reply: String,
     texts: Option<(String, String)>,
     edit: Option<(String, String)>,
+}
+
+/// The issue that `typed` names, by its number in repository `here` or a link.
+fn duplicate_of(typed: &str, here: &Repository) -> Option<(Repository, u64)> {
+    match detente_core::links::parse(typed)? {
+        Link::Pull {
+            repository, number, ..
+        } => Some((repository.unwrap_or_else(|| here.clone()), number)),
+        Link::Issue {
+            repository, number, ..
+        } => Some((repository, number)),
+        _ => None,
+    }
 }
 
 /// The id of `item` when it is a comment.
@@ -371,12 +416,10 @@ impl Workspace {
             posting: false,
             error: None,
             reply,
-            repo_labels: Vec::new(),
-            picking: false,
             changing: false,
-            closing: false,
+            closing: None,
             texts: None,
-            assigning: None,
+            picking: None,
             read_id: 0,
             posted: Vec::new(),
             editing,
@@ -602,9 +645,7 @@ impl Workspace {
             let (_, repository) = repo.github()?;
             let mut client = connect.0(&repository.host)?;
             let issue = client.issue(&repository, number)?;
-            // Best effort: the issue shows without the labels to add.
-            let labels = client.repo_labels(&repository).unwrap_or_default();
-            Ok::<_, String>((issue, labels, repository))
+            Ok::<_, String>((issue, repository))
         });
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -618,7 +659,7 @@ impl Workspace {
                 };
                 shown.loading = false;
                 match read {
-                    Ok((issue, labels, repository)) => {
+                    Ok((issue, repository)) => {
                         // The issue's row in the search results shows it as now read.
                         if let Some(row) = this.issue_row(&root, number) {
                             row.state = issue.state.clone();
@@ -648,7 +689,7 @@ impl Workspace {
                             }
                             crate::complete::shown_issue(&issue, cx);
                             shown.issue = Some(issue);
-                            shown.repo_labels = labels;
+                            shown.repository = Some(repository.clone());
                             if !shown.go_to_wanted() && shown.wanted.take().is_some() {
                                 let why = "the comment the link is to was deleted, or is not \
                                            among those read";
@@ -669,22 +710,66 @@ impl Workspace {
     /// Asks why to close the shown issue, or stops asking.
     pub fn ask_issue_close(&mut self, ask: bool, cx: &mut Context<Self>) {
         if let Some(shown) = self.acted_issue_mut() {
-            shown.closing = ask;
+            shown.closing = ask.then_some(Closing::Why);
         }
         cx.notify();
     }
 
-    /// Closes the shown issue for `reason`, then reads it again.
-    pub fn end_issue(&mut self, reason: CloseReason, cx: &mut Context<Self>) {
+    /// Asks which issue the shown one says the same as.
+    pub fn ask_issue_duplicate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("The issue it repeats: its number or link")
+        });
+        cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            InputEvent::PressEnter { .. } => this.end_as_duplicate(window, cx),
+            InputEvent::Change => cx.notify(),
+            _ => {}
+        })
+        .detach();
+        input.update(cx, |input, cx| input.focus(window, cx));
         if let Some(shown) = self.acted_issue_mut() {
-            shown.closing = false;
+            shown.closing = Some(Closing::Duplicate(input));
         }
-        self.change_issue(cx, move |client, id| client.close_issue(id, reason));
+        cx.notify();
     }
 
-    /// Reopens the shown issue, then reads it again.
-    pub fn reopen_issue(&mut self, cx: &mut Context<Self>) {
-        self.change_issue(cx, |client, id| client.reopen_issue(id));
+    /// Closes the shown issue as saying the same as the one typed.
+    pub fn end_as_duplicate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(shown) = self.acted_issue_mut() else {
+            return;
+        };
+        let (Some(Closing::Duplicate(input)), Some(repository)) =
+            (&shown.closing, &shown.repository)
+        else {
+            return;
+        };
+        let typed = input.read(cx).value().trim().to_owned();
+        match duplicate_of(&typed, repository) {
+            Some((repository, number)) => {
+                self.end_issue(Ending::Duplicate(repository, number), window, cx);
+            }
+            None => {
+                shown.error = Some("that is not an issue's number or link".into());
+                cx.notify();
+            }
+        }
+    }
+
+    /// Closes the shown issue or opens it again, after posting what is written in its comment
+    /// box, then reads it again.
+    pub fn end_issue(&mut self, to: Ending, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(shown) = self.acted_issue_mut() else {
+            return;
+        };
+        if shown.changing || shown.posting {
+            return;
+        }
+        shown.closing = None;
+        if shown.writes_comment(cx) {
+            self.post_issue_comment_and(Some(to), window, cx);
+        } else {
+            self.change_issue(cx, move |client, id| to.send(client, id));
+        }
     }
 
     /// Puts `title` and `body` in boxes over the shown issue's, to edit them.
@@ -830,28 +915,28 @@ impl Workspace {
         .detach();
     }
 
-    /// Lists who can be assigned to the shown issue, or hides the list.
-    pub fn toggle_assignee_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Lists the labels to add to the shown issue (`of`) or who can be assigned to it, or hides
+    /// the list.
+    pub fn pick_for_issue(&mut self, of: Pick, window: &mut Window, cx: &mut Context<Self>) {
         let Some(shown) = self.acted_issue_mut() else {
             return;
         };
         cx.notify();
-        if shown.assigning.take().is_some() || !shown.issue.as_ref().is_some_and(|i| i.can_edit) {
+        let open = shown.picking.take().map(|picking| picking.of);
+        if open == Some(of) || !shown.issue.as_ref().is_some_and(Issue::may_triage) {
             return;
         }
-        let ask = Self::read_assignee_picker;
-        shown.assigning = Some(Picking::new(Pick::Assignee, ask, window, cx));
-        self.read_assignee_picker(cx);
+        shown.picking = Some(Picking::new(of, Self::read_issue_picker, window, cx));
+        self.read_issue_picker(cx);
     }
 
-    /// Reads who the open list offers, off the UI thread.
-    fn read_assignee_picker(&mut self, cx: &mut Context<Self>) {
+    /// Reads what the open list offers, off the UI thread.
+    fn read_issue_picker(&mut self, cx: &mut Context<Self>) {
         let Some(shown) = self.acted_issue_mut() else {
             return;
         };
         let (root, number) = (shown.root.clone(), shown.number);
-        let (Some(repository), Some(picking)) = (&shown.repository, shown.assigning.as_mut())
-        else {
+        let (Some(repository), Some(picking)) = (&shown.repository, shown.picking.as_mut()) else {
             return;
         };
         let repository = repository.clone();
@@ -860,7 +945,7 @@ impl Workspace {
             let found = read.await;
             let _ = this.update(cx, |this, cx| {
                 let shown = this.shown_issue(&root, number);
-                if let Some(picking) = shown.and_then(|s| s.assigning.as_mut()) {
+                if let Some(picking) = shown.and_then(|s| s.picking.as_mut()) {
                     picking.take(read_id, found);
                     cx.notify();
                 }
@@ -874,8 +959,14 @@ impl Workspace {
         self.change_issue_then(
             cx,
             move |client, id| client.set_assignees(id, &[user], add),
-            |shown| shown.assigning = None,
+            |shown| shown.picking = None,
         );
+    }
+
+    /// Adds the label with node id `label` to the shown issue, or takes it off. The list of
+    /// labels stays open, to add another.
+    pub fn label_issue(&mut self, label: String, add: bool, cx: &mut Context<Self>) {
+        self.change_issue(cx, move |client, id| client.set_labels(id, &[label], add));
     }
 
     /// Adds `body` to the shown issue's comment box quoted, and focuses the box.
@@ -889,45 +980,6 @@ impl Workspace {
             state.focus(window, cx);
         });
         cx.notify();
-    }
-
-    /// Lists the labels to add to the shown issue, or hides them.
-    pub fn toggle_label_picker(&mut self, cx: &mut Context<Self>) {
-        if let Some(shown) = self.acted_issue_mut() {
-            shown.picking = !shown.picking;
-        }
-        cx.notify();
-    }
-
-    /// Removes label `name` from the shown issue when it has it, else adds it, then reads the
-    /// issue again.
-    pub fn toggle_issue_label(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some(shown) = self.acted_issue_mut() else {
-            return;
-        };
-        let Some(issue) = shown.issue.as_ref() else {
-            return;
-        };
-        // A label the issue has is removed by its own id, so it need not be among the
-        // repository's labels read; one to add must be.
-        let applied = issue.labels.iter().position(|n| n == name);
-        let label = match applied {
-            Some(at) => issue.label_ids.get(at),
-            None => shown
-                .repo_labels
-                .iter()
-                .find(|label| label.name == name)
-                .map(|label| &label.id),
-        };
-        let Some(label) = label else {
-            shown.error = Some(format!("no label {name} in the repository"));
-            cx.notify();
-            return;
-        };
-        let add = applied.is_none();
-        let labels = vec![label.clone()];
-        shown.picking = false;
-        self.change_issue(cx, move |client, id| client.set_labels(id, &labels, add));
     }
 
     /// Runs `change` on the shown issue's node id off the UI thread, then reads it again; a
@@ -1011,6 +1063,17 @@ impl Workspace {
     /// Posts what is written in the shown issue's box as a comment, adding it below the others
     /// and emptying the box once GitHub has it.
     pub fn post_issue_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.post_issue_comment_and(None, window, cx);
+    }
+
+    /// As [`Workspace::post_issue_comment`], then makes the issue `ending`. It stays as it is when
+    /// the comment is refused.
+    fn post_issue_comment_and(
+        &mut self,
+        ending: Option<Ending>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some((root, number)) = self.shown_key() else {
             return;
         };
@@ -1031,7 +1094,10 @@ impl Workspace {
         let sent = body.clone();
         let at = root.clone();
         let posted = crate::busy::spawn("Posting comment...", cx, async move {
-            connect.0(&github::repo_host(&at)?)?.add_comment(&id, &sent)
+            let mut client = connect.0(&github::repo_host(&at)?)?;
+            let comment = client.add_comment(&id, &sent)?;
+            let ended = ending.map(|ending| ending.send(&mut client, &id));
+            Ok::<_, String>((comment, ended))
         });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -1049,9 +1115,9 @@ impl Workspace {
                 };
                 shown.posting = false;
                 match posted {
-                    Ok(comment) => {
-                        // A read running now may be from before it.
-                        if shown.loading {
+                    Ok((comment, ended)) => {
+                        // A read running now, or the one after closing, may be from before it.
+                        if shown.loading || ended.is_some() {
                             shown.posted.push(comment.clone());
                         }
                         // A read that ended meanwhile may have it already.
@@ -1066,8 +1132,14 @@ impl Workspace {
                         if reply.read(cx).value().trim() == body {
                             reply.update(cx, |state, cx| state.set_value("", window, cx));
                         }
+                        if let Some(Err(error)) = &ended {
+                            shown.error = Some(format!("commented, but not changed: {error}"));
+                        }
                         if let Some(comments) = comments {
                             this.set_row_comments(&root, number, comments);
+                        }
+                        if matches!(ended, Some(Ok(()))) {
+                            this.read_issue_at(&root, number, cx);
                         }
                     }
                     Err(error) => shown.error = Some(format!("not posted: {error}")),
@@ -1470,8 +1542,16 @@ impl Workspace {
             .children(header);
         if let Some(issue) = &shown.issue {
             let open = issue.state == "open";
-            let (icon, color) = crate::chrome::issue_icon(open, cx);
-            let state = crate::chrome::state(icon, issue.state.clone(), color);
+            let state = match issue.state_reason.as_deref() {
+                Some(reason @ ("not planned" | "duplicate")) => {
+                    let icon = crate::chrome::closed_icon(Some(reason));
+                    crate::chrome::state(icon, reason.to_owned(), muted).into_any_element()
+                }
+                _ => {
+                    let (icon, color) = crate::chrome::issue_icon(open, cx);
+                    crate::chrome::state(icon, issue.state.clone(), color).into_any_element()
+                }
+            };
             let author = issue.author.clone().unwrap_or("someone".into());
             let about = self.issue_assignees(shown, issue, cx);
             // Who wrote it and when, over what they wrote.
@@ -1604,6 +1684,47 @@ impl Workspace {
                 Some(editing) => editing.into_any_element(),
                 None => read.into_any_element(),
             };
+            let draw_comment = |i: usize, item: &TimelineItem| {
+                let Event::Comment {
+                    id,
+                    body,
+                    can_edit,
+                    can_delete,
+                    hiding,
+                    reactions,
+                    ..
+                } = &item.event
+                else {
+                    return None;
+                };
+                let who = item.actor.clone().unwrap_or("someone".into());
+                let text = markdown(("issue-comment", i), body.clone());
+                let quote = quote(id, body);
+                let error = (shown.comment_error.as_ref())
+                    .filter(|(at, _)| at == id)
+                    .map(|(_, error)| error.clone());
+                let hidden = hiding.hidden.as_deref();
+                let text = comments::body(&open_comments, id, true, text, hidden, None, cx);
+                let shown = v_flex()
+                    .gap_1()
+                    .child(text)
+                    .child(comments::footer(
+                        &open_comments,
+                        &Said {
+                            id,
+                            can_edit: *can_edit,
+                            can_delete: *can_delete,
+                            hiding,
+                            reactions,
+                        },
+                        true,
+                        Some(quote),
+                        cx,
+                    ))
+                    .children(error.map(|e| div().text_xs().text_color(danger).child(e)));
+                let card = card(who, None, &item.at, shown.into_any_element());
+                Some(comments::LedTo::mark(led_to, item, card, scroll, cx))
+            };
             body = body
                 .child(
                     h_flex()
@@ -1614,51 +1735,30 @@ impl Workspace {
                         .children(edit)
                         .children(beside),
                 )
-                .children(about)
-                .child(labels)
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .items_start()
+                        .gap_x_4()
+                        .gap_y_1()
+                        .children(about)
+                        .children(labels),
+                )
                 .children(shown.about.clone())
                 .child(card(author, Some("opened"), &issue.created_at, description))
-                .children(issue.comments.iter().enumerate().filter_map(|(i, item)| {
-                    let Event::Comment {
-                        id,
-                        body,
-                        can_edit,
-                        can_delete,
-                        hiding,
-                        reactions,
-                        ..
-                    } = &item.event
-                    else {
-                        return None;
-                    };
-                    let who = item.actor.clone().unwrap_or("someone".into());
-                    let text = markdown(("issue-comment", i), body.clone());
-                    let quote = quote(id, body);
-                    let error = (shown.comment_error.as_ref())
-                        .filter(|(at, _)| at == id)
-                        .map(|(_, error)| error.clone());
-                    let hidden = hiding.hidden.as_deref();
-                    let text = comments::body(&open_comments, id, true, text, hidden, None, cx);
-                    let shown = v_flex()
-                        .gap_1()
-                        .child(text)
-                        .child(comments::footer(
-                            &open_comments,
-                            &Said {
-                                id,
-                                can_edit: *can_edit,
-                                can_delete: *can_delete,
-                                hiding,
-                                reactions,
-                            },
-                            true,
-                            Some(quote),
-                            cx,
-                        ))
-                        .children(error.map(|e| div().text_xs().text_color(danger).child(e)));
-                    let card = card(who, None, &item.at, shown.into_any_element());
-                    Some(comments::LedTo::mark(led_to, item, card, scroll, cx))
+                .children(issue.comments.iter().enumerate().flat_map(|(i, item)| {
+                    // What happened since the last comment, then this one.
+                    let since = i.checked_sub(1).map(|last| &*issue.comments[last].at);
+                    let events = happened(issue, since, Some(&item.at), cx);
+                    let comment = draw_comment(i, item);
+                    events
+                        .into_iter()
+                        .chain(comment.map(IntoElement::into_any_element))
                 }))
+                .children({
+                    let since = issue.comments.last().map(|last| &*last.at);
+                    happened(issue, since, None, cx)
+                })
                 .children(
                     (shown.comment_error.as_ref())
                         .filter(|(at, _)| *at == issue.id)
@@ -1669,7 +1769,7 @@ impl Workspace {
                     &shown.reply,
                     &*issue.url,
                 ))
-                .child(self.issue_actions(shown, open, cx));
+                .child(self.issue_actions(shown, issue, open, cx));
         } else if shown.loading {
             body = body.child(crate::busy::placeholder("issue-reading", 3));
         }
@@ -1685,67 +1785,119 @@ impl Workspace {
 
 impl Workspace {
     /// The buttons under the shown issue's comment box: closing or reopening it, and posting.
-    fn issue_actions(&self, shown: &ShownIssue, open: bool, cx: &Context<Self>) -> AnyElement {
-        let row = h_flex().flex_wrap().justify_end().gap_2();
-        if shown.closing && open {
-            let end = |id: &'static str, label: &'static str, reason: CloseReason| {
-                Button::new(id)
-                    .small()
-                    .label(label)
-                    .on_click(cx.listener(move |this, _, _, cx| this.end_issue(reason, cx)))
-            };
-            let not_yet = Button::new("issue-not-yet")
+    fn issue_actions(
+        &self,
+        shown: &ShownIssue,
+        issue: &Issue,
+        open: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let row = h_flex().flex_wrap().justify_end().items_center().gap_2();
+        let sending = shown.changing || shown.posting;
+        let asked = shown.closing.as_ref().filter(|_| open);
+        let not_yet = asked.map(|_| {
+            Button::new("issue-not-yet")
                 .small()
                 .ghost()
                 .label("Not yet")
-                .on_click(cx.listener(|this, _, _, cx| this.ask_issue_close(false, cx)));
-            return row
-                .child(end(
-                    "issue-completed",
-                    "Close as completed",
-                    CloseReason::Completed,
-                ))
-                .child(end(
-                    "issue-not-planned",
-                    "Close as not planned",
-                    CloseReason::NotPlanned,
-                ))
-                .child(not_yet)
-                .into_any_element();
+                .on_click(cx.listener(|this, _, _, cx| this.ask_issue_close(false, cx)))
+        });
+        match asked {
+            Some(Closing::Why) => {
+                let end = |id: &'static str, label: &'static str, reason: CloseReason| {
+                    Button::new(id)
+                        .small()
+                        .label(label)
+                        .debug_selector(move || id.into())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.end_issue(Ending::Close(reason), window, cx)
+                        }))
+                };
+                let duplicate = Button::new("issue-duplicate")
+                    .small()
+                    .label("Close as duplicate...")
+                    .debug_selector(|| "issue-duplicate".into())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.ask_issue_duplicate(window, cx);
+                    }));
+                return row
+                    .child(end(
+                        "issue-completed",
+                        "Close as completed",
+                        CloseReason::Completed,
+                    ))
+                    .child(end(
+                        "issue-not-planned",
+                        "Close as not planned",
+                        CloseReason::NotPlanned,
+                    ))
+                    .child(duplicate)
+                    .children(not_yet)
+                    .into_any_element();
+            }
+            Some(Closing::Duplicate(input)) => {
+                let blank = input.read(cx).value().trim().is_empty();
+                let close = Button::new("issue-close-duplicate")
+                    .small()
+                    .label("Close as duplicate")
+                    .disabled(blank)
+                    .debug_selector(|| "issue-close-duplicate".into())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.end_as_duplicate(window, cx);
+                    }));
+                return row
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(180.))
+                            .child(Input::new(input).small()),
+                    )
+                    .child(close)
+                    .children(not_yet)
+                    .into_any_element();
+            }
+            None => {}
         }
-        let blank = shown.reply.read(cx).value().trim().is_empty();
-        let state = Button::new("issue-state")
-            .small()
-            .ghost()
-            .icon(if open {
+        let writes = shown.writes_comment(cx);
+        let state = issue.may_close().then(|| {
+            let icon = if open {
                 IconName::CircleX
             } else {
                 IconName::CircleDot
-            })
-            .label(match (shown.changing, open) {
-                (true, _) => "Changing",
-                (false, true) => "Close issue",
-                (false, false) => "Reopen issue",
-            })
-            .on_click(cx.listener(move |this, _, _, cx| match open {
-                true => this.ask_issue_close(true, cx),
-                false => this.reopen_issue(cx),
-            }));
+            };
+            Button::new("issue-state")
+                .small()
+                .ghost()
+                .icon(icon)
+                .label(match (shown.changing, open, writes) {
+                    (true, ..) => "Changing",
+                    (false, true, false) => "Close issue",
+                    (false, true, true) => "Close with comment",
+                    (false, false, false) => "Reopen issue",
+                    (false, false, true) => "Reopen with comment",
+                })
+                .disabled(sending)
+                .debug_selector(|| "issue-state".into())
+                .on_click(cx.listener(move |this, _, window, cx| match open {
+                    true => this.ask_issue_close(true, cx),
+                    false => this.end_issue(Ending::Reopen, window, cx),
+                }))
+        });
         let comment = Button::new("issue-comment")
             .small()
             .primary()
             .label("Comment")
             .loading(shown.posting)
-            .disabled(blank || shown.posting)
+            .disabled(!writes || sending)
             .on_click(cx.listener(|this, _, window, cx| this.post_issue_comment(window, cx)));
-        row.child(state)
+        row.children(state)
             .child(comment)
             .child(crate::chrome::send_hint(cx))
             .into_any_element()
     }
 
-    /// Who the shown issue is assigned to. One the viewer may edit has them as pills that
-    /// take them off, and a button listing who to add.
+    /// Who the shown issue is assigned to. A viewer who may assign it has them as pills that take
+    /// them off, and a button listing who to add.
     fn issue_assignees(
         &self,
         shown: &ShownIssue,
@@ -1754,11 +1906,12 @@ impl Workspace {
     ) -> Option<AnyElement> {
         let theme = cx.theme();
         let (muted, fg) = (theme.muted_foreground, theme.foreground);
-        if issue.assignees.is_empty() && !issue.can_edit {
+        let may = issue.may_triage();
+        if issue.assignees.is_empty() && !may {
             return None;
         }
         let assigned = issue.assignees.iter().enumerate().map(|(i, name)| {
-            let id = issue.assignee_ids.get(i).filter(|_| issue.can_edit);
+            let id = issue.assignee_ids.get(i).filter(|_| may);
             let Some(id) = id.cloned() else {
                 return h_flex()
                     .gap_1()
@@ -1775,15 +1928,23 @@ impl Workspace {
                 .into_any_element()
         });
         let assigned: Vec<AnyElement> = assigned.collect();
-        let add = issue.can_edit.then(|| {
-            let open = shown.assigning.is_some();
-            picker::add_button(Pick::Assignee, open, cx, |this, window, cx| {
-                this.toggle_assignee_picker(window, cx)
+        let picking = shown.picking.as_ref();
+        let picking = picking.filter(|picking| picking.of == Pick::Assignee);
+        let add = may.then(|| {
+            picker::add_button(Pick::Assignee, picking.is_some(), cx, |this, window, cx| {
+                this.pick_for_issue(Pick::Assignee, window, cx)
             })
         });
-        let list = shown.assigning.as_ref().map(|picking| {
+        let viewer = issue.viewer.as_ref().filter(|_| may && assigned.is_empty());
+        let yourself = viewer.map(|viewer| {
+            let id = viewer.id.clone();
+            picker::assign_yourself(cx, move |this: &mut Self, _, cx| {
+                this.assign_issue(id.clone(), true, cx)
+            })
+        });
+        let list = picking.map(|picking| {
             let applied = |id: &str, _: &str| issue.assignee_ids.iter().any(|a| a == id);
-            picking.list(applied, cx, |this: &mut Self, (id, _), _, cx| {
+            picking.list(applied, cx, |this: &mut Self, Choice { id, .. }, _, cx| {
                 this.assign_issue(id, true, cx)
             })
         });
@@ -1798,82 +1959,91 @@ impl Workspace {
                 false => "assigned to",
             })
             .children(assigned)
+            .children(yourself)
             .children(add);
         Some(
             v_flex()
                 .gap_1()
+                // The list takes the panel's width, and the row no more than it needs.
+                .when(list.is_some(), |d| d.w_full())
                 .child(row)
                 .children(list)
                 .into_any_element(),
         )
     }
 
-    /// The shown issue's labels, each a button that removes it, then `+ Label`, which lists
-    /// the repository's other labels to add.
+    /// The shown issue's labels, for a viewer who may label it each with a button that takes it
+    /// off, and one listing those to add.
     fn issue_labels(
         &self,
         shown: &ShownIssue,
         issue: &Issue,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
         let muted = cx.theme().muted_foreground;
-        // A label as a pill that adds or removes it, with `icon` after its name.
-        let applied: Vec<_> = issue
-            .labels
-            .iter()
-            .enumerate()
-            .map(|(i, name)| {
-                let color = issue.label_colors.get(i).map_or("", String::as_str);
-                let (label, tip) = (name.clone(), "Remove the label");
-                crate::picker::label_pill(("issue-label", i), name, color, IconName::X, tip, cx)
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.toggle_issue_label(&label, cx)),
-                    )
+        let may = issue.may_triage();
+        if issue.labels.is_empty() && !may {
+            return None;
+        }
+        let labels = issue.labels.iter().enumerate().map(|(i, name)| {
+            let color = issue.label_colors.get(i).map_or("", String::as_str);
+            let Some(id) = issue.label_ids.get(i).filter(|_| may).cloned() else {
+                return crate::chrome::label(name.clone(), color, cx).into_any_element();
+            };
+            let selector = format!("remove-label-{id}");
+            let tip = "Remove the label";
+            picker::label_pill(("issue-label", i), name, color, IconName::X, tip, cx)
+                .debug_selector(move || selector)
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.label_issue(id.clone(), false, cx)),
+                )
+                .into_any_element()
+        });
+        let labels: Vec<AnyElement> = labels.collect();
+        let picking = shown.picking.as_ref();
+        let picking = picking.filter(|picking| picking.of == Pick::Label);
+        let add = may.then(|| {
+            picker::add_button(Pick::Label, picking.is_some(), cx, |this, window, cx| {
+                this.pick_for_issue(Pick::Label, window, cx)
             })
-            .collect();
+        });
+        let list = picking.map(|picking| {
+            let applied = |id: &str, _: &str| issue.label_ids.iter().any(|label| label == id);
+            picking.list(applied, cx, |this: &mut Self, Choice { id, .. }, _, cx| {
+                this.label_issue(id, true, cx)
+            })
+        });
+        let none = labels.is_empty().then_some("labels");
         let row = h_flex()
             .flex_wrap()
             .items_center()
             .gap_1()
-            .children(applied)
-            .child(
-                Button::new("issue-add-label")
-                    .xsmall()
-                    .ghost()
-                    .icon(IconName::Plus)
-                    .label("Label")
-                    .selected(shown.picking)
-                    .tooltip(if shown.picking {
-                        "Hide the labels to add"
-                    } else {
-                        "Add a label"
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_label_picker(cx))),
-            );
-        let others: Vec<&Label> = (shown.repo_labels.iter())
-            .filter(|label| !issue.labels.contains(&label.name))
-            .collect();
-        let picker = shown.picking.then(|| {
-            h_flex()
-                .flex_wrap()
+            .text_xs()
+            .text_color(muted)
+            .children(none)
+            .children(labels)
+            .children(add);
+        Some(
+            v_flex()
                 .gap_1()
-                .children(others.iter().enumerate().map(|(i, label)| {
-                    let (id, name) = (("issue-pick-label", i), label.name.clone());
-                    let (color, tip) = (&label.color, "Add the label");
-                    crate::picker::label_pill(id, &name, color, IconName::Plus, tip, cx).on_click(
-                        cx.listener(move |this, _, _, cx| this.toggle_issue_label(&name, cx)),
-                    )
-                }))
-                .when(others.is_empty(), |d| {
-                    d.child(div().text_xs().text_color(muted).child("no other labels"))
-                })
-        });
-        v_flex()
-            .gap_1()
-            .child(row)
-            .children(picker)
-            .into_any_element()
+                // The list takes the panel's width, and the row no more than it needs.
+                .when(list.is_some(), |d| d.w_full())
+                .child(row)
+                .children(list)
+                .into_any_element(),
+        )
     }
+}
+
+/// What happened to `issue` after `since` and until `until`, besides comments: a line each.
+fn happened(issue: &Issue, since: Option<&str>, until: Option<&str>, cx: &App) -> Vec<AnyElement> {
+    // The times are all as `2026-01-02T03:04:05Z`.
+    let start = (issue.events).partition_point(|event| since.is_some_and(|at| *event.at <= *at));
+    let end = (issue.events).partition_point(|event| until.is_none_or(|at| *event.at <= *at));
+    let events = issue.events.get(start..end).unwrap_or_default();
+    (github::rows(events))
+        .map(|row| crate::happened::line(row, cx))
+        .collect()
 }
 
 /// The local day of an RFC 3339 time: `2026-12-12`.

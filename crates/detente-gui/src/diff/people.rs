@@ -6,7 +6,7 @@ use gpui::component::Sizable;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::{AnyElement, Context, InteractiveElement, Window, div, prelude::*};
 
-use crate::picker::{self, Pick, Picking};
+use crate::picker::{self, Choice, Pick, Picking};
 
 use super::DiffView;
 
@@ -64,8 +64,8 @@ impl DiffView {
             return Ok(());
         };
         let pull = self.pull.as_ref().ok_or("not a pull request")?;
-        if !pull.can_edit {
-            return Err("GitHub does not let you edit this pull request".into());
+        if !pull.may_triage() {
+            return Err("that takes triage access to the repository".into());
         }
         self.pr.picking = Some(Picking::new(of, Self::read_picker, window, cx));
         self.read_picker(cx);
@@ -104,7 +104,8 @@ impl DiffView {
         if self.pr.acting {
             return Err("a change to the pull request is being sent".into());
         }
-        if !pull.can_edit {
+        // Its author may ask one who reviewed it to do so again.
+        if !pull.can_edit && !pull.may_triage() {
             return Err("GitHub does not let you edit this pull request".into());
         }
         let id = pull.id.clone();
@@ -146,12 +147,27 @@ impl DiffView {
         Ok(())
     }
 
-    /// The card's button that lists what can be added of `of`, when the viewer can edit.
+    /// The card's button that lists what can be added of `of`, when the viewer may add it.
     pub(super) fn add_button(&self, of: Pick, cx: &Context<Self>) -> Option<AnyElement> {
-        self.pull.as_ref().filter(|p| p.can_edit)?;
+        self.pull.as_ref().filter(|p| p.may_triage())?;
         let open = self.pr.picking.as_ref().is_some_and(|p| p.of == of);
         Some(picker::add_button(of, open, cx, move |this, window, cx| {
             let result = this.pick(Some(of), window, cx);
+            this.report(result, cx);
+        }))
+    }
+
+    /// The button that assigns the viewer, while nobody is assigned.
+    pub(super) fn assign_yourself(
+        &self,
+        pull: &PullRequest,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let may = pull.may_triage() && pull.assignees.is_empty();
+        let id = pull.viewer.as_ref().filter(|_| may)?.id.clone();
+        Some(picker::assign_yourself(cx, move |this, window, cx| {
+            let (id, add) = (id.clone(), true);
+            let result = this.change_people(PeopleChange::Assignee { id, add }, window, cx);
             this.report(result, cx);
         }))
     }
@@ -161,21 +177,23 @@ impl DiffView {
         let picking = self.pr.picking.as_ref().filter(|p| p.of == of)?;
         let pull = self.pull.as_ref()?;
         let applied = |id: &str, name: &str| applied(pull, of, id, name);
-        Some(picking.list(applied, cx, move |this, (id, _), window, cx| {
-            let change = match of {
-                Pick::Label => PeopleChange::Label { id, add: true },
-                Pick::Assignee => PeopleChange::Assignee { id, add: true },
-                Pick::Reviewer => PeopleChange::Reviewer { id },
-            };
-            let result = this.change_people(change, window, cx);
-            this.report(result, cx);
-        }))
+        Some(
+            picking.list(applied, cx, move |this, Choice { id, .. }, window, cx| {
+                let change = match of {
+                    Pick::Label => PeopleChange::Label { id, add: true },
+                    Pick::Assignee => PeopleChange::Assignee { id, add: true },
+                    Pick::Reviewer => PeopleChange::Reviewer { id },
+                };
+                let result = this.change_people(change, window, cx);
+                this.report(result, cx);
+            }),
+        )
     }
 
-    /// The assignees as pills, which remove them when the viewer can edit.
+    /// The assignees as pills, which remove them when the viewer may.
     pub(super) fn assignee_pills(&self, pull: &PullRequest, cx: &Context<Self>) -> Vec<AnyElement> {
         let pills = pull.assignees.iter().enumerate().map(|(i, person)| {
-            if !pull.can_edit {
+            if !pull.may_triage() {
                 return div()
                     .text_sm()
                     .child(person.login.clone())
@@ -196,14 +214,14 @@ impl DiffView {
         pills.collect()
     }
 
-    /// The button on a label that removes it, when the viewer can edit.
+    /// The button on a label that removes it, when the viewer may.
     pub(super) fn remove_label(
         &self,
         i: usize,
         label: &Label,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        self.pull.as_ref().filter(|p| p.can_edit)?;
+        self.pull.as_ref().filter(|p| p.may_triage())?;
         let id = label.id.clone();
         let selector = format!("remove-label-{id}");
         let button = Button::new(("remove-label", i))

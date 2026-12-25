@@ -2280,9 +2280,21 @@ pub struct Issue {
     /// The node ids of `assignees`, in order.
     #[serde(default)]
     pub assignee_ids: Vec<String>,
+    /// Why it was closed: `completed`, `not planned`, or `duplicate`.
+    #[serde(default)]
+    pub state_reason: Option<String>,
     /// Whether the viewer may edit it.
     #[serde(default)]
     pub can_edit: bool,
+    /// Whether the viewer opened it.
+    #[serde(skip)]
+    pub viewers: bool,
+    /// The user signed in, when they could be read.
+    #[serde(skip)]
+    pub viewer: Option<Person>,
+    /// What the viewer may do in its repository, as [`PullRequest::permission`].
+    #[serde(skip)]
+    pub permission: String,
     /// When it was opened (RFC 3339).
     pub created_at: String,
     /// The reactions to its description.
@@ -2290,15 +2302,42 @@ pub struct Issue {
     pub reactions: Vec<Reaction>,
     /// Its comments, oldest first, as `Event::Comment` timeline items.
     pub comments: Vec<TimelineItem>,
+    /// What else happened to it, oldest first: labels, closing, what mentions it.
+    #[serde(default)]
+    pub events: Vec<TimelineItem>,
+}
+
+impl Issue {
+    /// Whether the viewer may label and assign it. Yes when what they may do is not known: GitHub
+    /// refuses those who may not.
+    pub fn may_triage(&self) -> bool {
+        self.permission.is_empty() || triages(&self.permission)
+    }
+
+    /// Whether the viewer may close it or open it again: its author, and those who may label it.
+    pub fn may_close(&self) -> bool {
+        self.viewers || self.may_triage()
+    }
+}
+
+/// Whether `permission` in a repository is enough to label, assign, and close what is not one's
+/// own there.
+fn triages(permission: &str) -> bool {
+    matches!(permission, "triage" | "write" | "maintain" | "admin")
 }
 
 /// A template an issue can be written from.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IssueTemplate {
     pub name: String,
+    /// What it is for, which may be empty.
+    pub about: String,
     /// The title it starts an issue with, which may be empty.
     pub title: String,
     pub body: String,
+    /// The labels and assignees an issue written from it gets.
+    pub labels: Vec<Label>,
+    pub assignees: Vec<Person>,
 }
 
 /// What GitHub says of a repository an issue is to be opened in.
@@ -2308,6 +2347,31 @@ pub struct IssueTarget {
     pub id: String,
     /// Its Markdown templates; issue forms are not among them.
     pub templates: Vec<IssueTemplate>,
+    /// What the viewer may do there, as [`PullRequest::permission`].
+    pub permission: String,
+    /// The user signed in, the issue's author to be.
+    pub viewer: Option<Person>,
+}
+
+impl IssueTarget {
+    /// Whether the viewer may label and assign issues there. Yes when what they may do is not
+    /// known.
+    pub fn may_triage(&self) -> bool {
+        self.permission.is_empty() || triages(&self.permission)
+    }
+}
+
+/// An issue to open.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewIssue {
+    pub title: String,
+    pub body: String,
+    /// The node ids of its labels and of its assignees. GitHub drops them when the viewer may
+    /// not set them.
+    pub labels: Vec<String>,
+    pub assignees: Vec<String>,
+    /// The name of the template whose labels and assignees GitHub is to add, whoever opens it.
+    pub template: Option<String>,
 }
 
 /// A pull request's overview and its changed files.
@@ -2406,6 +2470,9 @@ pub struct PullRequest {
     /// `admin`); empty when it is not known.
     #[serde(default)]
     pub permission: String,
+    /// The user signed in, when they could be read.
+    #[serde(skip)]
+    pub viewer: Option<Person>,
 }
 
 /// A merge GitHub is to make once a pull request's requirements are met.
@@ -2476,6 +2543,7 @@ impl PullRequest {
             assignees: Vec::new(),
             rules: Rules::default(),
             permission: String::new(),
+            viewer: None,
         }
     }
 }
@@ -2720,13 +2788,17 @@ fn side(side: Side) -> &'static str {
 /// How many changes are asked for in one request ([`Client::each`]).
 const MUTATIONS: usize = 25;
 
-/// Fields a pull request is read without when the token may not read them, or a field in them.
+/// Fields a pull request or an issue is read without when the token may not read them, or a field
+/// in them.
 const UNREADABLE: &[&str] = &[
     "requestedReviewer",
     "checkSuite",
     "baseRef",
     "assignee",
     "source",
+    "closer",
+    "canonical",
+    "fromRepository",
 ];
 
 /// Fields pull requests are listed without when the token may not read them.
@@ -2803,6 +2875,7 @@ fn pull_query(talk: &str) -> String {
     let (overview, rules) = (timeline::OVERVIEW_FIELDS, rules::FIELDS);
     format!(
         "query($owner: String!, $name: String!, $number: Int!, $after: String) {{
+  viewer {{ id login }}
   repository(owner: $owner, name: $name) {{
     squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed viewerDefaultMergeMethod
     viewerPermission
@@ -3018,6 +3091,7 @@ impl Client {
         pull.merge_methods = merge_methods(&data["repository"]);
         let permission = data["repository"]["viewerPermission"].as_str();
         pull.permission = permission.unwrap_or_default().to_lowercase();
+        pull.viewer = timeline::person(&data["viewer"]);
         pull.pending_review = node["reviews"]["nodes"][0]["id"]
             .as_str()
             .map(str::to_owned);
@@ -3386,12 +3460,14 @@ impl Client {
         Ok((requests, total))
     }
 
-    /// What opening an issue in `repository` needs: its node id and its templates.
+    /// What opening an issue in `repository` needs: its node id, its templates, and what the
+    /// viewer may set.
     pub fn issue_target(&mut self, repository: &Repository) -> Result<IssueTarget, String> {
         self.owns(repository)?;
-        let query = "query($owner: String!, $name: String!) { \
-             repository(owner: $owner, name: $name) { id hasIssuesEnabled \
-             issueTemplates { name title body } } }";
+        let query = "query($owner: String!, $name: String!) { viewer { id login } \
+             repository(owner: $owner, name: $name) { id hasIssuesEnabled viewerPermission \
+             issueTemplates { name about title body labels(first: 100) { nodes { id name color } } \
+             assignees(first: 100) { nodes { id login } } } } }";
         let variables = json!({ "owner": repository.owner, "name": repository.name });
         let data = self.graphql(query, variables)?;
         let node = &data["repository"];
@@ -3408,27 +3484,28 @@ impl Client {
             templates: templates
                 .map(|t| IssueTemplate {
                     name: text(&t["name"]),
+                    about: text(&t["about"]),
                     title: text(&t["title"]),
                     body: text(&t["body"]),
+                    labels: timeline::labels(t),
+                    assignees: timeline::people(&t["assignees"]),
                 })
                 .collect(),
+            permission: text(&node["viewerPermission"]).to_lowercase(),
+            viewer: timeline::person(&data["viewer"]),
         })
     }
 
-    /// Opens an issue in the repository with node id `repository`, with the labels whose node
-    /// ids are `labels`. Returns its number.
-    pub fn create_issue(
-        &mut self,
-        repository: &str,
-        title: &str,
-        body: &str,
-        labels: &[String],
-    ) -> Result<u64, String> {
-        let query = "mutation($repository: ID!, $title: String!, $body: String!, $labels: [ID!]) { \
+    /// Opens `issue` in the repository with node id `repository`. Returns its number.
+    pub fn create_issue(&mut self, repository: &str, issue: &NewIssue) -> Result<u64, String> {
+        let query = "mutation($repository: ID!, $title: String!, $body: String!, \
+             $labels: [ID!], $assignees: [ID!], $template: String) { \
              createIssue(input: {repositoryId: $repository, title: $title, body: $body, \
-             labelIds: $labels}) { issue { number } } }";
-        let variables = json!({ "repository": repository, "title": title, "body": body,
-            "labels": labels });
+             labelIds: $labels, assigneeIds: $assignees, issueTemplate: $template}) { \
+             issue { number } } }";
+        let variables = json!({ "repository": repository, "title": issue.title,
+            "body": issue.body, "labels": issue.labels, "assignees": issue.assignees,
+            "template": issue.template });
         let data = self.graphql(query, variables)?;
         data["createIssue"]["issue"]["number"]
             .as_u64()
@@ -3452,6 +3529,30 @@ impl Client {
             CloseReason::NotPlanned => "NOT_PLANNED",
         };
         self.graphql(query, json!({ "issue": issue, "reason": reason }))
+            .map(drop)
+    }
+
+    /// Closes the issue with node id `issue` as saying the same as issue `number` of `repository`.
+    pub fn close_as_duplicate(
+        &mut self,
+        issue: &str,
+        repository: &Repository,
+        number: u64,
+    ) -> Result<(), String> {
+        self.owns(repository)?;
+        let query = "query($owner: String!, $name: String!, $number: Int!) { \
+             repository(owner: $owner, name: $name) { issue(number: $number) { id } } }";
+        let variables =
+            json!({ "owner": repository.owner, "name": repository.name, "number": number });
+        let data = self.graphql(query, variables)?;
+        let of = (data["repository"]["issue"]["id"].as_str())
+            .ok_or_else(|| format!("no issue {repository}#{number}"))?;
+        if of == issue {
+            return Err("an issue cannot be a duplicate of itself".into());
+        }
+        let query = "mutation($issue: ID!, $of: ID!) { closeIssue(input: {issueId: $issue, \
+             stateReason: DUPLICATE, duplicateIssueId: $of}) { clientMutationId } }";
+        self.graphql(query, json!({ "issue": issue, "of": of }))
             .map(drop)
     }
 
@@ -3538,21 +3639,29 @@ impl Client {
     /// Issue `number` of `repository` with all its comments.
     pub fn issue(&mut self, repository: &Repository, number: u64) -> Result<Issue, String> {
         self.owns(repository)?;
-        let query = "query($owner: String!, $name: String!, $number: Int!, $after: String) { \
-             repository(owner: $owner, name: $name) { issue(number: $number) { \
-             id number title body url state createdAt viewerCanUpdate \
+        let query = "query($owner: String!, $name: String!, $number: Int!, $after: String, \
+             $events: String, $moreComments: Boolean!, $moreEvents: Boolean!) { \
+             viewer { id login } \
+             repository(owner: $owner, name: $name) { viewerPermission issue(number: $number) { \
+             id number title body url state stateReason createdAt viewerCanUpdate viewerDidAuthor \
              author { login ... on User { name } } \
              reactionGroups { content viewerHasReacted reactors { totalCount } } \
              labels(first: 100) { nodes { id name color } } assignees(first: 10) { nodes { id login } } \
-             comments(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { \
+             comments(first: 100, after: $after) @include(if: $moreComments) { \
+               pageInfo { hasNextPage endCursor } nodes { \
                __typename id createdAt author { login ... on User { name } } body url \
                viewerCanUpdate viewerCanDelete isMinimized minimizedReason viewerCanMinimize \
-               reactionGroups { content viewerHasReacted reactors { totalCount } } } } } } }";
-        let variables = |after: &Value| {
+               reactionGroups { content viewerHasReacted reactors { totalCount } } } } EVENTS } } }";
+        let query = &query.replacen("EVENTS", &timeline::issue_events(), 1);
+        // A page of the comments after one cursor, and of the events after the other: `None`
+        // for one read whole.
+        let variables = |after: Option<&Value>, events: Option<&Value>| {
             json!({ "owner": repository.owner, "name": repository.name, "number": number,
-                    "after": after })
+                    "after": after, "events": events,
+                    "moreComments": after.is_some(), "moreEvents": events.is_some() })
         };
-        let data = self.graphql(query, variables(&Value::Null))?;
+        let first = variables(Some(&Value::Null), Some(&Value::Null));
+        let data = self.graphql_skipping(query, first, UNREADABLE)?;
         let node = &data["repository"]["issue"];
         if node.is_null() {
             return Err(format!("no issue {repository}#{number}"));
@@ -3582,22 +3691,36 @@ impl Client {
             labels: labels.into_iter().map(|l| l.name).collect(),
             assignees: names(&node["assignees"], "login"),
             assignee_ids: names(&node["assignees"], "id"),
+            state_reason: timeline::closed_as(&node["stateReason"])
+                .filter(|_| node["state"] == "CLOSED"),
             can_edit: node["viewerCanUpdate"].as_bool() == Some(true),
+            viewers: node["viewerDidAuthor"].as_bool() == Some(true),
+            viewer: timeline::person(&data["viewer"]),
+            permission: (data["repository"]["viewerPermission"].as_str())
+                .unwrap_or_default()
+                .to_lowercase(),
             created_at: node["createdAt"].as_str().unwrap_or_default().to_owned(),
             reactions: timeline::reactions(node),
             comments: Vec::new(),
+            events: Vec::new(),
         };
-        let mut comments = node["comments"].clone();
+        let mut page = node.clone();
         loop {
-            for comment in comments["nodes"].as_array().into_iter().flatten() {
-                issue.comments.extend(timeline::item(comment)?);
-            }
-            let info = &comments["pageInfo"];
-            if info["hasNextPage"].as_bool() != Some(true) {
+            issue.comments.extend(timeline::items(&page["comments"])?);
+            issue
+                .events
+                .extend(timeline::items(&page["timelineItems"])?);
+            let next = |list: &str| {
+                let info = &page[list]["pageInfo"];
+                (info["hasNextPage"] == true).then(|| info["endCursor"].clone())
+            };
+            let (comments, events) = (next("comments"), next("timelineItems"));
+            if comments.is_none() && events.is_none() {
                 break;
             }
-            let data = self.graphql(query, variables(&info["endCursor"]))?;
-            comments = data["repository"]["issue"]["comments"].clone();
+            let next = variables(comments.as_ref(), events.as_ref());
+            let mut data = self.graphql_skipping(query, next, UNREADABLE)?;
+            page = data["repository"]["issue"].take();
         }
         Ok(issue)
     }
@@ -4236,6 +4359,7 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         assignees: timeline::people(&node["assignees"]),
         rules: rules::rules(node),
         permission: String::new(),
+        viewer: None,
     })
 }
 
@@ -5821,7 +5945,8 @@ mod tests {
                 (
                     Some("ann"),
                     &Event::Labeled {
-                        label: "bug".into()
+                        label: "bug".into(),
+                        color: String::new(),
                     }
                 ),
                 (
@@ -6078,7 +6203,30 @@ mod tests {
     }
 
     #[test]
-    fn issues_are_read_with_every_page_of_comments() {
+    fn an_issue_is_closed_as_a_duplicate_of_one_there_is() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let found = |id: &str| json!({"data": {"repository": {"issue": {"id": id}}}});
+        let gone = json!({"data": {"repository": {"issue": null}}, "errors": [{"message":
+            "Could not resolve to an Issue with the number of 9."}]});
+        let answers = vec![found("I_4"), json!({"data": {}}), gone, found("I_7")];
+        let mut client = Client::new(transport(answers, sent.clone()));
+        let repository = Repository::new("o", "n");
+        client.close_as_duplicate("I_7", &repository, 4).unwrap();
+        assert_eq!(
+            client.close_as_duplicate("I_7", &repository, 9),
+            Err("there is no issue #9 in the repository".into())
+        );
+        assert_eq!(
+            client.close_as_duplicate("I_7", &repository, 7),
+            Err("an issue cannot be a duplicate of itself".into())
+        );
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent[1]["variables"], json!({"issue": "I_7", "of": "I_4"}));
+        assert_eq!(sent.len(), 4, "nothing is closed without the other");
+    }
+
+    #[test]
+    fn issues_are_read_with_every_page_of_comments_and_events() {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let comment = |id: &str| {
             json!({"__typename": "IssueComment", "id": id, "createdAt": "t",
@@ -6087,14 +6235,26 @@ mod tests {
         let pages = vec![
             json!({"data": {"repository": {"issue": {
                 "id": "I_1", "number": 7, "title": "Crash", "body": "It crashes", "url": "u",
-                "state": "CLOSED", "createdAt": "s", "author": {"login": "ann", "name": "Ann"},
+                "state": "CLOSED", "stateReason": "NOT_PLANNED", "viewerDidAuthor": false,
+                "createdAt": "s", "author": {"login": "ann", "name": "Ann"},
                 "labels": {"nodes": [{"id": "L1", "name": "bug"}]}, "assignees": {"nodes": [{"login": "cy"}]},
                 "comments": {"pageInfo": {"hasNextPage": true, "endCursor": "c1"},
                     "nodes": [comment("IC_1")]},
-            }}}}),
+                "timelineItems": {"pageInfo": {"hasNextPage": true, "endCursor": "e1"}, "nodes": [
+                    {"__typename": "LabeledEvent", "createdAt": "t", "actor": {"login": "bob"},
+                     "label": {"name": "bug"}}]},
+            }, "viewerPermission": "READ"}}}),
             json!({"data": {"repository": {"issue": {
                 "comments": {"pageInfo": {"hasNextPage": false}, "nodes": [comment("IC_2")]},
+                "timelineItems": {"pageInfo": {"hasNextPage": true, "endCursor": "e2"}, "nodes": []},
             }}}}),
+            // One the token may not read all of is read without that.
+            json!({"data": {"repository": {"issue": {
+                "timelineItems": {"pageInfo": {"hasNextPage": false}, "nodes": [
+                    {"__typename": "ClosedEvent", "createdAt": "t", "actor": {"login": "bob"},
+                     "stateReason": "NOT_PLANNED", "closer": null}]},
+            }}}, "errors": [{"message": "Resource protected",
+                "path": ["repository", "issue", "timelineItems", "nodes", 0, "closer"]}]}),
             json!({"data": {"repository": {"issue": null}}}),
         ];
         let mut client = Client::new(transport(pages, sent.clone()));
@@ -6119,6 +6279,23 @@ mod tests {
             )
         );
         assert_eq!(issue.label_ids, ["L1"]);
+        assert_eq!(issue.state_reason.as_deref(), Some("not planned"));
+        assert!(!issue.may_triage() && !issue.may_close());
+        let own = Issue {
+            viewers: true,
+            ..issue.clone()
+        };
+        assert!(!own.may_triage() && own.may_close());
+        let helper = Issue {
+            permission: "triage".into(),
+            ..issue.clone()
+        };
+        assert!(helper.may_triage() && helper.may_close());
+        let happened: Vec<_> = issue.events.iter().map(TimelineItem::summary).collect();
+        assert_eq!(
+            happened,
+            ["bob added the label bug", "bob closed it as not planned"]
+        );
         let bodies: Vec<_> = issue
             .comments
             .iter()
@@ -6139,8 +6316,27 @@ mod tests {
             Err("no issue o/n#8".to_string())
         );
         let sent = sent.lock().unwrap();
-        assert_eq!(sent[1]["variables"]["after"], "c1");
-        assert_eq!(sent[2]["variables"]["number"], 8);
+        let pages: Vec<_> = (sent.iter())
+            .map(|sent| {
+                let v = &sent["variables"];
+                (
+                    v["after"].as_str(),
+                    v["moreComments"] == true,
+                    v["events"].as_str(),
+                    v["moreEvents"] == true,
+                )
+            })
+            .collect();
+        assert_eq!(
+            pages,
+            [
+                (None, true, None, true),
+                (Some("c1"), true, Some("e1"), true),
+                (None, false, Some("e2"), true),
+                (None, true, None, true),
+            ]
+        );
+        assert_eq!(sent[3]["variables"]["number"], 8);
     }
 
     #[test]
@@ -6330,10 +6526,13 @@ mod tests {
     fn an_issue_is_opened_with_what_its_repository_offers() {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let repository = |enabled: bool| {
-            json!({"data": {"repository": {"id": "R_1", "hasIssuesEnabled": enabled,
+            json!({"data": {"viewer": {"id": "U_me", "login": "me"}, "repository": {"id": "R_1",
+                "hasIssuesEnabled": enabled, "viewerPermission": "READ",
                 "issueTemplates": [
-                    {"name": "Bug", "title": "bug: ", "body": "## Seen"},
-                    {"name": "Idea", "title": null, "body": null}]}}})
+                    {"name": "Bug", "about": "It fails", "title": "bug: ", "body": "## Seen",
+                     "labels": {"nodes": [{"id": "L1", "name": "bug", "color": "d73a4a"}]},
+                     "assignees": {"nodes": [{"id": "U_al", "login": "al"}]}},
+                    {"name": "Idea", "about": null, "title": null, "body": null}]}}})
         };
         let pages = vec![
             repository(true),
@@ -6344,37 +6543,61 @@ mod tests {
         ];
         let mut client = Client::new(transport(pages, sent.clone()));
         let at = Repository::new("o", "n");
-        let template = |name: &str, title: &str, body: &str| IssueTemplate {
-            name: name.into(),
-            title: title.into(),
-            body: body.into(),
+        let person = |id: &str, login: &str| Person {
+            id: id.into(),
+            login: login.into(),
         };
-        assert_eq!(
-            client.issue_target(&at),
-            Ok(IssueTarget {
-                id: "R_1".into(),
-                templates: vec![
-                    template("Bug", "bug: ", "## Seen"),
-                    template("Idea", "", "")
-                ],
-            })
-        );
+        let bug = IssueTemplate {
+            name: "Bug".into(),
+            about: "It fails".into(),
+            title: "bug: ".into(),
+            body: "## Seen".into(),
+            labels: vec![Label {
+                id: "L1".into(),
+                name: "bug".into(),
+                color: "d73a4a".into(),
+            }],
+            assignees: vec![person("U_al", "al")],
+        };
+        let idea = IssueTemplate {
+            name: "Idea".into(),
+            ..Default::default()
+        };
+        let mut target = IssueTarget {
+            id: "R_1".into(),
+            templates: vec![bug, idea],
+            permission: "read".into(),
+            viewer: Some(person("U_me", "me")),
+        };
+        assert_eq!(client.issue_target(&at).as_ref(), Ok(&target));
+        assert!(!target.may_triage());
+        target.permission = "triage".into();
+        assert!(target.may_triage());
+        target.permission.clear();
+        assert!(target.may_triage(), "it is not known");
         assert_eq!(
             client.issue_target(&at),
             Err("issues are turned off for o/n".into())
         );
         assert_eq!(client.issue_target(&at), Err("no repository o/n".into()));
-        let labels = ["L1".to_owned()];
-        assert_eq!(client.create_issue("R_1", "Fix", "Text", &labels), Ok(7));
+        let issue = NewIssue {
+            title: "Fix".into(),
+            body: "Text".into(),
+            labels: vec!["L1".into()],
+            assignees: vec!["U_al".into()],
+            template: Some("Bug".into()),
+        };
+        assert_eq!(client.create_issue("R_1", &issue), Ok(7));
         assert_eq!(
-            client.create_issue("R_1", "Fix", "", &[]),
+            client.create_issue("R_1", &NewIssue::default()),
             Err("GitHub did not say what it opened".into())
         );
         let sent = sent.lock().unwrap();
         assert!(sent[3]["query"].as_str().unwrap().contains("createIssue("));
         assert_eq!(
             sent[3]["variables"],
-            json!({"repository": "R_1", "title": "Fix", "body": "Text", "labels": ["L1"]})
+            json!({"repository": "R_1", "title": "Fix", "body": "Text", "labels": ["L1"],
+                "assignees": ["U_al"], "template": "Bug"})
         );
     }
 
@@ -6635,6 +6858,7 @@ mod tests {
             assignees: Vec::new(),
             rules: Rules::default(),
             permission: String::new(),
+            viewer: None,
         }
     }
 

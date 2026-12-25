@@ -3,7 +3,10 @@
 
 use serde_json::json;
 
-use super::{Client, PullRequest, PullState, Repository, StackPlace, named_repository};
+use super::{
+    Client, Person, PullRequest, PullState, Repository, StackPlace, named_repository, timeline,
+    triages,
+};
 use crate::git::{Commit, Repo};
 
 /// How many commits of a branch are read.
@@ -67,12 +70,22 @@ pub struct PullTarget {
     pub open: Option<u64>,
     /// The repository's pull request template.
     pub template: Option<String>,
-    /// The viewer's login, the pull request's author to be.
-    pub viewer: Option<String>,
+    /// The user signed in, the pull request's author to be.
+    pub viewer: Option<Person>,
+    /// What the viewer may do in the repository, as [`PullRequest::permission`].
+    pub permission: String,
     /// The open pull requests from the repository's own branches, the last changed ones.
     pub pulls: Vec<OpenBranch>,
     /// Whether the host links pull requests as a stack.
     pub stacks: bool,
+}
+
+impl PullTarget {
+    /// Whether the viewer may label and assign pull requests there, and ask for reviews. Yes
+    /// when what they may do is not known.
+    pub fn may_triage(&self) -> bool {
+        self.permission.is_empty() || triages(&self.permission)
+    }
 }
 
 /// The title and description suggested for a pull request of `commits` (newest first): a
@@ -248,8 +261,8 @@ impl Client {
     pub fn pull_target(&mut self, head: &HeadBranch) -> Result<PullTarget, String> {
         let query = format!(
             "query($owner: String!, $name: String!, $branch: String!) {{ \
-             viewer {{ login }} \
-             repository(owner: $owner, name: $name) {{ id defaultBranchRef {{ name }} \
+             viewer {{ id login }} \
+             repository(owner: $owner, name: $name) {{ id viewerPermission defaultBranchRef {{ name }} \
              pullRequestTemplates {{ body }} \
              pullRequests(headRefName: $branch, states: OPEN, first: 20) {{ \
                nodes {{ number headRepositoryOwner {{ login }} }} }} \
@@ -280,7 +293,8 @@ impl Client {
                 .filter_map(|t| t["body"].as_str())
                 .find(|body| !body.trim().is_empty())
                 .map(str::to_owned),
-            viewer: data["viewer"]["login"].as_str().map(str::to_owned),
+            viewer: timeline::person(&data["viewer"]),
+            permission: (node["viewerPermission"].as_str().unwrap_or_default()).to_lowercase(),
             pulls: (nodes(&node["others"]["nodes"]).iter())
                 .filter(|pull| pull["isCrossRepository"].as_bool() == Some(false))
                 .filter_map(|pull| {
@@ -548,7 +562,8 @@ mod tests {
                 true => {
                     json!({"data": {"createPullRequest": {"pullRequest": {"number": 12, "id": "PR_12"}}}})
                 }
-                false => json!({"data": {"viewer": {"login": "me"}, "repository": {"id": "R_1",
+                false => json!({"data": {"viewer": {"id": "U_me", "login": "me"}, "repository": {
+                    "id": "R_1", "viewerPermission": "WRITE",
                     "defaultBranchRef": {"name": "dev"},
                     "pullRequestTemplates": [{"body": ""}, {"body": "## What"}],
                     "others": {"nodes": [
@@ -573,7 +588,11 @@ mod tests {
                 default_branch: Some("dev".into()),
                 open: Some(5),
                 template: Some("## What".into()),
-                viewer: Some("me".into()),
+                viewer: Some(Person {
+                    id: "U_me".into(),
+                    login: "me".into(),
+                }),
+                permission: "write".into(),
                 pulls: vec![
                     OpenBranch {
                         number: 7,

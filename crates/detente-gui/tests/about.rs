@@ -37,6 +37,10 @@ struct Hub {
     about: Mutex<Value>,
     /// The comments of issue 7.
     comments: Mutex<Vec<Value>>,
+    /// What else issue 7 has, in place of what it has by default.
+    issue: Mutex<Vec<(&'static str, Value)>>,
+    /// What the viewer may do in the repository, as issue 7 is read.
+    permission: Mutex<Option<&'static str>>,
     sent: Mutex<Vec<(String, Value)>>,
     refuses: Mutex<bool>,
 }
@@ -57,7 +61,11 @@ impl Hub {
             let name = name.split('(').next().unwrap_or_default().to_owned();
             let sent = (name, body["variables"].clone());
             self.sent.lock().unwrap().push(sent);
-            json!({"revertPullRequest": {"revertPullRequest": {"number": 13}}})
+            let comment = json!({"__typename": "IssueComment", "id": "C_9", "url": "c9",
+                "createdAt": "2026-12-09T00:00:00Z", "author": {"login": "me"},
+                "body": body["variables"]["body"]});
+            json!({"revertPullRequest": {"revertPullRequest": {"number": 13}},
+                "addComment": {"commentEdge": {"node": comment}}})
         } else if query.contains("issueOrPullRequest(number: $number) { __typename }") {
             // Asked of a link: 7 is an issue, whatever is shown.
             let kind = match body["variables"]["number"].as_u64() {
@@ -73,11 +81,17 @@ impl Hub {
                 {"id": "MI_1", "number": 1, "title": "1.0"},
                 {"id": "MI_2", "number": 2, "title": "2.0"}]}}})
         } else if query.contains("issue(number") {
-            json!({"repository": {"issue": {"id": "I_7", "number": 7, "title": "Crash",
+            let number = &body["variables"]["number"];
+            let mut issue = json!({"id": format!("I_{number}"), "number": number, "title": "Crash",
                 "body": "It does.", "url": "https://github.com/o/n/issues/7", "state": "OPEN",
                 "createdAt": "2026-12-01T00:00:00Z", "author": {"login": "ann"},
                 "comments": {"pageInfo": {"hasNextPage": false},
-                    "nodes": *self.comments.lock().unwrap()}}}})
+                    "nodes": *self.comments.lock().unwrap()}});
+            for (name, value) in &*self.issue.lock().unwrap() {
+                issue[name] = value.clone();
+            }
+            json!({"viewer": {"id": "U_me", "login": "me"}, "repository": {"issue": issue,
+                "viewerPermission": *self.permission.lock().unwrap()}})
         } else {
             return Err("not read".into());
         };
@@ -431,4 +445,199 @@ fn an_issue_has_the_details_card_and_hides_comments(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("show-hidden-panel-C_2").is_none());
     let names: Vec<_> = hub.sent().into_iter().map(|(name, _)| name).collect();
     assert_eq!(names, ["minimizeComment", "unminimizeComment"]);
+}
+
+/// Issue 7 of `o/n`, shown in the list panel.
+fn show_issue<'a>(
+    cx: &'a mut TestAppContext,
+    hub: &Arc<Hub>,
+) -> (
+    tempfile::TempDir,
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+) {
+    let (dir, ..) = clone(cx, hub);
+    let open = Command::Open {
+        repo: dir.path().to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let (ws, vcx) = front(cx);
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+        .unwrap();
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_issue(7, window, cx)));
+    vcx.run_until_parked();
+    (dir, ws, vcx)
+}
+
+/// What is written in the comment box of the issue shown, and why something of it failed.
+fn reply(vcx: &mut VisualTestContext, ws: &Entity<Workspace>) -> (String, Option<String>) {
+    vcx.update(|_, cx| {
+        let shown = ws.read(cx).pull_list.as_ref().unwrap().issue.as_ref();
+        let shown = shown.unwrap();
+        (
+            shown.reply.read(cx).value().to_string(),
+            shown.error.clone(),
+        )
+    })
+}
+
+#[gpui::test]
+fn an_issue_says_what_happened_between_its_comments(cx: &mut TestAppContext) {
+    let hub = Arc::new(Hub::default());
+    *hub.permission.lock().unwrap() = Some("READ");
+    *hub.comments.lock().unwrap() = vec![json!({"__typename": "IssueComment", "id": "C_2",
+        "body": "Me too", "createdAt": "2026-12-03T00:00:00Z", "url": "c",
+        "author": {"login": "bob"}, "viewerCanMinimize": true, "isMinimized": false})];
+    let event = |kind: &str, at: &str, mut fields: Value| {
+        fields["__typename"] = json!(kind);
+        fields["createdAt"] = json!(at);
+        fields["actor"] = json!({"login": "ann"});
+        fields
+    };
+    let label = |name: &str| json!({"label": {"name": name}});
+    let source = json!({"number": 12, "title": "Fix `it`", "url": "https://github.com/o/n/pull/12",
+        "repository": {"nameWithOwner": "o/n"}});
+    let events = [
+        event("LabeledEvent", "2026-12-02T00:00:00Z", label("bug")),
+        event("LabeledEvent", "2026-12-02T00:00:01Z", label("ui")),
+        event(
+            "CrossReferencedEvent",
+            "2026-12-04T00:00:00Z",
+            json!({"source": source}),
+        ),
+        event(
+            "ClosedEvent",
+            "2026-12-05T00:00:00Z",
+            json!({"stateReason": "COMPLETED", "closer": source}),
+        ),
+    ];
+    *hub.issue.lock().unwrap() = vec![
+        (
+            "timelineItems",
+            json!({"pageInfo": {"hasNextPage": false}, "nodes": events}),
+        ),
+        (
+            "labels",
+            json!({"nodes": [{"id": "L_1", "name": "bug", "color": "d73a4a"}]}),
+        ),
+        ("state", json!("CLOSED")),
+    ];
+    let (_dir, _ws, vcx) = show_issue(cx, &hub);
+    let rows = [
+        "happened-2026-12-02T00:00:00Z",
+        "hide-C_2",
+        "happened-2026-12-04T00:00:00Z",
+        "happened-2026-12-05T00:00:00Z",
+    ];
+    let tops = rows.map(|name| {
+        let bounds = vcx.debug_bounds(name);
+        bounds.unwrap_or_else(|| panic!("no {name}")).top()
+    });
+    assert!(tops.is_sorted(), "in the order they happened: {tops:?}");
+    let second = vcx.debug_bounds("happened-2026-12-02T00:00:01Z");
+    assert!(second.is_none(), "labels added together are a line");
+
+    // Someone who may only read it is not offered what GitHub would refuse.
+    for name in [
+        "add-label",
+        "remove-label-L_1",
+        "add-assignee",
+        "issue-state",
+    ] {
+        assert!(vcx.debug_bounds(name).is_none(), "{name}");
+    }
+
+    // What mentions it opens here.
+    click(vcx, "happened-2026-12-04T00:00:00Z");
+    assert_eq!(hub.sent(), []);
+    let asked = vcx.opened_url();
+    assert_eq!(asked, None, "not in the browser");
+}
+
+#[gpui::test]
+fn an_issue_of_nobody_is_taken_in_a_click(cx: &mut TestAppContext) {
+    let hub = Arc::new(Hub::default());
+    *hub.permission.lock().unwrap() = Some("TRIAGE");
+    let (_dir, ws, vcx) = show_issue(cx, &hub);
+    let assignees = json!({"nodes": [{"id": "U_me", "login": "me"}]});
+    *hub.issue.lock().unwrap() = vec![("assignees", assignees)];
+    click(vcx, "assign-yourself");
+    let assigned = json!({"to": "I_7", "users": ["U_me"]});
+    assert_eq!(
+        hub.sent(),
+        [("addAssigneesToAssignable".to_owned(), assigned)]
+    );
+    assert_eq!(reply(vcx, &ws).1, None);
+    assert!(vcx.debug_bounds("unassign-U_me").is_some());
+    assert!(vcx.debug_bounds("assign-yourself").is_none());
+}
+
+#[gpui::test]
+fn an_issue_is_closed_with_what_is_written(cx: &mut TestAppContext) {
+    let hub = Arc::new(Hub::default());
+    *hub.permission.lock().unwrap() = Some("READ");
+    *hub.issue.lock().unwrap() = vec![("viewerDidAuthor", json!(true))];
+    let (_dir, ws, vcx) = show_issue(cx, &hub);
+    let write = |vcx: &mut VisualTestContext, text: &str| {
+        vcx.update(|window, cx| {
+            let shown = ws.read(cx).pull_list.as_ref().unwrap().issue.as_ref();
+            let reply = shown.unwrap().reply.clone();
+            reply.update(cx, |reply, cx| reply.set_value(text.to_owned(), window, cx));
+        });
+        vcx.run_until_parked();
+    };
+    // Its author may close it, and not label it.
+    assert!(vcx.debug_bounds("add-label").is_none());
+    write(vcx, "Same as the other");
+    click(vcx, "issue-state");
+    click(vcx, "issue-duplicate");
+    vcx.simulate_input("that one");
+    vcx.run_until_parked();
+    click(vcx, "issue-close-duplicate");
+    assert_eq!(
+        reply(vcx, &ws),
+        (
+            "Same as the other".into(),
+            Some("that is not an issue's number or link".into())
+        )
+    );
+    assert_eq!(hub.sent(), []);
+    vcx.simulate_keystrokes("secondary-a");
+    vcx.simulate_input("#4");
+    vcx.run_until_parked();
+    click(vcx, "issue-close-duplicate");
+    assert_eq!(
+        hub.sent(),
+        [
+            (
+                "addComment".to_owned(),
+                json!({"pull": "I_7", "body": "Same as the other"})
+            ),
+            (
+                "closeIssue".to_owned(),
+                json!({"issue": "I_7", "of": "I_4"})
+            ),
+        ]
+    );
+    assert_eq!(reply(vcx, &ws), (String::new(), None));
+
+    // A comment that is posted is not kept to be posted again when closing fails.
+    write(vcx, "Again");
+    click(vcx, "issue-state");
+    click(vcx, "issue-duplicate");
+    vcx.simulate_input("7");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let (left, error) = reply(vcx, &ws);
+    assert_eq!(left, "");
+    assert_eq!(
+        error.as_deref(),
+        Some("commented, but not changed: an issue cannot be a duplicate of itself")
+    );
+    let sent: Vec<_> = hub.sent().into_iter().map(|(name, _)| name).collect();
+    assert_eq!(sent, ["addComment"]);
 }

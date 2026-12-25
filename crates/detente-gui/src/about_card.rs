@@ -414,9 +414,22 @@ impl Render for AboutCard {
             .saturating_sub(about.sub_issues.len() as u64);
         let more = (left > 0 && !about.sub_issues.is_empty()).then(|| format!("and {left} more"));
         card.children(self.links(closes.into(), "linked", &about.linked, cx))
+            .children(self.links(
+                "Duplicate of".into(),
+                "duplicate-of",
+                about.duplicate_of.as_slice(),
+                cx,
+            ))
             .children(self.links("Part of".into(), "parent", about.parent.as_slice(), cx))
+            .children(self.links("Blocked by".into(), "blocked-by", &about.blocked_by, cx))
+            .children(self.links("Blocks".into(), "blocks", &about.blocking, cx))
             .children(self.links(parts, "sub-issue", &about.sub_issues, cx))
             .children(more)
+            .children((about.kind.clone()).map(|kind| {
+                field("Type", theme.muted_foreground)
+                    .debug_selector(|| "issue-type".into())
+                    .child(kind)
+            }))
             .children(self.milestone(about, cx))
             .children(self.subscription(about, cx))
             .children(self.lock(about, cx))

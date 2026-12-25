@@ -782,11 +782,16 @@ impl<'a> Server<'a> {
         let number = int(args, "number")?.ok_or("get_issue needs a number")?;
         let mut client = (self.github)(&github::repo_host(&dir)?)?;
         let issue = github::issue(&dir, number, &mut client)?;
+        // A line each: most are of labels and mentions, which take no more to say.
+        let events: Vec<String> = github::rows(&issue.events)
+            .map(|row| format!("{} {}", row[0].at, github::row_summary(row)))
+            .collect();
         let mut issue = serde_json::to_value(issue).map_err(|e| e.to_string())?;
         // Node ids are for writes, which no tool makes.
         if let Some(fields) = issue.as_object_mut() {
             fields.remove("id");
             fields.remove("label_ids");
+            fields.insert("events".into(), json!(events));
         }
         Ok(issue)
     }
@@ -1802,7 +1807,7 @@ pub fn tools() -> Value {
     let get_issue = json!({
         "name": "get_issue",
         "title": "Read an issue",
-        "description": "Read an issue of the repository's GitHub remote: its title, body, state, author, labels, assignees, creation time, URL, and comments, oldest first. Opens nothing.",
+        "description": "Read an issue of the repository's GitHub remote: its title, body, state (and why it was closed), author, labels, assignees, creation time, URL, comments, and events (a line each: labels, what closed it, what mentions it), oldest first. Opens nothing.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -3421,7 +3426,12 @@ mod tests {
             "id": "I_1", "number": 7, "title": "Crash", "body": "It crashes", "url": "u7",
             "state": "OPEN", "createdAt": "s", "author": {"login": "ann"},
             "labels": {"nodes": [{"id": "L1", "name": "bug"}]}, "assignees": {"nodes": []},
-            "comments": {"pageInfo": {"hasNextPage": false}, "nodes": []}}}}});
+            "comments": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+            "timelineItems": {"pageInfo": {"hasNextPage": false}, "nodes": [
+                {"__typename": "LabeledEvent", "createdAt": "t1", "actor": {"login": "bob"},
+                 "label": {"name": "bug", "color": "d73a4a"}},
+                {"__typename": "LabeledEvent", "createdAt": "t2", "actor": {"login": "bob"},
+                 "label": {"name": "ui", "color": "d73a4a"}}]}}}}});
         let mut pull = json!({"data": {"repository": {"pullRequest": {
             "id": "PR_2", "number": 2, "title": "Fix", "body": "", "url": "u", "state": "OPEN",
             "isDraft": false, "author": {"login": "me"}, "baseRefName": "main",
@@ -3490,6 +3500,10 @@ mod tests {
         assert_eq!(
             (read["body"].as_str(), read["labels"][0].as_str()),
             (Some("It crashes"), Some("bug"))
+        );
+        assert_eq!(
+            read["events"],
+            json!(["t1 bob added the labels bug and ui"])
         );
         assert!(
             read.get("id").is_none() && read.get("label_ids").is_none(),
