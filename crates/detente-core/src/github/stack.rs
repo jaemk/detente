@@ -195,6 +195,11 @@ impl Client {
     /// Whether the host has stacks of pull requests: github.com, and the tenants on ghe.com. A
     /// GitHub Enterprise Server without them refuses a query that names one.
     pub(super) fn has_stacks(&self) -> bool {
+        self.is_cloud()
+    }
+
+    /// Whether the host is one GitHub runs, which has what GitHub added last.
+    pub(super) fn is_cloud(&self) -> bool {
         self.host == GITHUB || self.host.ends_with(".ghe.com")
     }
 

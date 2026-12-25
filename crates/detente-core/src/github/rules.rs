@@ -89,9 +89,18 @@ impl PullRequest {
         self.can_edit || self.may_merge()
     }
 
+    /// Whether the viewer may label and assign it, and ask for reviews. Those who may edit it, when
+    /// what they may do is not known.
+    pub fn may_triage(&self) -> bool {
+        match self.permission.as_str() {
+            "" => self.can_edit,
+            permission => super::triages(permission),
+        }
+    }
+
     /// Whether the viewer may close it or open it again.
     pub fn may_close(&self) -> bool {
-        self.may_edit() || self.permission == "triage"
+        self.may_edit() || self.may_triage()
     }
 
     /// Whether the rules want the check named `name` to pass.

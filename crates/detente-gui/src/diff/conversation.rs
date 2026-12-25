@@ -62,47 +62,13 @@ pub(crate) fn check_icon(state: &str) -> IconName {
     }
 }
 
-/// The icon of a timeline event that is not a comment or review (those show who wrote them).
-fn event_icon(event: &Event) -> IconName {
-    match event {
-        Event::Commit { .. } => IconName::GitCommitHorizontal,
-        Event::ForcePushed { .. } => IconName::GitCompare,
-        Event::ReviewRequested { .. } | Event::Assigned { .. } => IconName::UserPlus,
-        Event::ReviewRequestRemoved { .. } | Event::Unassigned { .. } => IconName::UserMinus,
-        Event::Labeled { .. } | Event::Unlabeled { .. } => IconName::Tag,
-        Event::Closed => IconName::GitPullRequestClosed,
-        Event::Reopened => IconName::GitPullRequest,
-        Event::Merged { .. } => IconName::GitMerge,
-        Event::ReadyForReview => IconName::Eye,
-        Event::ConvertedToDraft => IconName::GitPullRequestDraft,
-        Event::Renamed { .. } => IconName::Pencil,
-        Event::ReviewDismissed { .. } => IconName::X,
-        Event::BaseChanged { .. } | Event::BranchDeleted { .. } | Event::BranchRestored => {
-            IconName::GitBranch
-        }
-        Event::Stacked { .. } | Event::Unstacked { .. } => IconName::Layers,
-        Event::AutoMergeEnabled | Event::AutoMergeDisabled { .. } => IconName::GitMerge,
-        Event::Queued | Event::Dequeued { .. } => IconName::ListOrdered,
-        Event::Milestoned { .. } | Event::Demilestoned { .. } => IconName::Milestone,
-        Event::Mentioned { .. } => IconName::Link,
-        Event::Review { .. } | Event::Comment { .. } => IconName::MessageSquare,
-    }
-}
-
 /// An avatar, or an icon in the same space, leading a row.
 fn lead(event: &Event, badge: crate::avatars::Badge, color: Hsla) -> AnyElement {
     match event {
         Event::Review { .. } | Event::Comment { .. } | Event::Commit { .. } => {
             badge.into_any_element()
         }
-        event => div()
-            .flex_none()
-            .size(px(18.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(Icon::new(event_icon(event)).xsmall().text_color(color))
-            .into_any_element(),
+        event => crate::happened::lead(event, true, color),
     }
 }
 
@@ -1163,7 +1129,7 @@ impl DiffView {
                     false => d.children(self.add_button(of, cx)),
                 })
         };
-        let shown = |empty: bool| !empty || pull.can_edit;
+        let shown = |empty: bool| !empty || pull.may_triage();
         let reviewers = shown(pull.reviewers.is_empty()).then(|| {
             let folded = is_folded(Section::Reviewers) && !picking(Pick::Reviewer);
             let (section, count) = (Section::Reviewers, pull.reviewers.len());
@@ -1324,21 +1290,6 @@ impl DiffView {
             };
             let joined = committed.is_some() && after_commit;
             after_commit = committed.is_some();
-            let labels = detente_core::github::row_labels(row).map(|(added, names)| {
-                let who = item.actor.as_deref().unwrap_or("ghost");
-                let color = |name: &str| {
-                    let label = pull.labels.iter().find(|label| label.name == name);
-                    label.map_or("", |label| &label.color)
-                };
-                h_flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .child(format!("{who} {}", if added { "added" } else { "removed" }))
-                    .children(
-                        (names.into_iter())
-                            .map(|name| crate::chrome::label(name.to_owned(), color(name), cx)),
-                    )
-            });
             let color = match &item.event {
                 Event::Review { state, .. } => state_color(state, cx),
                 _ => theme.foreground,
@@ -1373,10 +1324,7 @@ impl DiffView {
                 } => Some((before.clone(), after.clone())),
                 _ => None,
             };
-            let mentioned = match &item.event {
-                Event::Mentioned { url, .. } => Some(url.clone()),
-                _ => None,
-            };
+            let mentioned = item.leads_to().map(str::to_owned);
             let quote = item.body().map(|body| {
                 let body = body.to_owned();
                 Button::new(("quote", i))
@@ -1460,13 +1408,16 @@ impl DiffView {
                             self.badge(item.actor.as_deref().unwrap_or("ghost")),
                             muted,
                         ))
-                        .child(div().flex_1().min_w_0().text_color(color).map(|d| {
-                            match (labels, committed) {
-                                (Some(labels), _) => d.child(labels),
-                                (_, Some(commit)) => d.child(commit),
-                                _ => d.child(detente_core::github::row_summary(row)),
-                            }
-                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_color(color)
+                                .child(match committed {
+                                    Some(commit) => commit,
+                                    None => crate::happened::said(row, cx),
+                                }),
+                        )
                         .children(
                             (comment.as_ref()).and_then(|said| crate::outbox::chip(said.id, cx)),
                         )

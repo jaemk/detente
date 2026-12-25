@@ -132,22 +132,29 @@ repository or kind (`repo:`, `org:`, `user:`, `owner:`, `type:`, `is:pr`, `is:is
 dropped. Refresh reads the lists and the shown tab's search again. A pull request opens in the
 window as above. An issue opens in the panel in place of the lists (`Client::issue`, read off the UI
 thread): its state as a chip, number and title, labels, and assignees, its description and every
-comment as Markdown in a card headed by the author's avatar, name, and date, and a box whose Comment (or secondary-enter) posts a comment and adds it
-below once GitHub has it. A comment written and not posted is kept for the issue while the window
+comment as Markdown in a card headed by the author's avatar, name, and date, between them a line for
+each thing that happened (labels, assignments, closing and what closed it, mentions: `Issue::events`,
+`crates/detente-gui/src/happened.rs`, as in a pull request's timeline, REVIEW-5), and a box whose
+Comment (or secondary-enter) posts a comment and adds it below once GitHub has it. A comment written and not posted is kept for the issue while the window
 is open (`Workspace::issue_drafts`) and given back when it is shown again, and the window asks
 before closing or quitting with one. Comment is disabled while the box is blank. The description and
 each comment have Quote, which adds them to the box quoted, and reactions. Close issue asks why,
-Close as completed or Close as not planned (Not yet drops it), and Reopen issue opens it again. When
-the viewer can edit it, a pencil opens boxes for its title and description (Save or
+Close as completed, Close as not planned, or Close as duplicate, which asks for the other issue by
+number or link (Not yet drops it), and Reopen issue opens it again. With something written in the box
+they say Close with comment and Reopen with comment, and post it first (`Workspace::end_issue`). The
+chip says `not planned` or `duplicate` for one closed so. Only its author and those with triage
+access close or reopen it, and only the latter label and assign it (`Issue::may_close`,
+`Issue::may_triage`): the controls are left out for others, and shown when what the viewer may do is
+not known. When the viewer can edit it, a pencil opens boxes for its title and description (Save or
 secondary-enter, `Client::update_issue`; text not saved is kept for the issue as a comment is,
-`Workspace::issue_texts`), its assignees are pills that take them off, and a button lists who to
-add (`Workspace::toggle_assignee_picker`). Open in Tab moves the issue to a tab of the focused
+`Workspace::issue_texts`). Its assignees are pills that take them off, and a button lists who to
+add (`Workspace::pick_for_issue`). Open in Tab moves the issue to a tab of the focused
 pane (`Workspace::open_issue_tab`), with what is written in it; opening it from the list shows that
 tab, and closing the tab keeps what is written (`Workspace::issue_tabs`). Each label
-is a pill whose x removes it, and Label lists the repository's other labels as pills (the first 100,
-by name) to add one; each change is made off the UI thread and then the issue is read again,
-and a failure shows in the panel (`Client::close_issue`, `Client::reopen_issue`, `Client::repo_labels`,
-`Client::set_labels`). Issues (a back arrow) goes back to the list, Refresh reads it again, and GitHub
+is a pill whose x removes it, and a button lists the repository's other labels as pills under a box
+that narrows them, and stays open to add more than one; each change is made off the UI thread and
+then the issue is read again, and a failure shows in the panel (`Client::close_issue`,
+`Client::close_as_duplicate`, `Client::reopen_issue`, `Client::set_labels`). Issues (a back arrow) goes back to the list, Refresh reads it again, and GitHub
 opens it in the browser (`crates/detente-gui/src/issue.rs`). The list opens on the tab shown
 last while the app runs (`LastTab`); secondary-alt-o (ListIssues, Review > Issues) opens it on
 Issues, or closes it when it shows them, and closing the list focuses the shown view. Either
@@ -749,7 +756,8 @@ Built: a Details card in the conversation of a pull request and on an issue
 (`crates/detente-gui/src/about_card.rs`), read after the rest shows (`Client::about` in
 `crates/detente-core/src/github/about.rs`), so that a token which cannot read it loses only the
 card, which says why and has Try Again. It has the issues a pull request closes or the pull requests
-that close an issue, an issue's parent and sub-issues (each opens here, WORKSP-17), the milestone,
+that close an issue, an issue's parent and sub-issues, the issue it is a duplicate of, those it is
+blocked by and those it blocks (each opens here, WORKSP-17), its type, the milestone,
 what the viewer is notified of, and whether only collaborators can comment. Those who can triage
 change the milestone and those who can write lock it, which asks first. It folds as the other
 sections do (REVIEW-5).

@@ -123,12 +123,38 @@ pub enum Event {
     },
     Labeled {
         label: String,
+        /// As [`Label::color`]; empty when it is not known.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        color: String,
     },
     Unlabeled {
         label: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        color: String,
     },
-    Closed,
+    Closed {
+        /// Why an issue was: `completed`, `not planned`, or `duplicate`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        /// The pull request or commit that closed it, with its title, and its page.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+    },
     Reopened,
+    /// An issue that says the same as another one, named with its title.
+    Duplicate {
+        of: String,
+        url: String,
+    },
+    /// An issue moved here from another repository, `owner/name`.
+    Transferred {
+        from: Option<String>,
+    },
+    /// Only those who can write to the repository may comment since.
+    Locked,
+    Unlocked,
     Merged {
         commit: Option<String>,
     },
@@ -208,42 +234,44 @@ pub fn rows(timeline: &[TimelineItem]) -> impl Iterator<Item = &[TimelineItem]> 
     })
 }
 
-/// The labels `row`, one of [`rows`], added (`true`) or removed, each once; `None` when it is about
-/// something else.
-pub fn row_labels(row: &[TimelineItem]) -> Option<(bool, Vec<&str>)> {
+/// The labels `row`, one of [`rows`], added (`true`) or removed, each once with its color
+/// ([`Label::color`]); `None` when it is about something else.
+pub fn row_labels(row: &[TimelineItem]) -> Option<(bool, Vec<(&str, &str)>)> {
     let added = matches!(row.first()?.event, Event::Labeled { .. });
     let mut labels = Vec::new();
     for item in row {
-        let (Event::Labeled { label } | Event::Unlabeled { label }) = &item.event else {
+        let (Event::Labeled { label, color } | Event::Unlabeled { label, color }) = &item.event
+        else {
             return None;
         };
-        if !labels.contains(&label.as_str()) {
-            labels.push(label);
+        if !labels.iter().any(|(name, _)| name == label) {
+            labels.push((label.as_str(), color.as_str()));
         }
     }
     Some((added, labels))
 }
 
 /// What happened in `row`, one of [`rows`], in a line: as [`TimelineItem::summary`], or "ann
-/// requested reviews from bob and cy" or "ann assigned bob and cy".
+/// requested reviews from bob and cy", "ann assigned bob and cy", or "ann added the labels bug and
+/// ui".
 pub fn row_summary(row: &[TimelineItem]) -> String {
-    let mut people: Vec<&str> = Vec::new();
-    let mut did = "requested reviews from";
+    let mut named: Vec<&str> = Vec::new();
+    let mut did = "";
     for item in row {
-        let person = match &item.event {
-            Event::ReviewRequested { reviewer } => reviewer,
-            Event::Assigned { assignee } => {
-                did = "assigned";
-                assignee
-            }
+        let (does, name) = match &item.event {
+            Event::ReviewRequested { reviewer } => ("requested reviews from", reviewer.as_deref()),
+            Event::Assigned { assignee } => ("assigned", assignee.as_deref()),
+            Event::Labeled { label, .. } => ("added the labels", Some(&**label)),
+            Event::Unlabeled { label, .. } => ("removed the labels", Some(&**label)),
             _ => continue,
         };
-        let name = person.as_deref().unwrap_or("someone");
-        if !people.contains(&name) {
-            people.push(name);
+        did = does;
+        let name = name.unwrap_or("someone");
+        if !named.contains(&name) {
+            named.push(name);
         }
     }
-    match (row, &people[..]) {
+    match (row, &named[..]) {
         ([first, ..], [names @ .., last]) if !names.is_empty() => {
             let who = first.actor.as_deref().unwrap_or("ghost");
             format!("{who} {did} {} and {last}", names.join(", "))
@@ -282,9 +310,27 @@ impl TimelineItem {
             Event::ReviewRequestRemoved { reviewer } => {
                 format!("{who} removed the review request for {}", someone(reviewer))
             }
-            Event::Labeled { label } => format!("{who} added the label {label}"),
-            Event::Unlabeled { label } => format!("{who} removed the label {label}"),
-            Event::Closed => format!("{who} closed it"),
+            Event::Labeled { label, .. } => format!("{who} added the label {label}"),
+            Event::Unlabeled { label, .. } => format!("{who} removed the label {label}"),
+            Event::Closed { reason, by, .. } => {
+                let why = reason.as_ref().map(|reason| match reason.as_str() {
+                    "duplicate" => " as a duplicate".to_owned(),
+                    reason => format!(" as {reason}"),
+                });
+                let by = by.as_ref().map(|by| format!(" in {by}"));
+                format!(
+                    "{who} closed it{}{}",
+                    why.unwrap_or_default(),
+                    by.unwrap_or_default()
+                )
+            }
+            Event::Duplicate { of, .. } => format!("{who} marked it as a duplicate of {of}"),
+            Event::Transferred { from } => match from {
+                Some(from) => format!("{who} moved it here from {from}"),
+                None => format!("{who} moved it here"),
+            },
+            Event::Locked => format!("{who} locked the conversation"),
+            Event::Unlocked => format!("{who} unlocked the conversation"),
             Event::Reopened => format!("{who} reopened it"),
             Event::Merged { commit } => format!("{who} merged it as {}", oid(commit)),
             Event::ReadyForReview => format!("{who} marked it ready for review"),
@@ -332,6 +378,15 @@ impl TimelineItem {
                 let place = repository.as_deref().unwrap_or_default();
                 format!("{who} mentioned it in {place}#{number} {title}")
             }
+        }
+    }
+
+    /// The page of what it names: what mentions, closes, or says the same as it.
+    pub fn leads_to(&self) -> Option<&str> {
+        match &self.event {
+            Event::Mentioned { url, .. } | Event::Duplicate { url, .. } => Some(url),
+            Event::Closed { url, .. } => url.as_deref(),
+            _ => None,
         }
     }
 
@@ -385,19 +440,74 @@ const STACK_EVENTS: [&str; 2] = [
 /// `stacks`.
 pub(super) fn fields(stacks: bool) -> String {
     let [types, read] = if stacks { STACK_EVENTS } else { [""; 2] };
-    (TIMELINE_FIELDS.replacen("STACK_TYPES", types, 1)).replacen("STACK_FIELDS", read, 1)
+    let fields = TIMELINE_FIELDS.replacen("STACK_TYPES", types, 1);
+    let fields = fields.replacen("STACK_FIELDS", read, 1);
+    with_shared(&fields)
 }
+
+/// A page of what happened to an issue besides its comments, after cursor `$events`.
+pub(super) fn issue_events() -> String {
+    with_shared(ISSUE_EVENTS)
+}
+
+fn with_shared(fields: &str) -> String {
+    let [types, read] = SHARED_EVENTS;
+    let fields = fields.replacen("SHARED_TYPES", types, 1);
+    fields.replacen("SHARED_FIELDS", read, 1)
+}
+
+/// The events both issues and pull requests have: their types, and their fields.
+const SHARED_EVENTS: [&str; 2] = [
+    "LABELED_EVENT, UNLABELED_EVENT, CLOSED_EVENT, REOPENED_EVENT, RENAMED_TITLE_EVENT,
+        ASSIGNED_EVENT, UNASSIGNED_EVENT, MILESTONED_EVENT, DEMILESTONED_EVENT, LOCKED_EVENT,
+        UNLOCKED_EVENT, CROSS_REFERENCED_EVENT",
+    "... on LabeledEvent { createdAt actor { login ... on User { name } } label { name color } }
+          ... on UnlabeledEvent { createdAt actor { login ... on User { name } } label { name color } }
+          ... on ClosedEvent { createdAt actor { login ... on User { name } } resourcePath stateReason
+            closer {
+              ... on PullRequest { number title url repository { nameWithOwner } }
+              ... on Commit { oid messageHeadline url repository { nameWithOwner } } } }
+          ... on ReopenedEvent { createdAt actor { login ... on User { name } } }
+          ... on RenamedTitleEvent { createdAt actor { login ... on User { name } } previousTitle currentTitle }
+          ... on AssignedEvent { createdAt actor { login ... on User { name } }
+            assignee { ... on Actor { login } ... on User { name } } }
+          ... on UnassignedEvent { createdAt actor { login ... on User { name } }
+            assignee { ... on Actor { login } ... on User { name } } }
+          ... on MilestonedEvent { createdAt actor { login ... on User { name } } milestoneTitle }
+          ... on DemilestonedEvent { createdAt actor { login ... on User { name } } milestoneTitle }
+          ... on LockedEvent { createdAt actor { login ... on User { name } } }
+          ... on UnlockedEvent { createdAt actor { login ... on User { name } } }
+          ... on CrossReferencedEvent { createdAt actor { __typename login ... on User { name } }
+            isCrossRepository source {
+              ... on Issue { number title url repository { nameWithOwner } }
+              ... on PullRequest { number title url repository { nameWithOwner } } } }",
+];
+
+const ISSUE_EVENTS: &str = "
+      timelineItems(first: 100, after: $events, itemTypes: [SHARED_TYPES,
+        MARKED_AS_DUPLICATE_EVENT, TRANSFERRED_EVENT]) @include(if: $moreEvents) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          __typename
+          SHARED_FIELDS
+          ... on MarkedAsDuplicateEvent { createdAt actor { login ... on User { name } }
+            isCrossRepository canonical {
+              ... on Issue { number title url repository { nameWithOwner } }
+              ... on PullRequest { number title url repository { nameWithOwner } } } }
+          ... on TransferredEvent { createdAt actor { login ... on User { name } }
+            fromRepository { nameWithOwner } }
+        }
+      }";
 
 const TIMELINE_FIELDS: &str = "
       timelineItems(first: 100, after: $after, itemTypes: [PULL_REQUEST_COMMIT,
         HEAD_REF_FORCE_PUSHED_EVENT, PULL_REQUEST_REVIEW, ISSUE_COMMENT, REVIEW_REQUESTED_EVENT,
-        REVIEW_REQUEST_REMOVED_EVENT, LABELED_EVENT, UNLABELED_EVENT, CLOSED_EVENT,
-        REOPENED_EVENT, MERGED_EVENT, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT,
-        RENAMED_TITLE_EVENT, REVIEW_DISMISSED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT,
-        BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, STACK_TYPES
+        REVIEW_REQUEST_REMOVED_EVENT, MERGED_EVENT, READY_FOR_REVIEW_EVENT,
+        CONVERT_TO_DRAFT_EVENT, REVIEW_DISMISSED_EVENT, BASE_REF_CHANGED_EVENT,
+        AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, STACK_TYPES
         AUTO_MERGE_ENABLED_EVENT, AUTO_MERGE_DISABLED_EVENT, ADDED_TO_MERGE_QUEUE_EVENT,
-        REMOVED_FROM_MERGE_QUEUE_EVENT, MILESTONED_EVENT, DEMILESTONED_EVENT,
-        HEAD_REF_DELETED_EVENT, HEAD_REF_RESTORED_EVENT, CROSS_REFERENCED_EVENT]) {
+        REMOVED_FROM_MERGE_QUEUE_EVENT, HEAD_REF_DELETED_EVENT, HEAD_REF_RESTORED_EVENT,
+        SHARED_TYPES]) {
         pageInfo { hasNextPage endCursor }
         nodes {
           __typename
@@ -413,19 +523,11 @@ const TIMELINE_FIELDS: &str = "
             requestedReviewer { ... on Actor { login } ... on User { name } ... on Team { name } } }
           ... on ReviewRequestRemovedEvent { createdAt actor { login ... on User { name } }
             requestedReviewer { ... on Actor { login } ... on User { name } ... on Team { name } } }
-          ... on LabeledEvent { createdAt actor { login ... on User { name } } label { name } }
-          ... on UnlabeledEvent { createdAt actor { login ... on User { name } } label { name } }
-          ... on ClosedEvent { createdAt actor { login ... on User { name } } }
-          ... on ReopenedEvent { createdAt actor { login ... on User { name } } }
+          SHARED_FIELDS
           ... on MergedEvent { createdAt actor { login ... on User { name } } commit { oid } }
           ... on ReadyForReviewEvent { createdAt actor { login ... on User { name } } }
           ... on ConvertToDraftEvent { createdAt actor { login ... on User { name } } }
-          ... on RenamedTitleEvent { createdAt actor { login ... on User { name } } previousTitle currentTitle }
           ... on ReviewDismissedEvent { createdAt actor { login ... on User { name } } dismissalMessage }
-          ... on AssignedEvent { createdAt actor { login ... on User { name } }
-            assignee { ... on Actor { login } ... on User { name } } }
-          ... on UnassignedEvent { createdAt actor { login ... on User { name } }
-            assignee { ... on Actor { login } ... on User { name } } }
           ... on BaseRefChangedEvent { createdAt actor { login ... on User { name } } previousRefName currentRefName }
           ... on AutomaticBaseChangeSucceededEvent { createdAt actor { login ... on User { name } } oldBase newBase }
           STACK_FIELDS
@@ -433,14 +535,8 @@ const TIMELINE_FIELDS: &str = "
           ... on AutoMergeDisabledEvent { createdAt actor { login ... on User { name } } reason }
           ... on AddedToMergeQueueEvent { createdAt actor { login ... on User { name } } }
           ... on RemovedFromMergeQueueEvent { createdAt actor { login ... on User { name } } reason }
-          ... on MilestonedEvent { createdAt actor { login ... on User { name } } milestoneTitle }
-          ... on DemilestonedEvent { createdAt actor { login ... on User { name } } milestoneTitle }
           ... on HeadRefDeletedEvent { createdAt actor { login ... on User { name } } headRefName }
           ... on HeadRefRestoredEvent { createdAt actor { login ... on User { name } } }
-          ... on CrossReferencedEvent { createdAt actor { __typename login ... on User { name } }
-            isCrossRepository source {
-              ... on Issue { number title url repository { nameWithOwner } }
-              ... on PullRequest { number title url repository { nameWithOwner } } } }
         }
       }";
 
@@ -618,12 +714,41 @@ pub(super) fn items(timeline: &Value) -> Result<Vec<TimelineItem>, String> {
     };
     let said: Vec<bool> = (items.iter().enumerate())
         .map(|(i, item)| {
-            item.event == Event::Closed && (merged(i.checked_sub(1)) || merged(Some(i + 1)))
+            matches!(item.event, Event::Closed { .. })
+                && (merged(i.checked_sub(1)) || merged(Some(i + 1)))
         })
         .collect();
     let mut said = said.into_iter();
     items.retain(|_| !said.next().unwrap_or(false));
     Ok(items)
+}
+
+/// Why an issue is closed, by its `stateReason`.
+pub(super) fn closed_as(reason: &Value) -> Option<String> {
+    // Closed before GitHub had reasons, or a pull request, it has none.
+    let reason = lower(reason).filter(|reason| reason != "reopened")?;
+    Some(reason.replace('_', " "))
+}
+
+/// An issue, a pull request, or a commit as an event names it, `#12 title` or `1234567 headline`,
+/// and its page. One `elsewhere`, by its repository's `owner/name`, is named with that.
+fn named(node: &Value, elsewhere: impl Fn(&str) -> bool) -> Option<(String, String)> {
+    let url = node["url"].as_str()?.to_owned();
+    let place = node["repository"]["nameWithOwner"].as_str();
+    let place = place.filter(|place| elsewhere(place)).unwrap_or_default();
+    let name = match (node["number"].as_u64(), node["oid"].as_str()) {
+        (Some(number), _) => format!("{place}#{number}"),
+        (_, Some(oid)) if place.is_empty() => short(oid).to_owned(),
+        (_, Some(oid)) => format!("{place}@{}", short(oid)),
+        _ => return None,
+    };
+    let title = node["title"].as_str().or(node["messageHeadline"].as_str());
+    Some((
+        format!("{name} {}", title.unwrap_or_default().trim())
+            .trim_end()
+            .to_owned(),
+        url,
+    ))
 }
 
 pub(super) fn item(node: &Value) -> Result<Option<TimelineItem>, String> {
@@ -685,14 +810,43 @@ pub(super) fn item(node: &Value) -> Result<Option<TimelineItem>, String> {
         }
         "LabeledEvent" | "UnlabeledEvent" => {
             let label = text(&node["label"], "name")?;
+            let color = node["label"]["color"].as_str().unwrap_or_default();
+            let color = color.to_owned();
             let event = if kind == "LabeledEvent" {
-                Event::Labeled { label }
+                Event::Labeled { label, color }
             } else {
-                Event::Unlabeled { label }
+                Event::Unlabeled { label, color }
             };
             (at()?, actor, event)
         }
-        "ClosedEvent" => (at()?, actor, Event::Closed),
+        "ClosedEvent" => {
+            let page = node["resourcePath"].as_str().unwrap_or_default();
+            let closer = named(&node["closer"], |place| {
+                !page.is_empty() && !page.starts_with(&format!("/{place}/"))
+            });
+            let (by, url) = closer.unzip();
+            let event = Event::Closed {
+                reason: closed_as(&node["stateReason"]),
+                by,
+                url,
+            };
+            (at()?, actor, event)
+        }
+        "MarkedAsDuplicateEvent" => {
+            let elsewhere = node["isCrossRepository"] == true;
+            // One the token may not read is null.
+            let Some((of, url)) = named(&node["canonical"], |_| elsewhere) else {
+                return Ok(None);
+            };
+            (at()?, actor, Event::Duplicate { of, url })
+        }
+        "TransferredEvent" => {
+            let from = node["fromRepository"]["nameWithOwner"].as_str();
+            let from = from.map(str::to_owned);
+            (at()?, actor, Event::Transferred { from })
+        }
+        "LockedEvent" => (at()?, actor, Event::Locked),
+        "UnlockedEvent" => (at()?, actor, Event::Unlocked),
         "ReopenedEvent" => (at()?, actor, Event::Reopened),
         "MergedEvent" => {
             let commit = node["commit"]["oid"].as_str().map(str::to_owned);
@@ -798,6 +952,15 @@ pub(super) fn item(node: &Value) -> Result<Option<TimelineItem>, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Closed with no more said of it, as a pull request is.
+    fn closed() -> Event {
+        Event::Closed {
+            reason: None,
+            by: None,
+            url: None,
+        }
+    }
 
     #[test]
     fn a_user_shows_as_the_login_and_the_display_name() {
@@ -909,6 +1072,100 @@ mod tests {
     }
 
     #[test]
+    fn an_issues_events_say_what_closed_it_and_what_it_repeats() {
+        let node = |kind: &str, mut fields: Value| {
+            fields["__typename"] = json!(kind);
+            fields["createdAt"] = json!("t");
+            fields["actor"] = json!({"login": "ann"});
+            item(&fields).unwrap()
+        };
+        let in_repository = |name: &str| json!({"nameWithOwner": name});
+        let closed = |reason: &str, closer: Value| {
+            let page = "/o/n/issues/7#event-1";
+            let fields = json!({"resourcePath": page, "stateReason": reason, "closer": closer});
+            node("ClosedEvent", fields).unwrap()
+        };
+        let pull = |name: &str| json!({"number": 12, "title": "Fix it", "url": "u12", "repository": in_repository(name)});
+        let commit = |name: &str| {
+            json!({"oid": "0123456789abcdef", "messageHeadline": "fix it", "url": "uc",
+                "repository": in_repository(name)})
+        };
+        let cases = [
+            (
+                closed("COMPLETED", pull("o/n")),
+                "ann closed it as completed in #12 Fix it",
+                Some("u12"),
+            ),
+            (
+                closed("COMPLETED", pull("o/m")),
+                "ann closed it as completed in o/m#12 Fix it",
+                Some("u12"),
+            ),
+            (
+                closed("COMPLETED", commit("o/n")),
+                "ann closed it as completed in 0123456 fix it",
+                Some("uc"),
+            ),
+            (
+                closed("COMPLETED", commit("o/m")),
+                "ann closed it as completed in o/m@0123456 fix it",
+                Some("uc"),
+            ),
+            (
+                closed("NOT_PLANNED", json!(null)),
+                "ann closed it as not planned",
+                None,
+            ),
+            (
+                closed("DUPLICATE", json!(null)),
+                "ann closed it as a duplicate",
+                None,
+            ),
+            (
+                node(
+                    "MarkedAsDuplicateEvent",
+                    json!({"isCrossRepository": false, "canonical": pull("o/n")}),
+                )
+                .unwrap(),
+                "ann marked it as a duplicate of #12 Fix it",
+                Some("u12"),
+            ),
+            (
+                node(
+                    "TransferredEvent",
+                    json!({"fromRepository": in_repository("o/old")}),
+                )
+                .unwrap(),
+                "ann moved it here from o/old",
+                None,
+            ),
+            (
+                node("TransferredEvent", json!({"fromRepository": null})).unwrap(),
+                "ann moved it here",
+                None,
+            ),
+            (
+                node("LockedEvent", json!({})).unwrap(),
+                "ann locked the conversation",
+                None,
+            ),
+            (
+                node("UnlockedEvent", json!({})).unwrap(),
+                "ann unlocked the conversation",
+                None,
+            ),
+        ];
+        for (item, says, to) in cases {
+            assert_eq!((item.summary().as_str(), item.leads_to()), (says, to));
+        }
+        let hidden = json!({"isCrossRepository": true, "canonical": null});
+        assert_eq!(node("MarkedAsDuplicateEvent", hidden), None);
+        let query = issue_events();
+        assert!(query.contains("MARKED_AS_DUPLICATE_EVENT") && query.contains("on ClosedEvent"));
+        assert!(!query.contains("SHARED") && !fields(true).contains("SHARED"));
+    }
+
+    #[test]
     fn labels_and_review_requests_in_a_row_are_joined() {
         let item = |actor: &str, event: Event| TimelineItem {
             at: "t".into(),
@@ -916,8 +1173,8 @@ mod tests {
             event,
         };
         let label = |actor, label: &str| {
-            let label = label.to_owned();
-            item(actor, Event::Labeled { label })
+            let (label, color) = (label.to_owned(), "d73a4a".to_owned());
+            item(actor, Event::Labeled { label, color })
         };
         let ask = |reviewer: Option<&str>| {
             let reviewer = reviewer.map(str::to_owned);
@@ -927,19 +1184,22 @@ mod tests {
             let assignee = Some(assignee.to_owned());
             item("ann", Event::Assigned { assignee })
         };
-        let bug = || "bug".to_owned();
+        let unlabeled = Event::Unlabeled {
+            label: "bug".into(),
+            color: String::new(),
+        };
         let timeline = [
             label("ann", "bug"),
             label("ann", "ui"),
             label("ann", "bug"),
             label("bob", "bug"),
-            item("bob", Event::Unlabeled { label: bug() }),
+            item("bob", unlabeled),
             ask(Some("bob")),
             ask(None),
             ask(Some("cy")),
             ask(Some("bob")),
-            item("ann", Event::Closed),
-            item("ann", Event::Closed),
+            item("ann", closed()),
+            item("ann", closed()),
             ask(Some("cy")),
             ask(Some("cy")),
             assign("bob"),
@@ -947,10 +1207,13 @@ mod tests {
         ];
         let rows: Vec<_> = rows(&timeline).collect();
         let labels: Vec<_> = rows.iter().map(|row| row_labels(row)).collect();
-        assert_eq!(labels[0], Some((true, vec!["bug", "ui"])));
-        assert_eq!(labels[1], Some((true, vec!["bug"])));
-        assert_eq!(labels[2], Some((false, vec!["bug"])));
+        let red = "d73a4a";
+        assert_eq!(labels[0], Some((true, vec![("bug", red), ("ui", red)])));
+        assert_eq!(labels[1], Some((true, vec![("bug", red)])));
+        assert_eq!(labels[2], Some((false, vec![("bug", "")])));
         assert_eq!(labels[3..], [None, None, None, None, None]);
+        assert_eq!(row_summary(rows[0]), "ann added the labels bug and ui");
+        assert_eq!(row_summary(rows[1]), "bob added the label bug");
         let said: Vec<_> = rows[3..].iter().map(|row| row_summary(row)).collect();
         assert_eq!(
             said,
@@ -1097,12 +1360,7 @@ mod tests {
         let items = items(&json!({ "nodes": nodes })).unwrap();
         let events: Vec<Event> = items.into_iter().map(|item| item.event).collect();
         let merged = Event::Merged { commit: None };
-        let left = [
-            Event::Closed,
-            Event::Reopened,
-            merged,
-            Event::BranchRestored,
-        ];
+        let left = [closed(), Event::Reopened, merged, Event::BranchRestored];
         assert_eq!(events, left);
     }
 

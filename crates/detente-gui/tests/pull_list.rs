@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::github::{
-    Client, CloseReason, Event, Item, Open, PullSummary, RestMethod, Reviews, StackPlace,
+    Client, Event, Item, Open, PullSummary, RestMethod, Reviews, StackPlace,
 };
 use detente_gui::diff::{DiffView, GitHub};
 use detente_gui::instance::Instance;
@@ -2011,6 +2011,14 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
     vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_issue(7, window, cx)));
     vcx.run_until_parked();
 
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        vcx.run_until_parked();
+        let bounds = vcx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector}"));
+        vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
     // Closing, reopening, and labeling change it on GitHub and read it again.
     let state = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| {
@@ -2023,22 +2031,12 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
                 .as_ref()
                 .unwrap();
             let issue = shown.issue.as_ref().unwrap();
-            let names: Vec<String> = shown.repo_labels.iter().map(|l| l.name.clone()).collect();
-            (issue.state.clone(), issue.labels.clone(), names)
+            (issue.state.clone(), issue.labels.clone())
         })
     };
-    assert_eq!(
-        state(vcx),
-        (
-            "open".into(),
-            vec!["bug".into()],
-            vec!["bug".into(), "ui".into()]
-        )
-    );
-    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.ask_issue_close(true, cx)));
-    vcx.run_until_parked();
-    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.end_issue(CloseReason::NotPlanned, cx)));
-    vcx.run_until_parked();
+    assert_eq!(state(vcx), ("open".into(), vec!["bug".into()]));
+    click(vcx, "issue-state");
+    click(vcx, "issue-not-planned");
     assert_eq!(state(vcx).0, "closed");
     let row = vcx.update(|_, cx| {
         let list = ws.read(cx).pull_list.as_ref().unwrap();
@@ -2050,21 +2048,23 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
         (7, "closed".into(), 1),
         "the search row follows the issue as read again"
     );
-    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.reopen_issue(cx)));
-    vcx.run_until_parked();
+    click(vcx, "issue-state");
     assert_eq!(state(vcx).0, "open");
-    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.toggle_issue_label("ui", cx)));
+    // Those it has are not offered, and the box over the others narrows them.
+    click(vcx, "add-label");
+    assert!(vcx.debug_bounds("pick-L1").is_none());
+    vcx.simulate_input("x");
     vcx.run_until_parked();
+    assert!(vcx.debug_bounds("pick-L2").is_none());
+    vcx.simulate_keystrokes("backspace");
+    vcx.run_until_parked();
+    click(vcx, "pick-L2");
     assert_eq!(state(vcx).1, ["bug", "ui"], "added");
-    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.toggle_issue_label("bug", cx)));
-    vcx.run_until_parked();
+    click(vcx, "remove-label-L1");
     assert_eq!(state(vcx).1, ["ui"], "removed");
-    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.toggle_issue_label("nope", cx)));
-    let error = vcx.update(|_, cx| {
-        let list = ws.read(cx).pull_list.as_ref().unwrap();
-        list.issue.as_ref().unwrap().error.clone()
-    });
-    assert_eq!(error.as_deref(), Some("no label nope in the repository"));
+    assert!(vcx.debug_bounds("pick-L1").is_some(), "the list stays open");
+    click(vcx, "add-label");
+    assert!(vcx.debug_bounds("pick-L1").is_none());
 
     // The description is reacted to and quoted as a comment is.
     let quoted = vcx.update(|window, cx| {
@@ -2146,14 +2146,6 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
     assert_eq!(error(vcx).as_deref(), Some("could not change the task: no"));
 
     // Assignees are taken off and added.
-    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
-        vcx.run_until_parked();
-        let bounds = vcx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector}"));
-        vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
-        vcx.run_until_parked();
-    };
     click(vcx, "unassign-U_bob");
     assert_eq!(
         error(vcx).as_deref(),

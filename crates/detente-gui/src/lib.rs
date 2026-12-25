@@ -33,6 +33,7 @@ pub mod first_run;
 pub mod follow;
 pub mod graph;
 pub mod guard;
+mod happened;
 pub mod hidden;
 pub mod highlights;
 pub mod instance;
