@@ -825,6 +825,7 @@ fn a_pull_request_opens_where_it_was_left(cx: &mut TestAppContext) {
     assert_eq!((since.from, since.files), (pull.head_oid.clone(), 1));
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.since_left(window, cx)))
         .unwrap();
+    vcx.run_until_parked();
     assert_eq!(place(vcx, &diff).0, "b.rs");
     drop(diff);
     close(vcx);

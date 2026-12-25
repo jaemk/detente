@@ -615,22 +615,24 @@ that one is no longer changed (`DiffView::note_left`). When its head is another 
 changed since you were here" limits the diff to the changes between the two heads; when the one left
 was the reviewed one, Since my review gives the count instead (`PullViewState::since_left`).
 NextCommit and PreviousCommit (f4, shift-f4, arrows beside what is shown, or a click on the
-revisions over the diff) limit it to one commit after the other (`DiffView::step_commit`). While
-limited, the header shows which commits it is limited to (`DiffView::limited_to`) with All changes,
-the commits shown are marked in the timeline. A range that ends at the head (since my review, since
-you were here, the newest commit) shows the review threads on the file and on its new lines, whose
-numbers are the head's, and takes comments there (`DiffView::takes_thread`). Old lines are those of
-another commit than the base, so theirs are left out and a comment on one is refused, as is one on a
-file that is not among the pull request's changes (a merge of the base brought it). Any other range
-shows no threads and takes no comments. Going to a thread that is not in the range shows all the
-changes again (`crates/detente-gui/tests/pulls.rs`). The reviewed commit and the commits before and
-after each force-push are fetched when missing, since a force-push drops them from the branch: after
-the diff shows, off the UI thread, once for each head commit (`Repo::fetch_earlier`; a command
-fetches them before it opens the pull request). They are asked for together; when one of them is no
-longer served, the reviewed commit is asked for alone and the rest by halves, in 8 connections at
-most. Meanwhile Since my review is disabled and a force-push's range says "fetching earlier
-commits..."; one whose commit could not be fetched says "that commit is no longer on GitHub"
-(`Earlier`).
+revisions over the diff) limit it to one commit after the other (`DiffView::step_commit`), pressed
+again before one shows on from that one. The changes are read off the UI thread, what is shown
+staying until they are (`DiffView::limit_then`); a commit that changed nothing shows as that, and a
+comment being written is kept as its draft. While limited, the header shows which commits it is
+limited to (`DiffView::limited_to`) with All changes, the commits shown are marked in the timeline.
+A range that ends at the head (since my review, since you were here, the newest commit) shows the
+review threads on the file and on its new lines, whose numbers are the head's, and takes comments
+there (`DiffView::takes_thread`). Old lines are those of another commit than the base, so theirs are
+left out and a comment on one is refused, as is one on a file that is not among the pull request's
+changes (a merge of the base brought it). Any other range shows no threads and takes no comments.
+Going to a thread that is not in the range shows all the changes again
+(`crates/detente-gui/tests/pulls.rs`). The reviewed commit and the commits before and after each
+force-push are fetched when missing, since a force-push drops them from the branch: after the diff
+shows, off the UI thread, once for each head commit (`Repo::fetch_earlier`; a command fetches them
+before it opens the pull request). They are asked for together; when one of them is no longer
+served, the reviewed commit is asked for alone and the rest by halves, in 8 connections at most.
+Meanwhile Since my review is disabled and a force-push's range says "fetching earlier commits...";
+one whose commit could not be fetched says "that commit is no longer on GitHub" (`Earlier`).
 
 ## REVIEW-8 Code navigation
 

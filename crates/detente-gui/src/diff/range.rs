@@ -3,9 +3,17 @@
 
 use detente_core::git::Commit;
 use detente_core::github::{Event, ReviewThread, Side};
-use gpui::{Context, Window};
+use gpui::{Context, Task, Window};
 
+use super::own_commit::Showing;
 use super::{DiffView, changed};
+
+/// A range of a pull request's changes being read, to be shown ([`DiffView::limit`]).
+pub struct Limiting {
+    range: (String, Option<String>),
+    /// Dropped, it is given up.
+    _reading: Task<()>,
+}
 
 /// Whether `commit`'s message says more than its subject.
 pub(super) fn has_body(commit: &Commit) -> bool {
@@ -59,11 +67,24 @@ impl DiffView {
     }
 
     /// Limits the pull request's diff to `base..rev`, or with `None` shows all its changes
-    /// again, keeping the shown file when it is still changed. While limited, only the review
-    /// threads [`Self::takes_thread`] says show, and new comments go where they could be.
+    /// again, keeping the shown file when it is still changed. They are read off the UI thread,
+    /// what is shown staying until then; another range asked for meanwhile takes their place.
+    /// While limited, only the review threads [`Self::takes_thread`] says show, and new comments
+    /// go where they could be.
     pub fn limit(
         &mut self,
         range: Option<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.limit_then(range, |_, _, _| {}, window, cx)
+    }
+
+    /// [`Self::limit`], and `then` once those changes show.
+    pub(super) fn limit_then(
+        &mut self,
+        range: Option<(String, String)>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
@@ -80,26 +101,64 @@ impl DiffView {
             Some((base, rev)) => (base, Some(rev)),
             None => full.clone(),
         };
-        let files = changed(&self.repo, &base, rev.as_deref(), self.scope.as_deref())?;
-        self.pr.full_range = ((base.clone(), rev.clone()) != full).then_some(full);
-        if self.pr.full_range.is_none() {
-            self.pr.range_start = None;
-        }
-        // One commit has its message over the diff, until the user hides one.
-        let hidden = self.commit.as_ref().is_some_and(has_body) && !self.message_shown;
-        let one = rev.as_deref().filter(|_| self.pr.full_range.is_some());
-        self.commit = one
-            .filter(|rev| detente_core::git::is_parent_of(&base, rev))
-            .and_then(|rev| self.repo.commit(rev));
-        self.message_shown = !hidden && self.commit.as_ref().is_some_and(has_body);
-        self.base = base;
-        self.rev = rev;
-        self.drafting = None;
-        let shown = self.path().to_path_buf();
-        let selected = files.iter().position(|f| f.path == shown).unwrap_or(0);
-        self.files = files;
-        self.files_listed(cx);
-        self.select(selected, window, cx);
+        let full = ((base.clone(), rev.clone()) != full).then_some(full);
+        // One commit has its message over the diff, and may have changed nothing.
+        let one = (rev.clone().filter(|_| full.is_some()))
+            .filter(|rev| detente_core::git::is_parent_of(&base, rev));
+        let (repo, scope) = (self.repo.clone(), self.scope.clone());
+        let showing = Showing::of(self);
+        let (from, to) = (base.clone(), rev.clone());
+        let reading = crate::busy::read("Reading the changes...", cx, async move {
+            let (to, scope) = (to.as_deref(), scope.as_deref());
+            let files = match &one {
+                Some(_) => repo.changed(&from, to, scope).map_err(|e| e.to_string())?,
+                None => changed(&repo, &from, to, scope)?,
+            };
+            let commit = one.and_then(|rev| repo.commit(&rev));
+            let shown = showing.compute(&repo, &files, &from, to);
+            Ok((files, commit, shown, showing.path))
+        });
+        let range = (base.clone(), rev.clone());
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.pr.limiting = None;
+                let (files, commit, shown, path) = match read {
+                    Ok(read) => read,
+                    Err(error) => return this.report(Err(error), cx),
+                };
+                this.pr.full_range = full;
+                if this.pr.full_range.is_none() {
+                    this.pr.range_start = None;
+                }
+                // The message shows until the user hides one.
+                let hidden = this.commit.as_ref().is_some_and(has_body) && !this.message_shown;
+                this.message_shown = !hidden && commit.as_ref().is_some_and(has_body);
+                (this.base, this.rev, this.commit) = (base, rev, commit);
+                this.close_draft_kept(cx);
+                let now = this.path().to_path_buf();
+                match shown {
+                    None => this.show_files(Vec::new(), window, cx),
+                    Some((at, computed)) => {
+                        // Another file may have been chosen meanwhile.
+                        let other = (now != path)
+                            .then(|| files.iter().position(|f| f.path == now))
+                            .flatten();
+                        this.files = files;
+                        this.files_listed(cx);
+                        match other {
+                            Some(other) => this.select(other, window, cx),
+                            None => this.show(at, computed, window, cx),
+                        }
+                    }
+                }
+                then(this, window, cx);
+            });
+        });
+        self.pr.limiting = Some(Limiting {
+            range,
+            _reading: task,
+        });
         Ok(())
     }
 
@@ -127,12 +186,20 @@ impl DiffView {
     /// The commits of the pull request the diff is limited to, oldest first: from the commit
     /// the base is the parent of through the revision. None when it is not limited.
     pub fn limited_commits(&self) -> Vec<String> {
+        match self.pr.full_range {
+            Some(_) => self.commits_of(&self.base, self.rev.as_deref()),
+            None => Vec::new(),
+        }
+    }
+
+    /// The pull request's commits from the one `base` is the parent of through `rev`.
+    fn commits_of(&self, base: &str, rev: Option<&str>) -> Vec<String> {
         let commits = self.commits();
         let position =
             |oid: Option<&str>| commits.iter().position(|(c, _)| Some(c.as_str()) == oid);
-        let first = position(self.base.strip_suffix('^'));
-        match (first, position(self.rev.as_deref())) {
-            (Some(first), Some(last)) if self.pr.full_range.is_some() => {
+        let first = position(base.strip_suffix('^'));
+        match (first, position(rev)) {
+            (Some(first), Some(last)) => {
                 let shown = first.min(last)..first.max(last) + 1;
                 commits[shown].iter().map(|(c, _)| c.clone()).collect()
             }
@@ -152,7 +219,12 @@ impl DiffView {
         if self.pull.is_none() {
             return self.step_own_commit(by > 0, window, cx);
         }
-        let (commits, shown) = (self.commits(), self.limited_commits());
+        // Pressed again before what it led to shows, it goes on from there.
+        let shown = match &self.pr.limiting {
+            Some(Limiting { range, .. }) => self.commits_of(&range.0, range.1.as_deref()),
+            None => self.limited_commits(),
+        };
+        let commits = self.commits();
         let at = |oid: Option<&String>| commits.iter().position(|(c, _)| Some(c) == oid);
         let to = match (by > 0, shown.is_empty()) {
             (true, true) => Some(0),

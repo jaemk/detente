@@ -28,10 +28,47 @@ struct Beside {
 }
 
 /// How a view computes its diffs, and the file it shows, which is shown again when it is there.
-struct Showing {
-    path: PathBuf,
+pub(super) struct Showing {
+    pub path: PathBuf,
     unfolded: HashSet<PathBuf>,
     ignore_whitespace: bool,
+}
+
+impl Showing {
+    pub fn of(view: &DiffView) -> Showing {
+        Showing {
+            path: view.path().to_path_buf(),
+            unfolded: view.shown_folded.clone(),
+            ignore_whitespace: view.ignore_whitespace,
+        }
+    }
+
+    /// Which of `files`, changed from `base` to `rev`, to show, with its diff: the file shown,
+    /// else the first.
+    pub fn compute(
+        &self,
+        repo: &Repo,
+        files: &[Changed],
+        base: &str,
+        rev: Option<&str>,
+    ) -> Option<(usize, Computed)> {
+        let same = |file: &Changed| {
+            file.path == self.path || file.from.as_deref() == Some(self.path.as_path())
+        };
+        let at = files.iter().position(same).unwrap_or(0);
+        let file = files.get(at)?;
+        let computed = match folds_unseen(file, &self.unfolded) {
+            true => Computed::folded(repo, &file.path, rev),
+            false => {
+                let how = Compute {
+                    limit: !self.unfolded.contains(&file.path),
+                    ignore_whitespace: self.ignore_whitespace,
+                };
+                compute_prepared(repo, &file.path, file.from.as_deref(), base, rev, how)
+            }
+        };
+        Some((at, computed))
+    }
 }
 
 impl Beside {
@@ -50,24 +87,7 @@ impl Beside {
         let base = repo.parent_or_empty(&rev);
         let files = (repo.changed(&base, Some(&rev), scope.as_deref()))
             .map_err(|error| error.to_string())?;
-        let same = |file: &Changed| {
-            file.path == showing.path || file.from.as_deref() == Some(showing.path.as_path())
-        };
-        let at = files.iter().position(same).unwrap_or(0);
-        let shown = files.get(at).map(|file| {
-            let computed = match folds_unseen(file, &showing.unfolded) {
-                true => Computed::folded(repo, &file.path, Some(&rev)),
-                false => {
-                    let how = Compute {
-                        limit: !showing.unfolded.contains(&file.path),
-                        ignore_whitespace: showing.ignore_whitespace,
-                    };
-                    let from = file.from.as_deref();
-                    compute_prepared(repo, &file.path, from, &base, Some(&rev), how)
-                }
-            };
-            (at, computed)
-        });
+        let shown = showing.compute(repo, &files, &base, Some(&rev));
         Ok(Some(Beside {
             commit: repo.commit(&rev),
             base,
@@ -101,11 +121,7 @@ impl DiffView {
         }
         self.stepping = true;
         let (repo, scope) = (self.repo.clone(), self.scope.clone());
-        let showing = Showing {
-            path: self.path().to_path_buf(),
-            unfolded: self.shown_folded.clone(),
-            ignore_whitespace: self.ignore_whitespace,
-        };
+        let showing = Showing::of(self);
         let reading = cx.background_spawn(async move {
             Beside::read(&repo, &id, scope.as_deref(), newer, &showing)
         });

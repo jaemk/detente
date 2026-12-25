@@ -202,6 +202,15 @@ impl DiffView {
         Ok(())
     }
 
+    /// Whether thread `index` has its place in the changes shown ([`Self::takes_thread`]).
+    fn placed(&self, index: usize) -> bool {
+        let thread = self.pull.as_ref().and_then(|p| p.threads.get(index));
+        thread.is_some_and(|thread| {
+            let on = |f: &detente_core::diff::Changed| f.path == Path::new(&thread.path);
+            self.files.iter().any(on) && self.takes_thread(thread)
+        })
+    }
+
     /// Shows the file of thread `index` of the pull request at the thread's first line, in full
     /// (expanding it and its file when collapsed), and gives the diff the focus (REVIEW-5).
     pub fn go_to_thread(
@@ -216,12 +225,8 @@ impl DiffView {
             .and_then(|p| p.threads.get(index))
             .ok_or("no such thread")?;
         let (id, path) = (thread.id.clone(), PathBuf::from(&thread.path));
-        let placed = self.files.iter().any(|f| f.path == path)
-            && (self.pull.as_ref())
-                .and_then(|p| p.threads.get(index))
-                .is_some_and(|thread| self.takes_thread(thread));
-        if self.pr.full_range.is_some() && !placed {
-            self.limit(None, window, cx)?;
+        if self.pr.full_range.is_some() && !self.placed(index) {
+            return self.go_to_first(vec![id], window, cx);
         }
         self.shown_folded.insert(path.clone());
         self.show_file(&path, None, window, cx)?;
@@ -336,9 +341,41 @@ impl DiffView {
     ) -> Result<(), String> {
         let listed = self.files.iter().any(|f| f.path == path);
         if !listed && self.pr.full_range.is_some() {
-            self.limit(None, window, cx)?;
+            let path = path.to_path_buf();
+            let then = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                let result = this.show_file(&path, None, window, cx);
+                this.report(result, cx);
+            };
+            return self.limit_then(None, then, window, cx);
         }
         self.show_file(path, None, window, cx)
+    }
+
+    /// Goes to the first of `threads` (node ids) whose file the diff has, once all the changes
+    /// show when it is not among those shown.
+    fn go_to_first(
+        &mut self,
+        threads: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let mut result = Ok(());
+        for (at, id) in threads.iter().enumerate() {
+            let index = self.thread_index(id)?;
+            if self.pr.full_range.is_some() && !self.placed(index) {
+                let rest = threads[at..].to_vec();
+                let then = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    let result = this.go_to_first(rest, window, cx);
+                    this.report(result, cx);
+                };
+                return self.limit_then(None, then, window, cx);
+            }
+            result = self.go_to_thread(index, window, cx);
+            if result.is_ok() {
+                break;
+            }
+        }
+        result
     }
 
     /// Goes to the unresolved thread `by` after the one last gone to, or after the cursor once
@@ -375,14 +412,11 @@ impl DiffView {
             None => order.iter().filter(above).count() as isize + by,
         };
         // A thread whose file the diff has not is passed over.
-        let mut result = Ok(());
-        for tried in 0..order.len() as isize {
+        let after = (0..order.len() as isize).map(|tried| {
             let next = (first + tried * by.signum()).rem_euclid(order.len() as isize);
-            result = self.go_to_thread(order[next as usize], window, cx);
-            if result.is_ok() {
-                break;
-            }
-        }
+            pull.threads[order[next as usize]].id.clone()
+        });
+        let result = self.go_to_first(after.collect(), window, cx);
         self.report(result, cx);
     }
 
