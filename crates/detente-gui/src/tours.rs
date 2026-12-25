@@ -385,8 +385,8 @@ impl Workspace {
         }
     }
 
-    /// The tour's steps, each with its finding's title, else its place, and what the user made
-    /// of it. Clicking one shows it.
+    /// The tour's steps, each with its finding's title, else the first line of its note, else its
+    /// place, and what the user made of it. Clicking one shows it.
     fn step_list(&self, tour: &Touring, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (muted, shown) = (theme.muted_foreground, theme.accent);
@@ -394,7 +394,10 @@ impl Workspace {
         let rows = tour.steps.iter().enumerate().map(|(i, step)| {
             let title = (tour.findings.get(i))
                 .and_then(|&finding| self.findings.iter().find(|f| f.id == finding))
-                .map_or_else(|| step.place.describe(), |f| f.finding.title.clone());
+                .map(|f| f.finding.title.clone())
+                .or_else(|| first_said(&step.note))
+                .unwrap_or_else(|| step.place.describe());
+            let title = format!("{}. {title}", i + 1);
             let reaction = &tour.reactions[i];
             let judged = match reaction.verdict {
                 Some(Verdict::Agree) => Some("agreed"),
@@ -412,12 +415,7 @@ impl Workspace {
                 .cursor_pointer()
                 .when(i == tour.current, |row| row.bg(shown))
                 .hover(|row| row.bg(shown))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(format!("{}. {title}", i + 1)),
-                )
+                .child(div().min_w_0().child(crate::chrome::title_line(&title, cx)))
                 .children(judged.map(|judged| div().flex_none().text_color(muted).child(judged)))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if let Err(error) = this.go_to_step(id, i, window, cx) {
@@ -515,6 +513,7 @@ impl Workspace {
                     }
                 }))
         };
+        let context = Some(crate::WORKSPACE_CONTEXT);
         let done = finishes("done", "Done").primary();
         let end = finishes("end-tour", "End tour").ghost();
         Some(
@@ -524,7 +523,6 @@ impl Workspace {
                 .min_h_0()
                 .gap_3()
                 .p_3()
-                .overflow_y_scroll()
                 .child(
                     h_flex()
                         .justify_between()
@@ -535,6 +533,8 @@ impl Workspace {
                                 .ghost()
                                 .small()
                                 .label(format!("Step {} of {count}", at + 1))
+                                .dropdown_caret(true)
+                                .tooltip("List the steps")
                                 .debug_selector(|| "tour-steps".into())
                                 .on_click(
                                     cx.listener(move |this, _, _, cx| this.list_steps(id, cx)),
@@ -542,44 +542,99 @@ impl Workspace {
                         ),
                 )
                 .child(line)
-                .children(list)
-                .child(div().text_xs().text_color(muted).child(place))
-                .child(crate::markdown::text(("note", at), &step.note))
-                .children(notes.into_iter().enumerate().map(|(i, note)| {
-                    div()
-                        .text_sm()
-                        .child(crate::markdown::text(("mark", i), &note))
-                }))
-                .child(h_flex().gap_2().child(agree).child(dismiss))
-                .child(Textarea::new(&tour.comment))
                 .child(
-                    h_flex()
-                        .gap_2()
+                    crate::chrome::section_body(("tour-body", at))
+                        .gap_3()
+                        .children(list)
+                        .child(div().text_xs().text_color(muted).child(place))
+                        .child(crate::markdown::text(("note", at), &step.note))
+                        .children(notes.into_iter().enumerate().map(|(i, note)| {
+                            div()
+                                .text_sm()
+                                .child(crate::markdown::text(("mark", i), &note))
+                        })),
+                )
+                .child(
+                    crate::chrome::section_foot(cx)
+                        .child(h_flex().gap_2().child(agree).child(dismiss))
+                        .child(Textarea::new(&tour.comment))
                         .child(
-                            Button::new("back")
-                                .ghost()
-                                .label("Back")
-                                .disabled(at == 0)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.step_tour(-1, window, cx)
-                                })),
-                        )
-                        .child(if at + 1 < count {
-                            Button::new("next").primary().label("Next").on_click(
-                                cx.listener(|this, _, window, cx| this.step_tour(1, window, cx)),
-                            )
-                        } else {
-                            done
-                        })
-                        .child(end),
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    Button::new("back")
+                                        .ghost()
+                                        .label("Back")
+                                        .disabled(at == 0)
+                                        .tooltip_with_action(
+                                            "Previous step",
+                                            &crate::PreviousStep,
+                                            context,
+                                        )
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.step_tour(-1, window, cx)
+                                        })),
+                                )
+                                .child(if at + 1 < count {
+                                    Button::new("next")
+                                        .primary()
+                                        .label("Next")
+                                        .debug_selector(|| "next".into())
+                                        .tooltip_with_action("Next step", &crate::NextStep, context)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.step_tour(1, window, cx)
+                                        }))
+                                } else {
+                                    done
+                                })
+                                .child(end),
+                        ),
                 )
                 .into_any_element(),
         )
     }
 }
 
+/// The first line a Markdown `note` says, without the marks of a heading, a list, a quote, or
+/// bold. None for one that starts with code.
+fn first_said(note: &str) -> Option<String> {
+    let marks = |word: &str| word.trim_matches('#').is_empty() || [">", "-", "*"].contains(&word);
+    let bare = |line: &str| {
+        let mut line = line.trim();
+        while let Some((first, rest)) = line.split_once(' ')
+            && marks(first)
+        {
+            line = rest.trim_start();
+        }
+        line.to_owned()
+    };
+    let line = (note.lines().map(bare)).find(|line| line.chars().any(char::is_alphanumeric))?;
+    (!line.starts_with("```")).then(|| line.replace("**", ""))
+}
+
 /// The text written in `comment`, trimmed, when there is any.
 fn written(comment: &Entity<TextareaState>, cx: &gpui::App) -> Option<String> {
     let text = comment.read(cx).value().trim().to_owned();
     (!text.is_empty()).then_some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_said;
+
+    #[test]
+    fn a_step_is_listed_by_the_first_line_of_its_note() {
+        for (note, said) in [
+            ("The **only** check\n\nIt is here.", Some("The only check")),
+            ("\n\n## The `Push` call\n", Some("The `Push` call")),
+            ("- one\n- two", Some("one")),
+            ("> ### Quoted", Some("Quoted")),
+            ("--force is not checked", Some("--force is not checked")),
+            ("```rust\nfn a() {}\n```", None),
+            (" \n", None),
+            ("---\ntext", Some("text")),
+        ] {
+            assert_eq!(first_said(note).as_deref(), said, "{note:?}");
+        }
+    }
 }

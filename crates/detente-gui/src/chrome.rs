@@ -731,6 +731,23 @@ pub(crate) fn link_target(url: &str, base: Option<&str>) -> Option<String> {
     Some(format!("{origin}/{}{slash}{tail}", parts.join("/")))
 }
 
+/// The middle of a side panel's section: it scrolls when there is not room for all of it, so that
+/// the section's heading and [`section_foot`] stay in view. It is scrolled to its start for each
+/// new `id`.
+pub(crate) fn section_body(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
+    (v_flex().id(id))
+        .flex_shrink(1.)
+        .min_h_0()
+        .overflow_y_scroll()
+}
+
+/// What can be done in a side panel's section, under its [`section_body`].
+pub(crate) fn section_foot(cx: &App) -> gpui::Div {
+    (v_flex().flex_none().gap_2().pt_2())
+        .border_t_1()
+        .border_color(cx.theme().border)
+}
+
 /// "2 of 3" between buttons to the previous and next `what`, for a panel showing one of
 /// several. `at` is the shown one's position, from 0.
 pub(crate) fn pager(

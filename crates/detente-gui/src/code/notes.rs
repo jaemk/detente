@@ -170,10 +170,7 @@ impl CodeView {
                 .block_mouse_except_scroll()
                 .children(group.notes.iter().map(|note| {
                     let lines = note.lines;
-                    let at = match lines.start == lines.end {
-                        true => format!("{}", lines.start),
-                        false => format!("{}-{}", lines.start, lines.end),
-                    };
+                    let at = lines.to_string();
                     h_flex()
                         .items_start()
                         .gap_2()

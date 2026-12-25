@@ -135,13 +135,13 @@ The agent runs it in the background (in Claude Code, Bash with `run_in_backgroun
 
 ## Tours
 
-A tour is ordered steps, each a file and lines (or a file in a diff) with highlights and a note. You move with Next and Back (`f9` and `shift-f9`) and can agree, dismiss, or comment on each step. The result lists each step's reaction. "Step 1 of 3" opens a list of the steps with what you made of each, and clicking one goes there, as clicking its part of the line under it does: green once agreed with, yellow dismissed, blue commented on. "End tour" finishes early.
+A tour is ordered steps, each a file and lines (or a file in a diff) with highlights and a note. You move with Next and Back (`f9` and `shift-f9`) and can agree, dismiss, or comment on each step. The result lists each step's reaction. "Step 1 of 3" opens a list of the steps, by the first line of each note, with what you made of each, and clicking one goes there, as clicking its part of the line under it does: green once agreed with, yellow dismissed, blue commented on. "End tour" finishes early.
 
 ![Step 1 of a tour: a note, Agree and Dismiss, a comment box, and Back and Next beside the diff](images/tour.png)
 
 ## Findings
 
-A finding has a severity (`high`, `medium`, `low`), a place, a title, and a Markdown body. The side panel counts each severity and lists them by it. Tick the ones you want acted on (`secondary-alt-a` ticks the selected one), or All and None above the list. Select a finding to read it, write a note for the agent about it, or mark it "Not an issue" (`secondary-alt-d`), which tells the agent to leave it. The agent reads all of this with `list_findings` (ticked is `accepted`, not an issue is `dismissed`, the note is `comment`). "Tour the open findings" walks through the unticked ones.
+A finding has a severity (`high`, `medium`, `low`), a place, a title, and a Markdown body. The side panel counts each severity and lists them by it. Tick the ones you want acted on (`secondary-alt-a` ticks the selected one), or All and None above the list; a click on a severity's count ticks those of it. Select a finding to read it, write a note for the agent about it, or mark it "Not an issue" (`secondary-alt-d`), which tells the agent to leave it. The agent reads all of this with `list_findings` (ticked is `accepted`, not an issue is `dismissed`, the note is `comment`). "Tour the open findings" walks through the unticked ones.
 
 "Ask the agent to fix N" sends the agent a message naming the ticked findings with your notes. Those are marked "sent" and unticked until you change your mind about one or edit its note. Remove drops a finding and "Remove all dismissed" the ones that are not issues. The agent has `remove_findings`.
 
@@ -151,7 +151,7 @@ With a pull request shown, "Add N chosen to the review" adds the ticked ones on 
 
 ## Patches
 
-`propose_patch` shows a unified diff in a tab without applying it. Accept applies it with `git apply`, Reject drops it, and Edit lets you change it first. A patch of several files has a checkbox for each: Accept applies the ticked ones. Reject asks why first; type a reason for the agent or not, then press Enter or Reject again. The patch you accepted last has Undo in the side panel, which takes its changes out of the work tree again and tells the agent; each file of several has one too. With several patches pending, `<` and `>` in the panel step between them.
+`propose_patch` shows a unified diff in a tab without applying it. Accept applies it with `git apply`, Reject drops it, and Edit lets you change it first. A patch of several files has a checkbox for each, with All and None: Accept applies the ticked ones. Reject asks why first; type a reason for the agent or not, then press Enter or Reject again. The patch you accepted last has Undo in the side panel, which takes its changes out of the work tree again and tells the agent; each file of several has one too. With several patches pending, `<` and `>` in the panel step between them.
 
 ![A proposed patch as a diff, with Accept, Reject, Edit, and Show in the side panel](images/patch.png)
 
@@ -159,7 +159,7 @@ With a pull request shown, "Add N chosen to the review" adds the ticked ones on 
 
 The agent's moves take effect at once by default. With `follow_agent = false` in [Settings](settings.md), while you are using the window its opens and scrolls wait behind a bar; `alt-g` goes there. `raise = false` stops the agent bringing the window forward and marks it as wanting attention instead.
 
-Tabs an agent opened have a dot before their label. The activity panel lists what it did, and `alt-]` and `alt-[` step through the entries. The side panel shows one section at a time (a question, a patch, a tour, findings, messages, the conversation, pull requests, or the activity), with tabs over it when there are several; a new question, patch, tour, or finding comes to the front, and a dot marks a waiting one behind another. Drag its left edge to resize it; Hide (or `secondary-alt-b`) folds it to a strip. It starts folded while it holds only the activity, and opens by itself when the agent asks something.
+Tabs an agent opened have a dot before their label. The activity panel lists what it did, and `alt-]` and `alt-[` step through the entries. The side panel shows one section at a time (a question, a patch, a tour, findings, messages, the conversation, pull requests, or the activity), with tabs over it when there are several; a new question, patch, tour, or finding comes to the front, and a dot marks a waiting one behind another. Drag its left edge to resize it; Hide (or `secondary-alt-b`) folds it to a strip, with a dot while something waits for you. It starts folded while it holds only the activity, and opens by itself when the agent asks or adds something.
 
 ## Sending context to the agent
 

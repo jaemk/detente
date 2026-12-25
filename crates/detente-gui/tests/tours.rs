@@ -492,3 +492,24 @@ fn tours_and_questions_wait_while_the_user_is_busy_and_not_following(cx: &mut Te
     vcx.simulate_keystrokes("alt-g");
     assert_eq!(at(vcx), (Some(2), None));
 }
+
+#[gpui::test]
+fn a_long_note_leaves_the_steps_buttons_in_view(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let long = Step {
+        note: "It is long.\n\n".repeat(80),
+        ..step(d, "a.rs", None, false)
+    };
+    let steps = vec![long, step(d, "b.rs", None, false)];
+    run(cx, Command::Tour { steps }).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let bottom = vcx.update(|window, _| window.viewport_size().height);
+    let next = vcx.debug_bounds("next").unwrap();
+    assert!(next.bottom() <= bottom, "{next:?} in {bottom:?}");
+    vcx.simulate_click(next.center(), Modifiers::none());
+    assert_eq!(state(vcx, 1).1, 1);
+}

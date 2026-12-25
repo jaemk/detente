@@ -305,10 +305,7 @@ impl Link {
                 let path = github::percent_encoded(path.as_os_str().as_encoded_bytes());
                 let rev = (rev.as_ref())
                     .map(|rev| format!("&rev={}", github::percent_encoded(rev.as_bytes())));
-                let lines = lines.map(|lines| match lines.start == lines.end {
-                    true => format!("&line={}", lines.start),
-                    false => format!("&line={}-{}", lines.start, lines.end),
-                });
+                let lines = lines.map(|lines| format!("&line={lines}"));
                 format!(
                     "{SCHEME}open?repo={repository}&path={path}{}{}",
                     rev.unwrap_or_default(),

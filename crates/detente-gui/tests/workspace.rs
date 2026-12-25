@@ -2516,6 +2516,42 @@ fn the_side_panel_is_resized_and_hidden(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_agents_window_with_nothing_waiting_hides_its_side_panel(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    run(cx, Target::Focused, open(dir.path(), "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let hidden = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| ws.read(cx).side().unwrap().hidden)
+    };
+    // Its message section is there with nothing written.
+    vcx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.session = Some(detente_gui::workspace::AgentSession {
+                label: "s".into(),
+                link: detente_gui::workspace::Link::Named,
+            });
+            cx.notify();
+        })
+    });
+    assert!(!hidden(vcx));
+    let key = format!("{}-alt-b", detente_gui::SECONDARY);
+    vcx.simulate_keystrokes(&key);
+    assert!(hidden(vcx));
+    assert!(vcx.debug_bounds("side-waits").is_none());
+    // Writing a message shows it, until it is dropped.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.compose_message(window, cx)));
+    assert!(!hidden(vcx));
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.cancel_message(window, cx)));
+    assert!(hidden(vcx));
+    vcx.simulate_keystrokes(&key);
+    assert!(!hidden(vcx));
+}
+
+#[gpui::test]
 fn windows_open_with_the_size_place_and_widths_kept(cx: &mut TestAppContext) {
     use detente_core::recent::{Layout, load_layout, save_layout};
     let state = tempfile::tempdir().unwrap();

@@ -7,6 +7,7 @@ use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::component::{Disableable, Sizable, StyledExt};
 use gpui::{AnyElement, App, ClickEvent, Context, Entity, Task, Window, div, prelude::*};
@@ -28,6 +29,13 @@ pub struct Found {
     /// Whether the user asked the agent to fix it, and has not changed their triage or note
     /// since.
     pub sent: bool,
+}
+
+impl Found {
+    /// Whether All and None act on it: not one in a review, or sent to the agent.
+    fn choosable(&self) -> bool {
+        !self.in_review && !self.sent
+    }
 }
 
 /// What the panel is asking to remove.
@@ -559,6 +567,9 @@ impl Workspace {
             return Ok(());
         }
         self.selected_finding = Some(id);
+        if let Some(at) = self.listed().iter().position(|f| f.id == id) {
+            self.finding_scroll.scroll_to_item(at);
+        }
         let found = self.found(id)?;
         let text = found.comment.clone().unwrap_or_default();
         let place = found.finding.place.clone();
@@ -639,9 +650,12 @@ impl Workspace {
 
     /// Chooses every finding to act on (accepts it), but those dismissed and those already in a
     /// review; or, when `chosen` is false, chooses none (reopens the accepted ones not in one).
-    pub fn choose_all(&mut self, chosen: bool, cx: &mut Context<Self>) {
-        let choosable = |f: &&mut Found| !f.in_review && !f.sent;
-        for found in self.findings.iter_mut().filter(choosable) {
+    /// With `severity`, only those of it.
+    pub fn choose_all(&mut self, chosen: bool, severity: Option<Severity>, cx: &mut Context<Self>) {
+        let listed = |f: &&mut Found| {
+            f.choosable() && severity.is_none_or(|severity| f.finding.severity == severity)
+        };
+        for found in self.findings.iter_mut().filter(listed) {
             match (chosen, found.status) {
                 (true, Triage::Open) => found.status = Triage::Accepted,
                 (false, Triage::Accepted) => found.status = Triage::Open,
@@ -779,16 +793,51 @@ impl Workspace {
         let open = order.iter().filter(|f| f.status == Triage::Open).count();
         let chosen = self.chosen(cx).len();
         let dismissed = order.iter().any(|f| f.status == Triage::Dismissed);
-        let remove_dismissed = dismissed.then(|| {
-            let what = Removing::Dismissed;
-            h_flex().justify_end().child(self.remove_button(
-                what,
-                "remove-dismissed-findings",
-                "Remove all dismissed",
-                cx,
-            ))
+        // What can be done with those chosen, open, and dismissed, under the list.
+        let fix = (chosen > 0).then(|| {
+            Button::new("fix-findings")
+                .primary()
+                .small()
+                .label(format!("Ask the agent to fix {chosen}"))
+                .debug_selector(|| "fix-findings".into())
+                .tooltip("Send the agent the chosen findings and your notes")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Err(error) = this.ask_to_fix(cx) {
+                        this.tell(error, cx);
+                    }
+                }))
         });
-        // How many of each severity are not dismissed.
+        let review = (reviewable > 0).then(|| {
+            Button::new("review-findings")
+                .outline()
+                .small()
+                .label(format!("Add {reviewable} chosen to the review"))
+                .tooltip("Comment them on the pull request's pending review")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if let Err(error) = this.review_findings(window, cx) {
+                        this.tell(error, cx);
+                    }
+                }))
+        });
+        let tour = (open > 0 && !touring).then(|| {
+            Button::new("tour-findings")
+                .outline()
+                .small()
+                .icon(IconName::Play)
+                .label("Tour the open findings")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if let Err(error) = this.tour_findings(window, cx) {
+                        this.tell(error, cx);
+                    }
+                }))
+        });
+        let remove_dismissed = dismissed.then(|| {
+            let (name, label) = ("remove-dismissed-findings", "Remove all dismissed");
+            self.remove_button(Removing::Dismissed, name, label, cx)
+        });
+        let acts =
+            fix.is_some() || review.is_some() || tour.is_some() || remove_dismissed.is_some();
+        // How many of each severity are not dismissed. Clicking one chooses those.
         let counts: Vec<_> = [Severity::High, Severity::Medium, Severity::Low]
             .into_iter()
             .filter_map(|severity| {
@@ -796,7 +845,27 @@ impl Workspace {
                     .filter(|f| f.finding.severity == severity && f.status != Triage::Dismissed)
                     .count();
                 let (label, color) = said(severity);
-                (count > 0).then(|| crate::chrome::chip(format!("{count} {label}"), color))
+                let all = !(order.iter()).any(|f| {
+                    f.finding.severity == severity && f.choosable() && f.status == Triage::Open
+                });
+                (count > 0).then(|| {
+                    div()
+                        .id(label)
+                        .debug_selector(move || format!("choose-{label}"))
+                        .cursor_pointer()
+                        .hover(|d| d.opacity(0.8))
+                        .child(crate::chrome::chip(format!("{count} {label}"), color))
+                        .tooltip(move |window, cx| {
+                            let tip = match all {
+                                true => format!("Choose no {label} finding"),
+                                false => format!("Choose every {label} finding"),
+                            };
+                            Tooltip::new(tip).build(window, cx)
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.choose_all(!all, Some(severity), cx)
+                        }))
+                })
             })
             .collect();
         let rows: Vec<_> = order
@@ -835,7 +904,7 @@ impl Workspace {
                             .min_w_0()
                             .flex_1()
                             .gap_0p5()
-                            .child(f.finding.title.clone())
+                            .child(crate::chrome::title(&f.finding.title, cx))
                             .child(
                                 h_flex()
                                     .gap_2()
@@ -874,7 +943,6 @@ impl Workspace {
                 .min_h_0()
                 .gap_2()
                 .p_3()
-                .overflow_y_scroll()
                 .child(
                     h_flex()
                         .gap_2()
@@ -893,64 +961,35 @@ impl Workspace {
                                 .xsmall()
                                 .label("All")
                                 .tooltip("Choose every finding but those marked not an issue")
-                                .on_click(cx.listener(|this, _, _, cx| this.choose_all(true, cx))),
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.choose_all(true, None, cx)),
+                                ),
                         )
                         .child(
                             Button::new("choose-no-findings")
                                 .ghost()
                                 .xsmall()
                                 .label("None")
-                                .on_click(cx.listener(|this, _, _, cx| this.choose_all(false, cx))),
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.choose_all(false, None, cx)),
+                                ),
                         ),
                 )
                 .child(h_flex().gap_1().children(counts))
-                .children(remove_dismissed)
-                .children(rows)
-                .when(open > 0 && !touring, |d| {
+                .child(
+                    crate::chrome::section_body("finding-list")
+                        .gap_2()
+                        .track_scroll(&self.finding_scroll)
+                        .children(rows),
+                )
+                .when(acts, |d| {
                     d.child(
-                        h_flex().child(
-                            Button::new("tour-findings")
-                                .outline()
-                                .small()
-                                .icon(IconName::Play)
-                                .label("Tour the open findings")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    if let Err(error) = this.tour_findings(window, cx) {
-                                        this.tell(error, cx);
-                                    }
-                                })),
-                        ),
-                    )
-                })
-                .when(chosen > 0, |d| {
-                    d.child(
-                        h_flex().child(
-                            Button::new("fix-findings")
-                                .outline()
-                                .small()
-                                .label(format!("Ask the agent to fix {chosen}"))
-                                .tooltip("Send the agent the chosen findings and your notes")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Err(error) = this.ask_to_fix(cx) {
-                                        this.tell(error, cx);
-                                    }
-                                })),
-                        ),
-                    )
-                })
-                .when(reviewable > 0, |d| {
-                    d.child(
-                        h_flex().child(
-                            Button::new("review-findings")
-                                .outline()
-                                .small()
-                                .label(format!("Add {reviewable} chosen to the review"))
-                                .tooltip("Comment them on the pull request's pending review")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    if let Err(error) = this.review_findings(window, cx) {
-                                        this.tell(error, cx);
-                                    }
-                                })),
+                        crate::chrome::section_foot(cx).child(
+                            (h_flex().flex_wrap().gap_2())
+                                .children(fix)
+                                .children(review)
+                                .children(tour)
+                                .children(remove_dismissed),
                         ),
                     )
                 })

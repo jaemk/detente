@@ -157,11 +157,7 @@ impl Activity {
     /// The entry as one line, e.g. `highlight src/lib.rs:3-4`.
     pub fn summary(&self) -> String {
         let path = self.path.as_ref().map(|p| p.display().to_string());
-        let at = |lines: Option<Lines>| match lines {
-            Some(l) if l.start == l.end => format!(":{}", l.start),
-            Some(l) => format!(":{}-{}", l.start, l.end),
-            None => String::new(),
-        };
+        let at = |lines: Option<Lines>| lines.map_or(String::new(), |lines| format!(":{lines}"));
         match &self.did {
             Did::Opened { lines } => format!("open {}{}", path.unwrap_or_default(), at(*lines)),
             Did::Diffed { base, rev } => {

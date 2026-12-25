@@ -491,7 +491,7 @@ scenario_tour() {
   check "tour answers with a tour id" "$r" '.outcome == "tour_started"'
   t=$(jq -r .tour <<<"$r")
   reaches "the first step's lines are shown" '.side.section == "tour" and .views[0].path == "src/lib.rs"'
-  shot step1 "tour panel, a bold 'Tour' and 'Step 1 of 2' over a line in two parts (the first dark, the second grey), with the note (code and bold), Agree/Dismiss, comment box, Back/Next; the diff of src/lib.rs at f3, the added line 12 'x * 3' filled teal (blue over its green) with a '1' badge by its number, and a note 'Was +.' under it; the panel lists 'line 12: Was +.'"
+  shot step1 "tour panel, a bold 'Tour' and 'Step 1 of 2' with a caret over a line in two parts (the first dark, the second grey), with the note (code and bold), and under a rule Agree/Dismiss, comment box, Back/Next; the diff of src/lib.rs at f3, the added line 12 'x * 3' filled teal (blue over its green) with a '1' badge by its number, and a note 'Was +.' under it; the panel lists 'line 12: Was +.'"
   focus
   key F9
   answers "F9 moves to the second step" "{\"command\":\"get_tour\",\"tour\":$t}" \
@@ -521,7 +521,7 @@ scenario_findings() {
   sleep 0.4
   r=$(gui send '{"command":"list_findings"}')
   check "clicking its title selects it, still chosen" "$r" '[.findings[].status] == ["open", "accepted"]'
-  shot chosen "'1 of 2 chosen'; Overflow ticked and selected, below it its body ('x + 3' can overflow, bold), a 'Not an issue' button, and a box 'Note for the agent (and the review)'; under the list 'Tour the open findings' and 'Ask the agent to fix 1'; src/lib.rs shown at lines 11-13"
+  shot chosen "'1 of 2 chosen'; Overflow ticked and selected, below it its body ('x + 3' can overflow, bold), a 'Not an issue' button, and a box 'Note for the agent (and the review)'; under the list and a rule 'Ask the agent to fix 1' (filled) and 'Tour the open findings'; src/lib.rs shown at lines 11-13"
 }
 
 scenario_patch() {

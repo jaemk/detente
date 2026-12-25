@@ -4,10 +4,10 @@
 use detente_core::command::{Message, Selected};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
-use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
-use gpui::{AnyElement, Context, Entity, Window, div, prelude::*, px};
+use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
+use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
 
-use crate::workspace::Workspace;
+use crate::workspace::{SideTab, Workspace};
 
 /// A message being written: the selection when it was started, and the note box.
 pub struct Composing {
@@ -17,16 +17,7 @@ pub struct Composing {
 
 /// Where a selection is: its file and lines.
 fn place(selection: &Selected) -> String {
-    let lines = selection.lines;
-    match lines.start == lines.end {
-        true => format!("{}:{}", selection.view.path.display(), lines.start),
-        false => format!(
-            "{}:{}-{}",
-            selection.view.path.display(),
-            lines.start,
-            lines.end
-        ),
-    }
+    format!("{}:{}", selection.view.path.display(), selection.lines)
 }
 
 impl Workspace {
@@ -44,6 +35,7 @@ impl Workspace {
             let _ = box_.update(cx, |state, cx| state.focus(window, cx));
         });
         self.composing = Some(Composing { selection, note });
+        self.bring_side_tab(SideTab::Messages);
         cx.notify();
     }
 
@@ -255,14 +247,18 @@ impl Workspace {
         let header = h_flex()
             .justify_between()
             .text_sm()
-            .text_color(muted)
-            .child("Message the agent")
+            .child(div().font_semibold().child("Message the agent"))
             .when(self.composing.is_none(), |d| {
                 d.child(
                     Button::new("compose-message")
                         .ghost()
                         .xsmall()
                         .label("Send selection")
+                        .tooltip_with_action(
+                            "Write a message about the selected lines",
+                            &crate::MessageAgent,
+                            Some(crate::WORKSPACE_CONTEXT),
+                        )
                         .on_click(
                             cx.listener(|this, _, window, cx| this.compose_message(window, cx)),
                         ),
@@ -302,21 +298,26 @@ impl Workspace {
                 )
         });
         let listed = self.waiting_messages(cx);
+        let hint = (self.composing.is_none() && listed.is_empty()).then(|| {
+            div().text_xs().text_color(muted).child(
+                "Write to the agent about the lines you selected. It reads your messages when it \
+                 next looks for them.",
+            )
+        });
         Some(
             v_flex()
                 .id("messages")
-                .flex_none()
+                .flex_1()
+                .min_h_0()
                 .gap_2()
                 .p_3()
                 .child(header)
+                .children(hint)
                 .children(composing)
                 .children(waiting.map(|w| div().text_xs().text_color(muted).child(w)))
                 .when(!listed.is_empty(), |d| {
                     d.child(
-                        v_flex()
-                            .id("waiting-messages")
-                            .max_h(px(160.))
-                            .overflow_y_scroll()
+                        crate::chrome::section_body("waiting-messages")
                             .gap_1()
                             .children(listed),
                     )
