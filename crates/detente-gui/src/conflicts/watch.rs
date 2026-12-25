@@ -1,7 +1,8 @@
 //! Reading the unmerged files again when the index changes on disk (CONFLI-1): a file added
 //! with git, a step taken or an operation ended outside the view.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use detente_core::operation::Operation;
@@ -56,15 +57,22 @@ impl ConflictView {
         }
         self.index_stamp = now;
         let repo = self.repo.clone()?;
+        let written: Vec<PathBuf> = (self.written.keys())
+            .filter_map(|&i| Some(self.session.files.get(i)?.path.clone()))
+            .collect();
         let reading = cx.background_spawn(async move {
             let session = Session::load(&repo);
-            (session, repo.operation(), repo.side_names())
+            let staged = (written.into_iter())
+                .filter_map(|path| Some((repo.staged_object(&path)?, path)))
+                .map(|(object, path)| (path, object))
+                .collect();
+            (session, repo.operation(), repo.side_names(), staged)
         });
         Some(cx.spawn(async move |this, cx| {
-            let (session, operation, sides) = reading.await;
+            let (session, operation, sides, staged) = reading.await;
             let _ = this.update(cx, |this, cx| {
                 match session {
-                    Ok(session) => this.reread(session, operation, sides),
+                    Ok(session) => this.reread(session, operation, sides, &staged),
                     Err(error) => this.status = error.to_string(),
                 }
                 cx.notify();
@@ -74,14 +82,15 @@ impl ConflictView {
 
     /// Takes in the unmerged files read again. When the operation or the commit it stopped on
     /// changed, they replace those shown. Otherwise each file keeps how its conflicts were
-    /// settled unless its versions changed; one no longer unmerged, and not staged by the view,
-    /// was added with git and leaves the list; new ones are added at the end. A file whose
-    /// result is being edited is left for a later check.
+    /// settled unless its versions changed; one no longer unmerged was added with git and leaves
+    /// the list, unless the view staged it, and what it staged still is (`staged`, by path); new
+    /// ones are added at the end. A file whose result is being edited is left for a later check.
     fn reread(
         &mut self,
         session: Session,
         operation: Option<Operation>,
         sides: (Option<String>, Option<String>),
+        staged: &HashMap<PathBuf, String>,
     ) {
         // Checked again once what started meanwhile is done.
         if self.busy {
@@ -111,7 +120,14 @@ impl ConflictView {
                 continue;
             }
             match fresh {
-                None if !self.staged.contains(&i) => gone.push(i),
+                None => {
+                    // A conflict of it may have been opened again since.
+                    let ours = (self.written.get(&i))
+                        .is_some_and(|written| written.is_staged(staged.get(&file.path)));
+                    if !ours && !self.staged.contains(&i) {
+                        gone.push(i);
+                    }
+                }
                 Some(fresh) if differs => {
                     *file = fresh.clone();
                     changed.push(i);

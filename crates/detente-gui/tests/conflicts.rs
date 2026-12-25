@@ -1951,6 +1951,54 @@ fn files_added_with_git_leave_the_list(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_file_reopened_after_it_was_marked_stays(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    let choose = |cx: &mut VisualTestContext, file, choice| {
+        view.update(cx, |v, _| {
+            v.select_file(file);
+            v.select_region(0);
+            v.set(choice);
+        })
+    };
+    choose(cx, 0, State::Chosen(Choice::Ours));
+    view.update(cx, |v, cx| {
+        v.select_file(0);
+        v.mark_resolved(cx);
+    });
+    cx.run_until_parked();
+    choose(cx, 0, State::Open);
+    tick(cx);
+    assert_eq!(paths(&view, cx), ["f", "g"]);
+    view.read_with(cx, |v, _| assert_eq!(v.session.open_count(), 2));
+
+    choose(cx, 0, State::Chosen(Choice::Theirs));
+    choose(cx, 1, State::Chosen(Choice::Ours));
+    go_on(cx);
+    assert_eq!(status(&view, cx), "merge finished");
+    assert_eq!(git(d, &["show", "HEAD:f"]), "topic\n");
+
+    // One that is added again with git leaves the list.
+    git(d, &["reset", "-q", "--hard", "HEAD~"]);
+    git(d, &["merge", "-q", "topic"]);
+    tick(cx);
+    choose(cx, 0, State::Chosen(Choice::Ours));
+    view.update(cx, |v, cx| {
+        v.select_file(0);
+        v.mark_resolved(cx);
+    });
+    cx.run_until_parked();
+    choose(cx, 0, State::Open);
+    std::fs::write(d.join("f"), "both\n").unwrap();
+    git(d, &["add", "f"]);
+    tick(cx);
+    assert_eq!(paths(&view, cx), ["g"]);
+}
+
+#[gpui::test]
 fn files_whose_versions_change_are_read_again(cx: &mut TestAppContext) {
     let dir = two_conflicting_commits();
     let d = dir.path();

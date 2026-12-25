@@ -7,21 +7,36 @@ use gpui::{AppContext, Context, Task};
 
 use super::ConflictView;
 
+/// What the view wrote to a file.
+#[derive(Clone)]
+pub(super) struct Written {
+    text: String,
+    /// The object staged for it.
+    object: Option<String>,
+}
+
+impl Written {
+    /// Whether it is what `object`, staged now, is of.
+    pub(super) fn is_staged(&self, object: Option<&String>) -> bool {
+        self.object.is_some() && self.object.as_ref() == object
+    }
+}
+
 /// A file to write and stage, resolved as it was when that was asked for.
 pub(super) struct Staging {
     /// Its index in the session.
     at: usize,
     file: FileResolution,
     /// What the view last wrote to it, which is not an edit by hand.
-    written: Option<String>,
+    written: Option<Written>,
     /// Whether to write over edits by hand.
     overwrite: bool,
 }
 
 /// What became of a file to stage.
 enum Staged {
-    /// Written as this text, and staged.
-    Written(String),
+    /// Written and staged.
+    Written(Written),
     /// Edited and added outside the view: left as it is.
     Added,
 }
@@ -43,7 +58,7 @@ impl Staging {
     fn run(&self, repo: &Repo) -> Result<Staged, Refusal> {
         let target = repo.root().join(&self.file.path);
         let ours = (self.written.as_ref()).is_some_and(|written| {
-            std::fs::read_to_string(&target).is_ok_and(|found| found == *written)
+            std::fs::read_to_string(&target).is_ok_and(|found| found == written.text)
         });
         if !self.overwrite && !ours && self.file.edited_by_hand(repo)? {
             return match repo.unmerged()?.contains(&self.file.path) {
@@ -51,10 +66,11 @@ impl Staging {
                 false => Ok(Staged::Added),
             };
         }
-        let result = self.file.result_for_work_tree(repo);
-        std::fs::write(&target, &result)?;
+        let text = self.file.result_for_work_tree(repo);
+        std::fs::write(&target, &text)?;
         repo.add(&self.file.path)?;
-        Ok(Staged::Written(result))
+        let object = repo.staged_object(&self.file.path);
+        Ok(Staged::Written(Written { text, object }))
     }
 }
 
@@ -232,8 +248,8 @@ impl ConflictView {
                 self.overwrite = None;
                 self.markers = None;
                 let status = match staged {
-                    Staged::Written(result) => {
-                        self.written.insert(i, result);
+                    Staged::Written(written) => {
+                        self.written.insert(i, written);
                         format!("{path} resolved and staged; {}", self.summary())
                     }
                     Staged::Added => format!("{path} was added with git; left as it is"),

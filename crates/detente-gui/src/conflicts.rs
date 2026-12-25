@@ -192,7 +192,7 @@ pub struct ConflictView {
     /// as it is (CONFLI-8).
     markers: Option<usize>,
     /// What the view last wrote to each file.
-    written: BTreeMap<usize, String>,
+    written: BTreeMap<usize, stage::Written>,
     /// Each file's columns highlighted as a whole, by file and side.
     columns: HashMap<(usize, Side), Column>,
     /// What ours and theirs changed from the base in each region, by file and region.
