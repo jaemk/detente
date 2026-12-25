@@ -1105,7 +1105,7 @@ impl DiffView {
         if crate::settings::settings(cx).diff.all_files {
             view.toggle_all_files(cx);
         }
-        view.read_staging(cx);
+        view.read_staging(window, cx);
         view
     }
 
@@ -1443,7 +1443,7 @@ impl DiffView {
                 this.others_edited(&edited, cx);
                 this.took_marked(found, cx);
                 if let Some(staged) = staged {
-                    this.took_staging(staged, cx);
+                    this.took_staging(staged, window, cx);
                 }
                 this.took_work_tree(files, stamp, &shown, window, cx);
             });
@@ -2357,7 +2357,7 @@ impl DiffView {
             || self.unsaved_edit(cx)
             || self.merge_edited(cx)
             || self.unsaved_pull_edit(cx)
-            || (!self.staging.amend && written(&self.staging.message))
+            || (!self.staging.amend && self.message_written(cx))
     }
 
     /// Why the shown file's diff is folded, if it is: it is generated, vendored, or a lock
@@ -4130,7 +4130,8 @@ impl Render for DiffView {
             .filter(|_| !all)
             .map(|error| div().px_2().py_1().text_color(muted).child(error));
         // A diff that is not a pull request's sends its comments to the agent.
-        let comment = (!self.diff.rows.is_empty()).then(|| {
+        let on_lines = !self.diff.rows.is_empty() && self.takes_comments();
+        let comment = on_lines.then(|| {
             let tooltip = match self.pull {
                 Some(_) => "Comment on the selected lines",
                 None => "Comment on the selected lines for the agent",
@@ -4146,7 +4147,7 @@ impl Render for DiffView {
                     this.report(result, cx);
                 }))
         });
-        let on_files = !all && self.pull.is_some() && self.pr.full_range.is_none();
+        let on_files = !all && self.pull.is_some() && self.takes_comments();
         let comment_on_file = on_files.then(|| {
             Button::new("comment-file")
                 .debug_selector(|| "comment-file".into())

@@ -416,7 +416,7 @@ scenario_pull() {
   shot unviewed "with Unviewed checked (the crossed eye over the 'Filter: path, *.rs, !test' box in the left column) the file list holds only src/new.rs; src/lib.rs (viewed) is left out but still shown"
   gui click 1300 710
   sleep 0.5
-  shot commit "clicking the timeline's commit limited the diff to it: the header shows 'commit 1 of 1: <oid> fix f3 and f20, add new' in amber with All changes, the commit (the author's avatar, 'fix f3 and f20, add new', its hash, and '23d ago' or older, in a line) is marked in the Timeline, over 'someone requested a review from reviewer' led by an icon, and no review threads show under the lines"
+  shot commit "clicking the timeline's commit limited the diff to it: the header shows 'commit 1 of 1: <oid> fix f3 and f20, add new' in amber with All changes, the commit (the author's avatar, 'fix f3 and f20, add new', its hash, and '23d ago' or older, in a line) is marked in the Timeline, over 'someone requested a review from reviewer' led by an icon; as it is the newest commit the thread under new line 12 still shows, with Comment and Comment on file, and the resolved one on old lines 79-80 does not"
   # The header's Threads button, left of Conversation (which is open and takes its place).
   gui click 865 168
   reaches "the header's button shows the threads" '.side.section == "threads"'

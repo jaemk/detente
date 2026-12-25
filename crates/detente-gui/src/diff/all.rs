@@ -826,7 +826,7 @@ impl DiffView {
         };
         let count =
             |color, count: String| div().flex_none().text_xs().text_color(color).child(count);
-        let comments = self.pull.is_some() && self.pr.full_range.is_none();
+        let comments = self.pull.is_some() && self.takes_comments();
         let comment = comments.then(|| {
             Button::new(("comment-file", index))
                 .debug_selector(move || format!("comment-file-{index}"))

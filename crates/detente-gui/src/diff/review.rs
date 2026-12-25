@@ -183,7 +183,7 @@ impl DiffView {
     pub fn replaced_lines(&self, index: usize) -> Option<String> {
         let thread = self.pull.as_ref()?.threads.get(index)?;
         let new_only = thread.side == Side::Right && thread.start_side.is_none();
-        let shown = self.pr.full_range.is_none() && Path::new(&thread.path) == self.path();
+        let shown = self.takes_thread(thread) && Path::new(&thread.path) == self.path();
         if !new_only || thread.outdated || !shown {
             return None;
         }
@@ -293,13 +293,17 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if self.pull.is_some() && self.pr.full_range.is_some() {
-            return Err("comments are on all the changes: show them first".into());
-        }
+        self.check_takes_comments()?;
         if self.diff.rows.is_empty() {
             return Err("no lines to comment on".into());
         }
-        self.show_draft(self.selected_rows(), window, cx);
+        let rows = self.selected_rows();
+        let removed = matches!(self.diff.rows[rows.end - 1], Row::Removed { .. });
+        if removed && self.pr.full_range.is_some() {
+            // Its number is of the commit the range starts from, not of the base.
+            return Err("comments on removed lines are on all the changes: show them first".into());
+        }
+        self.show_draft(rows, window, cx);
         Ok(())
     }
 
@@ -313,11 +317,25 @@ impl DiffView {
         if self.pull.is_none() {
             return Err("only a pull request takes a comment on a file".into());
         }
-        if self.pr.full_range.is_some() {
-            return Err("comments are on all the changes: show them first".into());
-        }
+        self.check_takes_comments()?;
         self.show_draft(0..0, window, cx);
         Ok(())
+    }
+
+    /// Refuses a new comment on what the pull request does not take one on: earlier commits'
+    /// lines, and files only the range shown changes, such as those of a base merged since.
+    fn check_takes_comments(&self) -> Result<(), String> {
+        if !self.takes_comments() {
+            return Err("comments are on all the changes: show them first".into());
+        }
+        let Some(pull) = self.pull.as_ref().filter(|_| self.pr.full_range.is_some()) else {
+            return Ok(());
+        };
+        let path = self.path();
+        let changed = pull.files.iter().any(|f| Path::new(&f.path) == path);
+        changed
+            .then_some(())
+            .ok_or_else(|| format!("{} is not among the pull request's changes", path.display()))
     }
 
     fn show_draft(

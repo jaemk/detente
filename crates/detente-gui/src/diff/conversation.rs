@@ -250,7 +250,11 @@ impl DiffView {
             .and_then(|p| p.threads.get(index))
             .ok_or("no such thread")?;
         let (id, path) = (thread.id.clone(), PathBuf::from(&thread.path));
-        if self.pr.full_range.is_some() {
+        let placed = self.files.iter().any(|f| f.path == path)
+            && (self.pull.as_ref())
+                .and_then(|p| p.threads.get(index))
+                .is_some_and(|thread| self.takes_thread(thread));
+        if self.pr.full_range.is_some() && !placed {
             self.limit(None, window, cx)?;
         }
         self.shown_folded.insert(path.clone());

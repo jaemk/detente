@@ -4591,7 +4591,10 @@ fn diffs_are_limited_to_commits_or_the_changes_since_a_review(cx: &mut TestAppCo
 
     let mut pull = pull(&base_tip, &c3, "Fix");
     pull.reviewed_oid = Some(c1.clone());
-    pull.threads = vec![thread("a.rs", Side::Right, Some(1), "new")];
+    pull.threads = vec![
+        thread("a.rs", Side::Right, Some(1), "new"),
+        thread("b.rs", Side::Left, Some(1), "old"),
+    ];
     pull.timeline = [&c1, &c2, &c3]
         .into_iter()
         .map(|oid| TimelineItem {
@@ -4657,9 +4660,9 @@ fn diffs_are_limited_to_commits_or_the_changes_since_a_review(cx: &mut TestAppCo
             vec!["a.rs".into(), "d.rs".into()],
             format!("{c2}^"),
             Some(c3.clone()),
-            0
+            1
         ),
-        "shift extends to a range"
+        "shift extends to a range, to the head with its thread"
     );
     to(vcx, &c1, true).unwrap();
     assert_eq!(state(vcx).1, format!("{c1}^"), "in either order");
@@ -4684,9 +4687,44 @@ fn diffs_are_limited_to_commits_or_the_changes_since_a_review(cx: &mut TestAppCo
             vec!["a.rs".into(), "d.rs".into()],
             c1.clone(),
             Some(c3.clone()),
-            0
+            1
         ),
         "from the reviewed commit to the head"
+    );
+    // Its new lines are the head's: they take comments, and going to a thread on them stays.
+    let on_row = |vcx: &mut VisualTestContext, row: usize| {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| {
+                d.comment_on(row, window, cx);
+                (d.drafting.clone(), d.pr.sync_error.take())
+            })
+        })
+    };
+    let rows = vcx.update(|_, cx| diff.read(cx).diff.rows.clone());
+    assert_eq!(rows, [Row::Removed { old: 1 }, Row::Added { new: 1 }]);
+    let (drafting, said_why) = on_row(vcx, 0);
+    assert_eq!(drafting, None);
+    let why = "comments on removed lines are on all the changes: show them first";
+    assert_eq!(said_why.as_deref(), Some(why));
+    assert_eq!(on_row(vcx, 1), (Some(1..2), None));
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.close_draft(window, cx);
+            d.open_file_draft(window, cx).unwrap();
+            d.close_draft(window, cx);
+            assert_eq!(d.replaced_lines(0).as_deref(), Some("three\n"));
+            assert_eq!(d.file_threads(Path::new("a.rs")), (1, 0));
+            assert_eq!(d.file_threads(Path::new("b.rs")), (0, 0), "no old lines");
+            d.go_to_thread(0, window, cx).unwrap();
+        });
+    });
+    assert_eq!(state(vcx).1, c1);
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.go_to_thread(1, window, cx)))
+        .unwrap();
+    assert_eq!(
+        state(vcx).1,
+        fork,
+        "one it leaves out shows all the changes"
     );
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.limit(None, window, cx)))
         .unwrap();

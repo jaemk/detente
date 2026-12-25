@@ -1,8 +1,10 @@
 //! The part of a repository a search looks in (NAVIGA-5): folders, files, and patterns of them.
 
-use std::path::Path;
+use std::cmp::Reverse;
+use std::path::{Path, PathBuf};
 
-/// Which files a search looks in: all of them, unless it was given patterns.
+/// Which files a search looks in: all of them, unless it was given patterns. And in which order:
+/// by path, unless it was given a file they are near ([`Within::near`]).
 ///
 /// Patterns are read as a `.gitignore` has them. One with a `/` in it is from the repository's
 /// root, another one names a file or folder anywhere; a folder stands for what is in it. `*` and
@@ -12,6 +14,7 @@ use std::path::Path;
 pub struct Within {
     only: Vec<Pattern>,
     not: Vec<Pattern>,
+    near: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -87,6 +90,30 @@ impl Within {
             }
         }
         within
+    }
+
+    /// The same files, those nearest to file `path` (from the repository's root) first: itself,
+    /// then the rest of its folder, then of the folder that is in, and so on.
+    pub fn near(self, path: &Path) -> Within {
+        let near = Some(path.to_owned());
+        Within { near, ..self }
+    }
+
+    /// Puts what was found in the files' order, given in that of the paths. Of files as near as
+    /// each other those a dot hides come last.
+    pub(crate) fn order<T>(&self, found: &mut [T], path: impl Fn(&T) -> &Path) {
+        let Some(near) = &self.near else {
+            return;
+        };
+        found.sort_by_cached_key(|found| {
+            let path = path(found);
+            let together = (path.components().zip(near.components()))
+                .take_while(|(a, b)| a == b)
+                .count();
+            let hidden = (path.components().skip(together))
+                .any(|part| part.as_os_str().as_encoded_bytes().starts_with(b"."));
+            (Reverse(together), hidden)
+        });
     }
 
     /// The pattern naming `path` (from the repository's root) alone.
@@ -191,6 +218,47 @@ mod tests {
             assert_eq!(found, expected, "{typed:?}, as git has it");
             assert_eq!(within.is_everything(), expected.len() == FILES.len());
         }
+    }
+
+    #[test]
+    fn the_nearest_files_come_first() {
+        let paths = [
+            ".github/a",
+            "app/a",
+            "app/src/.a",
+            "app/src/a",
+            "app/src/b",
+            "app/src/c/a",
+            "app/src/d",
+            "app/tests/a",
+            "b",
+        ];
+        let ordered = |near: Option<&str>| {
+            let mut found = paths.map(PathBuf::from);
+            let within = Within::default();
+            let within = match near {
+                Some(near) => within.near(Path::new(near)),
+                None => within,
+            };
+            within.order(&mut found, |path| path);
+            found.map(|path| path.to_string_lossy().into_owned())
+        };
+        assert_eq!(ordered(None), paths);
+        let near = [
+            "app/src/b",
+            "app/src/a",
+            "app/src/c/a",
+            "app/src/d",
+            "app/src/.a",
+            "app/a",
+            "app/tests/a",
+            "b",
+            ".github/a",
+        ];
+        assert_eq!(ordered(Some("app/src/b")), near);
+        assert_eq!(ordered(Some(".github/b"))[0], ".github/a");
+        let hidden = [".github/a", "app/src/.a"];
+        assert_eq!(ordered(Some(""))[7..], hidden, "near no file");
     }
 
     #[test]

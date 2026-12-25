@@ -27,6 +27,11 @@ type Part = fn(&mut Matching) -> &mut bool;
 /// The most of a line that a row shows, in characters.
 const LINE: usize = 240;
 
+/// How much of a line a row beside its preview has room for, about, and how much of what is before
+/// a match past that it shows, in characters.
+const IN_VIEW: usize = 44;
+const BEFORE: usize = 20;
+
 /// The height of a row, in rems: all are as high, for the list to know which are in view.
 const ROW: f32 = 1.7;
 
@@ -70,6 +75,8 @@ pub(super) struct Searched {
 pub(super) struct Files {
     repo: Repo,
     rev: Option<String>,
+    /// The file shown.
+    shown: PathBuf,
     edited: HashMap<PathBuf, String>,
 }
 
@@ -110,7 +117,8 @@ impl Files {
         Texts { previews, texts }
     }
 
-    /// Runs a search for `query` in the files of `within`, reading the files it lists.
+    /// Runs a search for `query` in the files of `within`, reading the files it lists: lines of
+    /// the files nearest to the shown one come first.
     pub(super) fn find(
         self,
         query: &str,
@@ -118,7 +126,8 @@ impl Files {
         within: &Within,
     ) -> Result<Searched, Error> {
         let rev = self.rev.as_deref();
-        let mut found = (self.repo).find(rev, query, matching, within, FIND_LIMIT)?;
+        let within = within.clone().near(&self.shown);
+        let mut found = (self.repo).find(rev, query, matching, &within, FIND_LIMIT)?;
         // Many names would leave the lines out of view.
         let left = match found.text.is_empty() || found.files.len() <= NAMES + 2 {
             true => Vec::new(),
@@ -128,7 +137,7 @@ impl Files {
     }
 
     /// Finds the lines holding `query` as `matching` has it in the files of `within`, reading
-    /// them.
+    /// them, in the order of [`Self::find`].
     pub(super) fn find_lines(
         self,
         query: &str,
@@ -138,7 +147,8 @@ impl Files {
         let matcher = Matcher::new(query, matching)?;
         let lines = matcher.map(|matcher| {
             let rev = self.rev.as_deref();
-            (self.repo).lines_matching(rev, &matcher, within, FIND_LIMIT)
+            let within = within.clone().near(&self.shown);
+            (self.repo).lines_matching(rev, &matcher, &within, FIND_LIMIT)
         });
         let found = detente_core::navigate::Found {
             text: lines.transpose()?.unwrap_or_default(),
@@ -154,22 +164,22 @@ impl Files {
     }
 }
 
-/// `line` as a row shows it: without the space around it, and of a long one the part with
-/// `column` (in characters).
+/// `line` as a row shows it: without the space around it, and from shortly before `column` (in
+/// characters) when that would be out of view.
 fn brief(line: &str, column: usize) -> String {
     let trimmed = line.trim();
-    if trimmed.chars().count() <= LINE {
-        return trimmed.to_owned();
-    }
     let indent = line.chars().take_while(|c| c.is_whitespace()).count();
-    // Some of what is before it shows too.
-    let from = column.saturating_sub(indent + LINE / 6);
-    let from = if from < LINE / 3 { 0 } else { from };
-    let mut shown: String = trimmed.chars().skip(from).take(LINE).collect();
-    if from > 0 {
-        shown.insert_str(0, "...");
+    let at = column.saturating_sub(indent);
+    if at <= IN_VIEW {
+        return trimmed.chars().take(LINE).collect();
     }
-    shown
+    // From the start of a word, when one starts between.
+    let word = |c: Option<&char>| c.is_some_and(|c| detente_core::navigate::is_word(*c));
+    let lead: Vec<char> = (trimmed.chars().skip(at - BEFORE - 1).take(BEFORE + 1)).collect();
+    let starts = |n: &usize| word(lead.get(*n)) && !word(lead.get(n - 1));
+    let from = at - BEFORE - 1 + (1..lead.len()).find(starts).unwrap_or(1);
+    let shown = trimmed.chars().skip(from).take(LINE);
+    "...".chars().chain(shown).collect()
 }
 
 /// The start of each of `files`.
@@ -267,6 +277,7 @@ impl CodeView {
         Files {
             repo: self.repo.clone(),
             rev: self.rev.clone(),
+            shown: self.location.path.clone(),
             edited,
         }
     }
@@ -885,6 +896,12 @@ mod tests {
         // Near the start, it shows from there.
         let shown = brief(&format!("needle{line}"), 0);
         assert!(shown.starts_with("needle"), "{shown}");
+        // One of a common length too, when a row would cut it before the match.
+        let line = "    result, err := pull_requests(client, opts.detector, base, filters)";
+        let at = |text: &str| line.find(text).unwrap();
+        assert_eq!(brief(line, at("client")), line.trim());
+        let shown = "...opts.detector, base, filters)";
+        assert_eq!(brief(line, at("base")), shown);
     }
 
     #[test]

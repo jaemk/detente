@@ -557,8 +557,13 @@ heads; when the one left was the reviewed one, Since my review gives the count i
 (`PullViewState::since_left`). NextCommit and PreviousCommit (f4, shift-f4, arrows beside what is shown, or a click on the revisions
 over the diff) limit it to one commit after the other (`DiffView::step_commit`). While limited, the
 header shows which commits it is limited to (`DiffView::limited_to`) with All changes, the commits
-shown are marked in the timeline, review threads are hidden, and new comments are refused;
-going to a thread shows all the changes again (`crates/detente-gui/tests/pulls.rs`). The
+shown are marked in the timeline. A range that ends at the head (since my review, since
+you were here, the newest commit) shows the review threads on the file and on its new lines, whose
+numbers are the head's, and takes comments there (`DiffView::takes_thread`). Old lines are those of
+another commit than the base, so theirs are left out and a comment on one is refused, as is one on a
+file that is not among the pull request's changes (a merge of the base brought it). Any other range
+shows no threads and takes no comments. Going to a thread that is not in the range shows all the
+changes again (`crates/detente-gui/tests/pulls.rs`). The
 reviewed commit and the commits before and after each force-push are fetched when missing,
 since a force-push drops them from the branch: after the diff shows, off the UI thread, once
 for each head commit (`Repo::fetch_earlier`; a command fetches them before it opens the pull
