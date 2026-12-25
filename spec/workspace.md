@@ -175,7 +175,9 @@ the shown file or stops, until another file is shown (`code::wraps`). With the s
 `wrap_lines` off none is wrapped until it is asked to be (tests in
 `crates/detente-gui/tests/code.rs`). When the lines wrap anew, as the view's width, the font, or
 wrapping changed, the cursor's line, or the first line in view when the cursor is not, stays where
-it is in the view (`crates/detente-gui/src/code/place.rs`).
+it is in the view (`crates/detente-gui/src/code/place.rs`). What goes on below in a wrapped line is
+set in as far as the line is, in diffs too (`crates/detente-gui/src/diff/drawn.rs`, up to 48 spaces, or
+24 side by side; test `a_wrapped_line_goes_on_set_in_from_its_indent`).
 
 The line under a file or a diff ends with the language server, the problems, the cursor's position,
 the language, and the line ending. In a narrow view the line ending goes first, then the language,

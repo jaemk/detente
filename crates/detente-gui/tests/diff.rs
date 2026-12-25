@@ -2487,6 +2487,74 @@ fn the_gutter_selects_rows_and_comments_on_them(cx: &mut TestAppContext) {
     assert_eq!(state(vcx).2, Some(1..2));
 }
 
+#[gpui::test]
+fn a_wrapped_line_goes_on_set_in_from_its_indent(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let words = "word ".repeat(80);
+    let line = format!("\t\t{}", words.trim_end());
+    std::fs::write(dir.path().join("a.rs"), format!("{line}\nabcdefgh\n")).unwrap();
+    assert_eq!(run(cx, diff(dir.path(), "a.rs", None, None)), opened(1));
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let row = |vcx: &mut VisualTestContext, start: &str| {
+        view.read_with(vcx, |v, _| {
+            let text = |r: &std::ops::Range<usize>| v.diff.text[r.clone()].to_owned();
+            v.diff
+                .spans
+                .iter()
+                .position(|r| text(r).starts_with(start))
+                .unwrap()
+        })
+    };
+    let (long, short) = (row(vcx, "\t\tword"), row(vcx, "abcd"));
+    let bounds = |vcx: &mut VisualTestContext, name: &str, row: usize| {
+        let name: &'static str = Box::leak(format!("{name}-{row}").into_boxed_str());
+        vcx.debug_bounds(name).unwrap()
+    };
+    let caret = |vcx: &mut VisualTestContext, at| {
+        vcx.simulate_click(at, gpui::Modifiers::none());
+        view.read_with(vcx, |v, _| v.caret().map(|(_, at)| at))
+    };
+    for name in ["row", "right"] {
+        let (of, one) = (bounds(vcx, name, long), bounds(vcx, name, short));
+        let height = one.size.height;
+        assert!(of.size.height > height * 1.5, "{name}: it wraps");
+        // Where each character of the short line is.
+        let (mut x, mut starts) = (one.left(), vec![]);
+        while starts.len() < 8 {
+            x += gpui::px(1.);
+            assert!(x < one.right(), "{name}: {starts:?}");
+            if caret(vcx, gpui::point(x, one.center().y)) == Some(starts.len()) {
+                starts.push(x);
+            }
+        }
+        let (left, wide) = (starts[1] - (starts[2] - starts[1]), starts[2] - starts[1]);
+        let at = |column: f32, down: f32| {
+            gpui::point(
+                left + wide * (column + 0.5),
+                of.top() + height * (down + 0.5),
+            )
+        };
+        // Eight columns of indent, a tab each four.
+        assert_eq!(caret(vcx, at(1., 0.)), Some(0), "{name}: the first tab");
+        assert_eq!(caret(vcx, at(6., 0.)), Some(1), "{name}: the second");
+        assert_eq!(caret(vcx, at(8., 0.)), Some(2), "{name}: the first word");
+        // The second line starts under it, and nothing is before it there.
+        let second = caret(vcx, at(8., 1.)).unwrap();
+        assert!(
+            second > 10 && line[second..].starts_with("word"),
+            "{second}"
+        );
+        assert_eq!(caret(vcx, at(9., 1.)), Some(second + 1), "{name}");
+        assert_eq!(caret(vcx, at(2., 1.)), Some(second), "{name}: beside it");
+        vcx.update(|_, cx| view.update(cx, |v, cx| v.toggle_split(cx)));
+        vcx.run_until_parked();
+    }
+}
+
 // On macOS the menu is the system's, which needs a real window.
 #[cfg(not(target_os = "macos"))]
 #[gpui::test]

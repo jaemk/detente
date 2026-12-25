@@ -25,9 +25,9 @@ use gpui::component::{
 };
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Focusable, Global,
-    InteractiveText, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, SharedString, StyledText, Task, TextLayout,
-    UniformListScrollHandle, Window, div, list, prelude::*, px, relative, uniform_list,
+    ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    Point, SharedString, Task, UniformListScrollHandle, Window, div, list, prelude::*, px,
+    relative, uniform_list,
 };
 
 use crate::activity::{Did, UserDid};
@@ -39,6 +39,7 @@ use crate::{
     NewComment, NextChange, NextFile, PageDown, PageUp, PreviousChange, PreviousFile, RefreshPull,
     ToggleViewed, tab_stops,
 };
+use drawn::Drawn;
 
 mod about;
 mod actions;
@@ -47,6 +48,7 @@ mod all;
 mod comments;
 mod conversation;
 mod declarations;
+mod drawn;
 mod edit;
 mod find;
 mod flow;
@@ -3538,7 +3540,7 @@ impl DiffView {
 
     /// The byte of row `row`'s line drawn at `position`, given its text's layout: the line's
     /// end when past it.
-    fn column_at(&self, row: usize, layout: &TextLayout, position: Point<Pixels>) -> usize {
+    fn column_at(&self, row: usize, layout: &Drawn, position: Point<Pixels>) -> usize {
         let (Ok(shown) | Err(shown)) = layout.index_for_position(position);
         let line = self
             .diff
@@ -3550,7 +3552,7 @@ impl DiffView {
 
     /// Notes where the mouse button went down, for a drag from there to select text, or whole
     /// rows from a row's numbers.
-    fn press(&mut self, row: usize, layout: &TextLayout, event: &MouseDownEvent) {
+    fn press(&mut self, row: usize, layout: &Drawn, event: &MouseDownEvent) {
         self.dragged = false;
         self.press = (!event.modifiers.shift).then(|| Press {
             row,
@@ -3564,7 +3566,7 @@ impl DiffView {
     fn open_menu(
         &mut self,
         row: usize,
-        layout: &TextLayout,
+        layout: &Drawn,
         event: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -3642,7 +3644,7 @@ impl DiffView {
     fn drag(
         &mut self,
         (of, row): (usize, usize),
-        layout: &TextLayout,
+        layout: &Drawn,
         event: &MouseMoveEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -3912,12 +3914,7 @@ impl DiffView {
 
     /// The text of row `row`, with its syntax and the words that differ filled; a
     /// secondary-click on an identifier asks for its definitions.
-    fn row_text(
-        &self,
-        row: usize,
-        id: &'static str,
-        cx: &Context<Self>,
-    ) -> (InteractiveText, TextLayout) {
+    fn row_text(&self, row: usize, id: &'static str, cx: &Context<Self>) -> (AnyElement, Drawn) {
         let theme = cx.theme();
         let span = self.diff.spans[row].clone();
         let line = &self.diff.text[span.clone()];
@@ -4012,22 +4009,30 @@ impl DiffView {
             .collect();
         let names: Vec<String> = ranges.iter().map(|r| text[r.clone()].to_owned()).collect();
         let view = cx.entity().downgrade();
-        let text = StyledText::new(text).with_highlights(styles);
-        let layout = text.layout().clone();
-        let text = InteractiveText::new((id, row), text).on_click(ranges, move |ix, window, cx| {
-            if !window.modifiers().secondary(cx) {
-                return;
-            }
-            if let Some(name) = names.get(ix).cloned() {
-                if ix >= names_end {
-                    return crate::links::go_to(name, window, cx);
+        let deepest = match id {
+            "row-text" => drawn::DEEPEST,
+            _ => drawn::DEEPEST_HALF,
+        };
+        Drawn::new(
+            (id, row),
+            text,
+            styles,
+            deepest,
+            ranges,
+            move |ix, window, cx| {
+                if !window.modifiers().secondary(cx) {
+                    return;
                 }
-                let _ = view.update(cx, |view, cx| {
-                    view.open_definition(row, name, starts.get(ix).copied(), cx)
-                });
-            }
-        });
-        (text, layout)
+                if let Some(name) = names.get(ix).cloned() {
+                    if ix >= names_end {
+                        return crate::links::go_to(name, window, cx);
+                    }
+                    let _ = view.update(cx, |view, cx| {
+                        view.open_definition(row, name, starts.get(ix).copied(), cx)
+                    });
+                }
+            },
+        )
     }
 
     /// Shows the diff side by side, or unified again; diff views opened after this one open
