@@ -366,6 +366,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A file left with unsaved edits for another in its tab opens there again, with them. It opened in a new tab
   with the text on disk. The tab is marked, and names the file on hover. Vim's `:q` and `:wq` show it in place
   of saying that `:w` saves it, and `:q!` no longer drops its edits unsaid.
+- Undo was gone after going to another file in the tab and back, and after a file changed on disk. Vim's `u`
+  keeps each file's changes, `secondary-z` takes back the unsaved edits of a file come back to, and both take
+  back what was read from disk.
 
 ## [0.16.0] - 2026-12-24
 

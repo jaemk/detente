@@ -3659,6 +3659,58 @@ fn vim_undo_stays_with_its_file(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("x u");
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "fn other() {}\n");
+    // The reload is a change too, and not one `.` repeats.
+    cx.simulate_keystrokes("u");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "pub fn helper() {}\n");
+    cx.simulate_keystrokes("ctrl-r .");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "n other() {}\n");
+    // Back in the first file, its changes are undone and redone, and one made on disk since is
+    // undone before them.
+    cx.simulate_keystrokes("u secondary-s");
+    cx.update(|window, cx| view.update(cx, |v, cx| v.go_back(window, cx)));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "n main() {\n    helper();\n}\n");
+    cx.simulate_keystrokes("u");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "fn main() {\n    helper();\n}\n");
+    cx.update(|window, cx| view.update(cx, |v, cx| v.go_forward(window, cx)));
+    std::fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
+    cx.update(|window, cx| view.update(cx, |v, cx| v.go_back(window, cx)));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "fn main() {}\n");
+    cx.simulate_keystrokes("u");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "fn main() {\n    helper();\n}\n");
+}
+
+#[gpui::test]
+fn undo_goes_back_over_a_reload_and_the_edits_of_a_file_left(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("lib.rs", 0, 0));
+    let undo = format!("{}-z", detente_gui::SECONDARY);
+    let press = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        text(&view, cx)
+    };
+    cx.simulate_input("// a");
+    assert_eq!(press("enter", cx), "// a\npub fn helper() {}\n");
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(at("main.rs", 0, 0), window, cx);
+            v.go_back(window, cx);
+        })
+    });
+    assert_eq!(press(&undo, cx), "pub fn helper() {}\n");
+    view.read_with(cx, |v, cx| assert!(!v.modified(cx)));
+
+    std::fs::write(dir.path().join("lib.rs"), "fn theirs() {}\n").unwrap();
+    assert!(view.update_in(cx, |v, window, cx| v.check_disk(window, cx)));
+    assert_eq!(text(&view, cx), "fn theirs() {}\n");
+    assert_eq!(press(&undo, cx), "pub fn helper() {}\n");
+    view.read_with(cx, |v, cx| assert!(v.modified(cx)));
 }
 
 #[gpui::test]

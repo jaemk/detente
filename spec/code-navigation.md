@@ -278,12 +278,15 @@ and the header marks a file with unsaved edits as modified. Navigating to anothe
 the unsaved text and restores it on return; it is only written by saving, and its tab is not
 closed. That tab's label keeps its `*` and its tooltip names the file, and opening the file from
 elsewhere goes to it there (`Workspace::show_text`). Saving a file that changed on disk since it was read keeps the disk contents and says
-so; saving again overwrites them. Closing a tab or window, or quitting, while files have unsaved
+so; saving again overwrites them. The editor's own undo history goes with the text it shows, so the
+restored text is one edit to undo; vim's is kept for each file (`vim::History`). Closing a tab or window,
+or quitting, while files have unsaved
 edits asks first: Save, Discard, or Cancel (`crates/detente-gui/src/guard.rs`). Save writes the
 shown files and those navigated away from (`CodeView::save_all`); one changed on disk since it
 was read is not written over, and the window or tab stays. A work tree file changed on
 disk meanwhile (an agent's edit, a checkout) is checked for every second: without unsaved edits
-it is reloaded with the cursor kept; with them the edits stay, and the status says so once
+it is reloaded with the cursor kept, as an edit that undo takes back (`CodeView::put_text`); with them
+the edits stay, and the status says so once
 (`CodeView::check_disk`). A file deleted on disk keeps its text: the status says so once, the
 header shows "deleted", the tab's label is struck through, and saving writes it again, with its
 directory (`CodeView::gone`). A file that is not shown as text (WORKSP-3) cannot be edited or

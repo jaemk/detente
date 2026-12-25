@@ -54,7 +54,7 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `J` | join the line with the next (or the count's lines) |
 | `gJ` | join as `J` does, adding and taking away no blanks |
 | `ctrl-a` `ctrl-x` | add the count (or 1) to the number at or after the cursor in its line, or take it away; decimal, negative, or `0x` hexadecimal. In a visual mode, the first number starting in each line's selected part (a block's columns in block visual mode) |
-| `u ctrl-r` | undo, redo (or the count's changes) |
+| `u ctrl-r` | undo, redo (or the count's changes); each file keeps its own, and a change read from disk is one |
 | `.` | repeat the last change (or the count's times) |
 
 A change for `u` and `.` runs from one normal mode command to the next, so `cw` and the text typed after it are one change. Counts work (`3w`, `12G`). With `relative_line_numbers = true` in the [settings](settings.md#line-numbers) the gutter shows each line's count from the cursor. `/` and `?` take a regular expression ([`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), with `^` and `$` at each line's start and end), e.g. `/fn \w+\(`; case counts. While one is typed, its matches are filled and the view shows the one it would go to, with its number of how many; escape goes back to where the view was. `*` and `#` search for the word as written. A search fills its matches in the file, which follow edits, until `:noh`. `gg`, `G`, `{ }`, `%`, searches, and marks are jumps, which `ctrl-o` goes back to. Unlike vim, a motion (`j` too), search, or jump that lands inside a closed fold opens it.

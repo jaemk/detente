@@ -737,6 +737,30 @@ pub enum Fold {
 /// Marks by [`CodeView::mark_key`].
 pub type Marks = std::collections::HashMap<(PathBuf, char), Location>;
 
+/// What vim mode knows of a file's text: its changes, for `u`, and the places left in it.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct History {
+    /// The text as of the last change `u` knows of, from when vim mode first saw it.
+    pub shadow: Option<String>,
+    /// Whether the text changed since [`History::shadow`] was taken.
+    pub changed: bool,
+    /// The changes `u` undoes, the last one last.
+    pub undo: Vec<vim::Change>,
+    /// The changes undone, which `ctrl-r` redoes, the last one undone last.
+    pub redo: Vec<vim::Change>,
+    /// The marks from before and after each change of [`History::undo`]: undoing it puts back
+    /// the ones from before, as vim does, of those not set or moved since.
+    pub undo_marks: Vec<(Marks, Marks)>,
+    /// The same of each change of [`History::redo`], for redoing it.
+    pub redo_marks: Vec<(Marks, Marks)>,
+    /// The change of [`History::undo`] `g;` and `g,` last went to, until the next change.
+    pub change_index: Option<usize>,
+    /// Where insert mode was last left, for `gi`.
+    pub last_insert: Option<usize>,
+    /// The last visual selection, which `gv` selects again.
+    pub last_visual: Option<Selecting>,
+}
+
 /// A code view's vim state.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Vim {
@@ -776,23 +800,12 @@ pub struct Vim {
     pub last_change: Vec<gpui::Keystroke>,
     /// Whether `.` is typing the last change's keys, which are not recorded.
     pub replaying: bool,
-    /// The text as of the last change `u` knows of, from when vim mode first saw it.
-    pub shadow: Option<String>,
-    /// The changes `u` undoes, the last one last.
-    pub undo: Vec<vim::Change>,
-    /// The changes undone, which `ctrl-r` redoes, the last one undone last.
-    pub redo: Vec<vim::Change>,
-    /// The marks from before and after each change of [`Vim::undo`]: undoing it puts back the
-    /// ones from before, as vim does, of those not set or moved since.
-    pub undo_marks: Vec<(Marks, Marks)>,
-    /// The same of each change of [`Vim::redo`], for redoing it.
-    pub redo_marks: Vec<(Marks, Marks)>,
-    /// Whether the text changed since [`Vim::shadow`] was taken.
-    pub changed: bool,
+    /// The shown file's changes.
+    pub history: History,
+    /// The changes of the files navigated away from, by path.
+    pub left: std::collections::HashMap<PathBuf, History>,
     /// The last `f F t T`: its character, and whether it went forward and stopped before it.
     pub find: Option<(char, bool, bool)>,
-    /// The last visual selection, which `gv` selects again.
-    pub last_visual: Option<Selecting>,
     /// Whether the box open is for an ex command rather than a search.
     pub ex: bool,
     /// Set by `ctrl-o` in insert mode: false until that key is done, then true until the
@@ -806,10 +819,6 @@ pub struct Vim {
     pub last_macro: Option<char>,
     /// Whether a macro is being played: `@` in it plays nothing.
     pub playing: bool,
-    /// Where insert mode was last left, for `gi`.
-    pub last_insert: Option<usize>,
-    /// The change of [`Vim::undo`] `g;` and `g,` last went to, until the next change.
-    pub change_index: Option<usize>,
     /// The last `:s`: its pattern, replacement, and whether it was global and ignored case.
     pub last_substitute: Option<(String, String, bool, bool)>,
     /// In replace mode, what it typed since it started, which backspace takes back.
@@ -1537,14 +1546,14 @@ impl CodeView {
         self.editor.update(cx, |state, cx| state.unfold_at(at, cx));
         if let Some(visual) = self.vim.visual.as_mut().filter(|v| v.block) {
             visual.head = to;
-            self.vim.last_visual = Some(*visual);
+            self.vim.history.last_visual = Some(*visual);
             self.editor.update(cx, |state, cx| {
                 state.set_cursor_position(at, window, cx);
                 state.focus(window, cx);
             });
         } else if let Some(visual) = &mut self.vim.visual {
             visual.head = to;
-            self.vim.last_visual = Some(*visual);
+            self.vim.history.last_visual = Some(*visual);
             let range = vim::visual_range(text, visual.anchor, to, visual.line);
             let reversed = to < visual.anchor;
             self.editor.update(cx, |state, cx| {
@@ -2701,7 +2710,7 @@ impl CodeView {
     /// Selects the last visual selection again (`gv`).
     pub fn vim_reselect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.count = None;
-        let Some(last) = self.vim.last_visual else {
+        let Some(last) = self.vim.history.last_visual else {
             self.status = "no visual selection to select again".into();
             cx.notify();
             return;
@@ -3043,7 +3052,7 @@ impl CodeView {
         let line_of = |at: usize| text[..at.min(text.len())].matches('\n').count();
         let cursor = line_of(self.editor.read(cx).cursor());
         let last = text.matches('\n').count();
-        let visual = self.vim.last_visual;
+        let visual = self.vim.history.last_visual;
         let first_line = self.first_line;
         // A conflict's result editor has only its own lines of the file.
         let outside = |address: vim::Address| match address {
@@ -3144,30 +3153,48 @@ impl CodeView {
     /// Notes that the text changed, for [`CodeView::vim_record`]: only while keys are recorded,
     /// so a change from outside (a reload) or from `u` and `.` is not a change to repeat.
     pub(crate) fn vim_text_changed(&mut self) {
-        self.vim.changed = true;
+        self.vim.history.changed = true;
         self.vim.matches_stale = true;
         if !self.vim.replaying && !self.vim.recording.is_empty() {
             self.vim.edited = true;
         }
     }
 
-    /// Forgets what vim knew of the text after it was replaced as a whole (another file shown,
-    /// a reload from disk): its history and the places in it belong to the old text.
-    pub(crate) fn vim_text_replaced(&mut self) {
+    /// Adds what was typed up to now to the history, before another text takes the shown one's
+    /// place.
+    pub(crate) fn vim_settle(&mut self, cx: &mut Context<Self>) {
+        if self.vim_on(cx) {
+            self.vim_commit(cx);
+        }
+    }
+
+    /// Keeps the history of `was`, navigated away from, and takes back that of `to`, shown now.
+    pub(crate) fn vim_shown(&mut self, was: PathBuf, to: &Path) {
+        let next = self.vim.left.remove(to).unwrap_or_default();
+        let history = std::mem::replace(&mut self.vim.history, next);
+        if !history.undo.is_empty() || !history.redo.is_empty() {
+            self.vim.left.insert(was, history);
+        }
+        // Its text may be another than when it was left: a change of its own.
+        self.vim.history.changed = true;
+        self.vim_text_replaced();
+    }
+
+    /// Adds the shown file's reload to its history.
+    pub(crate) fn vim_reloaded(&mut self, cx: &mut Context<Self>) {
+        self.vim.history.changed = true;
+        self.vim_settle(cx);
+        self.vim_text_replaced();
+    }
+
+    /// Ends what was begun in the text before it was replaced (another file shown, a reload
+    /// from disk): its places are of the old text.
+    fn vim_text_replaced(&mut self) {
         self.occurrences_edited();
         let vim = &mut self.vim;
-        vim.shadow = None;
-        vim.changed = false;
         vim.matches_stale = true;
-        vim.undo.clear();
-        vim.redo.clear();
-        vim.undo_marks.clear();
-        vim.redo_marks.clear();
-        vim.change_index = None;
-        vim.last_insert = None;
         vim.block_insert = None;
         vim.visual = None;
-        vim.last_visual = None;
         vim.operator = None;
         vim.replacing = None;
     }
@@ -3233,22 +3260,25 @@ impl CodeView {
     /// editor's own history is not used: it replays only while the editor is editable, which
     /// it is not in normal mode, and vim undoes a whole change, not each edit in it.
     fn vim_commit(&mut self, cx: &mut Context<Self>) {
-        if self.vim.shadow.is_some() && !std::mem::take(&mut self.vim.changed) {
+        if self.vim.history.shadow.is_some() && !std::mem::take(&mut self.vim.history.changed) {
             return;
         }
         let text = self.editor.read(cx).text().to_string();
-        let Some(shadow) = self.vim.shadow.replace(text) else {
+        let Some(shadow) = self.vim.history.shadow.replace(text) else {
             return;
         };
-        let text = self.vim.shadow.as_deref().unwrap_or_default();
+        let text = self.vim.history.shadow.as_deref().unwrap_or_default();
         if let Some(change) = vim::change(&shadow, text) {
             let before = self.vim.marks.clone();
             self.vim_shift_marks(&shadow, &change);
-            self.vim.undo_marks.push((before, self.vim.marks.clone()));
-            self.vim.undo.push(change);
-            self.vim.redo.clear();
-            self.vim.redo_marks.clear();
-            self.vim.change_index = None;
+            self.vim
+                .history
+                .undo_marks
+                .push((before, self.vim.marks.clone()));
+            self.vim.history.undo.push(change);
+            self.vim.history.redo.clear();
+            self.vim.history.redo_marks.clear();
+            self.vim.history.change_index = None;
         }
     }
 
@@ -3257,13 +3287,13 @@ impl CodeView {
     pub fn vim_change_list(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.vim_sync(cx);
         let count = self.vim.count.take().unwrap_or(1).max(1);
-        let changes = self.vim.undo.len();
+        let changes = self.vim.history.undo.len();
         if changes == 0 {
             self.status = "no changes".into();
             cx.notify();
             return;
         }
-        let to = match (self.vim.change_index, older) {
+        let to = match (self.vim.history.change_index, older) {
             (None, true) => changes.checked_sub(count),
             (None, false) => None,
             (Some(i), true) => i.checked_sub(count),
@@ -3277,9 +3307,9 @@ impl CodeView {
             cx.notify();
             return;
         };
-        self.vim.change_index = Some(to);
+        self.vim.history.change_index = Some(to);
         let text = self.editor.read(cx).text().to_string();
-        let mut at = self.vim.undo[to].at.min(text.len());
+        let mut at = self.vim.history.undo[to].at.min(text.len());
         while !text.is_char_boundary(at) {
             at -= 1;
         }
@@ -3289,7 +3319,7 @@ impl CodeView {
     /// Enters insert mode where it was last left (`gi`), or at the cursor.
     pub fn vim_insert_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vim_sync(cx);
-        if let Some(at) = self.vim.last_insert {
+        if let Some(at) = self.vim.history.last_insert {
             let text = self.editor.read(cx).text().to_string();
             let mut at = at.min(text.len());
             while !text.is_char_boundary(at) {
@@ -3342,8 +3372,8 @@ impl CodeView {
         let mut at = None;
         for _ in 0..count {
             let change = match redo {
-                true => self.vim.redo.pop(),
-                false => self.vim.undo.pop(),
+                true => self.vim.history.redo.pop(),
+                false => self.vim.history.undo.pop(),
             };
             let Some(change) = change else {
                 break;
@@ -3361,8 +3391,8 @@ impl CodeView {
             at = Some(change.at);
             // The marks as they were on that side of the change.
             let marks = match redo {
-                true => self.vim.redo_marks.pop(),
-                false => self.vim.undo_marks.pop(),
+                true => self.vim.history.redo_marks.pop(),
+                false => self.vim.history.undo_marks.pop(),
             };
             if let Some((before, after)) = &marks {
                 let edit = vim::Change {
@@ -3378,12 +3408,12 @@ impl CodeView {
             let marks = marks.unwrap_or_default();
             match redo {
                 true => {
-                    self.vim.undo.push(change);
-                    self.vim.undo_marks.push(marks);
+                    self.vim.history.undo.push(change);
+                    self.vim.history.undo_marks.push(marks);
                 }
                 false => {
-                    self.vim.redo.push(change);
-                    self.vim.redo_marks.push(marks);
+                    self.vim.history.redo.push(change);
+                    self.vim.history.redo_marks.push(marks);
                 }
             }
         }
@@ -3397,8 +3427,8 @@ impl CodeView {
             return;
         };
         let at = vim::after_delete(&text, at.min(text.len()), false);
-        self.vim.shadow = Some(text.clone());
-        self.vim.changed = false;
+        self.vim.history.shadow = Some(text.clone());
+        self.vim.history.changed = false;
         self.vim_go(&text, at, window, cx);
     }
 
@@ -3606,7 +3636,7 @@ impl CodeView {
             return;
         }
         self.vim.insert = false;
-        self.vim.last_insert = Some(self.editor.read(cx).cursor());
+        self.vim.history.last_insert = Some(self.editor.read(cx).cursor());
         self.vim.replacing = None;
         if self.vim.block_insert.is_some() {
             self.vim_block_insert_done(window, cx);

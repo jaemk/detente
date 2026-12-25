@@ -536,6 +536,9 @@ pub struct CodeView {
     pub unsaved: HashMap<PathBuf, (String, String)>,
     /// The changed disk contents the last save refused to overwrite.
     overwrite: Option<Vec<u8>>,
+    /// The changes the editor is still to report that are texts [`CodeView::put_text`] put in, not
+    /// edits of the user's.
+    texts_put: usize,
     /// Contents on disk that differ from the edited text, already reported.
     stale: Option<String>,
     /// The shown file's size and modification time when it was last read from disk.
@@ -793,16 +796,21 @@ impl CodeView {
         // After each key, in any box of the view: `ctrl-o`'s command may be done.
         let vim_done = cx.observe_keystrokes(|this, _, _, cx| this.vim_key_done(cx));
         cx.subscribe(&editor, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.vim_text_changed();
-                this.lsp_synced = false;
-                this.diagnostics_stale = true;
-                this.follow_edits(cx);
-                this.bookmarks.edited();
-                this.text_edited(cx);
-                this.symbols_edited(cx);
-                this.occurrences_edited();
+            if !matches!(event, InputEvent::Change) {
+                return;
             }
+            if this.texts_put > 0 {
+                this.texts_put -= 1;
+                return;
+            }
+            this.vim_text_changed();
+            this.lsp_synced = false;
+            this.diagnostics_stale = true;
+            this.follow_edits(cx);
+            this.bookmarks.edited();
+            this.text_edited(cx);
+            this.symbols_edited(cx);
+            this.occurrences_edited();
         })
         .detach();
         let decorations = editor.update(cx, |state, cx| {
@@ -873,6 +881,7 @@ impl CodeView {
             saved: String::new(),
             unsaved: HashMap::new(),
             overwrite: None,
+            texts_put: 0,
             stale: None,
             disk_stamp: None,
             gone: false,
@@ -2500,7 +2509,19 @@ impl CodeView {
         (self.editor).update(cx, |state, cx| state.set_tab_size(tabs, cx));
     }
 
-    /// Shows `text`, what the shown file now holds, with the cursor on its line and column.
+    /// Puts `text` in the place of the editor's as one edit, which can be undone. What follows an
+    /// edit of the user's does not: that is the caller's.
+    fn put_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if *self.editor.read(cx).text() == text {
+            return;
+        }
+        let before = self.editor.read(cx).text().to_string();
+        self.texts_put += 1;
+        self.replace_changed(&before, text, &[], window, cx);
+    }
+
+    /// Shows `text`, what the shown file now holds, with the cursor on its line and column. It is
+    /// an edit, which can be undone.
     pub(crate) fn reload_text(
         &mut self,
         text: String,
@@ -2508,17 +2529,16 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         let at = self.editor.read(cx).cursor_position();
+        self.vim_settle(cx);
         self.saved = text.clone();
         self.stale = None;
         self.overwrite = None;
         let path = self.location.path.clone();
         self.indent_as(&path, &text, cx);
-        self.editor
-            .update(cx, |state, cx| state.set_value(text, window, cx));
+        self.put_text(&text, window, cx);
         // A file reloaded in the background leaves the focus where it is.
         place_cursor(&self.editor, at, cx);
-        // `set_value` is not an edit the editor reports.
-        self.vim_text_replaced();
+        self.vim_reloaded(cx);
         self.lsp_synced = false;
         self.bookmarks.replaced();
         self.decorate(cx);
@@ -2595,17 +2615,20 @@ impl CodeView {
                     let wrap = crate::settings::settings(cx).wrap_lines && wraps(&shown);
                     let was = self.wrapped;
                     self.wrapped = wrap;
+                    self.vim_settle(cx);
                     self.indent_as(&to.path, &shown, cx);
                     self.editor.update(cx, |state, cx| {
                         state.set_highlighter(language, cx);
                         if was && !wrap {
                             state.set_soft_wrap(false, window, cx);
                         }
-                        state.set_value(shown, window, cx);
-                        if wrap && !was {
-                            state.set_soft_wrap(true, window, cx);
-                        }
+                        state.set_value(self.saved.clone(), window, cx);
                     });
+                    // Restored edits are one to the text they were made to, which can be undone.
+                    self.put_text(&shown, window, cx);
+                    if wrap && !was {
+                        (self.editor).update(cx, |state, cx| state.set_soft_wrap(true, window, cx));
+                    }
                     self.release_pictures(cx);
                     let unread = self.unreadable.take().is_some();
                     let was = self.shown.replace(to.path.clone());
@@ -2620,7 +2643,7 @@ impl CodeView {
                             self.leave_in_server(root, &was, cx);
                         }
                     }
-                    self.vim_text_replaced();
+                    self.vim_shown(was, &to.path);
                     self.lsp_synced = false;
                     self.diagnostics_shown = None;
                     self.decorations.problems.set(Vec::new(), cx);
