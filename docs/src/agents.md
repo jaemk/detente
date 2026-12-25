@@ -115,7 +115,7 @@ Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
 `list_pull_requests` lists the open pull requests. With `query` or `state` it searches instead, with
 `limit` and `after` to page through the matches.
 
-Paths are absolute, or relative to the server's working directory. Lines are 1-based and inclusive.
+Paths are absolute, or relative to the server's working directory. Lines are 1-based and inclusive. An argument a tool does not take is refused, with those it does; `null` leaves one out.
 
 ## Asking and waiting
 

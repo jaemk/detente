@@ -417,6 +417,15 @@ impl<'a> Server<'a> {
     /// Runs tool `name` with `args`, as `tools/call` does (and `detente agent`, AGENT-10): its
     /// result, or why it failed.
     pub fn call(&mut self, name: &str, args: &Value) -> Result<Value, String> {
+        let tools = tools();
+        let Some(tool) = (tools.as_array().into_iter().flatten()).find(|t| t["name"] == name)
+        else {
+            return Err(format!("unknown tool {name}"));
+        };
+        let args = &match args {
+            Value::Null => json!({}),
+            args => given(name, "", &tool["inputSchema"], args)?,
+        };
         match name {
             "open" => self.open(args),
             "open_diff" => self.open_diff(args),
@@ -1013,7 +1022,7 @@ impl<'a> Server<'a> {
             title,
             body: string(args, "body")?.unwrap_or_default(),
             base: string(args, "base")?,
-            draft: args.get("draft").and_then(Value::as_bool).unwrap_or(false),
+            draft: flag(args, "draft")?,
         };
         self.send_making_window(command).and_then(to_value)
     }
@@ -1346,14 +1355,10 @@ impl<'a> Server<'a> {
 
     fn resolve_thread(&mut self, args: &Value) -> Result<Value, String> {
         let thread = string(args, "thread")?.ok_or("resolve_thread needs a thread")?;
-        let resolved = match args.get("resolved") {
-            None | Some(Value::Null) => true,
-            Some(value) => value.as_bool().ok_or("resolved must be true or false")?,
-        };
         let resolve = Command::ResolveThread {
             pull: int(args, "pull")?,
             thread,
-            resolved,
+            resolved: args.get("resolved").is_none() || flag(args, "resolved")?,
         };
         let target = self.own_window()?;
         to_value(self.send(target, resolve)?)
@@ -1706,6 +1711,53 @@ fn in_repo(repo: &crate::git::Repo, dir: &Path, path: &str) -> Result<PathBuf, S
     within
         .map(Path::to_path_buf)
         .map_err(|_| format!("{path} is not in {}", repo.root().display()))
+}
+
+/// `args` of `name` (a tool, or an item of a list one takes) without the nulls, which count as
+/// absent. One that `schema` does not have is refused rather than ignored, as is a list or a
+/// boolean given as something else; the tool checks the rest. What is wrong in an item is said
+/// after `within`.
+fn given(name: &str, within: &str, schema: &Value, args: &Value) -> Result<Value, String> {
+    let Some(known) = schema["properties"].as_object() else {
+        return Ok(args.clone());
+    };
+    let args = args
+        .as_object()
+        .ok_or_else(|| format!("{name} needs an object of arguments"))?;
+    let mut kept = serde_json::Map::new();
+    for (key, value) in args.iter().filter(|(_, value)| !value.is_null()) {
+        let Some(schema) = known.get(key) else {
+            let mut takes: Vec<&str> = known.keys().map(String::as_str).collect();
+            takes.sort_unstable();
+            return Err(match takes.is_empty() {
+                true => format!("{name} takes no arguments, not {key}"),
+                false => format!(
+                    "{name} has no argument {key}; it takes {}",
+                    takes.join(", ")
+                ),
+            });
+        };
+        let value = match (schema["type"].as_str(), value) {
+            (Some("array"), Value::Array(items)) => (items.iter().enumerate())
+                .map(|(i, item)| {
+                    let item_name = format!("{within}{} {i}", key.trim_end_matches('s'));
+                    given(
+                        &item_name,
+                        &format!("{item_name}: "),
+                        &schema["items"],
+                        item,
+                    )
+                })
+                .collect::<Result<Value, _>>()?,
+            (Some("array"), _) => return Err(format!("{within}{key} must be an array")),
+            (Some("boolean"), value) if !value.is_boolean() => {
+                return Err(format!("{within}{key} must be a boolean"));
+            }
+            _ => value.clone(),
+        };
+        kept.insert(key.clone(), value);
+    }
+    Ok(Value::Object(kept))
 }
 
 fn string(args: &Value, key: &str) -> Result<Option<String>, String> {
@@ -4642,7 +4694,7 @@ mod tests {
             (
                 "resolve_thread",
                 json!({"thread": "T_1", "resolved": "no"}),
-                "resolved must be true or false",
+                "resolved must be a boolean",
             ),
         ] {
             let refused = call(&mut server, 3, tool, args);
@@ -4834,6 +4886,85 @@ mod tests {
                     }
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn misnamed_arguments_are_refused_and_nulls_are_absent() {
+        let dir = repo();
+        let d = dir.path();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(d.to_path_buf(), app(&sent));
+        for (tool, args, refusal) in [
+            (
+                "highlight",
+                json!({"view": 1, "line": 4}),
+                "highlight has no argument line; it takes end_column, end_line, start_column, \
+                 start_line, style, view",
+            ),
+            (
+                "raise",
+                json!({"view": 1}),
+                "raise takes no arguments, not view",
+            ),
+            (
+                "add_findings",
+                json!({"findings": [{"title": "a", "path": "a.rs"},
+                    {"title": "b", "file": "a.rs"}]}),
+                "finding 1 has no argument file; it takes base, body, diff, end_line, path, \
+                 pull, repo, rev, severity, start_line, title",
+            ),
+            (
+                "tour",
+                json!({"steps": [{"path": "a.rs", "note": "n",
+                    "highlights": [{"start_line": 1, "text": "x"}]}]}),
+                "step 0: highlight 0 has no argument text; it takes end_line, note, \
+                 start_line, style",
+            ),
+            (
+                "tour",
+                json!({"steps": {"path": "a.rs", "note": "n"}}),
+                "steps must be an array",
+            ),
+            (
+                "ask",
+                json!({"question": "q", "options": ["yes", "no"]}),
+                "option 0 needs an object of arguments",
+            ),
+            (
+                "draft_pull_request",
+                json!({"title": "t", "draft": "yes"}),
+                "draft must be a boolean",
+            ),
+            (
+                "ask",
+                json!({"question": "q", "options": [{"label": "a", "path": "a.rs", "diff": 1}]}),
+                "option 0: diff must be a boolean",
+            ),
+        ] {
+            let refused = call(&mut server, 1, tool, args);
+            assert_eq!(refused["content"][0]["text"], refusal, "{tool}");
+        }
+        assert!(sent.borrow().is_empty());
+
+        // As some clients send the arguments left out.
+        let asked = call(
+            &mut server,
+            2,
+            "ask",
+            json!({"question": "q", "free_text": null, "timeout_seconds": null,
+                "options": [{"label": "a", "path": null, "patch": null, "start_line": null}]}),
+        );
+        assert_eq!(asked["isError"], false, "{asked}");
+        assert!(matches!(
+            &sent.borrow()[0].1,
+            Command::Ask { question } if question.options[0].anchor.is_none()
+        ));
+        let layout = call(&mut server, 3, "layout", json!({"layout": null}));
+        assert_eq!(layout["content"][0]["text"], "layout needs a layout");
+        assert_eq!(
+            server.call("list_findings", &Value::Null).unwrap()["findings"],
+            json!([])
         );
     }
 

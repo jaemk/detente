@@ -489,6 +489,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the `detente` commands until it is answered.
 - An agent's conflicts open in its own window, one made for it when it has none, not in the one you used
   last. A conflict tab that is open already is used where it is.
+- A tool call of an agent with an argument the tool does not take, or a list given as something else, is
+  refused, and says which there are. It was ignored: a misnamed line opened a file at its top. An argument
+  that is null counts as left out in every tool.
 
 ## [0.16.0] - 2026-12-24
 

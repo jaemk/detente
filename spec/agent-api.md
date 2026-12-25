@@ -40,7 +40,8 @@ user focused last), and `ask`, `await_answer`, and
 `add_findings`, `update_finding`, and `list_findings` (AGENT-6), and `propose_patch`,
 `await_patch`, and `cancel_patch` (AGENT-7). Tool
 results carry the command's outcome as JSON text and structured content; refusals are tool
-errors. Each request carries the session's name (the repository's directory name, else the
+errors. An argument the tool's schema does not have, also in an item of a list, is refused with
+those it takes, and null counts as leaving one out. Each request carries the session's name (the repository's directory name, else the
 working directory's); the app gives the window a request ran in to the session's connection (not the window the user focused, when the request reached it as that, e.g. `get_selection` before the session has a window),
 puts `LABEL - ` before its title, and when that connection closes, `LABEL (disconnected) - `
 with a bar saying so, until the session's next command
