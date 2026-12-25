@@ -359,7 +359,7 @@ scenario_pull() {
   check "the pull request diffs from the merge base" "$r" \
     ".views[0].base == \"$fork\" and .views[0].rev == \"$head\""
   reaches "the conversation is beside it" '.side.section == "conversation" and (.side.hidden | not)'
-  shot overview "header: 'open #7 Fix f3 and f20, add new', with an 'open' chip, a green chip with a check, an avatar, and 'ann', and a red one with a cross, an avatar, and 'reviewer', then a red 'conflicts' chip with a warning sign before the number, then under it 'someone', chips 'fix' -> 'main', '2 files +5 -2', and on the right icon buttons (threads '2/3' with up and down arrows, conversation '5' shown as selected, refresh, GitHub) and a filled Review; the diff starts right under the header; the side panel on the right has tabs Conversation (selected) and Activity, and the conversation leads with a Description card (bold and a list) above Checks; NOTES.md not listed; over the file list '1 / 2 viewed' and a bar a bit over half filled; lib.rs (src) with a yellow comment icon and 2, +2 -2, and a green check, new.rs (src) +3 with a dot for changed since viewed; Viewed with a green check at the right of the diff's heading; on the ruler right of the rows a yellow dot by the first change and a grey one by the second; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
+  shot overview "header: 'open #7 Fix f3 and f20, add new', with an 'open' chip, a green chip with a check, an avatar, and 'ann', and a red one with a cross, an avatar, and 'reviewer', then a red 'conflicts' chip with a warning sign before the number, then under it 'someone', chips 'fix' -> 'main', '1 commit', '2 files +5 -2', and on the right icon buttons (threads '2/3' with up and down arrows, conversation '5' shown as selected, refresh, GitHub) and a filled Review; the diff starts right under the header; the side panel on the right has tabs Conversation (selected) and Activity, and the conversation leads with a Description card (bold and a list) above Checks; NOTES.md not listed; over the file list '1 / 2 viewed' and a bar a bit over half filled; lib.rs (src) with a yellow comment icon and 2, +2 -2, and a green check, new.rs (src) +3 with a dot for changed since viewed; Viewed with a green check at the right of the diff's heading; on the ruler right of the rows a yellow dot by the first change and a grey one by the second; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
   # The docs' picture is without the Details card's error, as nothing reaches GitHub here.
   gui click 1194 520
   shot docs "as overview, with the Details card folded to its heading, no red text in it, and the Timeline's first events under Threads"
@@ -423,12 +423,12 @@ scenario_pull() {
   shot threads "the header's threads button (now selected) replaced the conversation in the side panel (its tabs now Threads, selected, and Activity) with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Resolve outdated, Show all (the filter is still on), then under a 'src/lib.rs 2' heading src/lib.rs:12 (open) and src/lib.rs:5 (outdated, so last); no checks, reviewers, or timeline"
   gui click 1045 168
   sleep 0.5
-  shot actions "the header's Actions opened a panel under it: a line with how it stands, the last part a red cross and 'conflicts with main', and an x at the right; then a row named Merge with Resolve conflicts (filled), Rebase and merge and Squash and merge (both greyed out, no Merge commit), one named Pull request ending in Close, and one named Local with Check out fix, Start language server, and Run tests"
+  shot actions "the header's Actions opened a panel under it: a line with how it stands, the last part a red cross and 'conflicts with main', and an x at the right; then a row named Merge with Resolve conflicts (filled), Rebase 1 commit and merge and Squash 1 commit and merge (both greyed out, no Merge 1 commit), one named Pull request ending in Close, and one named Local with Check out fix, Start language server, and Run tests"
   # A line of the diff, which gives it the keys.
   gui click 680 420
   key a
   sleep 0.5
-  shot approve "a on the diff closed that row and opened the review box, still holding 'Mostly fine.', with Approve filled, between Comment and Request changes (no Approve and merge: it conflicts)"
+  shot approve "a on the diff closed that row and opened the review box, still holding 'Mostly fine.', with Approve filled, between Comment and Request changes (no Approve and merge 1 commit: it conflicts)"
 }
 
 # The pull request list on keys: offline it lists the recently viewed, which gui.sh keeps in

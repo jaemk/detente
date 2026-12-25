@@ -362,6 +362,7 @@ impl DiffView {
         self.pr.checks_told = false;
         self.pr.full_range = None;
         self.pr.range_start = None;
+        self.commit = None;
         self.take_read_marks(cx);
         // Read again (Refresh, a change on GitHub), it stays where it was scrolled to.
         self.lay_out();
@@ -1624,6 +1625,125 @@ impl DiffView {
             .collect()
     }
 
+    /// The pull request in a line: `author  head -> base  N commits  N files  +a -d`, the author
+    /// alone until it is read. Without room for the words, icons take their place.
+    fn pull_summary(&self, pull: &PullRequest, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        /// The least the author and the branches take, and the stack's button.
+        const WHO: Pixels = px(280.);
+        const STACK: Pixels = px(60.);
+        let theme = cx.theme();
+        let (success, red, fg, muted) = (
+            theme.success,
+            theme.red,
+            theme.foreground,
+            theme.muted_foreground,
+        );
+        let author = pull.author.clone().unwrap_or_else(|| "ghost".into());
+        let badge = self.badge(&author);
+        let login = crate::chrome::login(&author).to_owned();
+        let whole = SharedString::from(author);
+        let who = h_flex()
+            .id("pull-author")
+            .flex_none()
+            .gap_1()
+            .text_color(fg)
+            .child(div().flex_none().child(badge))
+            .child(div().min_w_0().truncate().child(login))
+            .tooltip(move |window, cx| {
+                gpui::component::tooltip::Tooltip::new(whole.clone()).build(window, cx)
+            });
+        if self.unread() {
+            return who.into_any_element();
+        }
+        let branch = |name: String| {
+            let (selector, whole) = (format!("head-{name}"), name.clone());
+            div()
+                .id(SharedString::from(selector.clone()))
+                .debug_selector(move || selector)
+                .px(px(6.))
+                .rounded_sm()
+                .text_xs()
+                .bg(muted.opacity(0.15))
+                .truncate()
+                .child(name)
+                .tooltip(move |window, cx| {
+                    gpui::component::tooltip::Tooltip::new(whole.clone()).build(window, cx)
+                })
+        };
+        // The head's gives way to what follows it.
+        let head = branch(checkout_branch(pull)).min_w(px(40.));
+        let base = branch(pull.base_ref.clone()).flex_none();
+        let stack = self.stack_button(cx);
+        let (commits, files) = (self.commit_count(), pull.files.len());
+        let (added, deleted) = (pull.additions, pull.deletions);
+        let view = cx.entity();
+        let counts = move |words: bool| {
+            let said = |count: usize, noun: &str| match words {
+                true => crate::activity::counted(count, noun),
+                false => count.to_string(),
+            };
+            let view = view.clone();
+            let commits = (commits > 0).then(|| {
+                let button = Button::new("pull-commits")
+                    .ghost()
+                    .xsmall()
+                    .when(!words, |b| b.icon(IconName::GitCommitHorizontal))
+                    .label(said(commits, "commit"))
+                    .tooltip_with_action(
+                        format!(
+                            "{}: list them, to show what one changes",
+                            crate::activity::counted(commits, "commit")
+                        ),
+                        &crate::PullCommits,
+                        Some(crate::DIFF_CONTEXT),
+                    )
+                    .on_click(move |_, _, cx| {
+                        view.update(cx, |_, cx| cx.emit(super::ListCommits));
+                    });
+                div().debug_selector(|| "pull-commits".into()).child(button)
+            });
+            let whole = crate::activity::counted(files, "changed file");
+            let files = h_flex()
+                .id("pull-files")
+                .debug_selector(|| "pull-files".into())
+                .gap_1()
+                .when(!words, |d| d.child(Icon::from(IconName::File).xsmall()))
+                .child(said(files, "file"))
+                .tooltip(move |window, cx| {
+                    gpui::component::tooltip::Tooltip::new(whole.clone()).build(window, cx)
+                });
+            h_flex()
+                .debug_selector(|| "pull-counts".into())
+                .flex_none()
+                .gap_2()
+                .children(commits)
+                .child(files)
+                .child(div().text_color(success).child(format!("+{added}")))
+                .child(div().text_color(red).child(format!("-{deleted}")))
+        };
+        gpui::container_query(move |size, window, cx| {
+            let counted = crate::chrome::width_of(counts(true), window, cx);
+            let stacked = if stack.is_some() { STACK } else { px(0.) };
+            let words = counted + stacked + WHO <= size.width;
+            h_flex()
+                .size_full()
+                .gap_2()
+                .overflow_hidden()
+                .child(who.max_w(px(if words { 160. } else { 100. })))
+                .child(head)
+                .child(
+                    Icon::from(IconName::ArrowRight)
+                        .xsmall()
+                        .text_color(muted)
+                        .flex_none(),
+                )
+                .child(base.max_w(px(if words { 160. } else { 90. })))
+                .children(stack)
+                .child(counts(words))
+        })
+        .into_any_element()
+    }
+
     /// The pull request's title, state, and branches.
     pub(super) fn pull_header(&self, pull: &PullRequest, cx: &mut Context<Self>) -> AnyElement {
         let (review, finish) = (self.review_button(cx), self.finish_panel(cx));
@@ -1632,7 +1752,7 @@ impl DiffView {
         let reviews = self.review_chips(pull, cx);
         let merge = self.merge_chip(pull, cx);
         let auto_merge = self.auto_merge_chip(pull, cx);
-        let stack = self.stack_button(cx);
+        let summary = self.pull_summary(pull, cx);
         let (threads_button, arrows) =
             (self.threads_button(pull, cx), self.comment_arrows(pull, cx));
         let theme = cx.theme();
@@ -1644,66 +1764,7 @@ impl DiffView {
             (PullState::Merged, _) => "merged",
             (PullState::Closed, _) => "closed",
         };
-        let author = pull.author.as_deref().unwrap_or("ghost");
-        let (success, red, fg) = (theme.success, theme.red, theme.foreground);
-        // `author  head -> base  N files +a -d`; the author alone until it is read.
         let unread = self.unread();
-        let summary = h_flex()
-            .min_w_0()
-            .gap_2()
-            .overflow_hidden()
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap_1()
-                    .text_color(fg)
-                    .child(self.badge(author))
-                    .child(author.to_owned()),
-            )
-            .when(!unread, |d| {
-                // The head's gives way to what follows it.
-                let branch = |name: String| {
-                    let (selector, whole) = (format!("head-{name}"), name.clone());
-                    div()
-                        .id(SharedString::from(selector.clone()))
-                        .debug_selector(move || selector)
-                        .px(px(6.))
-                        .rounded_sm()
-                        .text_xs()
-                        .bg(muted.opacity(0.15))
-                        .truncate()
-                        .child(name)
-                        .tooltip(move |window, cx| {
-                            gpui::component::tooltip::Tooltip::new(whole.clone()).build(window, cx)
-                        })
-                };
-                d.child(branch(checkout_branch(pull)).min_w(px(40.)))
-                    .child(
-                        Icon::from(IconName::ArrowRight)
-                            .xsmall()
-                            .text_color(muted)
-                            .flex_none(),
-                    )
-                    .child(branch(pull.base_ref.clone()).flex_none().max_w(px(160.)))
-                    .children(stack)
-                    .child(
-                        div()
-                            .flex_none()
-                            .child(crate::activity::counted(pull.files.len(), "file")),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(success)
-                            .child(format!("+{}", pull.additions)),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(red)
-                            .child(format!("-{}", pull.deletions)),
-                    )
-            });
         // While limited: what is shown and All changes; else Since my review, when there is a
         // review of an older head.
         let range = if self.pr.full_range.is_some() {
@@ -1882,10 +1943,11 @@ impl DiffView {
                     .px_3()
                     .pb_2()
                     .child(
-                        h_flex()
+                        div()
+                            .debug_selector(|| "pull-summary".into())
                             .flex_1()
-                            .min_w(px(200.))
-                            .gap_2()
+                            .min_w(px(320.))
+                            .h_6()
                             .text_xs()
                             .text_color(muted)
                             .child(summary),

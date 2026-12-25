@@ -112,6 +112,7 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         rules: Default::default(),
         permission: String::new(),
         viewer: None,
+        commits: 0,
     }
 }
 
@@ -4601,7 +4602,7 @@ fn diffs_are_limited_to_commits_or_the_changes_since_a_review(cx: &mut TestAppCo
     // fix goes on: c2 changes a.rs again, c3 adds d.rs.
     git(d, &["checkout", "-q", "fix"]);
     std::fs::write(d.join("a.rs"), "three\n").unwrap();
-    git(d, &["commit", "-qam", "again"]);
+    git(d, &["commit", "-qam", "again\n\nIt was two."]);
     let c2 = git(d, &["rev-parse", "HEAD"]);
     std::fs::write(d.join("d.rs"), "d\n").unwrap();
     git(d, &["add", "."]);
@@ -4614,14 +4615,14 @@ fn diffs_are_limited_to_commits_or_the_changes_since_a_review(cx: &mut TestAppCo
         thread("a.rs", Side::Right, Some(1), "new"),
         thread("b.rs", Side::Left, Some(1), "old"),
     ];
-    pull.timeline = [&c1, &c2, &c3]
+    pull.timeline = [(&c1, "c1"), (&c2, "c2"), (&c3, "c3")]
         .into_iter()
-        .map(|oid| TimelineItem {
+        .map(|(oid, headline)| TimelineItem {
             at: "2026-12-01T00:00:00Z".into(),
             actor: Some("me".into()),
             event: Event::Commit {
                 oid: oid.clone(),
-                headline: "c".into(),
+                headline: headline.into(),
             },
         })
         .collect();
@@ -4759,23 +4760,58 @@ fn diffs_are_limited_to_commits_or_the_changes_since_a_review(cx: &mut TestAppCo
         let bounds = vcx.debug_bounds(name).unwrap();
         vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
     };
-    let nth = |n: usize, oid: &str| format!("commit {n} of 3: {} c", &oid[..7]);
+    let nth = |n: usize, oid: &str| format!("commit {n} of 3: {} c{n}", &oid[..7]);
     click(vcx, "revs");
     assert_eq!(said(vcx), nth(1, &c1));
+    // The rest of a commit's message is over its diff, until it is hidden.
+    let message = |vcx: &mut VisualTestContext| vcx.debug_bounds("commit-message").is_some();
+    assert!(!message(vcx), "only a subject");
     vcx.dispatch_action(detente_gui::NextCommit);
     assert_eq!(said(vcx), nth(2, &c2));
+    assert!(message(vcx));
     click(vcx, "next-commit");
     assert_eq!(said(vcx), nth(3, &c3));
     click(vcx, "next-commit");
     assert_eq!(said(vcx), nth(3, &c3));
     let notice = vcx.update(|_, cx| diff.read(cx).notice.clone());
     assert_eq!(notice.as_deref(), Some("that was the last commit"));
+    assert!(!message(vcx));
     click(vcx, "previous-commit");
     assert_eq!(said(vcx), nth(2, &c2));
+    click(vcx, "revs");
+    assert_eq!(said(vcx), nth(2, &c2));
+    assert!(!message(vcx));
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.limit(None, window, cx)))
         .unwrap();
     vcx.dispatch_action(detente_gui::PreviousCommit);
     assert_eq!(said(vcx), nth(3, &c3), "from all changes, the last one");
+
+    // The number of them in the header lists them, to go to one or back to all the changes.
+    let listed = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let palette = w.workspace.read(cx).palette.as_ref().unwrap();
+            let rows = palette.shown.iter().map(|at| {
+                let entry = &palette.entries[*at];
+                (entry.title.clone(), entry.keys.is_some())
+            });
+            rows.collect::<Vec<_>>()
+        })
+    };
+    click(vcx, "pull-commits");
+    let subjects = ["All changes", "c1", "c2", "c3"].map(str::to_owned);
+    let shown = [false, false, false, true];
+    let rows: Vec<_> = subjects.clone().into_iter().zip(shown).collect();
+    assert_eq!(listed(vcx), rows);
+    vcx.simulate_input("c1");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(said(vcx), nth(1, &c1));
+    vcx.dispatch_action(detente_gui::PullCommits);
+    vcx.run_until_parked();
+    vcx.simulate_input("all");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(state(vcx), all);
 }
 
 #[gpui::test]
@@ -5579,7 +5615,10 @@ fn the_header_names_a_forks_branch_and_dismisses_its_lines_and_failed_checks_com
     let long = "a-long-name-for-a-branch-".repeat(6);
     vcx.update(|_, cx| {
         diff.update(cx, |d, cx| {
-            d.pull.as_mut().unwrap().head_ref = long.clone();
+            let pull = d.pull.as_mut().unwrap();
+            pull.head_ref = long.clone();
+            pull.author = Some("someone-with-a-long-login (And Their Long Name)".into());
+            pull.commits = 12;
             cx.notify();
         })
     });
@@ -5587,11 +5626,15 @@ fn the_header_names_a_forks_branch_and_dismisses_its_lines_and_failed_checks_com
     let mut widths = |width: f32| {
         vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.)));
         vcx.run_until_parked();
-        [selector, "head-main"].map(|branch| vcx.debug_bounds(branch).unwrap().size.width)
+        // How much it changes stays in view.
+        let [row, counts] = ["pull-summary", "pull-counts"].map(|d| vcx.debug_bounds(d).unwrap());
+        assert!(counts.right() <= row.right(), "{counts:?} in {row:?}");
+        [selector, "head-main", "pull-files"].map(|part| vcx.debug_bounds(part).unwrap().size.width)
     };
     let (wide, narrow) = (widths(3000.), widths(900.));
     assert!(narrow[0] < wide[0]);
     assert_eq!(narrow[1], wide[1]);
+    assert!(narrow[2] < wide[2], "an icon in place of the word");
 
     let top = |vcx: &mut VisualTestContext, check| vcx.debug_bounds(check).unwrap().top();
     let tops = ["check-2", "check-1", "check-0", "check-3"].map(|check| top(vcx, check));

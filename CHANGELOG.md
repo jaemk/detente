@@ -62,6 +62,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The form for a new pull request says how many files and lines it changes and which files conflict with
   the base, shows its changes or one commit's in a diff, and reads the branch again when it moves. A button
   opens GitHub's page for it.
+- The header of a pull request says how many commits it has. A click there, or Pull Request > Commits...,
+  lists them to show only what one changes, now with its whole message over the diff.
+- The buttons that merge a pull request say how many commits they take, and into which branch.
 
 ### Changed
 
@@ -75,7 +78,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A pull request's timeline lists its commits a line each, with the author's picture and the hash.
 - More than 5 resolved threads in a pull request's conversation are listed on Show N resolved.
 - Actions of a pull request offers merging, closing, and drafts only to those who may, and says who can
-  merge it to the others.
+  merge it to the others. Approve and merge is offered only to those who can merge.
+- The header of a pull request keeps its files and lines changed in view when it is narrow. They were cut
+  off after a long author or branch.
 - Labels to pick from, for a filter, an issue, or a pull request, show in their colors.
 - A run's row in the Runs tab always shows its number.
 - `ctrl-,` (`cmd-,` on macOS) and Settings on the welcome page show the Settings tab. They opened the settings file in the system's

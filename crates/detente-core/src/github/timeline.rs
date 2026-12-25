@@ -416,7 +416,7 @@ pub(super) const OVERVIEW_FIELDS: &str = "
       reviewRequests(first: 100) { nodes { requestedReviewer { ... on Actor { login } ... on User { id name } ... on Team { name } } } }
       latestReviews(first: 100) { nodes { author { login ... on User { id name } } state } }
       latestOpinionatedReviews(first: 100) { nodes { author { login } state } }
-      commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) {
+      commits(last: 1) { totalCount nodes { commit { oid statusCheckRollup { state contexts(first: 100) {
         pageInfo { hasNextPage endCursor }
         nodes { __typename
           ... on CheckRun { databaseId name conclusion status detailsUrl

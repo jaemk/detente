@@ -1,10 +1,16 @@
 //! Limiting a pull request's diff to one commit, a range of commits, or the changes since the
 //! viewer's last review (REVIEW-7).
 
+use detente_core::git::Commit;
 use detente_core::github::{Event, ReviewThread, Side};
 use gpui::{Context, Window};
 
 use super::{DiffView, changed};
+
+/// Whether `commit`'s message says more than its subject.
+fn has_body(commit: &Commit) -> bool {
+    commit.message.trim().contains('\n')
+}
 
 impl DiffView {
     /// The pull request's commits in its timeline, oldest first: their oids and headlines.
@@ -19,6 +25,37 @@ impl DiffView {
                 _ => None,
             })
             .collect()
+    }
+
+    /// How many commits the pull request has; 0 while it is not known.
+    pub(super) fn commit_count(&self) -> usize {
+        let known = self.pull.as_ref().map_or(0, |pull| pull.commits);
+        usize::try_from(known)
+            .unwrap_or(0)
+            .max(self.commits().len())
+    }
+
+    /// The pull request's commits, oldest first, for a list of them: each one's oid, its subject,
+    /// and its place among them, hash, author, and when it was made.
+    pub(crate) fn commit_rows(&self) -> Vec<(String, String, String)> {
+        let timeline = self.pull.iter().flat_map(|pull| &pull.timeline);
+        let commits = timeline.filter_map(|item| match &item.event {
+            Event::Commit { oid, headline } => Some((item, oid, headline)),
+            _ => None,
+        });
+        let (now, all) = (jiff::Timestamp::now(), self.commits().len());
+        let rows = commits.enumerate().map(|(i, (item, oid, headline))| {
+            let author = item.actor.as_deref().map(crate::chrome::login);
+            let about = format!(
+                "{} of {all}: {} {}, {}",
+                i + 1,
+                crate::short_rev(oid),
+                author.unwrap_or("ghost"),
+                crate::chrome::when(&item.at, now)
+            );
+            (oid.clone(), headline.clone(), about)
+        });
+        rows.collect()
     }
 
     /// Limits the pull request's diff to `base..rev`, or with `None` shows all its changes
@@ -48,6 +85,13 @@ impl DiffView {
         if self.pr.full_range.is_none() {
             self.pr.range_start = None;
         }
+        // One commit has its message over the diff, until the user hides one.
+        let hidden = self.commit.as_ref().is_some_and(has_body) && !self.message_shown;
+        let one = rev.as_deref().filter(|_| self.pr.full_range.is_some());
+        self.commit = one
+            .filter(|rev| detente_core::git::is_parent_of(&base, rev))
+            .and_then(|rev| self.repo.commit(rev));
+        self.message_shown = !hidden && self.commit.as_ref().is_some_and(has_body);
         self.base = base;
         self.rev = rev;
         self.drafting = None;

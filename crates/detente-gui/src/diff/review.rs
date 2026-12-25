@@ -832,7 +832,7 @@ impl DiffView {
     }
 
     /// Reports `result`'s error in the header.
-    pub(super) fn report(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+    pub(crate) fn report(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
         if let Err(error) = result {
             self.pr.sync_error = Some(error);
             cx.notify();
@@ -1040,7 +1040,8 @@ impl DiffView {
         // Merging cannot be taken back, so it asks first, saying how.
         let submits = match leads {
             Finish::Merge(method) => {
-                let how = super::actions::merge_label(method).to_lowercase();
+                let base = self.pull.as_ref().map_or("", |pull| &pull.base_ref);
+                let how = super::actions::merges(method, self.commit_count(), base);
                 let confirm = format!("Confirm: approve, then {how}");
                 let back = Button::new("not-merge")
                     .debug_selector(|| "not-merge".into())
@@ -1061,10 +1062,17 @@ impl DiffView {
                     Finish::RequestChanges,
                 );
                 let merge = self.can_approve_and_merge().is_ok().then(|| {
+                    let label = match self.commit_count() {
+                        0 => "Approve and merge".to_owned(),
+                        count => format!(
+                            "Approve and merge {}",
+                            crate::activity::counted(count, "commit")
+                        ),
+                    };
                     Button::new("approve-merge")
                         .debug_selector(|| "approve-merge".into())
                         .small()
-                        .label("Approve and merge")
+                        .label(label)
                         .tooltip("Merge it once it is approved, now or when its checks pass")
                         .disabled(sending)
                         .on_click(cx.listener(|this, _, window, cx| {

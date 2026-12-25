@@ -364,6 +364,10 @@ fn approving_and_merging_is_refused_when_it_cannot_be(cx: &mut TestAppContext) {
         "it conflicts with main"
     );
     assert_eq!(
+        ask(&|p| p.permission = "READ".into()),
+        "only those who can write to o/n can merge it"
+    );
+    assert_eq!(
         ask(&|p| p.viewer_is_author = true),
         "GitHub does not take this on your own pull request"
     );

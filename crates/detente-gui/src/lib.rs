@@ -290,6 +290,8 @@ actions!(
         NextCommit,
         /// Limit a pull request's diff to its previous commit, or its last one (REVIEW-7).
         PreviousCommit,
+        /// List a pull request's commits, to show what one of them changes (REVIEW-7).
+        PullCommits,
         /// Move a diff's cursor down a line.
         LineDown,
         /// Move a diff's cursor up a line.
@@ -657,6 +659,14 @@ pub struct OpenFromTree {
     pub beside: bool,
     pub down: bool,
     pub at: Option<(usize, usize)>,
+}
+
+/// Limit the shown pull request's diff to commit `oid`, or show all its changes with `None`: the
+/// choice of the list of its commits.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct LimitToCommit {
+    pub oid: Option<String>,
 }
 
 /// Show what changed in the work tree since the merge base of `rev` and `HEAD`: Compare With's
@@ -1529,6 +1539,7 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Approve and Merge...", ApproveAndMerge),
                 MenuItem::action("Merge or Close Pull Request...", MergePull),
                 MenuItem::separator(),
+                MenuItem::action("Commits...", PullCommits),
                 MenuItem::action("Next in the Stack", PullAbove),
                 MenuItem::action("Previous in the Stack", PullBelow),
                 MenuItem::separator(),
