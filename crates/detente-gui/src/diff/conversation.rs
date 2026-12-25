@@ -23,8 +23,7 @@ pub(crate) fn state_color(state: &str, cx: &App) -> Hsla {
     let theme = cx.theme();
     match state {
         "success" | "approved" => theme.success,
-        "failure" | "error" | "changes_requested" | "cancelled" | "timed_out"
-        | "startup_failure" => theme.red,
+        "failure" | "error" | "changes_requested" | "timed_out" | "startup_failure" => theme.red,
         "pending" | "expected" | "queued" | "in_progress" | "waiting" | "action_required" => {
             theme.warning
         }
@@ -32,18 +31,30 @@ pub(crate) fn state_color(state: &str, cx: &App) -> Hsla {
     }
 }
 
-/// Where a check in `state` is listed: 0 when it failed, 1 while it is to finish, else 2.
+/// Where a check in `state` is listed: 0 when it failed, 1 when it was cancelled or is to finish,
+/// else 2.
 pub(crate) fn check_rank(state: &str) -> usize {
     match state {
-        "failure" | "error" | "cancelled" | "timed_out" | "startup_failure" => 0,
-        "pending" | "expected" | "queued" | "in_progress" | "waiting" | "requested"
-        | "action_required" => 1,
+        "failure" | "error" | "timed_out" | "startup_failure" => 0,
+        "cancelled" | "pending" | "expected" | "queued" | "in_progress" | "waiting"
+        | "requested" | "action_required" => 1,
         _ => 2,
     }
 }
 
-/// `checks` with their places in it: the failed ones first, then those still to finish, then
-/// the rest, each in the order they were in.
+/// The combined `state` of `checks` as it is shown: to GitHub they failed also when some were
+/// cancelled and none failed.
+fn combined<'a>(state: &'a str, checks: &[Check]) -> &'a str {
+    let is = |check: &Check| check.state == "cancelled";
+    let failed = checks.iter().any(|check| check_rank(&check.state) == 0);
+    match state == "failure" && !failed && checks.iter().any(is) {
+        true => "cancelled",
+        false => state,
+    }
+}
+
+/// `checks` with their places in it: the failed ones first, then those cancelled or still to
+/// finish, then the rest, each in the order they were in.
 fn failed_first(checks: &[Check]) -> impl Iterator<Item = (usize, &Check)> {
     let mut ordered: Vec<_> = checks.iter().enumerate().collect();
     ordered.sort_by_key(|(_, check)| check_rank(&check.state));
@@ -54,7 +65,8 @@ fn failed_first(checks: &[Check]) -> impl Iterator<Item = (usize, &Check)> {
 pub(crate) fn check_icon(state: &str) -> IconName {
     match state {
         "success" => IconName::CircleCheck,
-        "failure" | "error" | "cancelled" | "timed_out" | "startup_failure" => IconName::CircleX,
+        "failure" | "error" | "timed_out" | "startup_failure" => IconName::CircleX,
+        "cancelled" => IconName::CircleSlash,
         "pending" | "expected" | "queued" | "in_progress" => IconName::Clock,
         // Waits for someone to act, e.g. to approve a run.
         "action_required" | "waiting" => IconName::TriangleAlert,
@@ -1045,6 +1057,7 @@ impl DiffView {
         let unread = pull.checks_unread;
         let checks = (any_checks || unread || !waiting.is_empty()).then(|| {
             let state = pull.checks_state.as_deref();
+            let state = state.map(|state| combined(state, &pull.checks));
             let state = state.or((!unread).then_some("none"));
             let rerun = (!super::actions::failed_runs(&pull.checks).is_empty()).then(|| {
                 Button::new("rerun-failed")
@@ -1555,10 +1568,36 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_checks_are_told_from_failed_ones() {
+        let checks = |states: &[&str]| -> Vec<Check> {
+            let check = |state: &&str| Check {
+                name: "test".into(),
+                state: (*state).to_owned(),
+                url: None,
+                job: None,
+                run: None,
+            };
+            states.iter().map(check).collect()
+        };
+        for (states, shown) in [
+            (&["success", "cancelled"][..], "cancelled"),
+            (&["cancelled", "timed_out"], "failure"),
+            (&["success"], "failure"),
+        ] {
+            assert_eq!(combined("failure", &checks(states)), shown, "{states:?}");
+        }
+        assert_eq!(combined("pending", &checks(&["cancelled"])), "pending");
+        let listed = checks(&["success", "cancelled", "failure"]);
+        let order: Vec<usize> = failed_first(&listed).map(|(at, _)| at).collect();
+        assert_eq!(order, [2, 1, 0]);
+    }
+
+    #[test]
     fn check_states_have_their_icons() {
         let icons = [
             "success",
             "startup_failure",
+            "cancelled",
             "action_required",
             "stale",
             "skipped",
@@ -1569,6 +1608,7 @@ mod tests {
             [
                 "CircleCheck",
                 "CircleX",
+                "CircleSlash",
                 "TriangleAlert",
                 "CircleDashed",
                 "CircleDashed"

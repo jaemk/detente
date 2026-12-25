@@ -268,6 +268,9 @@ pub fn row_pushed(row: &[TimelineItem]) -> Option<(&str, &str)> {
     before.as_deref().zip(after.as_deref())
 }
 
+/// A reviewer asked for whom GitHub does not name: it names a team only to its organization.
+const UNNAMED_REVIEWER: &str = "a team";
+
 /// What happened in `row`, one of [`rows`], in a line: as [`TimelineItem::summary`], or "ann
 /// requested reviews from bob and cy", "ann assigned bob and cy", "ann added the labels bug and
 /// ui", or "ann force-pushed 3 times, 1234567..89abcde". With `brief`, people are named by their
@@ -299,7 +302,11 @@ pub fn row_summary(row: &[TimelineItem], brief: bool) -> String {
             _ => continue,
         };
         did = does;
-        let name = named_so(name.unwrap_or("someone"));
+        let unnamed = match item.event {
+            Event::ReviewRequested { .. } => UNNAMED_REVIEWER,
+            _ => "someone",
+        };
+        let name = name.map_or(unnamed.to_owned(), &named_so);
         if !named.contains(&name) {
             named.push(name);
         }
@@ -323,6 +330,7 @@ impl TimelineItem {
     fn summary_with(&self, named: &dyn Fn(&str) -> String) -> String {
         let who = named(self.actor.as_deref().unwrap_or("ghost"));
         let someone = |r: &Option<String>| named(r.as_deref().unwrap_or("someone"));
+        let reviewer = |r: &Option<String>| (r.as_deref()).map_or(UNNAMED_REVIEWER.into(), named);
         let oid = |o: &Option<String>| o.as_deref().map_or("?", short).to_owned();
         let stack = |n: &Option<u64>| n.map_or("a stack".to_owned(), |n| format!("stack {n}"));
         let because = |why: &Option<String>| {
@@ -341,11 +349,11 @@ impl TimelineItem {
                 _ => format!("{who} reviewed"),
             },
             Event::Comment { .. } => format!("{who} commented"),
-            Event::ReviewRequested { reviewer } => {
-                format!("{who} requested a review from {}", someone(reviewer))
+            Event::ReviewRequested { reviewer: of } => {
+                format!("{who} requested a review from {}", reviewer(of))
             }
-            Event::ReviewRequestRemoved { reviewer } => {
-                format!("{who} removed the review request for {}", someone(reviewer))
+            Event::ReviewRequestRemoved { reviewer: of } => {
+                format!("{who} removed the review request for {}", reviewer(of))
             }
             Event::Labeled { label, .. } => format!("{who} added the label {label}"),
             Event::Unlabeled { label, .. } => format!("{who} removed the label {label}"),
@@ -1102,7 +1110,7 @@ mod tests {
             ),
             (
                 item(Some("ann"), Event::ReviewRequested { reviewer: None }),
-                "ann requested a review from someone",
+                "ann requested a review from a team",
             ),
             (
                 item(
@@ -1301,7 +1309,7 @@ mod tests {
         assert_eq!(
             rows[3..].iter().map(|row| said(row)).collect::<Vec<_>>(),
             [
-                "ann requested reviews from bob, someone and cy",
+                "ann requested reviews from bob, a team and cy",
                 "ann closed it",
                 "ann closed it",
                 "ann requested a review from cy",

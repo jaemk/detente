@@ -1890,11 +1890,15 @@ impl Workspace {
             };
             let details = shown.about.clone();
             let people = (about.is_some() || labels.is_some()).then(|| {
-                (v_flex().gap_1().p_2().rounded_md().bg(tint))
-                    .border_1()
-                    .border_color(border)
-                    .children(about)
-                    .children(labels)
+                (v_flex()
+                    .gap_1()
+                    .p_2()
+                    .rounded_md()
+                    .bg(cx.theme().background))
+                .border_1()
+                .border_color(border)
+                .children(about)
+                .children(labels)
             });
             let over = match wide {
                 true => {

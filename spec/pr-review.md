@@ -518,9 +518,9 @@ are cards under bold headings on a tinted panel, so the areas tell apart, as are
 its labels (REVIEW-2). A click on a heading but the timeline's folds the section to that line,
 in every pull request and after a restart (`layout::toggle_fold`). The comments and reviews of the
 timeline, and an issue's comments, are laid out and drawn only while in view once their height is
-known, so a long conversation takes no longer to draw than a short one (`in_view::in_view`). Checks are listed failed first, then unfinished, then the rest, and lead
-with an icon for their
-state; states and thread states are chips; reviewers, thread authors, comments, and reviews
+known, so a long conversation takes no longer to draw than a short one (`in_view::in_view`). Checks are
+listed failed first, then those cancelled or unfinished, then the rest, and lead with an icon for their
+state; the checks are cancelled where GitHub counts them as failed though none did. States and thread states are chips; reviewers, thread authors, comments, and reviews
 lead with the author's avatar, and other timeline events with an icon for their kind, and when
 it was on the right. Labels one account added or removed one after the other are in one row, in
 their colors, and so are the reviews it requested, the people it assigned, and its force-pushes,
