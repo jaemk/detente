@@ -300,11 +300,13 @@ checked out branch lists its commits.
 Built: View > Blame (`ToggleBlame`, and the editor's context menu) shows a column left of the
 text with the date and author of the commit each line last changed in, at the first line of
 each run of lines from one commit and at the first line in view, or "not committed" for lines
-only in the work tree
+only in the work tree, and the commit's subject beside the line after it. A bar beside each line is the
+stronger the more recent its commit is among those of the file, and in another color when it is not
+committed
 (`detente_core::history::Repo::blame`: `git blame --line-porcelain`, given the shown text with
 `--contents -` in the work tree, so unsaved edits count). It is read off the UI thread, again
 when another file is shown or the text changed (checked every second). Hovering a line of the
-column names its commit's short hash and subject. In a shallow clone a line blamed on the commit
+column fills the lines of its commit and gives its subject, short hash, author, and date. In a shallow clone a line blamed on the commit
 the history starts at says "or earlier" (`Blamed::or_earlier`), and leads to no commit before it
 and no pull request. Clicking a line's entry shows what that commit
 changed in the file (`ShowCommit`).

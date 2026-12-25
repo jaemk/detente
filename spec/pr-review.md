@@ -715,18 +715,22 @@ changes (submitting, resolving, reactions, edits of comments on GitHub) need a c
 A run is read, approved, stopped, and started again without going to GitHub.
 
 Built: a tab of a run (`crates/detente-gui/src/run_page.rs`, read by `Client::action_run` in
-`crates/detente-core/src/github/actions.rs`): how it stands, its jobs with their steps and logs, and
-each environment it waits to deploy to, with who can approve it. Buttons approve or reject a
+`crates/detente-core/src/github/actions.rs`): how it stands, links to its workflow file, pull
+requests, and commit, how long it ran, its jobs with their steps and logs, its artifacts (which open
+in the browser: GitHub serves them to those signed in), and each environment it waits to deploy to,
+with who can approve it. A step opens the job's log at the line where it began
+(`Client::check_log_since`, by the times of the log's lines), and Show Log at the first error. Buttons approve or reject a
 deployment with a comment, let a run of a contributor new to the repository start, cancel the run,
-and start all of it, its failed jobs, or one job again. Rejecting, approving a deployment, and
+and start all of it, its failed jobs, or one job again. Those that start or stop a run are left out
+for a user without write access (`Client::can_write`), and shown when that could not be read. Rejecting, approving a deployment, and
 cancelling ask first. While the run goes on or waits, the shown tab of the focused app reads it
 again every 12 s, and sooner after it was acted on.
 
 ListRuns lists the repository's latest runs in the pull request list's place: all, those that wait
 for an approval, those that go on, and those that failed, and of these only one workflow's or the
-checked out branch's (`crates/detente-gui/src/pulls/runs.rs`). A pull request's Checks list the runs of its head that wait
-for an approval, with Review, and a check of GitHub Actions opens its run
-(`crates/detente-gui/src/diff/waiting_runs.rs`). A link to a run opens it (WORKSP-17), and an agent
+checked out branch's, each with how long it ran (`crates/detente-gui/src/pulls/runs.rs`). A pull
+request's Checks list the runs of its head that wait for an approval, with Review, and a check of
+GitHub Actions opens its run (`crates/detente-gui/src/diff/waiting_runs.rs`). A link to a run opens it (WORKSP-17), and an agent
 can show one (AGENT-12) but has no tool that approves. A tab of a run shows again after a restart.
 Approving a deployment needs the token's Deployments permission and the rest that of Actions; a
 refusal names it. Not verified against GitHub: approving or rejecting a deployment

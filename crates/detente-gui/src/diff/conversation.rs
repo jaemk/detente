@@ -1090,6 +1090,7 @@ impl DiffView {
                             repository: pull.repository.clone(),
                             job,
                             name: check.name.clone(),
+                            step: None,
                         };
                         Button::new(("check-log", i))
                             .ghost()

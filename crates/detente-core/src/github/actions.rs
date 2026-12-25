@@ -32,6 +32,10 @@ pub struct ActionRun {
     pub started_at: String,
     pub updated_at: String,
     pub url: String,
+    /// The workflow's file, from the repository's root.
+    pub file: Option<String>,
+    /// The repository's pull requests whose head it is of; none for one from a fork.
+    pub pulls: Vec<u64>,
 }
 
 impl ActionRun {
@@ -79,8 +83,30 @@ pub struct Job {
     pub started_at: Option<String>,
     pub completed_at: Option<String>,
     pub url: Option<String>,
-    /// Its steps, in order, each with its state.
-    pub steps: Vec<(String, String)>,
+    /// Its steps, in order.
+    pub steps: Vec<Step>,
+}
+
+/// A step of a job.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub name: String,
+    /// As [`ActionRun::state`].
+    pub state: String,
+    /// As [`Job::started_at`].
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
+}
+
+/// Files a run left.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Artifact {
+    pub id: u64,
+    pub name: String,
+    /// In bytes.
+    pub size: u64,
+    /// Whether GitHub no longer has it.
+    pub expired: bool,
 }
 
 /// An environment a run waits to deploy to.
@@ -103,6 +129,8 @@ pub struct RunPage {
     pub run: ActionRun,
     pub jobs: Vec<Job>,
     pub gates: Vec<Gate>,
+    /// What it left, once it ended, the first 100.
+    pub artifacts: Vec<Artifact>,
 }
 
 /// Which runs of a repository are listed.
@@ -171,6 +199,20 @@ fn some_text(value: &Value) -> Option<String> {
     value.as_str().filter(|t| !t.is_empty()).map(str::to_owned)
 }
 
+/// The line of `log`, each led by when it was written, where the step that started at `since`
+/// begins. That is to the second, in which the step before it may still have written.
+fn step_line(log: &str, since: &str) -> Option<usize> {
+    const SECOND: usize = "2026-01-02T03:04:05".len();
+    let since = since.get(..SECOND)?;
+    let at = |line: &str| (line.trim_start_matches('\u{feff}').get(..SECOND)).map(str::to_owned);
+    let lines: Vec<&str> = log.lines().collect();
+    let first = (lines.iter()).position(|line| at(line).is_some_and(|at| at.as_str() >= since))?;
+    let runs = (lines[first..].iter())
+        .take_while(|line| at(line).is_some_and(|at| at == since))
+        .position(|line| line.contains("##[group]Run "));
+    Some(first + runs.unwrap_or(0))
+}
+
 /// How a run, job, or step ended, else what it is doing.
 fn state(node: &Value) -> String {
     some_text(&node["conclusion"])
@@ -180,6 +222,8 @@ fn state(node: &Value) -> String {
 
 fn read_run(node: &Value) -> Option<ActionRun> {
     let workflow = text(&node["name"]);
+    let pulls = node["pull_requests"].as_array().into_iter().flatten();
+    let here = &node["repository"]["id"];
     Some(ActionRun {
         id: node["id"].as_u64()?,
         title: some_text(&node["display_title"]).unwrap_or_else(|| workflow.clone()),
@@ -195,6 +239,14 @@ fn read_run(node: &Value) -> Option<ActionRun> {
         started_at: some_text(&node["run_started_at"]).unwrap_or(text(&node["created_at"])),
         updated_at: text(&node["updated_at"]),
         url: text(&node["html_url"]),
+        // A reusable workflow's has its revision after it.
+        file: some_text(&node["path"])
+            .map(|path| path.split('@').next().unwrap_or_default().to_owned()),
+        // Of a fork's run some are the other repository's.
+        pulls: pulls
+            .filter(|pull| pull["base"]["repo"]["id"] == *here)
+            .filter_map(|pull| pull["number"].as_u64())
+            .collect(),
     })
 }
 
@@ -207,7 +259,23 @@ fn read_job(node: &Value) -> Option<Job> {
         started_at: some_text(&node["started_at"]),
         completed_at: some_text(&node["completed_at"]),
         url: some_text(&node["html_url"]),
-        steps: steps.map(|s| (text(&s["name"]), state(s))).collect(),
+        steps: steps
+            .map(|step| Step {
+                name: text(&step["name"]),
+                state: state(step),
+                started_at: some_text(&step["started_at"]),
+                completed_at: some_text(&step["completed_at"]),
+            })
+            .collect(),
+    })
+}
+
+fn read_artifact(node: &Value) -> Option<Artifact> {
+    Some(Artifact {
+        id: node["id"].as_u64()?,
+        name: text(&node["name"]),
+        size: node["size_in_bytes"].as_u64().unwrap_or(0),
+        expired: node["expired"].as_bool() == Some(true),
     })
 }
 
@@ -277,7 +345,31 @@ impl Client {
             }
             false => Vec::new(),
         };
-        Ok(RunPage { run, jobs, gates })
+        // The run is there without them.
+        let left = (!run.going() && !run.waits_to_start())
+            .then(|| self.read_actions(repository, &format!("runs/{id}/artifacts?per_page=100")));
+        let left = left.and_then(Result::ok).unwrap_or_default();
+        let artifacts = left["artifacts"].as_array().into_iter().flatten();
+        Ok(RunPage {
+            run,
+            jobs,
+            gates,
+            artifacts: artifacts.filter_map(read_artifact).collect(),
+        })
+    }
+
+    /// Whether the viewer can write to `repository`, as starting and stopping its runs takes.
+    pub fn can_write(&mut self, repository: &Repository) -> Result<bool, String> {
+        self.owns(repository)?;
+        let query = "query($owner: String!, $name: String!) { \
+             repository(owner: $owner, name: $name) { viewerPermission } }";
+        let variables = json!({ "owner": repository.owner, "name": repository.name });
+        let data = self.graphql(query, variables)?;
+        let permission = &data["repository"]["viewerPermission"];
+        Ok(matches!(
+            permission.as_str(),
+            Some("WRITE" | "MAINTAIN" | "ADMIN")
+        ))
     }
 
     /// The workflows of `repository` that are not disabled, by name, the first 100 of them.
@@ -345,8 +437,22 @@ impl Client {
 
     /// The log of job `job` as plain text, its lines' timestamps and colors left out.
     pub fn check_log(&mut self, repository: &Repository, job: u64) -> Result<String, String> {
+        self.check_log_since(repository, job, None)
+            .map(|(log, _)| log)
+    }
+
+    /// [`Self::check_log`], with its line, from 0, where the step that started at `since`
+    /// ([`Step::started_at`]) begins.
+    pub fn check_log_since(
+        &mut self,
+        repository: &Repository,
+        job: u64,
+        since: Option<&str>,
+    ) -> Result<(String, Option<usize>), String> {
         let log = self.ask_actions(repository, RestMethod::Get, &format!("jobs/{job}/logs"))?;
-        Ok(super::plain_log(&String::from_utf8_lossy(&log)))
+        let log = String::from_utf8_lossy(&log);
+        let line = since.and_then(|since| step_line(&log, since));
+        Ok((super::plain_log(&log), line))
     }
 
     /// Starts all jobs of run `run` again.
@@ -431,7 +537,14 @@ mod tests {
     fn a_run_is_read_with_its_jobs_and_what_it_waits_for() {
         let (mut client, sent) = client(|path| {
             Ok(match path.rsplit('/').next().unwrap() {
-                "9" => node(9, "waiting", None),
+                "9" => {
+                    let mut run = node(9, "waiting", None);
+                    run["path"] = json!(".github/workflows/release.yml@main");
+                    run["repository"] = json!({ "id": 1 });
+                    let pull = |number: u64, of: u64| json!({"number": number, "base": {"repo": {"id": of}}});
+                    run["pull_requests"] = json!([pull(12, 1), pull(3, 2)]);
+                    run
+                }
                 "pending_deployments" => json!([{"environment": {"id": 5, "name": "release"},
                     "wait_timer": 0, "current_user_can_approve": true, "reviewers": [
                         {"type": "User", "reviewer": {"login": "ann"}},
@@ -441,7 +554,9 @@ mod tests {
                      "started_at": "2026-01-02T00:00:00Z", "completed_at": "2026-01-02T00:01:00Z",
                      "html_url": "https://github.com/o/r/actions/runs/9/job/1",
                      "steps": [{"name": "checkout", "status": "completed",
-                                "conclusion": "success", "number": 1}]},
+                                "conclusion": "success", "number": 1,
+                                "started_at": "2026-01-02T00:00:01Z",
+                                "completed_at": "2026-01-02T00:00:03Z"}]},
                     {"id": 2, "name": "publish", "status": "waiting", "conclusion": null}]}),
             })
         });
@@ -449,10 +564,16 @@ mod tests {
         assert!(page.run.waits_to_deploy() && page.run.waits() && page.run.going());
         assert_eq!(page.run.actor.as_deref(), Some("bo"));
         assert_eq!((page.run.number, page.run.attempt), (7, 2));
+        let file = page.run.file.as_deref();
+        assert_eq!(file, Some(".github/workflows/release.yml"));
+        assert_eq!(page.run.pulls, [12], "of this repository");
         let states: Vec<_> = (page.jobs.iter())
             .map(|j| (j.name.as_str(), j.state.as_str(), j.steps.len()))
             .collect();
         assert_eq!(states, [("build", "success", 1), ("publish", "waiting", 0)]);
+        let step = &page.jobs[0].steps[0];
+        assert_eq!((&*step.name, &*step.state), ("checkout", "success"));
+        assert_eq!(step.completed_at.as_deref(), Some("2026-01-02T00:00:03Z"));
         assert_eq!(
             page.gates,
             [Gate {
@@ -472,14 +593,40 @@ mod tests {
     #[test]
     fn a_run_that_ended_waits_for_nothing() {
         let (mut client, sent) = client(|path| {
-            Ok(match path.ends_with("/3") {
-                true => node(3, "completed", Some("failure")),
-                false => json!({ "jobs": [] }),
+            Ok(match path.rsplit('/').next().unwrap() {
+                "3" => node(3, "completed", Some("failure")),
+                "artifacts?per_page=100" => json!({"artifacts": [
+                    {"id": 4, "name": "report", "size_in_bytes": 2048, "expired": false},
+                    {"id": 5, "name": "old", "size_in_bytes": 1, "expired": true}]}),
+                _ => json!({ "jobs": [] }),
             })
         });
         let page = client.action_run(&Repository::new("o", "r"), 3).unwrap();
         assert!(page.run.failed() && !page.run.waits() && !page.run.going());
-        assert_eq!(sent.lock().unwrap().len(), 2);
+        let left = |id, name: &str, size, expired| Artifact {
+            id,
+            name: name.into(),
+            size,
+            expired,
+        };
+        let left = [left(4, "report", 2048, false), left(5, "old", 1, true)];
+        assert_eq!(page.artifacts, left);
+        assert_eq!(sent.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_step_s_place_in_the_log_is_told_by_when_it_started() {
+        let log = "\u{feff}2026-01-02T00:00:01.1Z Set up\n\
+                   2026-01-02T00:00:03.1Z done\n\
+                   2026-01-02T00:00:03.5Z ##[group]Run make\n\
+                   2026-01-02T00:00:03.6Z made\n\
+                   2026-01-02T00:00:09.1Z Post job cleanup.\n";
+        let line = |second: u32| step_line(log, &format!("2026-01-02T00:00:{second:02}Z"));
+        assert_eq!(line(1), Some(0));
+        assert_eq!(line(3), Some(2), "after what the step before it wrote then");
+        assert_eq!(line(5), Some(4), "the next line, when it wrote none then");
+        assert_eq!(line(10), None);
+        assert_eq!(step_line(log, ""), None);
     }
 
     #[test]

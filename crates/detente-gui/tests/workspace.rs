@@ -4517,19 +4517,34 @@ fn a_tab_behind_another_is_checked_once_shown(cx: &mut TestAppContext) {
 }
 
 #[test]
-fn the_blame_column_labels_each_run_and_the_first_line_in_view() {
-    let labels = [("a", true), ("a", false), ("a", false), ("b", true)];
-    let labels: Vec<(String, bool)> = (labels.iter())
-        .map(|(text, first)| (text.to_string(), *first))
-        .collect();
-    let drawn = |top: usize| {
-        (top..labels.len())
-            .map(|row| detente_gui::code::history::label_of(&labels, row, top))
-            .collect::<Vec<_>>()
+fn the_blame_column_says_each_run_s_commit_and_that_of_the_first_line_in_view() {
+    use detente_gui::code::history::{Says, marks, says};
+    let line = |hash: &str, time: i64| detente_core::history::Blamed {
+        hash: hash.repeat(40),
+        author: "me".into(),
+        time,
+        summary: "s".into(),
+        path: "a".into(),
+        previous: None,
+        or_earlier: false,
     };
-    assert_eq!(drawn(0), [Some("a"), None, None, Some("b")]);
-    // The run starting above the view is still named.
-    assert_eq!(drawn(1), [Some("a"), None, Some("b")]);
+    let (old, new, mid) = (line("a", 1), line("b", 9), line("c", 5));
+    let lines = [&old, &old, &old, &new, &line("0", 99), &mid].map(Clone::clone);
+    let marked = marks(&lines);
+    let starts: Vec<usize> = marked.iter().map(|m| m.start).collect();
+    assert_eq!(starts, [0, 0, 0, 3, 4, 5]);
+    let recent: Vec<Option<f32>> = marked[2..].iter().map(|m| m.recent).collect();
+    assert_eq!(recent, [Some(0.), Some(1.), None, Some(0.5)]);
+    assert_eq!(marks(&lines[..2])[0].recent, Some(1.), "the only commit");
+
+    let drawn = |top: usize, rows: std::ops::Range<usize>| {
+        rows.map(|row| says(&marked, row, top)).collect::<Vec<_>>()
+    };
+    let (who, what) = (Some(Says::Who), Some(Says::What));
+    assert_eq!(drawn(0, 0..4), [who, what, None, who]);
+    // The run starting above the view is still named, also under a line the top cuts.
+    assert_eq!(drawn(1, 1..4), [who, what, who]);
+    assert_eq!(drawn(2, 1..4), [what, who, who]);
 }
 
 #[gpui::test]
