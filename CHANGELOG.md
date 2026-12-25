@@ -101,6 +101,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   when it is marked again. Each mark opened one more tab.
 - What was done (a push, a branch switched to, an issue opened) is said in green with a check. It looked like
   a warning.
+- The files marked viewed and the changes marked read in a work tree's diff are kept when detente quits.
 - The marks beside a diff shorter than the window are level with the lines they mark.
 - The settings tab lists its sections beside them, says what each setting does, and has the theme and font
   sizes as buttons in place of lists.

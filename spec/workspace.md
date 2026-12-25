@@ -454,7 +454,9 @@ Its files are marked viewed as a pull request's are (REVIEW-3): a check per file
 the list, only the files not viewed, and marking the shown one and going on. A mark keeps a hash
 of the file's text then (`diff/local_viewed.rs`): each check of the work tree compares the marked
 files whose size or time changed, off the UI thread, and one with another text shows as changed
-since viewed. The marks are kept by repository and base for the app's run, not on disk.
+since viewed. The marks are kept by the work tree's root and base, of the 100 diffs marked last,
+in `.trees/` with the copies of pull requests (`saved::TreeMarks`), so the diff has them after a
+restart.
 One from `HEAD` also stages, discards, and commits its changes (GITOPS-1, GITOPS-2).
 Keys, in the `Diff` key context (the single letters, space, and `?` in `DiffRows`, while no box
 in the diff has the focus):

@@ -1,7 +1,8 @@
 //! Copies of the pull requests read lately (ARCH-5), each a JSON file `OWNER/NAME/N.json`
 //! (`OWNER@HOST/NAME/N.json` for a host other than github.com) under `pulls/` beside
 //! `recent.json`, so one opens at once as it was read last. Only the user can
-//! read them: they hold what a private repository's pull requests say.
+//! read them: they hold what a private repository's pull requests say. What is marked in the diffs of
+//! work trees is in `.trees/` among them ([`TreeMarks`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,6 +10,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
+use crate::diff::StableHash;
 use crate::git::Repo;
 use crate::github::{self, Client, PullRequest, PullSummary, Repository};
 
@@ -173,6 +175,58 @@ pub fn read_hunks(dir: &Path, repository: &Repository, number: u64) -> Vec<ReadH
         .unwrap_or_default()
 }
 
+/// What is marked in the diff of a work tree from a base (WORKSP-8): the files viewed and the
+/// hunks read.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreeMarks {
+    /// The work tree's root.
+    pub root: PathBuf,
+    /// The revision the diff is from.
+    pub base: String,
+    /// The files marked viewed, each with the hash of its text then.
+    pub viewed: Vec<(PathBuf, u64)>,
+    pub read: Vec<ReadHunk>,
+}
+
+/// The file in `dir` of what is marked of the work tree at `root` from `base`. No owner's name
+/// starts with a dot ([`names`]).
+fn tree_file(dir: &Path, root: &Path, base: &str) -> PathBuf {
+    let mut name = StableHash::default();
+    name.add(root.as_os_str().as_encoded_bytes());
+    name.add(&[0]);
+    name.add(base.as_bytes());
+    dir.join(".trees").join(format!("{:016x}.json", name.0))
+}
+
+/// Keeps `marks` in `dir`, or drops what was kept when nothing is marked. Those of the 100 diffs
+/// marked last are kept.
+pub fn keep_tree_marks(dir: &Path, marks: &TreeMarks) -> Result<(), String> {
+    let path = tree_file(dir, &marks.root, &marks.base);
+    if marks.viewed.is_empty() && marks.read.is_empty() {
+        return write_list::<()>(&path, &[]);
+    }
+    let text = serde_json::to_vec(marks).map_err(|e| e.to_string())?;
+    write(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let trees = std::fs::read_dir(dir.join(".trees")).into_iter().flatten();
+    let trees = trees.filter_map(|entry| {
+        let path = entry.ok()?.path();
+        Some((path.metadata().ok()?.modified().ok()?, path))
+    });
+    let mut trees: Vec<(SystemTime, PathBuf)> = trees.collect();
+    trees.sort_by(|a, b| b.cmp(a));
+    for (_, path) in trees.iter().skip(KEPT) {
+        let _ = std::fs::remove_file(path);
+    }
+    Ok(())
+}
+
+/// What [`keep_tree_marks`] kept in `dir` of the work tree at `root` from `base`.
+pub fn tree_marks(dir: &Path, root: &Path, base: &str) -> Option<TreeMarks> {
+    let bytes = std::fs::read(tree_file(dir, root, base)).ok()?;
+    let marks: TreeMarks = serde_json::from_slice(&bytes).ok()?;
+    (marks.root == root && marks.base == base).then_some(marks)
+}
+
 /// Writes `bytes` to `path` for the user alone, in directories made for it.
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
@@ -300,6 +354,45 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_marked_of_a_work_tree_is_kept_by_its_root_and_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let (root, other) = (Path::new("/r"), Path::new("/s"));
+        let marks = |root: &Path, base: &str| TreeMarks {
+            root: root.into(),
+            base: base.into(),
+            viewed: vec![("a.rs".into(), u64::MAX)],
+            read: vec![ReadHunk {
+                path: "b.rs".into(),
+                hunk: 7,
+                lines: 2,
+            }],
+        };
+        assert_eq!(tree_marks(dir, root, "HEAD"), None);
+        keep_tree_marks(dir, &marks(root, "HEAD")).unwrap();
+        assert_eq!(tree_marks(dir, root, "HEAD"), Some(marks(root, "HEAD")));
+        assert_eq!(tree_marks(dir, root, "main"), None);
+        assert_eq!(tree_marks(dir, other, "HEAD"), None);
+        // With nothing marked, nothing is left behind.
+        let none = TreeMarks {
+            viewed: Vec::new(),
+            read: Vec::new(),
+            ..marks(root, "HEAD")
+        };
+        keep_tree_marks(dir, &none).unwrap();
+        keep_tree_marks(dir, &none).unwrap();
+        let kept = || std::fs::read_dir(dir.join(".trees")).unwrap().count();
+        assert_eq!(kept(), 0);
+        for base in 0..KEPT + 5 {
+            keep_tree_marks(dir, &marks(root, &base.to_string())).unwrap();
+        }
+        assert_eq!(kept(), KEPT);
+        // The copies of pull requests are counted apart.
+        save(dir, &copy(repository("o", "n"), 1)).unwrap();
+        assert_eq!(kept(), KEPT);
+    }
 
     fn repository(owner: &str, name: &str) -> Repository {
         Repository::new(owner, name)

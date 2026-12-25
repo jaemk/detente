@@ -217,6 +217,72 @@ fn files_of_a_work_tree_diff_are_marked_viewed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn what_is_marked_of_a_work_tree_outlives_the_app(cx: &mut TestAppContext) {
+    use detente_core::saved::{self, TreeMarks};
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let copies = tempfile::tempdir().unwrap();
+    let kept = copies.path().join("pulls");
+    cx.update(|cx| cx.set_global(detente_gui::diff::PullCopies(Some(kept.clone()))));
+    std::fs::write(dir.path().join("b.rs"), "b\n").unwrap();
+    let repo = detente_core::git::Repo::discover(dir.path()).unwrap();
+    let root = repo.root();
+    // What the last run left: of a.rs as it is, and of b.rs as it was then.
+    let hash = |text: &str| {
+        let mut hash = detente_core::diff::StableHash::default();
+        hash.add(&[1]);
+        hash.add(text.as_bytes());
+        hash.0
+    };
+    let a = std::fs::read_to_string(root.join("a.rs")).unwrap();
+    let left = TreeMarks {
+        root: root.to_path_buf(),
+        base: "HEAD".into(),
+        viewed: vec![("a.rs".into(), hash(&a)), ("b.rs".into(), hash("old\n"))],
+        read: Vec::new(),
+    };
+    saved::keep_tree_marks(&kept, &left).unwrap();
+
+    assert_eq!(run(cx, diff(dir.path(), "", None, None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let wait = |vcx: &mut VisualTestContext| {
+        vcx.executor().advance_clock(Duration::from_secs(3));
+        vcx.run_until_parked();
+    };
+    let marks = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let diff = w.workspace.read(cx).diff(1).unwrap().read(cx);
+            ["a.rs", "b.rs"].map(|path| diff.viewed(Path::new(path)).unwrap())
+        })
+    };
+    use detente_core::github::Viewed::{Dismissed, Unviewed, Viewed};
+    wait(vcx);
+    assert_eq!(marks(vcx), [Viewed, Dismissed]);
+
+    // What is marked now is what the next run has.
+    vcx.dispatch_action(detente_gui::ToggleViewed);
+    assert_eq!(marks(vcx), [Unviewed, Dismissed]);
+    wait(vcx);
+    let next = || {
+        let mut marks = saved::tree_marks(&kept, root, "HEAD").unwrap();
+        marks.viewed.sort();
+        marks
+    };
+    assert_eq!(next().viewed, left.viewed[1..]);
+
+    // Also when the tab is closed at once. Its only change read, a.rs is viewed.
+    vcx.dispatch_action(detente_gui::MarkChangeRead);
+    vcx.run_until_parked();
+    vcx.dispatch_action(detente_gui::CloseTab);
+    wait(vcx);
+    assert_eq!(next().viewed, left.viewed);
+    let read = next().read;
+    let read: Vec<_> = read.iter().map(|hunk| hunk.path.as_path()).collect();
+    assert_eq!(read, [Path::new("a.rs")]);
+}
+
+#[gpui::test]
 fn a_change_no_line_shows_is_named(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
