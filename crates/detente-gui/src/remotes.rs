@@ -117,7 +117,7 @@ impl Workspace {
                 this.syncing = false;
                 this.read_marks_now(cx);
                 match done {
-                    Ok(Pulled::Done(said)) => this.tell(said, cx),
+                    Ok(Pulled::Done(said)) => this.tell_done(said, cx),
                     Ok(Pulled::Conflicts) => this.show_conflicts_of(shown, window, cx),
                     Err(error) => this.tell_failed(error, cx),
                 }

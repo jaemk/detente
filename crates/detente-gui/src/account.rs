@@ -268,7 +268,7 @@ impl Workspace {
             let removed = cx.background_spawn(async move { service.sign_out() }).await;
             let _ = this.update(cx, |this, cx| {
                 match removed {
-                    Ok(()) => this.tell("signed out of GitHub", cx),
+                    Ok(()) => this.tell_done("signed out of GitHub", cx),
                     Err(error) => this.tell(format!("could not sign out: {error}"), cx),
                 }
                 changed(cx);

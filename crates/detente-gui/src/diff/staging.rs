@@ -677,16 +677,7 @@ impl DiffView {
         cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
             let _ = this.update_in(cx, |this, window, cx| match read {
-                Ok(files) if files.is_empty() => {
-                    this.loading = None;
-                    this.files = files;
-                    this.selected = 0;
-                    this.files_listed(cx);
-                    this.take_prepared(Prepared::or_empty(Ok(None)).0, None, false);
-                    this.lay_out_from_top();
-                    cx.notify();
-                }
-                Ok(files) => this.reload_with(files, window, cx),
+                Ok(files) => this.show_files(files, window, cx),
                 Err(error) => this.report(Err(error.to_string()), cx),
             });
         })

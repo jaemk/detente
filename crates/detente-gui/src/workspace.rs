@@ -410,6 +410,8 @@ pub struct Workspace {
     pub notice: Option<String>,
     /// A notice, and what its button opens.
     pub(crate) notice_more: Option<(String, Vec<NoticeMore>)>,
+    /// The notice last shown that says something was done: it is drawn as good news.
+    notice_done: Option<String>,
     /// Whether a fetch, pull, or push is under way (`sync`).
     pub(crate) syncing: bool,
     /// Takes a notice away after a while ([`Workspace::tell`]).
@@ -551,6 +553,7 @@ impl Workspace {
             pull_list: None,
             notice: None,
             notice_more: None,
+            notice_done: None,
             notice_leaves: None,
             syncing: false,
             signing_in: None,
@@ -848,15 +851,20 @@ impl Workspace {
             .map(|(_, more)| more.clone())
             .unwrap_or_default();
         let theme = cx.theme();
+        let good = self.notice_is_good();
+        let color = if good { theme.success } else { theme.warning };
         Some(
             h_flex()
                 .gap_2()
                 .px_3()
                 .py_1()
                 .text_sm()
-                .bg(theme.warning.opacity(0.15))
+                .bg(color.opacity(0.15))
                 .border_b_1()
                 .border_color(theme.border)
+                .when(good, |d| {
+                    d.child(Icon::from(IconName::CircleCheck).small().text_color(color))
+                })
                 .child(div().flex_1().min_w_0().child(notice))
                 .children(sign_in)
                 .children(more.into_iter().map(|more| {
@@ -911,6 +919,17 @@ impl Workspace {
             })
         });
         cx.notify();
+    }
+
+    /// [`Self::tell`] of something the user asked for that was done.
+    pub(crate) fn tell_done(&mut self, done: impl std::fmt::Display, cx: &mut Context<Self>) {
+        self.tell(done, cx);
+        self.notice_done = self.notice.clone();
+    }
+
+    /// Whether the notice bar says that something was done, not why something was not.
+    pub fn notice_is_good(&self) -> bool {
+        self.notice.is_some() && self.notice == self.notice_done
     }
 
     /// [`Self::tell`] of something that ran a while and failed: it stays until dismissed.
@@ -2343,16 +2362,35 @@ impl Workspace {
             self.tell("no repository is shown", cx);
             return;
         };
+        // What the diff in front is from, among what does not depend on the repository.
+        let shown = self.active_view().and_then(View::diff).map(|v| v.read(cx));
+        let shown = shown.filter(|diff| diff.local());
+        let from_head = shown.is_some_and(|diff| diff.base == "HEAD");
+        let from_review = shown.is_some_and(|diff| diff.since_reviewed);
         let read = move || {
             let branches = repo.branches().map_err(|e| e.to_string())?;
             let commits = repo.history(0, 50).map_err(|e| e.to_string())?;
-            Ok((branches, commits))
+            Ok((repo.last_reviewed_at(), branches, commits))
         };
         self.palette_read(
             "Compare the work tree with a branch or commit",
             "no branches or commits match",
             read,
-            |(branches, commits)| {
+            move |(reviewed, branches, commits)| {
+                let last = |action: Box<dyn gpui::Action>, title: &str, doc: String, is| {
+                    crate::palette::Entry::of(action, title.into(), Some(doc)).in_use(is)
+                };
+                let commit = commits.first().map(|c| {
+                    let doc = format!("{} {}", c.hash, c.subject);
+                    last(Box::new(crate::ShowChanges), "Last commit", doc, from_head)
+                });
+                let review = reviewed.and_then(|at| {
+                    let at = jiff::Timestamp::from_second(at).ok()?.to_string();
+                    let doc = crate::chrome::when(&at, jiff::Timestamp::now());
+                    let action = Box::new(crate::ChangesSinceReviewed);
+                    Some(last(action, "Last review", doc, from_review))
+                });
+                let first: Vec<_> = commit.into_iter().chain(review).collect();
                 let entry = |rev: String, title: String, doc: String| {
                     let action = crate::CompareWithRevision { rev };
                     crate::palette::Entry::new(action, title, Some(doc)).found_by_doc()
@@ -2364,7 +2402,8 @@ impl Workspace {
                     let date = crate::code::history::date(c.time);
                     entry(c.hash, title, format!("commit: {date} {}", c.author))
                 });
-                Ok((branches.chain(commits).collect(), None))
+                let entries = first.into_iter().chain(branches).chain(commits);
+                Ok((entries.collect(), None))
             },
             window,
             cx,
@@ -2855,12 +2894,14 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
+        // One since the last review is one also when the work tree was marked again.
+        let since_reviewed = read.as_ref().is_some_and(|read| read.since_reviewed);
         let existing = self.find_tab(pane, cx, |view, cx| {
             view.diff().is_some_and(|v| {
                 let v = v.read(cx);
                 v.pull.is_none()
                     && v.repo().root() == repo.root()
-                    && v.base == base
+                    && (v.base == base || since_reviewed && v.since_reviewed)
                     && v.rev == rev
                     && v.scope == scope
             })
@@ -2869,6 +2910,10 @@ impl Workspace {
             Some((pane, index, id, view)) => {
                 if let Some(view) = view.diff() {
                     view.update(cx, |view, cx| match read {
+                        Some(read) if view.base != base => {
+                            view.start_from_review(base, Ok(read.files), window, cx);
+                            Ok(())
+                        }
                         Some(read) => {
                             view.reload_with(read.files, window, cx);
                             Ok(())
@@ -4793,6 +4838,9 @@ fn label(view: &View, cx: &gpui::App) -> String {
             if view.label.is_none() && view.base == "HEAD" && view.rev.is_none() {
                 return format!("Changes ({scope})");
             }
+            if view.since_reviewed {
+                return format!("Since review ({scope})");
+            }
             format!("{scope} ({})", view.revs())
         }
         View::Conflicts(view) => view.read(cx).label(),
@@ -5354,8 +5402,10 @@ impl Render for Workspace {
                 match copied {
                     Ok((url, unpushed)) => {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(url));
-                        let said = unpushed.map_or("copied the link to GitHub".into(), not_pushed);
-                        this.tell(said, cx);
+                        match unpushed.map(not_pushed) {
+                            Some(said) => this.tell(said, cx),
+                            None => this.tell_done("copied the link to GitHub", cx),
+                        }
                     }
                     Err(error) => this.tell(error, cx),
                 }
@@ -5390,8 +5440,8 @@ impl Render for Workspace {
                     }
                 }),
             )
-            .on_action(cx.listener(|this, _: &crate::MarkReviewed, _, cx| {
-                if let Err(error) = this.mark_reviewed(cx) {
+            .on_action(cx.listener(|this, _: &crate::MarkReviewed, window, cx| {
+                if let Err(error) = this.mark_reviewed(window, cx) {
                     this.tell(error, cx);
                 }
             }))

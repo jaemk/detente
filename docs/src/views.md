@@ -136,7 +136,7 @@ A highlight marks lines or a range of characters, with a style (focus, info, war
 
 ## Review snapshots
 
-Review > Mark Work Tree Reviewed (`secondary-alt-r`) records the work tree as reviewed. Review > Changes Since Reviewed (or `detente diff reviewed`) then shows what changed since you last looked, so reviewing an agent's work is incremental. Review > Show Changes (or `detente diff`) shows the work tree's changes from `HEAD`. Review > Compare With... lists the branches, most recently committed to first, and the last 50 commits; choosing one shows the work tree's changes from where it and `HEAD` meet (their merge base), so a branch shows what you changed since you left it.
+Review > Mark Work Tree Reviewed (`secondary-alt-r`) records the work tree as reviewed. Review > Changes Since Reviewed (or `detente diff reviewed`) then shows what changed since you last looked, so reviewing an agent's work is incremental; marking it again starts that diff over. Review > Show Changes (or `detente diff`) shows the work tree's changes from `HEAD`. Review > Compare With..., or a click on the revisions in the diff's header, lists the last commit, the last review, the branches, most recently committed to first, and the last 50 commits; choosing one shows the work tree's changes from where it and `HEAD` meet (their merge base), so a branch shows what you changed since you left it.
 
 ## Command palette
 

@@ -895,8 +895,10 @@ impl Workspace {
             format!("Opened pull request #{number}, but could not add {failed}")
         });
         let Some(list) = waiting else {
-            let opened = failed.unwrap_or_else(|| format!("Opened pull request #{number}."));
-            self.tell(opened, cx);
+            match failed {
+                Some(failed) => self.tell(failed, cx),
+                None => self.tell_done(format!("Opened pull request #{number}."), cx),
+            }
             return;
         };
         list.creating = false;

@@ -438,7 +438,8 @@ versions (`detente_core::diff`, patience line diff) as virtualized rows: each ro
 in the old and new version, removed lines filled red and added lines green with a bar at their
 edge, syntax highlighting, the counts of removed and added lines, and the cursor's row outlined
 (moved by keys or a click) with its line numbers in each version below. Selected rows (the cursor's when none are) copy to the clipboard as text. A strip beside
-the rows marks each run of removed or added rows and the cursor, in proportion to the file;
+the rows marks each run of removed or added rows and the cursor, in proportion to the file, or level
+with the rows of one shorter than the view;
 clicking a mark goes to its rows. Dragging over rows' text selects the text from where the button went down to the mouse, within a line or across rows, filled in the selection color; it copies, and reads in `get_selection`, in place of the rows, and moving the cursor or selecting rows ends it. A file missing on one side diffs as
 empty there; one that is not text shows why. A submodule diffs as the commit it was at and the
 one it is at (`Repo::submodule_change`), an empty file says so, and one that became another kind
@@ -565,22 +566,26 @@ files are listed again, or the work tree's file changed since.
 ## WORKSP-9 Review snapshots
 
 Marking the work tree reviewed records a snapshot: a commit of the work tree, built in a copy of
-the index (which changes nothing), kept under `refs/detente/reviewed/`. A diff from the
+the index (which changes nothing), kept as a ref of the work tree's own. A diff from the
 last snapshot to the work tree shows what changed since the user last looked, so review of an
 agent's work is incremental.
 
 Built: `Repo::mark_reviewed` and `Repo::last_reviewed` (`crates/detente-core/src/git.rs`). The
 snapshot is `HEAD` when the work tree matches it, holds untracked files that are not ignored,
 and is kept as
-`refs/detente/reviewed/last` with a reflog of the earlier ones. The command `mark_reviewed`
+`refs/worktree/detente/reviewed` with a reflog of the earlier ones. The command `mark_reviewed`
 (and the MCP tool, AGENT-8) records one, and a diff with base `reviewed` (unless a revision has
 that name) is from the last snapshot (`crates/detente-gui/tests/diff.rs`). The window's
 `MarkReviewed` action (secondary-alt-r, and Mark Work Tree Reviewed in the Review menu) records one for the
-shown view's repository and lists it in the activity list. `ChangesSinceReviewed` (Changes Since
+shown view's repository, says so in the notice bar, and lists it in the activity list.
+A diff from the last snapshot is named as that (`last review..work tree`, `Since review (NAME)`,
+`DiffView::since_reviewed`) and stays from the last one: when the work tree is marked again, here, by
+an agent, or from the shell, it starts over from there. `ChangesSinceReviewed` (Changes Since
 Reviewed) diffs that repository's work tree from the last snapshot and `ShowChanges` (Show
 Changes) from `HEAD`, read off the UI thread and listed in the activity list; nothing changed
 shows in the notice bar (`Workspace::show_changes`). `detente diff` (CLI-13) does the same from
-the shell. `CompareWith` (Compare With...) lists the repository's branches, most recently
+the shell. `CompareWith` (Compare With..., or a click on the revisions in the header of a work tree
+diff) lists the last commit, the last review and when it was, the repository's branches, most recently
 committed to first, and `HEAD`'s last 50 commits, each with its date and author, in the palette's
 picker (`Repo::branches`, `Repo::history`), which opens at once and says `reading...` until they are
 read off the UI thread (`Workspace::palette_read`, as the lists of History, branches, and stashes);
