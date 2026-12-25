@@ -4,7 +4,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use detente_core::command::{Command, Outcome, Place, ProposalStatus, Request, Style, Target};
+use detente_core::command::{
+    Command, OperationStep, Outcome, Place, ProposalStatus, Request, Style, Target,
+};
 use detente_core::git::Repo;
 use gpui::{AnyWindowHandle, App, AsyncApp, Entity, Global, Window};
 
@@ -93,6 +95,10 @@ pub async fn run(
     };
     if let Read::Conflicts(repo) = &read {
         open_conflicts(repo.root(), request.target, cx).await?;
+        if stage_conflicts(repo, &request.command, cx).await? {
+            let repo = repo.root().to_path_buf();
+            request.command = Command::GetConflicts { repo };
+        }
     }
     let mut opened = None;
     if cx.update(|cx| opens_window(&request, cx)) {
@@ -186,6 +192,42 @@ async fn open_conflicts(root: &Path, target: Target, cx: &mut AsyncApp) -> Resul
     .map(drop)
 }
 
+/// Stages in the open conflict view of `repo` what `command` does before it is answered, off the
+/// UI thread: the file marked resolved, or the resolved files before the operation goes on.
+/// Whether that was all of `command`, whose answer is then the conflicts.
+async fn stage_conflicts(
+    repo: &Repo,
+    command: &Command,
+    cx: &mut AsyncApp,
+) -> Result<bool, String> {
+    let (staging, all) = match command {
+        Command::MarkResolved { path, .. } => {
+            let path = within(repo, path)?;
+            let view = cx.update(|cx| view_of(repo, cx))?;
+            let marking = cx.update(|cx| view.update(cx, |view, cx| view.mark_path(&path, cx)));
+            (marking, true)
+        }
+        Command::StepOperation {
+            step: OperationStep::Continue,
+            ..
+        } => {
+            let view = cx.update(|cx| view_of(repo, cx))?;
+            let staging = cx.update(|cx| view.update(cx, |view, cx| view.stage_resolved(cx)));
+            (staging, false)
+        }
+        _ => return Ok(false),
+    };
+    staging.await.map(|()| all)
+}
+
+/// The open conflict view of `repo`.
+fn view_of(repo: &Repo, cx: &App) -> Result<Entity<crate::conflicts::ConflictView>, String> {
+    crate::conflicts::view_of(repo.root(), cx).ok_or(format!(
+        "no conflict view is open for {}",
+        repo.root().display()
+    ))
+}
+
 /// The open conflict view of the repository `read` found for a conflict command.
 fn conflict_view(
     read: Read,
@@ -194,10 +236,7 @@ fn conflict_view(
     let Read::Conflicts(repo) = read else {
         return Err("the repository was not read".into());
     };
-    let view = crate::conflicts::view_of(repo.root(), cx).ok_or(format!(
-        "no conflict view is open for {}",
-        repo.root().display()
-    ))?;
+    let view = view_of(&repo, cx)?;
     Ok((repo, view))
 }
 
@@ -540,6 +579,10 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         // Wait for a language server, so only [`run`] takes them.
         Command::Symbol { .. } | Command::Diagnostics { .. } => {
             Err("language server questions run only through the app's socket".into())
+        }
+        // Stages the file off the UI thread, so only [`run`] takes it.
+        Command::MarkResolved { .. } => {
+            Err("mark_resolved runs only through the app's socket".into())
         }
         Command::Start { path, from } => {
             let opening = crate::Start::new(path.as_deref()).asked_in(from).open(cx);
@@ -971,14 +1014,6 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             let path = within(&repo, &path)?;
             view.update(cx, |view, cx| {
                 view.take(&path, conflict, take, text, cx)?;
-                Ok(view.conflicts_state())
-            })
-        }
-        Command::MarkResolved { path, .. } => {
-            let (repo, view) = conflict_view(read, cx)?;
-            let path = within(&repo, &path)?;
-            view.update(cx, |view, cx| {
-                view.mark_path(&path, cx)?;
                 Ok(view.conflicts_state())
             })
         }

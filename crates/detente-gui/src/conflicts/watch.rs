@@ -44,8 +44,8 @@ impl ConflictView {
     }
 
     /// Reads the unmerged files again off the UI thread when the index changed since it was
-    /// last checked, unless a step is running, which reads them itself. The task ends once
-    /// they are taken in.
+    /// last checked, unless files are being staged or a step is running. The task ends once they
+    /// are taken in.
     pub fn check_index(&mut self, cx: &mut Context<Self>) -> Option<Task<()>> {
         if self.busy {
             return None;
@@ -83,8 +83,9 @@ impl ConflictView {
         operation: Option<Operation>,
         sides: (Option<String>, Option<String>),
     ) {
-        // A step started meanwhile reads them itself.
+        // Checked again once what started meanwhile is done.
         if self.busy {
+            self.index_stamp = None;
             return;
         }
         if operation != self.operation || sides != self.sides {

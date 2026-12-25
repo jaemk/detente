@@ -324,6 +324,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `get_review` left out the pending review's comments on removed lines, and all but the first reply in a thread.
 - Applying a stash while files have conflicts, when git applies nothing, showed those conflicts as if they were
   the stash's. It is refused, saying so.
+- Continue and Mark resolved in the conflict view held up the window while git staged the files, longer the more
+  files there were.
 
 ## [0.16.0] - 2026-12-24
 

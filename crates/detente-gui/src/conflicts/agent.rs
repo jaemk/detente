@@ -9,7 +9,7 @@ use detente_core::command::{
 };
 use detente_core::git::Keep;
 use detente_core::resolution::{Choice, Cursor, Region, State};
-use gpui::{App, Context, Entity, Global, WeakEntity};
+use gpui::{App, Context, Entity, Global, Task, WeakEntity};
 
 use super::{ConflictView, ResultEdit, Step};
 
@@ -195,14 +195,16 @@ impl ConflictView {
     }
 
     /// Shows `path` and marks it resolved as the user would (CONFLI-5): written and staged when
-    /// no conflict of it is open, and a file edited by hand only when marked a second time.
-    /// Refused with the status, which says why.
-    pub fn mark_path(&mut self, path: &Path, cx: &mut Context<Self>) -> Result<(), String> {
-        let file = self.file_of(path)?;
+    /// no conflict of it is open, and a file edited by hand only when marked a second time. The
+    /// task ends once that is done; refused with the status, which says why.
+    pub fn mark_path(&mut self, path: &Path, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+        let file = match self.file_of(path) {
+            Ok(file) => file,
+            Err(why) => return Task::ready(Err(why)),
+        };
         self.select_file(file);
-        let marked = self.mark_file(file);
         cx.notify();
-        marked
+        self.mark_file(file, cx)
     }
 
     /// Continues, skips, or aborts the operation in progress as the user would (GITOPS-6),
