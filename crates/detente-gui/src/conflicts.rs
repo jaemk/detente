@@ -1662,8 +1662,8 @@ impl ConflictView {
         Some((display_numbers(text, show, first), digits))
     }
 
-    /// What ours and theirs changed from the base in region `region` of file `file`, read once;
-    /// none in unchanged text.
+    /// What ours and theirs changed from the base in region `region` of file `file`, or where the
+    /// base has nothing, what differs between them; read once. None in unchanged text.
     pub fn side_changes(&mut self, file: usize, region: usize) -> SideChanges {
         let Some(r) = (self.session.files.get(file)).and_then(|f| f.regions.get(region)) else {
             return SideChanges::default();
@@ -1673,10 +1673,11 @@ impl ConflictView {
         }
         (self.changes.entry((file, region)))
             .or_insert_with(|| {
-                let base = r.base();
+                // Text both added is all new: what differs in it is told apart.
+                let from = |other| if r.base().is_empty() { other } else { r.base() };
                 (
-                    Diff::changed_from(base, r.ours()),
-                    Diff::changed_from(base, r.theirs()),
+                    Diff::changed_from(from(r.theirs()), r.ours()),
+                    Diff::changed_from(from(r.ours()), r.theirs()),
                 )
             })
             .clone()

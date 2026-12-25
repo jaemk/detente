@@ -114,6 +114,12 @@ fn each_side_s_changes_from_the_base_are_found(cx: &mut TestAppContext) {
         assert_eq!(changed(v, 0), (vec!["A".into()], vec!["C".into()]));
         assert_eq!(changed(v, 1), (vec![], vec![]), "unchanged");
         assert_eq!(changed(v, 2), (vec!["2".into()], vec!["3".into()]));
+
+        // In a file both added, what differs between them.
+        v.session.files[0] =
+            FileResolution::new("two".into(), "", "same\nx = 2\n", "same\nx = 3\n");
+        assert_eq!(changed(v, 0), (vec![], vec![]));
+        assert_eq!(changed(v, 1), (vec!["2".into()], vec!["3".into()]));
     });
 }
 

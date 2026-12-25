@@ -21,7 +21,7 @@ In the app, marking resolved a file you have edited asks first: mark it resolved
 
 ## The magic wand
 
-A region only one side changed takes that side, and a region both sides changed identically takes the change. A region both changed differently is a conflict.
+A region only one side changed takes that side, and a region both sides changed identically takes the change. A region both changed differently is a conflict. When both added a file, or text in the same place, the lines both have are taken, and each place they differ is a conflict, as in git.
 
 The wand then re-merges each conflict by words (runs of word characters, runs of whitespace, single other characters) and settles it when the finer merge has no conflicts. For example, ours changes a parameter's type and theirs changes the return type on the same line.
 
@@ -29,7 +29,7 @@ The wand then re-merges each conflict by words (runs of word characters, runs of
 
 Run `detente` with no command in a repository with unmerged files to open it, or open the repository from a window (File > Open Folder...). A pull request that conflicts with its base opens it too, with [Resolve conflicts](review.md#reviewing) in its Actions. It is a tab of the workspace window, beside the file tree and any code, diff, or pull request tabs, and agent questions and tours show in the side panel next to it.
 
-Ours, the result, and theirs side by side in one scroll, ours and theirs headed by their branch (or the commit, e.g. the one a rebase is replaying), with the file list showing each file's count of open conflicts in red, a check when none are open, or a double check once it is staged. Each side's lines are numbered as in its own file (an unresolved conflict counts as ours in the result). What each side changed from the base is filled, ours in green and theirs in blue. An open conflict has Ours, Theirs, and Both buttons over its result. `alt-shift-b` (or the toolbar's Base) shows the merge base as a column left of ours. Unchanged text longer than 8 lines shows its first and last 3.
+Ours, the result, and theirs side by side in one scroll, ours and theirs headed by their branch (or the commit, e.g. the one a rebase is replaying), with the file list showing each file's count of open conflicts in red, a check when none are open, or a double check once it is staged. Each side's lines are numbered as in its own file (an unresolved conflict counts as ours in the result). What each side changed from the base is filled, ours in green and theirs in blue; in text both added, what differs between them. An open conflict has Ours, Theirs, and Both buttons over its result. `alt-shift-b` (or the toolbar's Base) shows the merge base as a column left of ours. Unchanged text longer than 8 lines shows its first and last 3.
 
 ![The conflict view with three regions, each shown as ours, the result, and theirs](images/conflicts.png)
 

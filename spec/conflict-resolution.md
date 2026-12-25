@@ -35,7 +35,8 @@ changes; `conflicts::display_styles` keeps the styles of the lines collapsed unc
 shows). In each region that is not unchanged text, what ours and theirs changed from the base
 is filled, ours in green and theirs in blue, over the syntax colors: the words that differ in
 each line that replaced a line of the base, and lines added whole (`Diff::changed_from`, read
-once per region, `ConflictView::side_changes`). ToggleBase (alt-shift-b, the toolbar's Base,
+once per region, `ConflictView::side_changes`); where the base has nothing, what differs between
+the two. ToggleBase (alt-shift-b, the toolbar's Base,
 or Conflicts > Show Base) shows the merge base as a column left of ours, highlighted and
 numbered as the others, its conflict rows a lighter fill; a definition opened from it is
 looked up in the base's revision (a merge's merge base, the commit a revert undoes, else the
@@ -48,7 +49,15 @@ side changed takes that side; a region both sides changed identically takes the 
 region both changed differently is a conflict. Changes from different sides that touch (no
 unchanged line between them) are one region, as in git.
 
-`Merge::magic_wand` then re-merges each conflict by words (runs of word characters, runs of
+Text both sides added in one place, such as a whole file, has nothing in the base to compare with.
+It is split as `git merge-file` splits it: lines both have are taken, and each place they differ is
+a conflict with an empty base. Lines both have between two such conflicts stay in one with them
+when they are 3 or fewer, or have no letter or digit (test
+`text_both_sides_added_conflicts_where_it_differs`). A conflict with text in its base is not split,
+as which of the base's lines go with each part is not known.
+
+`Merge::magic_wand` then re-merges each conflict, except text only one side has where the base has
+none, by words (runs of word characters, runs of
 whitespace, and single other characters) and settles it when the finer merge has no conflicts,
 e.g. ours changes a parameter's type and theirs changes the return type on the same line.
 

@@ -270,7 +270,8 @@ such thread, and a reply while a comment or review is being sent
 (CONFLI-1), opening one in the window the command names (WORKSP-3), else a new one, when none
 is open, and is refused when it has no unmerged files: the
 operation in progress, the open count, each file's conflicts (number, the result line it starts
-on, ours, base, theirs, what settled it, and its result), the files that are not text, and the
+on, ours, base, theirs, what settled it, and its result; a file both sides added has one for each
+place they differ, CONFLI-3), the files that are not text, and the
 status line. `resolve_conflict` settles a conflict there as the toolbar or result editor would
 (a side, both in either order, the base, the magic wand, or text), or reopens it, without
 writing the file; it is refused for a file that is not unmerged, a conflict that is not there,

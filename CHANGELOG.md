@@ -342,6 +342,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   while you work in its window: your next key acted on another conflict than the one you were at.
 - A result edited in the conflict view, or set by an agent, keeps the CRLF line breaks of the file, as do
   the markers `detente resolve` leaves in one. The lines typed ended in LF.
+- A file both sides added, or text both put in one place, has a conflict for each place they differ, as
+  git shows it. All of it was one conflict, and all of it was filled as changed.
 
 ## [0.16.0] - 2026-12-24
 
