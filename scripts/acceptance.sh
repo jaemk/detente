@@ -148,7 +148,7 @@ scenario_open() {
   focus
   key ctrl+Home Down Down End ctrl+Left ctrl+Left shift+F12
   sleep 1
-  shot references "over the top of the editor (the code does not move), a shadowed box about 60% of its height titled '61 references to u32' with src/lib.rs as a bold heading with its count (src/new.rs is further down, out of view: the list scrolls inside the box and nothing is drawn below it), the lines of each under it indented, in the code font, with their numbers right-aligned (line:column, e.g. 3:14 and 3:22, where a line holds u32 twice), the first row highlighted; to its right a numbered preview of the lines around the highlighted row, the row's own line filled"
+  shot references "over the top of the editor (the code does not move), a shadowed box about 60% of its height titled '61 references to u32' with lib.rs, a file icon before it and src after it, as a bold heading with its count (src/new.rs is further down, out of view: the list scrolls inside the box and nothing is drawn below it), the lines of each under it indented, in the code font, with their numbers right-aligned (line:column, e.g. 3:14 and 3:22, where a line holds u32 twice), the first row highlighted; to its right, over half the box, a numbered preview in syntax colors of the lines around the highlighted row, the row's own line filled"
   key Escape
   # The file tree on the left: src open (it holds the shown file), collapsed to a strip by the key.
   shot file-tree "on the left, a 'Files' panel with Expand, Collapse, Refresh and '<': 'v src/' with lib.rs (filled, the shown file) and new.rs indented under it, then the repository's other files; the code view takes the rest"
@@ -162,7 +162,7 @@ scenario_open() {
   key ctrl+shift+F
   gui type "new"
   sleep 1
-  shot find "over the top of the editor (the code does not move), a shadowed box titled '1 file named, 1 line in 1 file' with a box holding 'new' under it; a 'File names' heading with src/new.rs, then a heading for src/new.rs with its line under it, the first row highlighted; to its right a numbered preview of the highlighted row's lines"
+  shot find "over the top of the editor (the code does not move), a shadowed box titled '1 file named, 1 line in 1 file' with a box holding 'new' under it; a 'File names' heading with new.rs and src after it, then a heading for new.rs in src with its line under it, the first row highlighted; to its right a numbered preview of the highlighted row's lines in syntax colors"
   key Escape
   # The side panel holds only the activity, so it starts hidden: its '<' at the strip's top.
   gui click 1486 112

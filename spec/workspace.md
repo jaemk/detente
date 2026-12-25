@@ -395,8 +395,10 @@ reason in the notice bar. Without PATH, outside a repository: the welcome page.
 File > Open File... (secondary-o) and Open Folder... (secondary-k secondary-o) ask for a path in
 the system's dialog and open it the same way, in the window they were chosen in (a repository
 with conflicts in a conflict tab). What stops it shows in a bar over the panes until the next
-open or a click on its close button. An empty pane shows the welcome page: buttons for Open
-Folder... and Open File..., the repositories shown lately (before any was, two next steps:
+open or a click on its close button. An empty pane shows the welcome page
+(`crates/detente-gui/src/welcome.rs`): buttons for Open Folder... and Open File..., in a window with a
+repository what to do in it (Find Files and Text, Uncommitted Changes, Pull Requests, Commit Graph),
+the other repositories shown lately (before any was, two next steps:
 signing in to GitHub, or whose account is, and `claude mcp add detente -- detente mcp` with
 Copy, `first_run.rs`), the pull requests of any repository on github.com that wait for the user's
 review, and Open Pull Request, Issue, or Link... (`OpenLink`, WORKSP-17), Settings, and Documentation, each
@@ -406,6 +408,11 @@ there are when there are more. They are read when the page is drawn and what was
 minutes old, and again when another account is used; without any, or a token, the page does not
 mention them. A click opens one as its link does (WORKSP-17), offering to clone a repository in no
 folder known (`crates/detente-gui/src/requests.rs`, `crates/detente-gui/tests/requests.rs`).
+
+Questions (`Window::prompt`: unsaved edits, deleting a branch, and the like) are the system's dialogs on
+macOS. Linux has none, so they are drawn over the window as the app's panels are
+(`crates/detente-gui/src/prompts.rs`): the first answer is chosen, tab and the arrows choose another
+(context `Question`), enter gives it, escape gives Cancel, and nothing under it takes clicks.
 
 Built: `Workspace::open_repository` and `start::open_window` in
 `crates/detente-gui/src/start.rs` (`crates/detente-gui/tests/workspace.rs`). `Workspace::open_path` and `Workspace::choose_and_open` take a path from the dialog.

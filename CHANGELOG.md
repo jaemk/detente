@@ -36,6 +36,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   View > Appearance, with the theme and the fonts.
 - Menus check what is on: the panels, Side by Side, Wrap Lines, Blame, and the like.
 - With a menu open, the mouse over another's name, or left and right, shows that one (Linux).
+- With every tab closed, the welcome page lists what to do in the repository: find files and text, its
+  uncommitted changes, its pull requests, and its commit graph, with their keys.
 
 ### Changed
 
@@ -68,6 +70,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Find Everywhere lists the first 8 files over the lines found, and the rest on Show all. Letters apart
   match a path, or an entry of the command palette's lists, only near each other or at the starts of its
   parts: a common word matched most long ones.
+- Questions asked before something is lost look like the app's other panels on Linux, and take keys:
+  `tab` and the arrows choose, `enter` answers, and `escape` cancels. Their text was cut, only the mouse
+  answered them, and clicks went through to what was under them.
 - Compare With gives each commit's date and author.
 - Compare With, History, and the lists of branches and stashes open at once, saying they are read, and
   take what is typed meanwhile. Nothing showed until they were read, and keys went to the view.

@@ -617,7 +617,7 @@ pub fn checks_mark(state: Option<&str>, cx: &App) -> Option<impl IntoElement + u
 /// A panel named `title` to show with [`over_window`], which has the keys while `focus` does.
 pub(crate) fn panel(
     id: &'static str,
-    title: &'static str,
+    title: impl IntoElement,
     width: gpui::Pixels,
     focus: &gpui::FocusHandle,
     cx: &App,
