@@ -170,7 +170,7 @@ k = "LineUp"
 
 Showing a work tree file starts its language's server (see [Code and diff views](views.md#language-servers)). `[lsp.servers]` replaces a language's default command, by the language's name; an empty list starts none. A language name it does not know is an error like an unknown key. A server that fails to start is logged and not tried again until Restart Language Server or the next start of the app; one that stops is started again, at most 3 times in 5 minutes. Changes apply to servers started after them.
 
-`[lsp.settings.NAME]` configures the server of a language, in the names its documentation uses, e.g. `rust-analyzer.check.command = "clippy"` under `[lsp.settings.rust]`. The table is sent as JSON when the server starts and answers its `workspace/configuration` requests by section. Restart Language Server applies a change to a running server. Settings... beside a language in the settings tab edits its table.
+`[lsp.settings.NAME]` configures the server of a language, in the names its documentation uses, e.g. `rust-analyzer.check.command = "clippy"` under `[lsp.settings.rust]`. The table is sent as JSON when the server starts and answers its `workspace/configuration` requests by section. Restart Language Server applies a change to a running server. rust-analyzer is given `workspace.symbol.search` with `kind = "all_symbols"` and `limit = 500` for [Go to symbol](views.md#code-view), unless the table sets them. Settings... beside a language in the settings tab edits its table.
 
 `lsp.dont_ask` lists programs that are not offered to be installed. Don't Ask Again in the bar adds to it, and Offer Again in the settings tab takes one out.
 

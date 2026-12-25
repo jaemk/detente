@@ -276,6 +276,91 @@ fn workspace_symbols_take_both_answer_shapes_in_the_work_tree() {
     );
 }
 
+#[test]
+fn servers_are_asked_for_symbols_at_once_and_exact_names_come_first() {
+    let dir = work_tree();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let server = |names: &'static [&'static str]| {
+        let (asked, b) = (asked.clone(), dir.path().join("b.rs"));
+        let (client, _) = fake(dir.path(), "utf-16", move |method, _| {
+            if method != "workspace/symbol" {
+                return Some(Value::Null);
+            }
+            // Each answers once both were asked.
+            asked.fetch_add(1, Ordering::SeqCst);
+            let deadline = Instant::now() + WAIT;
+            while asked.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let symbol = |name| json!({"name": name, "kind": 12, "location": place(&b, 0, 0)});
+            Some(names.iter().map(symbol).collect())
+        });
+        Arc::new(client)
+    };
+    let clients = [
+        server(&["t_a_r", "restart", "Target", "tar_all"]),
+        server(&["start", "tar", "archive.Tar"]),
+    ];
+    let named = |limit| -> Vec<String> {
+        let found = workspace_symbols(&clients, "tar", limit, WAIT / 2).unwrap();
+        found.into_iter().map(|d| d.name).collect()
+    };
+    let all = [
+        "tar",
+        "archive.Tar",
+        "Target",
+        "tar_all",
+        "start",
+        "restart",
+        "t_a_r",
+    ];
+    assert_eq!(named(10), all);
+    assert_eq!(named(2), all[..2], "cut");
+
+    assert!(workspace_symbols(&[], "tar", 10, WAIT).is_none());
+    for client in &clients {
+        client.notify("exit", Value::Null).unwrap();
+        while !client.stopped() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    let found = workspace_symbols(&clients, "tar", 10, WAIT);
+    assert!(found.is_none(), "none answered");
+}
+
+#[test]
+fn rust_analyzer_lists_every_symbol_unless_the_settings_say_otherwise() {
+    let configured = |settings: Option<Value>| {
+        let mut lsp = settings::Lsp::default();
+        lsp.settings
+            .extend(settings.map(|settings| ("rust".to_owned(), settings)));
+        Servers::new(lsp).configured(Path::new("a.rs"))
+    };
+    let search = |kind: &str| json!({"symbol": {"search": {"kind": kind, "limit": 500}}});
+    assert_eq!(
+        configured(None),
+        json!({"rust-analyzer": {"workspace": search("all_symbols")}})
+    );
+    let own = json!({"rust-analyzer": {
+        "check": {"command": "clippy"},
+        "workspace": {"symbol": {"search": {"kind": "only_types"}}},
+    }});
+    assert_eq!(
+        configured(Some(own)),
+        json!({"rust-analyzer": {
+            "check": {"command": "clippy"},
+            "workspace": search("only_types"),
+        }})
+    );
+    // Without the section, as they are read at the start.
+    assert_eq!(
+        configured(Some(json!({"check": {"command": "clippy"}}))),
+        json!({"check": {"command": "clippy"}, "workspace": search("all_symbols")})
+    );
+    let go = Servers::new(settings::Lsp::default()).configured(Path::new("main.go"));
+    assert_eq!(go, Value::Null);
+}
+
 /// A protocol text edit replacing `line`'s characters `from` to `to` with `text`.
 fn edit(line: u32, from: u32, to: u32, text: &str) -> Value {
     json!({"range": {"start": {"line": line, "character": from},

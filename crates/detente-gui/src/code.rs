@@ -1419,12 +1419,13 @@ impl CodeView {
             let found = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut found: Vec<Declared> = (clients.iter())
-                        .filter_map(|c| c.workspace_symbols(&asked, crate::lsp::WAIT).ok())
-                        .flatten()
-                        .collect();
-                    if !found.is_empty() {
-                        found.truncate(FIND_LIMIT);
+                    let found = detente_core::lsp::workspace_symbols(
+                        &clients,
+                        &asked,
+                        FIND_LIMIT,
+                        crate::lsp::WAIT,
+                    );
+                    if let Some(found) = found.filter(|found| !found.is_empty()) {
                         return Ok((found, true));
                     }
                     (repo.symbols(rev.as_deref(), &asked, FIND_LIMIT)).map(|found| (found, false))

@@ -116,7 +116,7 @@ impl Symbol {
                 "impl" => self.column,
                 // The last part of `Box::later`.
                 _ => {
-                    let before = &self.name[..self.name.len() - last_name(self).len()];
+                    let before = &self.name[..self.name.len() - last_name(&self.name).len()];
                     self.column + before.chars().count()
                 }
             },
@@ -136,10 +136,38 @@ fn bundled(text: &str) -> bool {
     text.len() > 400_000 || text.len() / 500 > text.lines().count()
 }
 
-/// The name `symbol` is used by: `later` of C++'s `Box::later`.
-fn last_name(symbol: &Symbol) -> &str {
-    let name = symbol.name.rsplit(|c| !is_word(c)).next();
-    name.unwrap_or_default()
+/// The name a declaration of `name` is used by: `later` of C++'s `Box::later`.
+fn last_name(name: &str) -> &str {
+    name.rsplit(|c| !is_word(c)).next().unwrap_or_default()
+}
+
+/// `text` as a search for `query` compares it: its case is ignored unless `query` has an uppercase
+/// letter.
+fn folded(text: &str, query: &str) -> String {
+    match query.chars().any(char::is_uppercase) {
+        true => text.to_owned(),
+        false => text.to_lowercase(),
+    }
+}
+
+/// The declarations `found` for `query`, best first: exact names, then those starting with it, then
+/// those holding it, then the rest, shorter names first in each. Cut to `limit`.
+pub(crate) fn ranked(found: Vec<Declared>, query: &str, limit: usize) -> Vec<Declared> {
+    let rank = |declared: &Declared| {
+        let name = folded(&declared.name, query);
+        let last = folded(last_name(&declared.name), query);
+        let tier = match () {
+            _ if name == query || (declared.kind != "impl" && last == query) => 0,
+            _ if name.starts_with(query) => 1,
+            _ if name.contains(query) => 2,
+            _ => 3,
+        };
+        (tier, declared.name.chars().count())
+    };
+    let mut found: Vec<_> = found.into_iter().map(|d| (rank(&d), d)).collect();
+    found.sort_by(|(a, x), (b, y)| (a, &x.at).cmp(&(b, &y.at)));
+    found.truncate(limit);
+    found.into_iter().map(|(_, declared)| declared).collect()
 }
 
 /// The declarations in `text`, by line, without knowing its language: each line starting (after modifiers such as `pub` or
@@ -393,7 +421,8 @@ impl Repo {
         let parsed = self.parsed(rev, files)?;
         let mut found: Vec<Location> = (parsed.iter())
             .flat_map(|(path, symbols)| {
-                let named = (symbols.iter()).filter(|s| s.kind != "impl" && last_name(s) == name);
+                let named =
+                    (symbols.iter()).filter(|s| s.kind != "impl" && last_name(&s.name) == name);
                 named.map(|s| s.at(path))
             })
             .collect();
@@ -513,14 +542,8 @@ impl Repo {
         if query.is_empty() || !query.chars().all(is_word) {
             return Ok(Vec::new());
         }
-        let smart = !query.chars().any(char::is_uppercase);
-        let fold = |s: &str| match smart {
-            true => s.to_lowercase(),
-            false => s.to_owned(),
-        };
-        let needle = fold(query);
         let mut args = vec!["-F"];
-        if smart {
+        if !query.chars().any(char::is_uppercase) {
             args.push("-i");
         }
         args.extend(["-e", query]);
@@ -542,31 +565,22 @@ impl Repo {
                 symbols.extend(declared);
             }
         })?;
-        let holds = |symbol: &Symbol| fold(&symbol.name).contains(&needle);
+        let holds = |symbol: &Symbol| folded(&symbol.name, query).contains(query);
         let paths = (files.iter())
             .filter(|(path, lines)| !declarations::by_keyword(path) || lines.iter().any(holds))
             .map(|(path, _)| path.clone())
             .collect();
         let mut parsed = self.parsed(rev, paths)?;
-        let mut found: Vec<(u8, usize, Declared)> = Vec::new();
+        let mut found = Vec::new();
         for (path, lines) in files {
-            for symbol in parsed.remove(&path).unwrap_or(lines) {
-                let (folded, last) = (fold(&symbol.name), fold(last_name(&symbol)));
-                let named = symbol.kind != "impl" && last == needle;
-                let tier = match () {
-                    _ if folded == needle || named => 0,
-                    _ if folded.starts_with(&needle) => 1,
-                    _ if folded.contains(&needle) => 2,
-                    _ => continue,
-                };
-                let (at, name) = (symbol.at(&path), symbol.name);
-                let kind = symbol.kind.to_owned();
-                found.push((tier, name.chars().count(), Declared { at, kind, name }));
-            }
+            let symbols = parsed.remove(&path).unwrap_or(lines);
+            found.extend(symbols.into_iter().filter(holds).map(|symbol| Declared {
+                at: symbol.at(&path),
+                kind: symbol.kind.to_owned(),
+                name: symbol.name,
+            }));
         }
-        found.sort_by(|a, b| (a.0, a.1, &a.2.at).cmp(&(b.0, b.1, &b.2.at)));
-        found.truncate(limit);
-        Ok(found.into_iter().map(|(_, _, d)| d).collect())
+        Ok(ranked(found, query, limit))
     }
 
     /// Runs `git grep` with `pattern_args` over the files of `within` in `rev`, giving a location

@@ -20,7 +20,7 @@ use lsp_types::{
 use serde_json::{Value, json};
 
 use crate::git::{self, Repo};
-use crate::navigate::Location;
+use crate::navigate::{self, Declared, Location};
 use crate::settings;
 
 /// How a file changed on disk, as `workspace/didChangeWatchedFiles` numbers it.
@@ -1437,7 +1437,7 @@ impl Client {
         &self,
         query: &str,
         timeout: Duration,
-    ) -> Result<Vec<crate::navigate::Declared>, String> {
+    ) -> Result<Vec<Declared>, String> {
         let answer = self.call("workspace/symbol", json!({"query": query}), timeout)?;
         let answer: Option<lsp_types::WorkspaceSymbolResponse> =
             serde_json::from_value(answer).map_err(|e| e.to_string())?;
@@ -1465,7 +1465,7 @@ impl Client {
             .zip(places)
             .filter_map(|((name, kind, _, _), at)| {
                 let kind = symbol_kind(kind).to_owned();
-                Some(crate::navigate::Declared {
+                Some(Declared {
                     at: at?,
                     kind,
                     name,
@@ -1657,6 +1657,25 @@ pub fn path_of(uri: &str) -> Option<PathBuf> {
     Some(PathBuf::from(if windows { &text[1..] } else { &text }))
 }
 
+/// The symbols matching `query` in the work tree that the servers of `clients` know, asked at the same
+/// time, best first (see [`Repo::symbols`]) and cut to `limit`. `None` when none of them answered.
+pub fn workspace_symbols(
+    clients: &[Arc<Client>],
+    query: &str,
+    limit: usize,
+    timeout: Duration,
+) -> Option<Vec<Declared>> {
+    let answers: Vec<Vec<Declared>> = std::thread::scope(|scope| {
+        let asked: Vec<_> = (clients.iter())
+            .map(|client| scope.spawn(|| client.workspace_symbols(query, timeout)))
+            .collect();
+        (asked.into_iter())
+            .filter_map(|asked| asked.join().ok()?.ok())
+            .collect()
+    });
+    (!answers.is_empty()).then(|| navigate::ranked(answers.concat(), query, limit))
+}
+
 /// Where the server of a file's language is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -1680,6 +1699,38 @@ const RESTARTS: (usize, Duration) = (3, Duration::from_secs(5 * 60));
 fn may_restart(times: &mut Vec<Instant>, now: Instant) -> bool {
     times.retain(|at| now.duration_since(*at) < RESTARTS.1);
     times.len() < RESTARTS.0
+}
+
+/// The user's settings `own` for the server of `language` over what detente gives it: rust-analyzer
+/// has 128 types answer a search for symbols, and functions only when it finds no type.
+fn with_defaults(language: &str, own: Value) -> Value {
+    if language != "rust" {
+        return own;
+    }
+    let search = json!({"kind": "all_symbols", "limit": 500});
+    let defaults = json!({"workspace": {"symbol": {"search": search}}});
+    // Settings without the section are read as the section itself, once at the start.
+    let bare =
+        (own.as_object()).is_some_and(|own| !own.is_empty() && !own.contains_key("rust-analyzer"));
+    let mut settings = match bare {
+        true => defaults,
+        false => json!({"rust-analyzer": defaults}),
+    };
+    merge(&mut settings, own);
+    settings
+}
+
+/// Puts what `over` sets into `settings`, table by table.
+fn merge(settings: &mut Value, over: Value) {
+    match (settings, over) {
+        (Value::Object(settings), Value::Object(over)) => {
+            for (key, value) in over {
+                merge(settings.entry(key).or_insert(Value::Null), value);
+            }
+        }
+        (_, Value::Null) => {}
+        (settings, over) => *settings = over,
+    }
 }
 
 /// Starts a server: its command, the work tree it serves, and its settings.
@@ -1740,12 +1791,15 @@ impl Servers {
         (!command.is_empty()).then_some(command)
     }
 
-    /// The settings of the server for `path`'s language, null when there are none.
+    /// The settings of the server for `path`'s language: the user's over the defaults, null when
+    /// there are none.
     fn configured(&self, path: &Path) -> Value {
         let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner());
-        language_of(path)
-            .and_then(|(language, _)| settings.settings.get(language.name))
-            .map_or(Value::Null, Value::clone)
+        let Some((language, _)) = language_of(path) else {
+            return Value::Null;
+        };
+        let own = settings.settings.get(language.name);
+        with_defaults(language.name, own.cloned().unwrap_or_default())
     }
 
     /// Whether the server of `key`, which stopped, may be started again now; noted as done when
