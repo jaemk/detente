@@ -349,23 +349,43 @@ pub fn status_bar(cx: &App) -> gpui::Div {
         .border_color(cx.theme().border)
 }
 
-/// The right end of a status bar: `place`, the cursor's (`Ln 4, Col 9`), then the file's
-/// language and line ending, muted.
-pub fn status_end(place: impl IntoElement, kind: FileKind, cx: &App) -> impl IntoElement {
-    let muted = cx.theme().muted_foreground;
+/// The right end of a status bar: the file's language and line ending, muted. They are the first
+/// to go when the bar is narrow, the line ending before the language.
+pub fn status_end(kind: FileKind, cx: &App) -> impl IntoElement {
+    let line = px(20.);
+    let part = |text: &'static str, selector: &'static str| {
+        h_flex()
+            .debug_selector(move || selector.into())
+            .flex_none()
+            .h(line)
+            .whitespace_nowrap()
+            .child(text)
+    };
+    let ending = match kind.crlf {
+        true => "CRLF",
+        false => "LF",
+    };
+    // What has no room wraps to a second line, out of view. The first starts with nothing, so
+    // the language can go too.
     h_flex()
-        .flex_none()
-        .ml_auto()
-        .gap_3()
-        .child(place)
+        .flex_wrap()
+        .justify_end()
+        .h(line)
+        .min_w_0()
+        .overflow_hidden()
+        .map(|d| gives_way(d, 1000.))
+        .text_color(cx.theme().muted_foreground)
         .when(!kind.language.is_empty(), |d| {
-            d.child(div().text_color(muted).child(kind.language)).child(
-                div().text_color(muted).child(match kind.crlf {
-                    true => "CRLF",
-                    false => "LF",
-                }),
-            )
+            d.child(div().h(line))
+                .child(part(kind.language, "file-language"))
+                .child(part(ending, "file-ending").ml_3())
         })
+}
+
+/// `element`, giving `by` times as much of its width as another where a line is too narrow.
+pub fn gives_way<E: Styled>(mut element: E, by: f32) -> E {
+    element.style().flex_shrink = Some(by);
+    element
 }
 
 /// `bytes` as a size is written: `12 bytes`, `1.5 KB`, `3.0 MB`.

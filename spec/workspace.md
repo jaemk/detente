@@ -171,7 +171,13 @@ unwrapped: wrapping measures every line before the first frame, about 75 microse
 distinct line (7 seconds for 100,000 lines). `ToggleWrap` (`alt-z`, View > Wrap Lines) wraps
 the shown file or stops, until another file is shown (`code::wraps`). With the setting
 `wrap_lines` off none is wrapped until it is asked to be (tests in
-`crates/detente-gui/tests/code.rs`).
+`crates/detente-gui/tests/code.rs`). When the lines wrap anew, as the view's width, the font, or
+wrapping changed, the cursor's line, or the first line in view when the cursor is not, stays where
+it is in the view (`crates/detente-gui/src/code/place.rs`).
+
+The line under a file or a diff ends with the language server, the problems, the cursor's position,
+the language, and the line ending. In a narrow view the line ending goes first, then the language,
+and the language server's name is cut short (`chrome::status_end`).
 
 The editor indents as the shown file is indented (`vim::indent_unit`: a tab, or 2 to 8 spaces, by
 most of its lines; its language's usual one when nothing is indented). Tab stops are `tab_width`
