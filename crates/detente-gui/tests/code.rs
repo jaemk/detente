@@ -238,16 +238,35 @@ fn a_location_that_cannot_be_shown_leaves_the_history(cx: &mut TestAppContext) {
         assert!(v.back.is_empty(), "no jump to go back from");
     });
 
-    // A file gone since it was left: going back fails and keeps the way back.
-    view.update_in(cx, |v, window, cx| {
-        v.navigate(at("lib.rs", 0, 0), window, cx)
-    });
+    // Files gone since they were left are passed over, both ways, and named once.
+    let go = |cx: &mut VisualTestContext, path: &str, line| {
+        view.update_in(cx, |v, window, cx| {
+            v.navigate(at(path, line, 0), window, cx)
+        })
+    };
+    let state = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| (v.location.clone(), v.status.clone()))
+    };
+    for name in ["a.rs", "b.rs"] {
+        std::fs::write(dir.path().join(name), "one\ntwo\n").unwrap();
+    }
+    for (path, line) in [("a.rs", 0), ("a.rs", 1), ("b.rs", 0), ("lib.rs", 0)] {
+        go(cx, path, line);
+    }
+    std::fs::remove_file(dir.path().join("a.rs")).unwrap();
+    std::fs::remove_file(dir.path().join("b.rs")).unwrap();
+    view.update_in(cx, |v, window, cx| v.go_back(window, cx));
+    let said = "b.rs and 1 more are gone".to_owned();
+    assert_eq!(state(cx), (at("main.rs", 1, 6), said));
+    view.update_in(cx, |v, window, cx| v.go_forward(window, cx));
+    assert_eq!(state(cx), (at("lib.rs", 0, 0), String::new()));
+
+    // With no other place left the view stays.
     std::fs::remove_file(dir.path().join("main.rs")).unwrap();
     view.update_in(cx, |v, window, cx| v.go_back(window, cx));
+    assert_eq!(state(cx), (at("lib.rs", 0, 0), "main.rs is gone".into()));
     view.read_with(cx, |v, _| {
-        assert_eq!(v.location, at("lib.rs", 0, 0), "not moved");
-        assert_eq!(v.back, vec![at("main.rs", 1, 6)]);
-        assert!(v.forward.is_empty());
+        assert!(v.back.is_empty() && v.forward.is_empty());
     });
 }
 

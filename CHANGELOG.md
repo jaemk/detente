@@ -538,6 +538,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   waiting while only the window showed the error.
 - In a file tab restored from the last run, Preview of Replace Everywhere and a click on a test's mark did
   nothing.
+- Back and Forward go past places in files that are gone since, naming the file. They stopped at the first.
 
 ## [0.16.0] - 2026-12-24
 

@@ -3003,23 +3003,49 @@ impl CodeView {
     }
 
     pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(to) = self.back.last().cloned() {
-            let here = self.here(cx);
-            if self.show(to, window, cx) {
-                self.back.pop();
-                self.forward.push(here);
-            }
-        }
+        self.step_history(false, window, cx);
     }
 
     pub fn go_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(to) = self.forward.last().cloned() {
-            let here = self.here(cx);
+        self.step_history(true, window, cx);
+    }
+
+    /// Goes to the place before this one in the history, or the one after. Those of a file that
+    /// can not be read any more are dropped on the way, and the status names it.
+    fn step_history(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let here = self.here(cx);
+        let mut lost: Vec<PathBuf> = Vec::new();
+        loop {
+            let places = if forward { &self.forward } else { &self.back };
+            let Some(to) = places.last().cloned() else {
+                break;
+            };
+            let path = to.path.clone();
             if self.show(to, window, cx) {
-                self.forward.pop();
-                self.back.push(here);
+                if forward {
+                    self.forward.pop();
+                    self.back.push(here);
+                } else {
+                    self.back.pop();
+                    self.forward.push(here);
+                }
+                break;
             }
+            self.back.retain(|at| at.path != path);
+            self.forward.retain(|at| at.path != path);
+            lost.push(path);
         }
+        let Some(first) = lost.first().map(|path| path.display()) else {
+            return;
+        };
+        let how = match lost.iter().all(|path| self.missing(path)) {
+            true => "gone",
+            false => "not readable",
+        };
+        self.status = match lost.len() {
+            1 => format!("{first} is {how}"),
+            n => format!("{first} and {} more are {how}", n - 1),
+        };
     }
 }
 

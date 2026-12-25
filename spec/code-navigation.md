@@ -75,10 +75,11 @@ move through visited locations in the code view, then across the views a workspa
 showed: past the first location a code view visited, back shows the tab shown before it, in
 any pane, skipping closed ones (`crates/detente-gui/tests/workspace.rs`). A click into another pane
 counts as showing its view, and one on a tab there as showing that tab alone. Showing a tab drops
-the views gone back from. A code view opened from the conflict view (CONFLI-6) goes back, past
-its first location, to that window at the conflict it was opened from, and forward there
-(secondary-] or secondary-alt-right, mouse button 5) shows the code view again until another
-definition is opened (`crates/detente-gui/tests/conflicts.rs`).
+the views gone back from. Back and forward go past places whose file can not be read any more, which
+leave the history, and the status names the file (`CodeView::step_history`). A code view opened from
+the conflict view (CONFLI-6) goes back, past its first location, to that window at the conflict it was
+opened from, and forward there (secondary-] or secondary-alt-right, mouse button 5) shows the code view
+again until another definition is opened (`crates/detente-gui/tests/conflicts.rs`).
 
 Go to line (`GoToLine`: ctrl-g, Go > Go to Line..., or vim's `:`) asks for `LINE` or `LINE:COLUMN`
 in a box below the code view, from 1; past the last line it goes to the last. Going there is a
