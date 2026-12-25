@@ -831,6 +831,24 @@ impl DiffView {
         Ok(())
     }
 
+    /// Notes that `what` ("Merging it into main...") is being done to the pull request: the header
+    /// says so, in place of its panels, until `acting` is cleared. Refused while something is.
+    pub(super) fn begin(
+        &mut self,
+        what: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Result<SharedString, String> {
+        if self.pr.acting.is_some() {
+            return Err("a change to the pull request is being sent".into());
+        }
+        let what = what.into();
+        self.pr.acting = Some(what.clone());
+        self.pr.sync_error = None;
+        self.notice = None;
+        cx.notify();
+        Ok(what)
+    }
+
     /// Reports `result`'s error in the header.
     pub(crate) fn report(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
         if let Err(error) = result {
@@ -867,7 +885,7 @@ impl DiffView {
 
     /// Whether what button `id` was pressed for is being sent.
     pub fn pending(&self, id: impl Into<ElementId>) -> bool {
-        (self.sending || self.pr.acting) && self.pr.pressed == Some(id.into())
+        (self.sending || self.pr.acting.is_some()) && self.pr.pressed == Some(id.into())
     }
 
     /// The new comment box, under the rows it is on.
@@ -1006,6 +1024,7 @@ impl DiffView {
             .small()
             .label(label)
             .selected(self.pr.finishing)
+            .disabled(self.pr.acting.is_some())
             .on_click(
                 cx.listener(move |this, _, window, cx| this.open_finish(!finishing, window, cx)),
             )
@@ -1013,7 +1032,7 @@ impl DiffView {
 
     /// The box submitting the review: its summary, how to submit it, and discarding it.
     pub(super) fn finish_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.pr.finishing {
+        if !self.pr.finishing || self.pr.acting.is_some() {
             return None;
         }
         let sending = self.sending;
@@ -1037,11 +1056,15 @@ impl DiffView {
                     this.pressed(id, Ok(()), cx);
                 }))
         };
+        let queues = self.queues(cx);
         // Merging cannot be taken back, so it asks first, saying how.
         let submits = match leads {
             Finish::Merge(method) => {
                 let base = self.pull.as_ref().map_or("", |pull| &pull.base_ref);
-                let how = super::actions::merges(method, self.commit_count(), base);
+                let how = match queues {
+                    true => "add it to the merge queue".to_owned(),
+                    false => super::actions::merges(method, self.commit_count(), base),
+                };
                 let confirm = format!("Confirm: approve, then {how}");
                 let back = Button::new("not-merge")
                     .debug_selector(|| "not-merge".into())
@@ -1061,8 +1084,9 @@ impl DiffView {
                     "Request changes".into(),
                     Finish::RequestChanges,
                 );
-                let merge = self.can_approve_and_merge().is_ok().then(|| {
+                let merge = self.can_approve_and_merge(cx).is_ok().then(|| {
                     let label = match self.commit_count() {
+                        _ if queues => "Approve and queue".to_owned(),
                         0 => "Approve and merge".to_owned(),
                         count => format!(
                             "Approve and merge {}",
@@ -1073,7 +1097,13 @@ impl DiffView {
                         .debug_selector(|| "approve-merge".into())
                         .small()
                         .label(label)
-                        .tooltip("Merge it once it is approved, now or when its checks pass")
+                        .tooltip(match queues {
+                            true => "Approve it, then add it to the merge queue of its base",
+                            false => {
+                                "Approve it, then merge it: now, or when its required checks pass \
+                                 where GitHub can wait for them"
+                            }
+                        })
                         .disabled(sending)
                         .on_click(cx.listener(|this, _, window, cx| {
                             let result = this.ask_approve_and_merge(window, cx);
@@ -1123,6 +1153,7 @@ impl DiffView {
                 .ghost()
                 .small()
                 .label("Not yet")
+                .disabled(sending)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.pr.discarding = false;
                     cx.notify();
@@ -1133,7 +1164,9 @@ impl DiffView {
             .ghost()
             .small()
             .label("Cancel")
+            .disabled(sending)
             .on_click(cx.listener(|this, _, window, cx| this.open_finish(false, window, cx)));
+        let merges = matches!(leads, Finish::Merge(_));
         Some(
             v_flex()
                 .gap_2()
@@ -1141,6 +1174,7 @@ impl DiffView {
                 .pb_2()
                 .max_w(px(720.))
                 .child(markdown_box("summary", &self.pr.summary, self.page_url()))
+                .children(merges.then(|| self.stack_note(cx)).flatten())
                 .child(
                     h_flex()
                         .gap_2()

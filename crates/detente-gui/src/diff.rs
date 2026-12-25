@@ -4323,7 +4323,7 @@ impl Focusable for DiffView {
 
 impl Render for DiffView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.sending && !self.pr.acting {
+        if !self.sending && self.pr.acting.is_none() {
             self.pr.pressed = None;
         }
         self.tab_width = crate::settings::tab_width(cx);

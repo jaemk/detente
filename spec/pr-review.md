@@ -558,12 +558,16 @@ and SuggestChange adds a suggestion to the open new comment box. `secondary-ente
 submits it as the button that leads: Comment, or Approve when ApprovePull (`a`) opened the box
 (`PullViewState::finish`). Approve and merge N commits (ApproveAndMerge; for an open pull request that is
 no draft, the viewer's own, or in conflict, for those who may merge it) turns the box's buttons into one that confirms it,
-naming the way to merge: the first the repository allows. It submits the approval, then asks
+naming the way to merge: the first the repository allows, or its base's merge queue, with those below it in
+its stack that merge with it. It submits the approval, then asks
 GitHub how the pull request stands (`Client::pull_status`), every 2 s and up to 6 times while
-the approval is not counted. A clean one is merged at the head that was approved; one that waits
+the approval is not counted. A clean one is merged at the head that was approved, or added to the queue; one that waits
 for a requirement gets auto-merge, where the viewer can turn it on; anything else, or commits
 pushed since, leaves it approved and says why (`DiffView::merge_approved`,
-`crates/detente-gui/tests/review_flow.rs`). What GitHub refuses is not offered, and is refused without being sent, to
+`crates/detente-gui/tests/review_flow.rs`). While a change to the pull request is under way (a
+merge, with the wait before it, a close, a checkout), the header says which with a spinner in place of the
+Actions panel and the review's box, whose buttons wait (`PullViewState::acting`), and its state changes as
+soon as GitHub has it, before it is read again. What GitHub refuses is not offered, and is refused without being sent, to
 `submit_review` too: Comment with no summary and no pending comments, and Approve or Request
 changes on the viewer's own pull request (`PullRequest::viewer_is_author`; test:
 `a_review_github_would_refuse_is_not_sent_and_secondary_enter_comments` in

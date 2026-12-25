@@ -32,4 +32,9 @@ impl DiffView {
     pub(super) fn about_pull<'a>(&self, cx: &'a App) -> Option<&'a About> {
         self.pr.about.as_ref()?.read(cx).about.as_ref()
     }
+
+    /// Whether its base is merged into through a queue, which it is not in.
+    pub(super) fn queues(&self, cx: &App) -> bool {
+        (self.about_pull(cx)).is_some_and(|about| about.has_queue && about.queued.is_none())
+    }
 }

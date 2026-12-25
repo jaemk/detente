@@ -304,7 +304,39 @@ fn what_is_approved_is_merged_when_github_says_it_can_be(cx: &mut TestAppContext
         )
     };
 
-    // The approval is not counted at once.
+    // The approval is not counted at once. The header says what is under way, with nothing to
+    // press.
+    *states.lock().unwrap() = vec!["BLOCKED"];
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.ask_approve_and_merge(window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("submit-approve-merge").is_some());
+    press(vcx, "secondary-enter");
+    let doing = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        let said = vcx.update(|_, cx| diff.read(cx).pr.acting.clone());
+        assert_eq!(vcx.debug_bounds("acting").is_some(), said.is_some());
+        said.map(String::from)
+    };
+    let approved = Some("Approved. Rebasing it onto main...".to_owned());
+    assert_eq!(doing(vcx), approved);
+    let refused = vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            d.show_actions(true, cx);
+            d.check_out_pull(cx)
+        })
+    });
+    assert!(refused.is_err());
+    assert_eq!(doing(vcx), approved);
+    assert!(vcx.debug_bounds("standing").is_none());
+    for _ in 0..6 {
+        let wait = std::time::Duration::from_secs(2);
+        vcx.executor().advance_clock(wait);
+        vcx.run_until_parked();
+    }
+    assert_eq!(doing(vcx), None);
+    assert!(vcx.debug_bounds("standing").is_some(), "the panel is back");
+
     let (merged, auto, _) = run(vcx, &shown, &["BLOCKED", "UNKNOWN", "CLEAN"]);
     assert_eq!((merged.len(), auto.len()), (1, 0));
     assert_eq!(
@@ -337,6 +369,53 @@ fn what_is_approved_is_merged_when_github_says_it_can_be(cx: &mut TestAppContext
     let said =
         "approved, but not merged: Merging is blocked: required check test has not finished.";
     assert_eq!(error.as_deref(), Some(said));
+}
+
+#[gpui::test]
+fn what_is_approved_goes_into_the_merge_queue_of_its_base(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let queued = Arc::new(Mutex::new(false));
+    let queue = queued.clone();
+    let sent = github(cx, move |query, _| {
+        if query.contains("issueOrPullRequest") {
+            return Some(json!({"data": {"repository": {"id": "R_1", "viewerPermission": "WRITE",
+                "issueOrPullRequest": {"__typename": "PullRequest", "id": "PR_12",
+                    "pullState": "OPEN", "isMergeQueueEnabled": true,
+                    "isInMergeQueue": *queue.lock().unwrap(),
+                    "mergeQueueEntry": {"position": 1}}}}}));
+        }
+        query.contains("{ ... on PullRequest { updatedAt ").then(|| {
+            json!({"data": {"node": {"updatedAt": "2026-12-21T00:00:00Z", "state": "OPEN",
+                "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN"}}})
+        })
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let (mut pull, base) = repository(dir.path());
+    pull.merge_state = Some(MergeState::Blocked);
+    let shown = pull.clone();
+    let (diff, vcx) = open(cx, dir.path(), pull, base);
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_finish(true, window, cx)));
+    vcx.run_until_parked();
+    let bounds = vcx.debug_bounds("approve-merge").expect("offered");
+    vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    press(vcx, "secondary-enter");
+    vcx.run_until_parked();
+    let into = sent_as(&sent, "enqueuePullRequest");
+    assert_eq!(into, [json!({"pull": "PR_12", "head": shown.head_oid})]);
+    assert!(sent_as(&sent, "mergePullRequest").is_empty());
+
+    // One in the queue already is not offered to be merged.
+    *queued.lock().unwrap() = true;
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, _| d.pull = Some(shown.clone()));
+        let card = diff.read(cx).pr.about.clone().unwrap();
+        card.update(cx, |card, cx| card.read(cx));
+    });
+    vcx.run_until_parked();
+    let refused =
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.ask_approve_and_merge(window, cx)));
+    assert_eq!(refused.unwrap_err(), "it is in the merge queue");
 }
 
 #[gpui::test]
@@ -938,7 +1017,7 @@ fn one_in_a_stack_merges_with_those_below_it(cx: &mut TestAppContext) {
     *stacks.merges.lock().unwrap() = vec![json!({ "status": "merged" }), pending.clone(), pending];
     merge(vcx, MergeMethod::Squash);
     assert_eq!(stacks.asked(), std::slice::from_ref(&put));
-    assert!(vcx.update(|_, cx| diff.read(cx).pr.acting));
+    assert!(vcx.update(|_, cx| diff.read(cx).pr.acting.is_some()));
     let get = ("get", "pulls/12/merge-async/u1".to_owned(), Value::Null);
     for _ in 0..2 {
         vcx.executor().advance_clock(Duration::from_secs(2));
@@ -981,7 +1060,7 @@ fn a_merge_that_takes_long_is_left_to_github(cx: &mut TestAppContext) {
         vcx.executor().advance_clock(Duration::from_secs(2));
     }
     vcx.run_until_parked();
-    assert!(!vcx.update(|_, cx| diff.read(cx).pr.acting));
+    assert!(vcx.update(|_, cx| diff.read(cx).pr.acting.is_none()));
     assert_eq!(stacks.asked().len(), 46, "it is not asked for ever");
 }
 

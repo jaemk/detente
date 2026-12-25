@@ -152,8 +152,9 @@ pub struct PullViewState {
     pub reverting: bool,
     /// Whether taking its stack on GitHub apart is asked about.
     pub unstacking: bool,
-    /// Whether a merge, close, reopen, or ready for review is being sent.
-    pub acting: bool,
+    /// What is being done to the pull request, as the header says it in place of its panels
+    /// ([`DiffView::begin`]).
+    pub acting: Option<SharedString>,
     /// The button that began what is being sent, which shows so ([`DiffView::pending`]).
     pub(super) pressed: Option<gpui::ElementId>,
     /// How many commits the pull request's branch here has that GitHub's lacks, as read when
@@ -288,7 +289,7 @@ impl PullViewState {
             closing: false,
             reverting: false,
             unstacking: false,
-            acting: false,
+            acting: None,
             pressed: None,
             unpushed: None,
         }
@@ -1542,10 +1543,22 @@ impl DiffView {
         }))
     }
 
-    /// The lines of the header that say why the last thing asked for failed, and what was done.
+    /// The lines of the header that say what is being done to the pull request, why the last thing
+    /// asked for failed, and what was done.
     pub(super) fn header_messages(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme();
-        let (muted, red) = (theme.muted_foreground, theme.red);
+        let (muted, red, fg) = (theme.muted_foreground, theme.red, theme.foreground);
+        let acting = self.pr.acting.clone().map(|what| {
+            h_flex()
+                .debug_selector(|| "acting".into())
+                .gap_2()
+                .px_3()
+                .pb_2()
+                .text_sm()
+                .text_color(fg)
+                .child(Spinner::new().small().color(fg))
+                .child(div().flex_1().min_w_0().child(what))
+        });
         // A line of the header that its button dismisses.
         let message = |id: &'static str,
                        text: SharedString,
@@ -1625,7 +1638,9 @@ impl DiffView {
                 .child(div().flex_1().min_w_0().child(text))
                 .child(button)
         });
-        (error.into_iter().chain(notice).chain(waiting).chain(next))
+        (acting.into_iter().chain(error).chain(notice))
+            .chain(waiting)
+            .chain(next)
             .map(IntoElement::into_any_element)
             .collect()
     }

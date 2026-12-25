@@ -105,9 +105,6 @@ impl DiffView {
         if !self.pr.editing_pull {
             return Err("the pull request is not being edited".into());
         }
-        if self.pr.acting {
-            return Err("a change to the pull request is being sent".into());
-        }
         let (title, body) = self.pull_written(cx);
         if title.is_empty() {
             return Err("the title is empty".into());
@@ -120,12 +117,10 @@ impl DiffView {
             return Ok(());
         }
         let id = pull.id.clone();
-        self.pr.acting = true;
-        self.pr.sync_error = None;
-        cx.notify();
+        let saving = self.begin("Saving the title and description...", cx)?;
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let (sent_title, sent_body) = (new_title.clone(), new_body.clone());
-        let sent = crate::busy::spawn("Saving to GitHub...", cx, async move {
+        let sent = crate::busy::spawn(saving, cx, async move {
             let (title, body) = (sent_title.as_deref(), sent_body.as_deref());
             connect.client()?.update_pull(&id, title, body, None)
         });
@@ -134,7 +129,7 @@ impl DiffView {
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
             drop(writing);
             let _ = this.update_in(cx, |this, window, cx| {
-                this.pr.acting = false;
+                this.pr.acting = None;
                 match result {
                     Ok(()) => {
                         let unchanged = this.pull_written(cx) == (title, body);
@@ -162,7 +157,7 @@ impl DiffView {
 
     /// The boxes' Save and Cancel buttons, told apart by `place`.
     pub(super) fn pull_edit_buttons(&self, place: &str, cx: &mut Context<Self>) -> [Button; 2] {
-        let acting = self.pr.acting;
+        let acting = self.pr.acting.is_some();
         let id = SharedString::from(format!("save-pull-{place}"));
         let save = Button::new(id.clone())
             .debug_selector({
@@ -235,20 +230,14 @@ impl DiffView {
     ) -> Result<(), String> {
         let pull = self.pull.as_ref().ok_or("not a pull request")?;
         let base = self.pr.rebasing.clone().ok_or("no base was chosen")?;
-        if self.pr.acting {
-            return Err("a change to the pull request is being sent".into());
-        }
         if !pull.can_edit || pull.state != detente_core::github::PullState::Open {
             return Err("the base cannot be changed".into());
         }
         let id = pull.id.clone();
-        self.pr.acting = true;
-        self.pr.sync_error = None;
-        self.notice = None;
-        cx.notify();
+        let changing = self.begin(format!("Changing the base to {base}..."), cx)?;
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let sent_base = base.clone();
-        let sent = crate::busy::spawn("Changing the base...", cx, async move {
+        let sent = crate::busy::spawn(changing, cx, async move {
             connect
                 .client()?
                 .update_pull(&id, None, None, Some(&sent_base))
@@ -258,7 +247,7 @@ impl DiffView {
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
             drop(writing);
             let _ = this.update_in(cx, |this, window, cx| {
-                this.pr.acting = false;
+                this.pr.acting = None;
                 this.pr.rebasing = None;
                 match result {
                     Ok(()) => {

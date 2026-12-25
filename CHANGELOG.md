@@ -104,6 +104,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- While a pull request is merged, closed, or checked out, or anything else of it is changed, its header
+  says so with a spinner in place of the panel with the buttons, and it shows as merged as soon as GitHub
+  has merged it.
+- Approve and merge names the pull requests of the stack that merge with it, and adds the pull request
+  to its base's merge queue where there is one.
 - A job's log opens at the first error of the step that failed, not where Actions says that it did, and reads
   as on GitHub: titles, errors, and warnings are filled in place of their `##[error]` marks. `f8` and
   `shift-f8` go through the errors and warnings. An agent's `get_check_log` has the same text.
