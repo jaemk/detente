@@ -119,30 +119,30 @@ fn base_rev(repo: &Repo) -> Option<String> {
     }
 }
 
-/// What settled `region`, as its result cell labels it (CONFLI-3): the merge's rule for text
+/// What settled `region`, as its result cell labels it and as that says on hover (CONFLI-3): the merge's rule for text
 /// only one side changed or both changed alike, the magic wand, or the choice made. `None` for
 /// unchanged text and an open conflict.
-pub fn settled_by(region: &Region) -> Option<&'static str> {
+pub fn settled_by(region: &Region) -> Option<(&'static str, &'static str)> {
     use detente_core::merge::How;
     Some(match region {
         Region::Unchanged(_) => return None,
         Region::Merged { how, .. } => match how {
-            How::Ours => "only ours changed",
-            How::Theirs => "only theirs changed",
-            How::Both => "same on both sides",
-            How::Combined => "merged by words",
+            How::Ours => ("ours", "only ours changed"),
+            How::Theirs => ("theirs", "only theirs changed"),
+            How::Both => ("same", "same on both sides"),
+            How::Combined => ("words", "merged by words"),
         },
         Region::Conflict { state, .. } => match state {
             State::Open => return None,
-            State::Auto(_) => "magic wand: merged by words",
-            State::Chosen(Choice::Ours) => "took ours",
-            State::Chosen(Choice::Theirs) => "took theirs",
-            State::Chosen(Choice::OursThenTheirs) => "took ours, then theirs",
-            State::Chosen(Choice::TheirsThenOurs) => "took theirs, then ours",
-            State::Chosen(Choice::Base) => "took the base",
-            State::Chosen(Choice::Custom(_)) => "edited",
+            State::Auto(_) => ("wand", "magic wand: merged by words"),
+            State::Chosen(Choice::Ours) => ("ours", "took ours"),
+            State::Chosen(Choice::Theirs) => ("theirs", "took theirs"),
+            State::Chosen(Choice::OursThenTheirs) => ("ours + theirs", "took ours, then theirs"),
+            State::Chosen(Choice::TheirsThenOurs) => ("theirs + ours", "took theirs, then ours"),
+            State::Chosen(Choice::Base) => ("base", "took the base"),
+            State::Chosen(Choice::Custom(_)) => ("edited", "edited by hand"),
         },
-        Region::Edited { .. } => "edited",
+        Region::Edited { .. } => ("edited", "edited by hand"),
     })
 }
 
@@ -1756,16 +1756,17 @@ impl ConflictView {
         };
         let unresolved = region.result().is_none();
         let conflict = matches!(region, Region::Conflict { .. });
-        // What settled it, over the result's top right corner, on the view's background so
-        // code under it does not show through.
-        let label = settled_by(region).map(|label| {
+        // What settled it, right of the result, which keeps clear of it.
+        let label = settled_by(region).map(|(label, tip)| {
             div()
-                .absolute()
-                .top_0()
-                .right_1()
-                .rounded_sm()
-                .bg(theme.background)
+                .id(("settled", i))
+                .debug_selector(move || format!("settled-{i}"))
+                .flex_none()
+                .pr_1()
                 .child(crate::chrome::chip(label, theme.muted_foreground))
+                .tooltip(move |window, cx| {
+                    gpui::component::tooltip::Tooltip::new(tip).build(window, cx)
+                })
         });
         // An open conflict's sides are taken from its own row, as the toolbar takes them.
         let take = (conflict && unresolved).then(|| {
@@ -1901,18 +1902,20 @@ impl ConflictView {
             .children(base)
             .child(cell(Side::Ours, ours, ours_styles, side_bg, ours_gutter))
             .child(
-                cell(
-                    Side::Result,
-                    &result,
-                    result_styles,
-                    result_bg,
-                    result_gutter,
-                )
-                .relative()
-                .children(label)
-                .children(take)
-                // The placeholder is not code.
-                .when(unresolved, |d| d.text_color(muted).italic()),
+                cell(Side::Result, &result, result_styles, None, result_gutter)
+                    // The placeholder is not code.
+                    .when(unresolved, |d| d.text_color(muted).italic())
+                    .map(|cell| {
+                        h_flex()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .items_start()
+                            .when_some(result_bg, |d, bg| d.bg(bg))
+                            .child(cell)
+                            .children(label)
+                            .children(take)
+                    }),
             )
             .child(cell(
                 Side::Theirs,

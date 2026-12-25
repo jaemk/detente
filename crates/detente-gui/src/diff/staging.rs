@@ -666,6 +666,19 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> Button {
         let theme = cx.theme();
+        if let [index] = indexes[..]
+            && self.staged(index) == Staged::Conflict
+        {
+            return Button::new(id)
+                .ghost()
+                .xsmall()
+                .icon(Icon::from(IconName::TriangleAlert).text_color(theme.red))
+                .tooltip("Conflicts: click to resolve them")
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(super::ShowConflicts);
+                }));
+        }
         let (mut some, mut all) = (false, !indexes.is_empty());
         for &i in &indexes {
             let staged = self.staged(i);
@@ -810,6 +823,12 @@ impl DiffView {
             (false, 1) => "Commit 1 file".into(),
             (false, count) => format!("Commit {count} files"),
         };
+        let conflicts = self.staging.files.values();
+        let conflicts = match conflicts.filter(|s| **s == Staged::Conflict).count() {
+            0 => None,
+            1 => Some("1 file conflicts".to_owned()),
+            n => Some(format!("{n} files conflict")),
+        };
         let committing = self.staging.working && !text.trim().is_empty() && why.is_some();
         v_flex()
             .debug_selector(|| "commit-box".into())
@@ -821,6 +840,21 @@ impl DiffView {
             .p_2()
             .border_t_1()
             .border_color(theme.border)
+            .children(conflicts.map(|said| {
+                h_flex()
+                    .justify_between()
+                    .text_sm()
+                    .text_color(red)
+                    .child(said)
+                    .child(
+                        Button::new("resolve-conflicts")
+                            .outline()
+                            .xsmall()
+                            .label("Resolve")
+                            .debug_selector(|| "resolve-conflicts".into())
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(super::ShowConflicts))),
+                    )
+            }))
             .children(self.staging.error.clone().map(|error| {
                 div()
                     .id("commit-error")

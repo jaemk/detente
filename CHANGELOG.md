@@ -24,6 +24,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Searched pull requests and issues can be sorted: recently updated, newest, oldest, most commented, or
   most reactions.
 - A box narrows the labels to filter a search by.
+- The commit graph lists uncommitted changes over the commits. The menu of a commit compares it with the
+  work tree, resets the branch to it (keeping what the commits left behind changed, or not), and makes and
+  deletes tags.
+- During a merge or rebase the changed files that conflict are marked, and lead to the conflicts, as does
+  Resolve over the commit message and `merge` beside the branch in the file tree.
 - `detente config check` exits 1 with what is wrong in the settings file.
 
 ### Changed
@@ -55,6 +60,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A file's indentation is what most of its lines have, for these, vim's `>` and `=`, and formatting. A
   comment or one line aligned otherwise no longer decides it.
 - Long lines in the results of a search or of references no longer push the preview beside them out.
+- The keys go to the right-click menus of the commit graph and of an interactive rebase. They went to the
+  list behind, so `escape` did not close them.
+- What settled a region of a conflicted file no longer covers the end of its result.
 - Conflicts show tabs with their width.
 - A reviewer who asked for changes and is asked to review again still counts as asking for changes, as on
   GitHub, in the header, the reviewers, what merging waits on, and `get_pull_request` (`blocks`).

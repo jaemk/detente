@@ -126,7 +126,9 @@ fn settled_regions_are_labelled_with_what_settled_them() {
         "a\n-\nB\n-\nC\n-\nd D\n-\ne2\n",
     );
     let labels = |f: &FileResolution| -> Vec<Option<&'static str>> {
-        f.regions.iter().map(conflicts::settled_by).collect()
+        (f.regions.iter())
+            .map(|r| conflicts::settled_by(r).map(|(_, tip)| tip))
+            .collect()
     };
     assert_eq!(
         labels(&f).into_iter().flatten().collect::<Vec<_>>(),
@@ -150,7 +152,8 @@ fn settled_regions_are_labelled_with_what_settled_them() {
         ]
     );
     f.set(last, State::Chosen(Choice::Custom("e\n".into())));
-    assert_eq!(conflicts::settled_by(&f.regions[last]), Some("edited"));
+    let edited = Some(("edited", "edited by hand"));
+    assert_eq!(conflicts::settled_by(&f.regions[last]), edited);
 }
 
 #[test]
@@ -580,7 +583,10 @@ fn the_whole_result_is_edited(cx: &mut TestAppContext) {
         let kept = &regions[2];
         assert_eq!(kept.result().as_deref(), Some("kept\n"));
         assert_eq!(kept.ours(), "k2\n", "the sides stay as they were");
-        assert_eq!(conflicts::settled_by(kept), Some("edited"));
+        assert_eq!(
+            conflicts::settled_by(kept).map(|(label, _)| label),
+            Some("edited")
+        );
         assert_eq!(state(v, 0, 4), State::Open);
         assert_eq!(v.cursor, at(0, 4), "at the conflict that is left");
         assert_eq!(v.status, "3 conflicts left");

@@ -291,14 +291,17 @@ fn a_commits_menu_offers_what_applies_to_it(cx: &mut TestAppContext) {
         menu(vcx, &graph, "aside"),
         [
             "Show Changes",
+            "Compare with Work Tree",
             "Open Pull Request",
             "Copy Hash",
             "Switch to topic",
             "Check Out Commit",
             "New Branch Here...",
+            "New Tag Here...",
             "Merge topic into main",
             "Rebase main onto topic",
             "Cherry-Pick",
+            "Reset main to Here...",
         ]
     );
     // One in the branch is not merged into it.
@@ -306,9 +309,11 @@ fn a_commits_menu_offers_what_applies_to_it(cx: &mut TestAppContext) {
         menu(vcx, &graph, "second"),
         [
             "Show Changes",
+            "Compare with Work Tree",
             "Open Pull Request",
             "Copy Hash",
             "New Branch Here...",
+            "New Tag Here...",
             "Revert",
             "Interactive Rebase from Here...",
         ]
@@ -317,14 +322,105 @@ fn a_commits_menu_offers_what_applies_to_it(cx: &mut TestAppContext) {
         menu(vcx, &graph, "first"),
         [
             "Show Changes",
+            "Compare with Work Tree",
             "Open Pull Request",
             "Copy Hash",
             "Check Out Commit",
             "New Branch Here...",
+            "New Tag Here...",
             "Revert",
             "Interactive Rebase from Here...",
+            "Reset main to Here...",
         ]
     );
+}
+
+#[gpui::test]
+fn a_branch_is_reset_and_tags_made_at_a_commit(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    let (ws, graph, vcx) = open(cx, d);
+    let subject = || git(d, &["log", "-1", "--format=%s"]);
+
+    choose(vcx, &ws, &graph, "first", "New Tag Here...");
+    vcx.simulate_input("v1");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(git(d, &["log", "-1", "--format=%s", "v1"]), "first");
+    choose(vcx, &ws, &graph, "first", "Delete Tag v1");
+    assert_eq!(git(d, &["tag"]), "");
+
+    let reset = "Reset main to Here...";
+    choose(vcx, &ws, &graph, "first", reset);
+    let (title, detail) = vcx.pending_prompt().expect("a question");
+    let first = git(d, &["rev-parse", "main~1"]);
+    assert_eq!(
+        title,
+        format!("Reset main to {}?", detente_gui::short_rev(&first))
+    );
+    assert!(
+        detail.starts_with("1 commit of main will no longer be in it. It is on no other branch."),
+        "{detail}"
+    );
+    vcx.simulate_prompt_answer("Cancel");
+    vcx.run_until_parked();
+    assert_eq!(subject(), "second");
+
+    choose(vcx, &ws, &graph, "first", reset);
+    vcx.simulate_prompt_answer("Keep Changes");
+    vcx.run_until_parked();
+    assert_eq!(subject(), "first");
+    assert_eq!(git(d, &["diff", "--cached", "--name-only"]), "a.rs");
+    // They show over the commits, and a click on them shows what they are.
+    vcx.dispatch_action(detente_gui::ShowGraph);
+    vcx.run_until_parked();
+    vcx.update(|_, cx| assert_eq!(graph.read(cx).changed, 1));
+    click(vcx, "graph-changed");
+    let diff = vcx.update(|_, cx| ws.read(cx).active_view().unwrap().diff().is_some());
+    assert!(diff, "{}", notice(vcx, &ws));
+
+    git(d, &["checkout", "-q", "HEAD", "--", "a.rs"]);
+    // Forward, to what no commit is left behind for.
+    choose(vcx, &ws, &graph, "aside", reset);
+    let (_, detail) = vcx.pending_prompt().expect("a question");
+    assert!(detail.starts_with("It moves main forward."), "{detail}");
+    vcx.simulate_prompt_answer("Reset");
+    vcx.run_until_parked();
+    assert_eq!(subject(), "aside");
+    vcx.dispatch_action(detente_gui::ShowGraph);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("graph-changed").is_none());
+}
+
+/// Where the menu is drawn in the window, not the system's.
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn a_right_clicks_menu_takes_the_keys(cx: &mut TestAppContext) {
+    let dir = repo();
+    let (ws, graph, vcx) = open(cx, dir.path());
+    let selected = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| graph.read(cx).selected.clone().expect("a commit"))
+    };
+    let row = vcx.debug_bounds("commit-1").expect("a row").center();
+    let right = |vcx: &mut VisualTestContext| {
+        vcx.simulate_mouse_down(row, gpui::MouseButton::Right, Modifiers::default());
+        vcx.simulate_mouse_up(row, gpui::MouseButton::Right, Modifiers::default());
+        vcx.run_until_parked();
+    };
+    right(vcx);
+    let at = selected(vcx);
+    vcx.simulate_keystrokes("down down");
+    assert_eq!(selected(vcx), at);
+    // Escape closes it and gives the keys back.
+    vcx.simulate_keystrokes("escape down");
+    vcx.run_until_parked();
+    let next = selected(vcx);
+    assert_ne!(next, at);
+    right(vcx);
+    vcx.simulate_keystrokes("down enter");
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| ws.read(cx).active_view().unwrap().diff().is_some());
+    assert!(diff, "{}", notice(vcx, &ws));
 }
 
 #[gpui::test]

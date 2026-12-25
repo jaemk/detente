@@ -427,6 +427,51 @@ fn a_staged_file_the_list_does_not_have_is_named(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn files_that_conflict_lead_to_the_conflicts(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    git(d, &["stash", "-q"]);
+    git(d, &["switch", "-qc", "topic"]);
+    std::fs::write(d.join("b.rs"), "theirs\n").unwrap();
+    git(d, &["commit", "-qam", "theirs"]);
+    git(d, &["switch", "-q", "main"]);
+    std::fs::write(d.join("b.rs"), "ours\n").unwrap();
+    git(d, &["commit", "-qam", "ours"]);
+    let merged = Std::new("git")
+        .args(["merge", "-q", "topic"])
+        .current_dir(d)
+        .status();
+    assert!(!merged.unwrap().success());
+
+    for from in ["stage-0", "resolve-conflicts", "tree-operation"] {
+        let command = Command::OpenDiff {
+            repo: d.to_path_buf(),
+            base: None,
+            rev: None,
+            path: None,
+            pane: None,
+        };
+        if !cx.update(|cx| cx.has_global::<Instance>()) {
+            cx.update(detente_gui::init);
+        }
+        run(cx, command).unwrap();
+        let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+        let ws = w.workspace.clone();
+        let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+        if from == "tree-operation" {
+            // The tree lists the files in place of the changes.
+            vcx.update(|window, cx| {
+                ws.update(cx, |ws, cx| ws.reveal_in_tree(None, false, window, cx))
+            });
+        }
+        vcx.run_until_parked();
+        click(vcx, from);
+        let shown = vcx.update(|_, cx| ws.read(cx).active_view().unwrap().conflicts().is_some());
+        assert!(shown, "{from}");
+    }
+}
+
+#[gpui::test]
 fn lines_of_a_file_edited_since_are_left_alone(cx: &mut TestAppContext) {
     let dir = changed_repo();
     let d = dir.path();

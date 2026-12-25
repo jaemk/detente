@@ -45,6 +45,15 @@ pub enum Deleted {
     Unmerged(usize),
 }
 
+/// What moving a branch to another commit leaves behind ([`Repo::left_by`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Left {
+    /// How many of its commits the other does not have.
+    pub commits: usize,
+    /// How many of those no other branch, tag, or remote's branch has.
+    pub alone: usize,
+}
+
 /// Changes set aside.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stash {
@@ -233,6 +242,74 @@ impl Repo {
         Ok(Deleted::Done(format!(
             "deleted branch {name}, which was at {at}"
         )))
+    }
+
+    /// What the branch checked out leaves behind when moved to commit `rev`.
+    pub fn left_by(&self, rev: &str) -> Result<Left, String> {
+        let failed = |e: Error| format!("could not read the commits: {}", plain(e));
+        let rev = self.revision("rev-list", rev).map_err(failed)?;
+        let count = |others: &[&str]| {
+            let args = [&["rev-list", "--count", "HEAD", "--not", rev], others].concat();
+            let out = text(self.git(&args).map_err(failed)?);
+            Ok::<usize, String>(out.parse().unwrap_or(0))
+        };
+        let head = self.git(&["symbolic-ref", "--short", "-q", "HEAD"]);
+        let exclude = format!("--exclude={}", head.map(text).unwrap_or_default());
+        Ok(Left {
+            commits: count(&[])?,
+            alone: count(&[&exclude, "--branches", "--remotes", "--tags"])?,
+        })
+    }
+
+    /// Moves the branch checked out to commit `rev`. With `keep`, what the commits left behind
+    /// changed stays in the work tree, staged. Without, it goes, and changes that are not
+    /// committed stay: it is refused when that would lose some.
+    pub fn reset_to(&self, rev: &str, keep: bool) -> Result<String, String> {
+        let short = rev.get(..8).unwrap_or(rev);
+        let failed = |why: String| format!("could not reset to {short}: {why}");
+        if let Some(op) = self.operation() {
+            return Err(failed(format!("a {op} is in progress")));
+        }
+        let rev = self.revision("reset", rev).map_err(|e| failed(plain(e)))?;
+        let was = self.git(&["rev-parse", "--short=8", "HEAD"]);
+        let was = was.map(text).map_err(|e| failed(plain(e)))?;
+        let how = if keep { "--soft" } else { "--keep" };
+        self.git(&["reset", "--quiet", how, rev, "--"])
+            .map_err(|e| {
+                match ["not uptodate", "overwritten"]
+                    .iter()
+                    .any(|s| e.message.contains(s))
+                {
+                    true => failed("changes that are not committed would be lost".into()),
+                    false => failed(plain(e)),
+                }
+            })?;
+        Ok(format!("reset to {short}, was at {was}"))
+    }
+
+    /// Makes tag `name` at commit `rev`.
+    pub fn create_tag(&self, name: &str, rev: &str) -> Result<String, String> {
+        let failed = |why: String| format!("could not make tag {name}: {why}");
+        let full = format!("refs/tags/{name}");
+        if name.starts_with('-') || self.git(&["check-ref-format", &full]).is_err() {
+            return Err(failed("git does not take that name".into()));
+        }
+        let rev = self.revision("tag", rev).map_err(|e| failed(plain(e)))?;
+        // One with no message, whatever `tag.gpgSign` says.
+        self.git(&["tag", "--no-sign", "--", name, rev])
+            .map_err(|e| failed(plain(e)))?;
+        let short = rev.get(..8).unwrap_or(rev);
+        Ok(format!("made tag {name} at {short}"))
+    }
+
+    /// Deletes tag `name` here, not on a remote.
+    pub fn delete_tag(&self, name: &str) -> Result<String, String> {
+        let failed = |e: Error| format!("could not delete tag {name}: {}", plain(e));
+        let full = format!("refs/tags/{name}");
+        let args = ["rev-parse", "--short", "--verify", "--end-of-options"];
+        let at = self.git(&[&args[..], &[&full]].concat()).map_err(failed)?;
+        self.git(&["tag", "--delete", "--", name]).map_err(failed)?;
+        Ok(format!("deleted tag {name}, which was at {}", text(at)))
     }
 
     /// The stashes, newest first.
@@ -505,5 +582,72 @@ mod tests {
         assert!(d.join("new").exists());
         repo.drop_stash(&all[0].oid).unwrap();
         assert_eq!(repo.stashes().unwrap(), []);
+    }
+
+    #[test]
+    fn a_branch_is_reset_to_a_commit() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        commit(d, "two\n");
+        git(d, &["branch", "kept"]);
+        commit(d, "three\n");
+        let at = |rev: &str| git(d, &["rev-parse", rev]);
+        let (first, second, third) = (at("HEAD~2"), at("HEAD~1"), at("HEAD"));
+        let left = |commits, alone| Ok(Left { commits, alone });
+        // The second is on `kept` too.
+        assert_eq!(repo.left_by(&first), left(2, 1));
+        assert_eq!(repo.left_by(&second), left(1, 1));
+        assert_eq!(repo.left_by(&third), left(0, 0));
+        assert!(repo.left_by("--all").is_err());
+
+        let said = repo.reset_to(&second, true).unwrap();
+        assert_eq!(
+            said,
+            format!("reset to {}, was at {}", &second[..8], &third[..8])
+        );
+        assert_eq!(at("main"), second);
+        assert_eq!(git(d, &["diff", "--cached", "--name-only"]), "a");
+        assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "three\n");
+        // What is not committed is not lost.
+        let refused = repo.reset_to(&first, false).unwrap_err();
+        assert!(refused.contains("would be lost"), "{refused}");
+        assert_eq!(at("main"), second);
+        git(d, &["checkout", "-q", "HEAD", "--", "a"]);
+        std::fs::write(d.join("b"), "mine\n").unwrap();
+        repo.reset_to(&first, false).unwrap();
+        assert_eq!(at("main"), first);
+        assert_eq!(git(d, &["status", "--porcelain"]), "?? b");
+        assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "one\n");
+        // Forward too.
+        repo.reset_to(&third, false).unwrap();
+        assert_eq!(at("main"), third);
+
+        std::fs::write(d.join(".git/MERGE_HEAD"), &first).unwrap();
+        let refused = repo.reset_to(&first, true).unwrap_err();
+        assert!(refused.ends_with("a merge is in progress"), "{refused}");
+    }
+
+    #[test]
+    fn tags_are_made_and_deleted() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        git(d, &["config", "tag.gpgSign", "true"]);
+        let at = git(d, &["rev-parse", "HEAD"]);
+        let short = &at[..8];
+        assert_eq!(
+            repo.create_tag("v1", &at),
+            Ok(format!("made tag v1 at {short}"))
+        );
+        assert_eq!(git(d, &["rev-parse", "v1"]), at);
+        let again = repo.create_tag("v1", &at).unwrap_err();
+        assert!(again.contains("already exists"), "{again}");
+        for name in ["", "-d", "a b", "x..y"] {
+            assert!(repo.create_tag(name, &at).is_err(), "{name}");
+        }
+        assert!(repo.create_tag("v2", "-d").is_err());
+        let said = repo.delete_tag("v1").unwrap();
+        assert!(said.starts_with("deleted tag v1, which was at "), "{said}");
+        assert_eq!(git(d, &["tag"]), "");
+        assert!(repo.delete_tag("v1").is_err());
     }
 }

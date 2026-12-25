@@ -114,11 +114,11 @@ Git > Stash Changes... sets the work tree's changes aside, untracked files too. 
 
 ### Commit graph
 
-`secondary-alt-g` (Git > Commit Graph) opens a tab with the repository's commits, newest first, joined to their parents by lines, with the branches and tags at each. Untick All branches for only the commits of what is checked out. Up and down select a commit, and enter or a click shows what it changed.
+`secondary-alt-g` (Git > Commit Graph) opens a tab with the repository's commits, newest first, joined to their parents by lines, with the branches and tags at each. Untick All branches for only the commits of what is checked out. Up and down select a commit, and enter or a click shows what it changed. Uncommitted changes over the commits says how many files are changed in the work tree, and a click shows them.
 
 `secondary-f` searches the whole history: words of the message, `author:NAME`, `path:src/` for commits that changed a file there, or the start of a hash. Escape goes back to the graph, at the commit selected.
 
-Right-click a commit to copy its hash, switch to a branch there, check it out, make a branch at it, merge it, rebase onto it, cherry-pick it, or revert it. Git > Merge Branch... and Git > Rebase onto Branch... choose from a list of branches instead. What stops for conflicts opens the [conflicts](conflicts.md), with Continue and Abort.
+Right-click a commit to copy its hash, compare it with the work tree, switch to a branch there, check it out, make a branch or a tag at it, delete a tag there, merge it, rebase onto it, cherry-pick it, or revert it. Reset to Here... moves the branch checked out to the commit. It says how many commits the branch leaves behind, and how many of those are on no other branch: Keep Changes leaves what they changed staged in the work tree, and Drop Changes does not. Neither touches changes that are not committed: a reset that would lose some is refused. Git > Merge Branch... and Git > Rebase onto Branch... choose from a list of branches instead. What stops for conflicts opens the [conflicts](conflicts.md), with Continue and Abort.
 
 ### Interactive rebase
 
