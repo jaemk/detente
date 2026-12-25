@@ -336,6 +336,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in a conflict of that file.
 - The conflict view's keys work in a file with no open conflict, on its first settled one, and say when
   there is no conflict to act on or to go to. They did nothing.
+- An agent that settles conflicts, or marks files resolved, no longer moves the conflict view to them
+  while you work in its window: your next key acted on another conflict than the one you were at.
 
 ## [0.16.0] - 2026-12-24
 

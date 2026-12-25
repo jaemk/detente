@@ -132,7 +132,7 @@ agent (test `the_whole_result_is_edited`).
 
 A file whose result has no conflicts left is saved and staged (`git add`; MarkResolved, test
 `mark_resolved_writes_and_stages`). The user's mark then goes to the next open conflict, when
-there is one; an agent's mark does not move the view. Git runs off the UI thread, here and before
+there is one; an agent's mark shows the file, unless the user is at work in the window (WORKSP-7). Git runs off the UI thread, here and before
 Continue (`crates/detente-gui/src/conflicts/stage.rs`): the status says what is being staged, no
 step starts until it is done, and a file whose conflicts change meanwhile is still to be marked
 (test `files_are_staged_off_the_ui_thread`). Saving a result that still contains a conflict marker

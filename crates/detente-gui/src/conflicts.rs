@@ -570,30 +570,34 @@ impl ConflictView {
             return;
         }
         let settles = state != State::Open;
-        let Some(Region::Conflict { state: was, .. }) =
-            self.session.files[c.file].regions.get(c.region)
-        else {
+        if !self.settle(c, state) {
             return;
-        };
-        let was = was.clone();
-        let changes = was != state;
-        if !self.session.files[c.file].set(c.region, state) {
-            return;
-        }
-        if changes {
-            self.undo.push(Undo::States(vec![(c, was)]));
-        }
-        self.confirming = None;
-        self.overwrite = None;
-        self.markers = None;
-        self.staged.remove(&c.file);
-        if c.file == self.file {
-            self.rows.remeasure_items(c.region..c.region + 1);
         }
         if settles && let Some(next) = self.session.next_open(Some(c)) {
             self.go(Some(next));
         }
         self.status = self.summary();
+    }
+
+    /// Gives conflict `at` another state, which undo takes back. Returns whether there is one.
+    fn settle(&mut self, at: Cursor, state: State) -> bool {
+        let regions = &self.session.files[at.file].regions;
+        let Some(Region::Conflict { state: was, .. }) = regions.get(at.region) else {
+            return false;
+        };
+        if *was != state {
+            let was = was.clone();
+            self.undo.push(Undo::States(vec![(at, was)]));
+        }
+        self.session.files[at.file].set(at.region, state);
+        self.confirming = None;
+        self.overwrite = None;
+        self.markers = None;
+        self.staged.remove(&at.file);
+        if at.file == self.file {
+            self.rows.remeasure_items(at.region..at.region + 1);
+        }
+        true
     }
 
     /// Opens the result editor on the current conflict: its result when settled, else ours.
@@ -928,7 +932,7 @@ impl ConflictView {
         match step {
             Step::Continue => {
                 self.confirming = None;
-                let Some(files) = self.settled() else {
+                let Some(files) = self.settled(true) else {
                     return;
                 };
                 if !files.is_empty() {
@@ -974,7 +978,7 @@ impl ConflictView {
             return;
         };
         self.confirming = None;
-        let Some(files) = self.settled() else {
+        let Some(files) = self.settled(true) else {
             return;
         };
         if !files.is_empty() {

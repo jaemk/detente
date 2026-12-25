@@ -725,10 +725,10 @@ fn choices_wait_for_the_whole_result_s_edit(cx: &mut TestAppContext) {
         v.status.clear();
         v.mark_resolved(cx);
         assert_eq!(v.status, refused);
-        let taken = v.take(Path::new("one"), 1, Some(Take::Ours), None, cx);
+        let taken = v.take(Path::new("one"), 1, Some(Take::Ours), None, false, cx);
         assert!(taken.is_err_and(|e| e.contains("the user is editing")));
         // The other file's conflicts are not in the editor.
-        let taken = v.take(Path::new("two"), 0, Some(Take::Ours), None, cx);
+        let taken = v.take(Path::new("two"), 0, Some(Take::Ours), None, false, cx);
         assert_eq!(taken, Ok(()));
     });
 
@@ -2773,6 +2773,57 @@ fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
         Err("the user is editing the result of conflict 1 of file".into())
     );
     run(vcx, resolve("file", 0, Some(Take::Theirs), None)).unwrap();
+}
+
+#[gpui::test]
+fn agents_leave_the_conflict_a_busy_user_is_at(cx: &mut TestAppContext) {
+    use detente_core::command::{Command as Cmd, OperationStep};
+
+    cx.update(detente_gui::init);
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+    let resolve = |take| Cmd::ResolveConflict {
+        repo: d.to_path_buf(),
+        path: "g".into(),
+        conflict: 0,
+        take: Some(take),
+        text: None,
+    };
+    let mark = || Cmd::MarkResolved {
+        repo: d.to_path_buf(),
+        path: "g".into(),
+    };
+    let go_on = Cmd::StepOperation {
+        repo: d.to_path_buf(),
+        step: OperationStep::Continue,
+    };
+    run(cx, resolve(Take::Open)).unwrap();
+    let root = Repo::discover(d).unwrap().root().to_path_buf();
+    let view = cx.update(|cx| conflicts::view_of(&root, cx)).unwrap();
+    let shown = |cx: &mut TestAppContext| view.read_with(cx, |v, _| (v.file, v.cursor));
+    assert_eq!(shown(cx), (1, at(1, 0)), "nobody is at work there");
+
+    let workspace = cx.update(|cx| cx.global::<Instance>().windows[0].workspace.clone());
+    view.update(cx, |v, _| v.select_file(0));
+    let run_busy = |cx: &mut TestAppContext, command: Cmd| {
+        workspace.update(cx, |ws, _| ws.touched());
+        let answer = run(cx, command);
+        assert_eq!(shown(cx), (0, at(0, 0)));
+        answer
+    };
+    run_busy(cx, mark()).unwrap_err();
+    run_busy(cx, resolve(Take::Ours)).unwrap();
+    run_busy(cx, resolve(Take::Open)).unwrap();
+    run_busy(cx, resolve(Take::Theirs)).unwrap();
+
+    // Nor does continuing show the file that stands in its way.
+    std::fs::write(d.join("g"), "by hand\n").unwrap();
+    view.update(cx, |v, _| v.set(State::Chosen(Choice::Ours)));
+    let refused = run_busy(cx, go_on).unwrap_err();
+    assert!(refused.starts_with("g was edited by hand"), "{refused}");
+    run_busy(cx, mark()).unwrap();
+    assert_eq!(std::fs::read_to_string(d.join("g")).unwrap(), "topic\n");
 }
 
 #[gpui::test]

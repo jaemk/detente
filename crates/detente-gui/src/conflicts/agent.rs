@@ -103,13 +103,15 @@ impl ConflictView {
     /// `text` as its result, ending in a line break when its sides do, as the user would with
     /// the toolbar or the result editor; `Take::Open` reopens it. It is refused while the user
     /// edits its result. A file that is not a text conflict has one conflict, settled by taking
-    /// ours or theirs: that side's version, or its deletion, is kept and staged.
+    /// ours or theirs: that side's version, or its deletion, is kept and staged. With `stay` the
+    /// conflict shown and the current one stay, for a user at work there.
     pub fn take(
         &mut self,
         path: &Path,
         number: usize,
         take: Option<Take>,
         text: Option<String>,
+        stay: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let shown = path.display();
@@ -175,9 +177,14 @@ impl ConflictView {
                 State::Chosen(Choice::Custom(text))
             }
         };
-        // Shown where it is settled, as a choice of the user's is.
-        self.go(Some(at));
-        self.set(state);
+        if stay {
+            self.settle(at, state);
+            self.status = self.summary();
+        } else {
+            // Shown where it is settled, as a choice of the user's is.
+            self.go(Some(at));
+            self.set(state);
+        }
         cx.notify();
         Ok(())
     }
@@ -194,15 +201,23 @@ impl ConflictView {
         }
     }
 
-    /// Shows `path` and marks it resolved as the user would (CONFLI-5): written and staged when
-    /// no conflict of it is open, and a file edited by hand only when marked a second time. The
-    /// task ends once that is done; refused with the status, which says why.
-    pub fn mark_path(&mut self, path: &Path, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+    /// Shows `path`, unless the view is to `stay` as it is, and marks it resolved as the user
+    /// would (CONFLI-5): written and staged when no conflict of it is open, and a file edited by
+    /// hand only when marked a second time. The task ends once that is done; refused with the
+    /// status, which says why.
+    pub fn mark_path(
+        &mut self,
+        path: &Path,
+        stay: bool,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
         let file = match self.file_of(path) {
             Ok(file) => file,
             Err(why) => return Task::ready(Err(why)),
         };
-        self.select_file(file);
+        if !stay {
+            self.select_file(file);
+        }
         cx.notify();
         self.mark_file(file, cx)
     }
