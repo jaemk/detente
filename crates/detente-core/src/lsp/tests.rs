@@ -552,10 +552,50 @@ fn a_stopped_server_fails_its_requests() {
         std::thread::sleep(Duration::from_millis(10));
     }
     let error = client.hover(Path::new("a.rs"), A, 0, WAIT).unwrap_err();
-    assert!(
-        error.contains("stopped") || error.contains("could not write"),
-        "{error}"
-    );
+    assert_eq!(error, STOPPED);
+}
+
+/// The command of a server that answers `initialize` without reading anything, then runs `then`.
+fn deaf(then: &str) -> Vec<String> {
+    let body = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
+    let length = body.len();
+    let script = format!("printf 'Content-Length: {length}\\r\\n\\r\\n%s' '{body}'; {then}");
+    ["sh", "-c", &script].map(str::to_owned).into()
+}
+
+#[test]
+fn a_server_that_does_not_read_holds_nothing_up_and_is_killed() {
+    let dir = work_tree();
+    let client = Client::spawn(&deaf("exec sleep 600"), dir.path(), &Value::Null).unwrap();
+    let process = client.child.lock().unwrap().as_ref().unwrap().id();
+    let (done, finished) = mpsc::channel();
+    std::thread::spawn(move || {
+        let a = Path::new("a.rs");
+        // Each more than a pipe takes.
+        let text = |n: usize| n.to_string().repeat(200_000);
+        for n in 1..=6 {
+            client.sync(a, &text(n)).unwrap();
+        }
+        let held = client.is_open(a) && client.holds(a, &text(6));
+        let waiting = client.shared.outbox.lock().unwrap().messages.len();
+        drop(client);
+        done.send((held, waiting)).unwrap();
+    });
+    let (held, waiting) = finished.recv_timeout(WAIT).expect("it blocks");
+    assert!(held);
+    assert!(waiting <= 3, "only the last text waits: {waiting}");
+    let runs = || {
+        let asked = Command::new("sh")
+            .args(["-c", &format!("kill -0 {process}")])
+            .stderr(Stdio::null())
+            .status();
+        asked.unwrap().success()
+    };
+    let deadline = Instant::now() + WAIT;
+    while runs() {
+        assert!(Instant::now() < deadline, "not killed");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Waits until `client` has had `count` publications of diagnostics.

@@ -543,6 +543,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   files not in git yet, but for ignored ones. New files were left out until they were added.
 - Back and Forward show the text scrolled as it was. A definition, a reference, or a line found that is not
   in view lands a third down it, not near its bottom edge, and one in view is gone to without scrolling.
+- A language server that hangs, or is slow to read, does not hold up the window while a file is typed in,
+  shown, or closed. One that does not shut down when asked is killed.
 
 ## [0.16.0] - 2026-12-24
 

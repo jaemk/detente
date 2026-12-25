@@ -82,8 +82,7 @@ impl CodeView {
         };
         let path = self.shown.borrow().clone();
         if let Some(client) = servers.remove(&root, &path) {
-            // Dropping it asks it to shut down and waits.
-            cx.background_spawn(async move { drop(client) }).detach();
+            cx.background_spawn(async move { client.stop() }).detach();
         }
         self.lsp_synced = false;
         self.diagnostics_shown = None;

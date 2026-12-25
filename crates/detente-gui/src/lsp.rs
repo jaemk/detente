@@ -44,7 +44,14 @@ const DISK_CHECK: Duration = Duration::from_secs(3);
 /// on disk.
 pub fn init(cx: &mut App) {
     let settings = crate::settings::settings(cx).lsp;
-    cx.set_global(LanguageServers(Arc::new(Servers::new(settings))));
+    let servers = Arc::new(Servers::new(settings));
+    cx.set_global(LanguageServers(servers.clone()));
+    // A server ends with its input, unless it hangs.
+    cx.on_app_quit(move |_| {
+        servers.kill_all();
+        async {}
+    })
+    .detach();
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(DISK_CHECK).await;
@@ -494,8 +501,11 @@ pub(crate) fn stop_root(root: &Path, cx: &mut App) -> gpui::Task<()> {
     forget_shown(root, cx);
     cx.default_global::<Watched>().0.remove(root);
     let clients = servers(cx).map(|servers| servers.remove_root(root));
-    // Dropping one asks it to shut down and waits.
-    cx.background_spawn(async move { drop(clients) })
+    cx.background_spawn(async move {
+        for client in clients.into_iter().flatten() {
+            client.stop();
+        }
+    })
 }
 
 /// The running server for `path` in the work tree at `root`.

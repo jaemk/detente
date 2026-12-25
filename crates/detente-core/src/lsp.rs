@@ -5,14 +5,14 @@
 //! (NAVIGA-1, NAVIGA-2, NAVIGA-7). Other revisions, and a server that cannot answer, are
 //! searched with `git grep` instead ([`crate::git::Repo::definitions`]).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
-use std::time::{Duration, SystemTime};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
+use std::time::{Duration, Instant, SystemTime};
 
 use lsp_types::{
     CallHierarchyIncomingCall, GotoDefinitionResponse, Hover, PublishDiagnosticsParams, Uri,
@@ -217,15 +217,33 @@ pub fn on_path(program: &str) -> bool {
 /// How long a server has to answer `initialize`.
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// How long `shutdown` is waited for when a client is dropped.
+/// How long a server that is ended has to answer `shutdown`, and then to exit.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// What a request is answered with: its result, or the error the server answered with.
 type Reply = Result<Value, String>;
 
-/// The half of a client the thread reading the server's messages shares.
+/// What is to be written to a server. One thread writes it, so that nobody who sends something
+/// waits for a server that does not read.
+#[derive(Default)]
+struct Outbox {
+    messages: VecDeque<Message>,
+    /// Nothing more is taken, and the server's input ends once this is written.
+    ended: bool,
+}
+
+struct Message {
+    value: Value,
+    /// The file whose whole text it gives the server anew.
+    text_of: Option<PathBuf>,
+}
+
+/// The part of a client the threads that write to the server and read from it share.
 struct Shared {
-    writer: Mutex<Box<dyn Write + Send>>,
+    next_id: AtomicI64,
+    outbox: Mutex<Outbox>,
+    /// Told when `outbox` changes.
+    queued: Condvar,
     /// Requests waiting for their answer, by id.
     pending: Mutex<HashMap<i64, mpsc::Sender<Reply>>>,
     /// Set once the server's output ends: it stopped.
@@ -250,12 +268,95 @@ struct Work {
 }
 
 impl Shared {
-    fn send(&self, message: &Value) -> Result<(), String> {
-        let body = message.to_string();
-        let mut writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
-        write!(writer, "Content-Length: {}\r\n\r\n{body}", body.len())
-            .and_then(|()| writer.flush())
-            .map_err(|e| format!("could not write to the language server: {e}"))
+    /// Queues `value` to be written to the server.
+    fn send(&self, value: Value) -> Result<(), String> {
+        let text_of = None;
+        self.queue(Message { value, text_of })
+    }
+
+    /// Queues `message`. A text that waits to be written is not when the next one is of the same
+    /// file: a server that hangs gets only the last.
+    fn queue(&self, message: Message) -> Result<(), String> {
+        let mut outbox = self.outbox.lock().unwrap_or_else(|e| e.into_inner());
+        if outbox.ended {
+            return Err(STOPPED.into());
+        }
+        let last = outbox.messages.back();
+        if message.text_of.is_some() && last.is_some_and(|last| last.text_of == message.text_of) {
+            outbox.messages.pop_back();
+        }
+        outbox.messages.push_back(message);
+        self.queued.notify_one();
+        Ok(())
+    }
+
+    /// The next message to write, waited for; none once the server is to end.
+    fn next(&self) -> Option<Message> {
+        let mut outbox = self.outbox.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(message) = outbox.messages.pop_front() {
+                return Some(message);
+            }
+            if outbox.ended {
+                return None;
+            }
+            outbox = (self.queued.wait(outbox)).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    /// Ends the server's input once what is queued is written.
+    fn finish(&self) {
+        let mut outbox = self.outbox.lock().unwrap_or_else(|e| e.into_inner());
+        outbox.ended = true;
+        self.queued.notify_one();
+    }
+
+    /// Notes that the server stopped, which is the answer to what waits for one.
+    fn stop(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        for (_, waiting) in pending.drain() {
+            let _ = waiting.send(Err(STOPPED.into()));
+        }
+        drop(pending);
+        let mut outbox = self.outbox.lock().unwrap_or_else(|e| e.into_inner());
+        outbox.messages.clear();
+        drop(outbox);
+        self.finish();
+    }
+
+    /// Sends request `method` and waits up to `timeout` for its result.
+    fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = mpsc::channel();
+        let pending = || self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        pending().insert(id, tx);
+        // Checked after waiting is noted, so a server stopping meanwhile is not missed.
+        let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        let sent = match self.closed.load(Ordering::SeqCst) {
+            true => Err(STOPPED.into()),
+            false => self.send(message),
+        };
+        if let Err(error) = sent {
+            pending().remove(&id);
+            return Err(error);
+        }
+        match rx.recv_timeout(timeout) {
+            Ok(reply) => reply,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                pending().remove(&id);
+                let _ = self.notify("$/cancelRequest", json!({"id": id}));
+                Err(format!(
+                    "the language server did not answer {method} in time"
+                ))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(STOPPED.into()),
+        }
+    }
+
+    /// Sends notification `method`.
+    fn notify(&self, method: &str, params: Value) -> Result<(), String> {
+        self.send(json!({"jsonrpc": "2.0", "method": method, "params": params}))
     }
 
     /// Keeps what a `$/progress` notification says of the server's work.
@@ -307,7 +408,7 @@ impl Shared {
             Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
             Err(error) => json!({"jsonrpc": "2.0", "id": id, "error": error}),
         };
-        let _ = self.send(&message);
+        let _ = self.send(message);
     }
 }
 
@@ -393,11 +494,37 @@ fn read_loop(reader: impl Read, shared: Arc<Shared>) {
             _ => {}
         }
     }
-    shared.closed.store(true, Ordering::SeqCst);
-    let mut pending = shared.pending.lock().unwrap_or_else(|e| e.into_inner());
-    for (_, waiting) in pending.drain() {
-        let _ = waiting.send(Err(STOPPED.into()));
+    shared.stop();
+}
+
+/// Writes what is queued for the server to `writer`, until the server is to end or no longer
+/// takes it.
+fn write_loop(mut writer: impl Write, shared: Arc<Shared>) {
+    while let Some(message) = shared.next() {
+        let body = message.value.to_string();
+        let written = write!(writer, "Content-Length: {}\r\n\r\n{body}", body.len())
+            .and_then(|()| writer.flush());
+        if written.is_err() {
+            return shared.stop();
+        }
     }
+}
+
+/// Ends the server with process `child`: asks it to shut down, and kills it when it does not in
+/// time.
+fn end(shared: &Shared, child: Option<Child>) {
+    let asked = (shared.call("shutdown", Value::Null, SHUTDOWN_TIMEOUT))
+        .and_then(|_| shared.notify("exit", Value::Null));
+    shared.finish();
+    let Some(mut child) = child else {
+        return;
+    };
+    let until = Instant::now() + SHUTDOWN_TIMEOUT;
+    while asked.is_ok() && Instant::now() < until && matches!(child.try_wait(), Ok(None)) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 const STOPPED: &str = "the language server stopped";
@@ -442,7 +569,6 @@ pub struct Position {
 /// A connection to one language server, for the files of one work tree.
 pub struct Client {
     shared: Arc<Shared>,
-    next_id: AtomicI64,
     /// The work tree, as given and as the file system resolves it: servers report either.
     root: PathBuf,
     canonical_root: PathBuf,
@@ -452,7 +578,7 @@ pub struct Client {
     capabilities: Value,
     /// The version and text hash of each file opened in the server, by path in the work tree.
     documents: Mutex<HashMap<PathBuf, (i32, u64)>>,
-    /// The server's process, ended when the client is dropped.
+    /// The server's process, until it is ended.
     child: Mutex<Option<Child>>,
 }
 
@@ -521,7 +647,9 @@ impl Client {
             .map_or(String::new(), |n| n.to_string_lossy().into_owned());
         let folders = json!([{"uri": root_uri, "name": name}]);
         let shared = Arc::new(Shared {
-            writer: Mutex::new(Box::new(writer)),
+            next_id: AtomicI64::new(1),
+            outbox: Mutex::default(),
+            queued: Condvar::new(),
             pending: Mutex::default(),
             closed: AtomicBool::new(false),
             folders: folders.clone(),
@@ -530,14 +658,8 @@ impl Client {
             settings: settings.clone(),
             progress: Mutex::default(),
         });
-        let reading = shared.clone();
-        std::thread::Builder::new()
-            .name("lsp-reader".into())
-            .spawn(move || read_loop(reader, reading))
-            .map_err(|e| e.to_string())?;
         let mut client = Client {
-            shared,
-            next_id: AtomicI64::new(1),
+            shared: shared.clone(),
             root: root.to_owned(),
             canonical_root: root.canonicalize().unwrap_or_else(|_| root.to_owned()),
             utf8: false,
@@ -545,6 +667,11 @@ impl Client {
             documents: Mutex::default(),
             child: Mutex::new(child),
         };
+        let thread = |name: &str| std::thread::Builder::new().name(name.into());
+        let reading = shared.clone();
+        (thread("lsp-reader").spawn(move || read_loop(reader, reading)))
+            .and_then(|_| thread("lsp-writer").spawn(move || write_loop(writer, shared)))
+            .map_err(|e| e.to_string())?;
         let mut params = json!({
             "processId": std::process::id(),
             "clientInfo": {"name": "detente", "version": env!("CARGO_PKG_VERSION")},
@@ -737,42 +864,27 @@ impl Client {
 
     /// Sends request `method` and waits up to `timeout` for its result.
     pub fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
-        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        let (tx, rx) = mpsc::channel();
-        let pending = || {
-            self.shared
-                .pending
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-        };
-        pending().insert(id, tx);
-        // Checked after waiting is noted, so a server stopping meanwhile is not missed.
-        if self.stopped() {
-            pending().remove(&id);
-            return Err(STOPPED.into());
-        }
-        let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        if let Err(error) = self.shared.send(&message) {
-            pending().remove(&id);
-            return Err(error);
-        }
-        match rx.recv_timeout(timeout) {
-            Ok(reply) => reply,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                pending().remove(&id);
-                let _ = self.notify("$/cancelRequest", json!({"id": id}));
-                Err(format!(
-                    "the language server did not answer {method} in time"
-                ))
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(STOPPED.into()),
-        }
+        self.shared.call(method, params, timeout)
     }
 
-    /// Sends notification `method`.
+    /// Sends notification `method`, without waiting for the server to read it.
     pub fn notify(&self, method: &str, params: Value) -> Result<(), String> {
-        self.shared
-            .send(&json!({"jsonrpc": "2.0", "method": method, "params": params}))
+        self.shared.notify(method, params)
+    }
+
+    /// Ends the server: asks it to shut down, and kills it when it does not in time. Blocks;
+    /// dropping the client does the same on another thread.
+    pub fn stop(&self) {
+        let child = (self.child.lock().unwrap_or_else(|e| e.into_inner())).take();
+        end(&self.shared, child);
+    }
+
+    /// Kills the server's process at once.
+    pub fn kill(&self) {
+        let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(child) = child.as_mut() {
+            let _ = child.kill();
+        }
     }
 
     /// Tells the server that files of the work tree changed on disk. Servers that watch the
@@ -815,13 +927,15 @@ impl Client {
             Some((version, known)) if *known != hash => {
                 *version += 1;
                 *known = hash;
-                self.notify(
-                    "textDocument/didChange",
-                    json!({
-                        "textDocument": {"uri": uri, "version": *version},
-                        "contentChanges": [{"text": text}],
-                    }),
-                )?;
+                let params = json!({
+                    "textDocument": {"uri": uri, "version": *version},
+                    "contentChanges": [{"text": text}],
+                });
+                let method = "textDocument/didChange";
+                self.shared.queue(Message {
+                    value: json!({"jsonrpc": "2.0", "method": method, "params": params}),
+                    text_of: Some(path.to_owned()),
+                })?;
             }
             Some(_) => {}
         }
@@ -1432,15 +1546,20 @@ impl std::fmt::Debug for Client {
 }
 
 impl Drop for Client {
+    /// [`Client::stop`] on another thread: what drops a client may be drawing the window.
     fn drop(&mut self) {
-        if !self.stopped() {
-            let _ = self.call("shutdown", Value::Null, SHUTDOWN_TIMEOUT);
-            let _ = self.notify("exit", Value::Null);
-        }
-        let child = self.child.get_mut().unwrap_or_else(|e| e.into_inner());
-        if let Some(mut child) = child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        let child = self
+            .child
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let shared = self.shared.clone();
+        let ending = std::thread::Builder::new()
+            .name("lsp-end".into())
+            .spawn(move || end(&shared, child));
+        if ending.is_err() {
+            // Servers end with their input.
+            self.shared.finish();
         }
     }
 }
@@ -1701,7 +1820,7 @@ impl Servers {
 
     /// Forgets the server for `path` in the work tree at `root`, one that runs or one that did
     /// not start, so [`Servers::start`] starts another. One still starting is left to it.
-    /// Returns the running one, to be dropped off the UI thread: dropping it ends its process.
+    /// Returns the running one, which ends once it is dropped.
     pub fn remove(&self, root: &Path, path: &Path) -> Option<Arc<Client>> {
         let key = (root.to_owned(), self.command(path)?);
         let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
@@ -1710,12 +1829,23 @@ impl Servers {
     }
 
     /// Forgets the servers of the work tree at `root`, which is going away: one still starting
-    /// ends once it started. Returns the running ones, to be dropped off the UI thread.
+    /// ends once it started. Returns the running ones, which end once they are dropped.
     pub fn remove_root(&self, root: &Path) -> Vec<Arc<Client>> {
         let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
         (running.extract_if(|(r, _), _| r == root))
             .filter_map(|(_, slot)| slot.get()?.clone().ok())
             .collect()
+    }
+
+    /// Kills every server at once, as the app is quitting.
+    pub fn kill_all(&self) {
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        for client in running
+            .values()
+            .filter_map(|slot| slot.get()?.as_ref().ok())
+        {
+            client.kill();
+        }
     }
 
     /// The work trees with a running server.
