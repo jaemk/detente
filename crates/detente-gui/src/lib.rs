@@ -525,6 +525,8 @@ actions!(
         ListPulls,
         /// Open the next pull request that asks for your review (REVIEW-1).
         NextReview,
+        /// Take the notification at the inbox's cursor out of it (REVIEW-1).
+        FinishNotice,
         /// Open the pull request opened into this one's branch (REVIEW-1).
         PullAbove,
         /// Open the pull request whose branch this one is opened into (REVIEW-1).
@@ -821,6 +823,10 @@ pub const SETTINGS_CONTEXT: &str = "Settings";
 
 /// Key context of the pull request and issue list.
 pub const PULL_LIST_CONTEXT: &str = "PullList";
+
+/// Key context the list has beside [`PULL_LIST_CONTEXT`] while it shows the inbox and no box in
+/// it has the focus.
+pub const INBOX_CONTEXT: &str = "Inbox";
 
 /// Key context around the list's search box.
 pub const PULL_SEARCH_CONTEXT: &str = "PullSearch";
@@ -1163,6 +1169,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("down", SelectNext, Some(PULL_LIST_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(PULL_LIST_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(PULL_LIST_CONTEXT)),
+        KeyBinding::new("e", FinishNotice, Some(INBOX_CONTEXT)),
         // Over the box's own down: to the results.
         KeyBinding::new("down", SelectNext, Some(PULL_SEARCH_INPUT_CONTEXT)),
         KeyBinding::new(secondary("cmd-shift-p", "ctrl-shift-p"), CommandPalette, w),

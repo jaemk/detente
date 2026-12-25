@@ -2499,13 +2499,15 @@ fn the_inbox_lists_notifications_and_takes_them_out(cx: &mut TestAppContext) {
     let url = "https://github.com/o/n.git";
     git(d, &["remote", "add", "origin", url]);
     let row = |id: &str, kind: &str, rest: &str| {
+        let name = if id == "9" { "other" } else { "n" };
         json!({"id": id, "reason": "subscribed", "updated_at": "2026-01-02T00:00:00Z",
-            "unread": true, "repository": {"name": "n", "owner": {"login": "o"}},
+            "unread": true, "repository": {"name": name, "owner": {"login": "o"}},
             "subject": {"title": format!("About {rest}"), "type": kind,
                 "url": format!("https://api.github.com/repos/o/n/{rest}")}})
     };
     let rows = json!([
         row("1", "Release", "releases/5"),
+        row("9", "Issue", "issues/1"),
         row("2", "Issue", "issues/8"),
         row("3", "Issue", "issues/9"),
     ]);
@@ -2560,8 +2562,11 @@ fn the_inbox_lists_notifications_and_takes_them_out(cx: &mut TestAppContext) {
     };
     click(vcx, "tab-for-you");
     click(vcx, "show-inbox");
-    let all = || vec!["1".to_owned(), "2".into(), "3".into()];
-    assert_eq!(ids(vcx), (all(), 3, None));
+    // Those of a repository are together.
+    let listed = |of: &[&str]| of.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+    assert_eq!(ids(vcx), (listed(&["1", "2", "3", "9"]), 4, None));
+    assert!(vcx.debug_bounds("finish-group-0").is_some());
+    assert!(vcx.debug_bounds("finish-group-3").is_none(), "one alone");
 
     // What the app has no tab for opens in the browser, and is read.
     assert!(vcx.debug_bounds("unread-0").is_some());
@@ -2576,20 +2581,54 @@ fn the_inbox_lists_notifications_and_takes_them_out(cx: &mut TestAppContext) {
 
     // Done takes one out, and does not open it.
     click(vcx, "finish-notice-1");
-    assert_eq!(ids(vcx), (vec!["1".into(), "3".into()], 2, None));
+    assert_eq!(ids(vcx), (listed(&["1", "3", "9"]), 3, None));
     assert_eq!(sent(&told), [(RestMethod::Delete, thread("2"))]);
 
-    // One GitHub keeps is back, with why.
+    // One GitHub keeps is back, with why, and so are the others of its repository.
     *refuses.lock().unwrap() = true;
-    click(vcx, "finish-notice-1");
     let error = Some("no connection".to_owned());
-    assert_eq!(ids(vcx), (vec!["1".into(), "3".into()], 2, error));
+    click(vcx, "finish-notice-1");
+    assert_eq!(ids(vcx), (listed(&["1", "3", "9"]), 3, error.clone()));
+    sent(&told);
+    click(vcx, "finish-group-0");
+    assert_eq!(ids(vcx), (listed(&["1", "3", "9"]), 3, error));
+    assert_eq!(sent(&told), [(RestMethod::Delete, thread("1"))]);
+    *refuses.lock().unwrap() = false;
 
-    // Listing again reads them again, and the pull requests are a click away.
-    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_list(window, cx)))
-        .unwrap();
+    // Listing again reads them again, but for one taken out that GitHub still lists.
+    let refresh = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_list(window, cx)))
+            .unwrap();
+        vcx.run_until_parked();
+    };
+    refresh(vcx);
+    assert_eq!(ids(vcx), (listed(&["1", "3", "9"]), 3, None));
+
+    // With the keys: the one they are at, which stay where it was.
+    let cursor = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| ws.read(cx).pull_list.as_ref().unwrap().cursor)
+    };
+    vcx.update(|window, cx| {
+        let focus = ws.read(cx).pull_list.as_ref().unwrap().focus.clone();
+        window.focus(&focus, cx);
+    });
     vcx.run_until_parked();
-    assert_eq!(ids(vcx), (all(), 3, None));
+    vcx.simulate_keystrokes("e");
+    assert_eq!(ids(vcx).1, 3, "none is chosen yet");
+    vcx.simulate_keystrokes("down down down e");
+    vcx.run_until_parked();
+    assert_eq!(ids(vcx).0, listed(&["1", "3"]));
+    assert_eq!(cursor(vcx), Some(1));
+
+    // All of a repository, one after the other.
+    sent(&told);
+    click(vcx, "finish-group-0");
+    assert_eq!(ids(vcx), (Vec::new(), 0, None));
+    assert_eq!(cursor(vcx), None);
+    let deleted = |id: &str| (RestMethod::Delete, thread(id));
+    assert_eq!(sent(&told), [deleted("1"), deleted("3")]);
+    refresh(vcx);
+    assert_eq!(ids(vcx), (Vec::new(), 0, None));
     click(vcx, "concern-review");
     let shown = vcx.update(|_, cx| ws.read(cx).pull_list.as_ref().unwrap().inbox.shown);
     assert!(!shown);

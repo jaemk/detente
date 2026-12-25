@@ -2,9 +2,9 @@
 //! repository.
 
 use std::collections::HashSet;
+use std::ops::Range;
 
-use detente_core::github::{Client, Notice, Subject};
-use gpui::relative;
+use detente_core::github::{Notice, Subject};
 
 use super::*;
 
@@ -13,6 +13,7 @@ use super::*;
 pub struct Inbox {
     /// Whether the For You tab shows it, not pull requests.
     pub shown: bool,
+    /// Those of a repository together, the one with the latest first.
     pub notices: Vec<Notice>,
     /// Whether GitHub has more than those.
     pub more: bool,
@@ -21,7 +22,50 @@ pub struct Inbox {
     pub error: Option<String>,
     /// The ids of those opened from it: read, and listed until it is read again.
     opened: HashSet<String>,
+    /// The ids of those taken out, with when they were updated: a read that GitHub answers with
+    /// one still does not list it again until something new happens there.
+    finished: HashSet<(String, String)>,
     id: u64,
+}
+
+impl Inbox {
+    /// What the button showing it says: with how many are unread.
+    pub(super) fn label(&self) -> String {
+        let unread = (self.notices.iter()).filter(|n| !self.opened.contains(&n.id));
+        match (unread.count(), self.more) {
+            (0, _) => "Inbox".into(),
+            (count, true) => format!("Inbox {count}+"),
+            (count, false) => format!("Inbox {count}"),
+        }
+    }
+
+    /// Where the notifications of each repository are.
+    fn groups(&self) -> Vec<Range<usize>> {
+        let mut at = 0;
+        (self.notices)
+            .chunk_by(|a, b| a.repository.same(&b.repository))
+            .map(|group| {
+                at += group.len();
+                at - group.len()..at
+            })
+            .collect()
+    }
+}
+
+/// `notices` with those of a repository together, where its first was.
+fn by_repository(notices: Vec<Notice>) -> Vec<Notice> {
+    let mut groups: Vec<Vec<Notice>> = Vec::new();
+    for notice in notices {
+        match (groups.iter_mut()).find(|g| g[0].repository.same(&notice.repository)) {
+            Some(group) => group.push(notice),
+            None => groups.push(vec![notice]),
+        }
+    }
+    groups.concat()
+}
+
+fn key(notice: &Notice) -> (String, String) {
+    (notice.id.clone(), notice.updated_at.clone())
 }
 
 impl Workspace {
@@ -65,7 +109,9 @@ impl Workspace {
                 };
                 list.inbox.loading = false;
                 match read {
-                    Ok((notices, more)) => {
+                    Ok((mut notices, more)) => {
+                        notices.retain(|n| !list.inbox.finished.contains(&key(n)));
+                        let notices = by_repository(notices);
                         let at = (list.cursor.filter(|_| list.inbox.shown))
                             .and_then(|at| Some((at, list.inbox.notices.get(at)?.id.clone())));
                         if let Some((at, id)) = at {
@@ -103,73 +149,88 @@ impl Workspace {
         if let Some(list) = self.pull_list.as_mut()
             && list.inbox.opened.insert(notice.id.clone())
         {
-            let id = notice.id.clone();
-            self.tell_inbox(
-                notice,
-                move |client| client.read_notice(&id),
-                |inbox, notice, _| {
-                    inbox.opened.remove(&notice.id);
-                },
-                cx,
-            );
+            let connect = cx.default_global::<GitHub>().clone();
+            let (id, host) = (notice.id.clone(), notice.repository.host);
+            let read = cx.background_spawn(async move { connect.0(&host)?.read_notice(&id) });
+            cx.spawn(async move |this, cx| {
+                if read.await.is_ok() {
+                    return;
+                }
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(list) = this.pull_list.as_mut() {
+                        list.inbox.opened.remove(&notice.id);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         }
         cx.notify();
     }
 
     /// Takes the notification at `at` out of the inbox. It is back when GitHub does not.
     pub fn finish_notice(&mut self, at: usize, cx: &mut Context<Self>) {
+        self.finish_notices(at..at + 1, cx);
+    }
+
+    /// Takes the notification the keys are at out of the inbox.
+    pub fn finish_notice_at_keys(&mut self, cx: &mut Context<Self>) {
+        let list = self.pull_list.as_ref().filter(|list| list.inbox.shown);
+        if let Some(at) = list.and_then(|list| list.cursor) {
+            self.finish_notice(at, cx);
+        }
+    }
+
+    /// Takes the notifications at `at` out of the inbox, one after the other. Once GitHub does
+    /// not take one, it and those after it are back.
+    fn finish_notices(&mut self, at: Range<usize>, cx: &mut Context<Self>) {
         let Some(list) = self.pull_list.as_mut() else {
             return;
         };
-        if at >= list.inbox.notices.len() {
+        let Some(first) = list.inbox.notices.get(at.clone()).and_then(<[_]>::first) else {
             return;
-        }
-        let notice = list.inbox.notices.remove(at);
+        };
+        let host = first.repository.host.clone();
+        let mut taken: Vec<Notice> = list.inbox.notices.drain(at.clone()).collect();
         let left = list.inbox.notices.len();
-        list.cursor = list.cursor.filter(|_| left > 0).map(|c| match c > at {
-            true => c - 1,
-            false => c.min(left - 1),
+        list.cursor = list.cursor.filter(|_| left > 0).map(|c| match c {
+            _ if c >= at.end => c - taken.len(),
+            _ => c.min(at.start).min(left - 1),
         });
-        // A read under way that has it still would list it again.
-        list.inbox.id = next_read();
-        list.inbox.loading = false;
-        let id = notice.id.clone();
-        self.tell_inbox(
-            notice,
-            move |client| client.finish_notice(&id),
-            move |inbox, notice, error| {
-                let at = at.min(inbox.notices.len());
-                if inbox.notices.iter().all(|n| n.id != notice.id) {
-                    inbox.notices.insert(at, notice);
-                }
-                inbox.error = Some(error);
-            },
-            cx,
-        );
-        cx.notify();
-    }
-
-    /// Has GitHub do `what` with `notice`, and the inbox take it back with `undo` when it did not.
-    fn tell_inbox(
-        &mut self,
-        notice: Notice,
-        what: impl FnOnce(&mut Client) -> Result<(), String> + Send + 'static,
-        undo: impl FnOnce(&mut Inbox, Notice, String) + 'static,
-        cx: &mut Context<Self>,
-    ) {
+        list.inbox.finished.extend(taken.iter().map(key));
         let connect = cx.default_global::<GitHub>().clone();
-        let host = notice.repository.host.clone();
-        let done = cx.background_spawn(async move { what(&mut connect.0(&host)?) });
+        let done = cx.background_spawn(async move {
+            let mut finished = 0;
+            let result = connect.0(&host).and_then(|mut client| {
+                taken.iter().try_for_each(|notice| {
+                    client.finish_notice(&notice.id)?;
+                    finished += 1;
+                    Ok(())
+                })
+            });
+            result.map_err(|error| (taken.split_off(finished), error))
+        });
         cx.spawn(async move |this, cx| {
-            let Err(error) = done.await else { return };
+            let Err((kept, error)) = done.await else {
+                return;
+            };
             let _ = this.update(cx, |this, cx| {
-                if let Some(list) = this.pull_list.as_mut() {
-                    undo(&mut list.inbox, notice, error);
-                    cx.notify();
+                let Some(list) = this.pull_list.as_mut() else {
+                    return;
+                };
+                let inbox = &mut list.inbox;
+                for notice in &kept {
+                    inbox.finished.remove(&key(notice));
                 }
+                let start = at.start.min(inbox.notices.len());
+                inbox.notices.splice(start..start, kept);
+                inbox.notices = by_repository(std::mem::take(&mut inbox.notices));
+                inbox.error = Some(error);
+                cx.notify();
             });
         })
         .detach();
+        cx.notify();
     }
 
     /// The notifications, under the For You tab's choices.
@@ -182,13 +243,10 @@ impl Workspace {
     ) -> AnyElement {
         let inbox = &list.inbox;
         let muted = cx.theme().muted_foreground;
-        let rows = inbox.notices.iter().enumerate().map(|(at, notice)| {
+        let row = |at: usize| {
+            let notice = &inbox.notices[at];
             let (icon, color) = notice_icon(notice, cx);
             let unread = !inbox.opened.contains(&notice.id);
-            let name = match notice.number {
-                Some(number) => format!("{}#{number}", notice.repository),
-                None => notice.repository.to_string(),
-            };
             let details = h_flex()
                 .flex_1()
                 .min_w_0()
@@ -203,12 +261,10 @@ impl Workspace {
                             .bg(cx.theme().primary),
                     )
                 })
-                .child(
-                    div()
-                        .flex_none()
-                        .max_w(relative(0.6))
-                        .truncate()
-                        .child(name),
+                .children(
+                    notice
+                        .number
+                        .map(|n| div().flex_none().child(format!("#{n}"))),
                 )
                 .child((div().flex_1().min_w_0().truncate()).child(notice.reason.clone()))
                 .child(
@@ -216,7 +272,7 @@ impl Workspace {
                         .ghost()
                         .xsmall()
                         .icon(IconName::Check)
-                        .tooltip("Done: take it out of the inbox")
+                        .tooltip("Done: take it out of the inbox (e)")
                         .debug_selector(move || format!("finish-notice-{at}"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
@@ -238,13 +294,43 @@ impl Workspace {
             .debug_selector(move || format!("notice-{at}"))
             .children(reveal(at))
             .on_click(cx.listener(move |this, _, window, cx| this.open_notice(at, window, cx)))
+        };
+        let groups = inbox.groups().into_iter().map(|group| {
+            let (at, count) = (group.start, group.len());
+            let heading = h_flex()
+                .gap_2()
+                .px_2()
+                .text_xs()
+                .text_color(muted)
+                .child((div().min_w_0().truncate()).child(inbox.notices[at].repository.to_string()))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_color(muted.opacity(0.7))
+                        .child(count.to_string()),
+                )
+                .when(count > 1, |d| {
+                    let group = group.clone();
+                    d.child(
+                        Button::new(("finish-group", at))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::CheckCheck)
+                            .tooltip(format!("Done: take these {count} out of the inbox"))
+                            .debug_selector(move || format!("finish-group-{at}"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.finish_notices(group.clone(), cx)
+                            })),
+                    )
+                });
+            v_flex().gap_0p5().child(heading).children(group.map(&row))
         });
         let count = inbox.notices.len();
         let status = match (count, inbox.loading, &inbox.error) {
             (0, false, None) => Some("No unread notifications".to_owned()),
             (0, ..) => None,
-            (_, _, _) if inbox.more => Some(format!("The latest {count} unread")),
-            _ => Some(format!("{count} unread")),
+            _ if inbox.more => Some(format!("The latest {count}")),
+            _ => None,
         };
         v_flex()
             .gap_2()
@@ -257,7 +343,7 @@ impl Workspace {
             .when(count == 0 && inbox.loading, |d| {
                 d.child(crate::busy::placeholder("inbox-reading", 6))
             })
-            .child(v_flex().gap_0p5().children(rows))
+            .children(groups)
             .into_any_element()
     }
 }
