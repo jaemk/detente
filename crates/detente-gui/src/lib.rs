@@ -553,6 +553,8 @@ actions!(
         /// Highlight the selected lines as the user's with a note, or change its note
         /// (WORKSP-4).
         NoteLines,
+        /// List the shown repository's lines highlighted by the user, to go to one (WORKSP-4).
+        GoToHighlight,
         /// Choose the open question's first option (AGENT-4).
         ChooseOption1,
         /// Choose the open question's second option.
@@ -1465,6 +1467,7 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Go to Line...", GoToLine),
                 MenuItem::action("Go to Symbol...", GoToSymbol),
+                MenuItem::action("Go to Highlight...", GoToHighlight),
                 MenuItem::action("Peek Definition", PeekDefinition),
                 MenuItem::action("Find References", FindReferences),
                 MenuItem::action("Go to Implementation", GoToImplementation),

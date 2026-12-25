@@ -196,7 +196,8 @@ owner's (`crates/detente-gui/tests/workspace.rs`). The user's highlights of the 
 a commit named by its whole id, are kept between runs, a file for each repository beside its
 tabs (`detente_core::bookmarks`), and shown in every code and diff view of their file there.
 `NoteLines` (alt-shift-h) asks for a note on the selected lines, highlighting them; an empty one
-takes the note away. Edits take a kept highlight's lines along, kept once the file is saved;
+takes the note away. `GoToHighlight` lists the shown repository's in the palette, found by file, note,
+or the code of their first line. Edits take a kept highlight's lines along, kept once the file is saved;
 after a change by another program they are found again by their first line, the nearest that is
 the same, else stay. `clear` removes kept highlights only by id or with owner `user`
 (`crates/detente-gui/tests/bookmarks.rs`). `highlight` with `columns` (as WORKSP-5's:
@@ -301,7 +302,8 @@ the note's first line) with an icon for what it was, in the highlight's style, i
 the lines, then the folder or note, and its age, the whole path on hover (`Activity::shown`); previous, next, and clear icon buttons, alt-`]` and
 alt-`[` (and `]a` and `[a` in a code view in vim mode), and a collapsible header. Stepping skips entries whose view was closed or whose
 highlight was cleared; those stay listed, dimmed (`crates/detente-gui/tests/workspace.rs`). The
-list is virtualized, keeps the latest 1,000 entries (`ACTIVITY_LIMIT`), and is drawn again every
+list is virtualized, follows what is added unless scrolled up, scrolls to the entry shown, keeps the
+latest 1,000 entries (`ACTIVITY_LIMIT`), and is drawn again every
 30 seconds while it has entries, so the ages move. It also lists the user's own actions, marked
 "you": a highlight made with alt-h, and, in a pull request once GitHub has taken them, a comment
 (on lines, in the pending review, or in the conversation), a reply, resolving or unresolving a
@@ -309,7 +311,8 @@ thread, marking a file viewed or unviewed, and submitting or discarding the pend
 (`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/pulls.rs`). An entry on a
 review thread goes to the thread, or to its file once the thread is gone, and one on a viewed
 mark goes to the file (`DiffView::go_to_place`). Over the entries,
-the shown repository's kept highlights (WORKSP-4) are listed by file and line with their notes:
+the shown repository's kept highlights (WORKSP-4) are listed by file name and lines, each with its
+note's first line or else the code of its own, and its whole path and note on hover:
 a click goes to one, opening its file when no view shows it, and buttons write its note and
 remove it (`crates/detente-gui/tests/bookmarks.rs`).
 

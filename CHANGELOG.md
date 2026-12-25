@@ -65,6 +65,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The header of a pull request says how many commits it has. A click there, or Pull Request > Commits...,
   lists them to show only what one changes, now with its whole message over the diff.
 - The buttons that merge a pull request say how many commits they take, and into which branch.
+- Go > Go to Highlight... lists the lines you highlighted in the repository, with their notes or code.
+- The lists of commits (History, Compare With, a pull request's) find one by its author, date, or hash too.
 
 ### Changed
 
@@ -85,6 +87,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A run's row in the Runs tab always shows its number.
 - `ctrl-,` (`cmd-,` on macOS) and Settings on the welcome page show the Settings tab. They opened the settings file in the system's
   editor, which detente > Open Settings File still does.
+- The activity panel follows what is added to it, and shows the entry stepped to. Your highlights over it
+  are listed by file name with their note or code, whole on hover.
 - The settings tab lists its sections beside them, says what each setting does, and has the theme and font
   sizes as buttons in place of lists.
 - The side panel's tab with the pull requests, issues, and runs is named GitHub.

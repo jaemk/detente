@@ -6,13 +6,14 @@ use std::path::{Path, PathBuf};
 
 use detente_core::bookmarks::{self, Bookmark};
 use detente_core::command::{Lines, Owner, Style};
-use detente_core::diff::Row;
+use detente_core::diff;
 use detente_core::git::Repo;
 use detente_core::navigate::Location;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
-use gpui::{AnyElement, App, Context, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, SharedString, Window, div, prelude::*, px};
 
 use crate::code::{CodeView, Highlight, style_color};
 use crate::diff::{DiffView, Mark};
@@ -232,6 +233,14 @@ pub struct WriteNote {
     pub note: String,
 }
 
+/// Go to bookmark `id` of the repository at `root`: the choice made in the list of them.
+#[derive(Debug, Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct ShowBookmark {
+    pub root: PathBuf,
+    pub id: u64,
+}
+
 impl Workspace {
     /// Where view `view`'s highlights by the user are kept, when they are.
     fn bookmarked_in(&self, view: u64, cx: &App) -> Option<(PathBuf, Option<String>)> {
@@ -417,16 +426,48 @@ impl Workspace {
         Ok(())
     }
 
-    /// Goes to bookmark `id`, `mark`, of the repository at `root`: in a view that shows it,
-    /// else in a code view.
-    fn show_bookmark(
+    /// Lists the shown repository's bookmarks to go to one (`GoToHighlight`).
+    pub(crate) fn choose_bookmark(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let root = self.tree_repository(cx).ok_or("no repository is shown")?;
+        read(&root, cx);
+        let marks = of(&root, cx).into_iter();
+        let entries: Vec<_> = marks
+            .map(|(id, mark)| {
+                let root = root.clone();
+                let Row { what, detail } = row(&mark);
+                let folder = (mark.path.parent())
+                    .map(|folder| folder.display().to_string())
+                    .filter(|folder| !folder.is_empty());
+                let title = match folder {
+                    Some(folder) => format!("{folder}/{what}"),
+                    None => what,
+                };
+                Entry::new(ShowBookmark { root, id }, title, Some(detail)).found_by_doc()
+            })
+            .collect();
+        if entries.is_empty() {
+            return Err("no lines are highlighted: Highlight Lines marks the selected ones".into());
+        }
+        let (asked, none) = ("Go to a highlight, by its file or note", "none matches");
+        self.palette_show(entries, asked, none, window, cx);
+        Ok(())
+    }
+
+    /// Goes to bookmark `id` of the repository at `root`: in a view that shows it, else in a
+    /// code view.
+    pub(crate) fn show_bookmark(
         &mut self,
         id: u64,
-        mark: &Bookmark,
         root: &Path,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        let mark = of(root, cx).into_iter().find(|(of, _)| *of == id);
+        let (_, mark) = mark.ok_or("the highlight was removed")?;
         let shown = self.listed_highlights(cx).into_iter();
         if let Some(shown) = shown.into_iter().find(|h| h.bookmark == Some(id)) {
             return self.show_highlight(shown.id, window, cx);
@@ -446,6 +487,7 @@ impl Workspace {
     /// The shown repository's bookmarks, to go to, write a note on, or remove.
     pub(crate) fn bookmarks_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let root = self.tree_repository(cx)?;
+        read(&root, cx);
         let marks = of(&root, cx);
         if marks.is_empty() {
             return None;
@@ -455,7 +497,8 @@ impl Workspace {
         let color = style_color(Style::Info, theme);
         let count = marks.len();
         let rows = marks.into_iter().enumerate().map(|(i, (id, mark))| {
-            let summary = summary(&mark);
+            let whole = SharedString::from(summary(&mark));
+            let Row { what, detail } = row(&mark);
             let note = mark.note.clone().unwrap_or_default();
             let on = NoteOn::Kept {
                 root: root.clone(),
@@ -488,12 +531,22 @@ impl Workspace {
                 .rounded_md()
                 .text_sm()
                 .hover(|d| d.bg(active))
+                .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
                 .child(div().w(px(3.)).h_4().flex_none().bg(color))
-                .child(div().min_w_0().flex_1().truncate().child(summary))
+                .child(div().min_w_0().truncate().child(what))
+                .child(
+                    div()
+                        .min_w(px(40.))
+                        .flex_1()
+                        .truncate()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(detail),
+                )
                 .child(write)
                 .child(gone)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    if let Err(error) = this.show_bookmark(id, &mark, &root, window, cx) {
+                    if let Err(error) = this.show_bookmark(id, &root, window, cx) {
                         this.tell(error, cx);
                     }
                 }))
@@ -529,21 +582,37 @@ impl Workspace {
     }
 }
 
-/// A bookmark as one line: `src/a.rs:3-4 the note`.
-fn summary(mark: &Bookmark) -> String {
-    let Lines { start, end } = mark.lines;
-    let mut line = format!("{}:{start}", mark.path.display());
-    if end > start {
-        line.push_str(&format!("-{end}"));
+/// A bookmark as its row shows it.
+struct Row {
+    /// Its file by name, so that it stays in view, and its lines: `a.rs:3-4`.
+    what: String,
+    /// Its note's first line, or the code of its own.
+    detail: String,
+}
+
+fn row(mark: &Bookmark) -> Row {
+    let name = mark.path.file_name().unwrap_or_default().to_string_lossy();
+    let mut what = format!("{name}:{}", mark.lines);
+    if let Some(rev) = &mark.rev {
+        what.push_str(&format!(" @ {}", crate::short_rev(rev)));
     }
+    let note = mark.note.as_deref().unwrap_or_default();
+    let detail = match note.lines().find(|line| !line.trim().is_empty()) {
+        Some(first) => crate::activity::plain_markdown(first),
+        None => mark.text.clone(),
+    };
+    Row { what, detail }
+}
+
+/// Where a bookmark is, with its whole path, and its whole note.
+fn summary(mark: &Bookmark) -> String {
+    let mut line = format!("{}:{}", mark.path.display(), mark.lines);
     if let Some(rev) = &mark.rev {
         line.push_str(&format!(" @ {}", crate::short_rev(rev)));
     }
-    let note = mark.note.as_deref().unwrap_or_default();
-    let first = note.lines().find(|line| !line.trim().is_empty());
-    if let Some(first) = first {
-        line.push(' ');
-        line.push_str(&crate::activity::plain_markdown(first));
+    if let Some(note) = &mark.note {
+        line.push('\n');
+        line.push_str(note.trim());
     }
     line
 }
@@ -694,7 +763,7 @@ impl DiffView {
     /// whole file.
     fn locate(&self, mark: &Bookmark) -> Lines {
         let text: Vec<&str> = (self.diff.rows.iter().enumerate())
-            .filter(|(_, row)| !matches!(row, Row::Removed { .. }))
+            .filter(|(_, row)| !matches!(row, diff::Row::Removed { .. }))
             .map(|(at, _)| &self.diff.text[self.diff.spans[at].clone()])
             .collect();
         mark.locate(&text.join("\n"))
@@ -714,10 +783,25 @@ mod tests {
             text: String::new(),
             note: None,
         };
-        assert_eq!(summary(&mark), "src/a.rs:3");
+        let said = |mark: &Bookmark| {
+            let Row { what, detail } = row(mark);
+            (what, detail, summary(mark))
+        };
+        mark.text = "let x = 1;".into();
+        assert_eq!(
+            said(&mark),
+            ("a.rs:3".into(), "let x = 1;".into(), "src/a.rs:3".into())
+        );
         mark.lines.end = 5;
         mark.rev = Some("0a".repeat(20));
         mark.note = Some("\n**why** this\nmore".into());
-        assert_eq!(summary(&mark), "src/a.rs:3-5 @ 0a0a0a0 why this");
+        assert_eq!(
+            said(&mark),
+            (
+                "a.rs:3-5 @ 0a0a0a0".into(),
+                "why this".into(),
+                "src/a.rs:3-5 @ 0a0a0a0\n**why** this\nmore".into()
+            )
+        );
     }
 }

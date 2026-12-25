@@ -18,6 +18,7 @@ use gpui::{AnyElement, App, Context, Window, div, prelude::*, px, uniform_list};
 use crate::code::style_color;
 use crate::reopen::Reopen;
 use crate::workspace::Workspace;
+use crate::{NextActivity, PreviousActivity};
 
 /// The most entries the activity list keeps.
 pub const ACTIVITY_LIMIT: usize = 1000;
@@ -464,6 +465,10 @@ impl Workspace {
         reopen: Option<Reopen>,
         cx: &mut Context<Self>,
     ) {
+        // Scrolled up, the list stays where it is being read.
+        if self.activity_scroll.is_scrolled_to_end().unwrap_or(true) {
+            self.activity_scroll.scroll_to_bottom();
+        }
         self.activity.push(Activity {
             view,
             path,
@@ -563,6 +568,7 @@ impl Workspace {
             return Err(format!("{} is gone", entry.summary()));
         }
         self.activity_at = Some(index);
+        (self.activity_scroll).scroll_to_item(index, gpui::ScrollStrategy::Nearest);
         if let Did::Highlighted { highlight, .. } = entry.did {
             return self.show_highlight(highlight, window, cx);
         }
@@ -682,6 +688,7 @@ impl Workspace {
                             let whole = entry.summary();
                             h_flex()
                                 .id(("activity", i))
+                                .debug_selector(move || format!("activity-{i}"))
                                 .w_full()
                                 .gap_2()
                                 .px_2()
@@ -732,9 +739,8 @@ impl Workspace {
             .flex_1()
             .min_h_0()
         });
-        let button = |id: &'static str, icon: IconName, tooltip: &'static str| {
-            Button::new(id).ghost().xsmall().icon(icon).tooltip(tooltip)
-        };
+        let button = |id: &'static str, icon: IconName| Button::new(id).ghost().xsmall().icon(icon);
+        let context = Some(crate::WORKSPACE_CONTEXT);
         let header = h_flex()
             .gap_1()
             .text_sm()
@@ -772,31 +778,26 @@ impl Workspace {
                     })),
             )
             .child(
-                button(
-                    "activity-previous",
-                    IconName::ChevronUp,
-                    "Show the previous entry",
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    if let Err(error) = this.step_activity(false, window, cx) {
-                        this.tell(error, cx);
-                    }
-                })),
+                button("activity-previous", IconName::ChevronUp)
+                    .tooltip_with_action("Show the previous entry", &PreviousActivity, context)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if let Err(error) = this.step_activity(false, window, cx) {
+                            this.tell(error, cx);
+                        }
+                    })),
             )
             .child(
-                button(
-                    "activity-next",
-                    IconName::ChevronDown,
-                    "Show the next entry",
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    if let Err(error) = this.step_activity(true, window, cx) {
-                        this.tell(error, cx);
-                    }
-                })),
+                button("activity-next", IconName::ChevronDown)
+                    .tooltip_with_action("Show the next entry", &NextActivity, context)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if let Err(error) = this.step_activity(true, window, cx) {
+                            this.tell(error, cx);
+                        }
+                    })),
             )
             .child(
-                button("activity-clear", IconName::Eraser, "Clear the list")
+                button("activity-clear", IconName::Eraser)
+                    .tooltip("Clear the list")
                     .on_click(cx.listener(|this, _, _, cx| this.clear_activity(cx))),
             );
         let activity = v_flex()

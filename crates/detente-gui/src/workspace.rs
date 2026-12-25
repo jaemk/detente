@@ -2306,7 +2306,8 @@ impl Workspace {
             let entries = rows.into_iter().map(|(oid, subject, about)| {
                 let is = shown.contains(&oid);
                 let action = crate::LimitToCommit { oid: Some(oid) };
-                crate::palette::Entry::new(action, subject, Some(about)).in_use(is)
+                let entry = crate::palette::Entry::new(action, subject, Some(about));
+                entry.found_by_doc().in_use(is)
             });
             let entries: Vec<_> = entries.collect();
             (entries, whole.in_use(shown.is_empty()))
@@ -2354,7 +2355,7 @@ impl Workspace {
             |(branches, commits)| {
                 let entry = |rev: String, title: String, doc: String| {
                     let action = crate::CompareWithRevision { rev };
-                    crate::palette::Entry::new(action, title, Some(doc))
+                    crate::palette::Entry::new(action, title, Some(doc)).found_by_doc()
                 };
                 let branches = (branches.into_iter())
                     .map(|b| entry(b.name.clone(), b.name, format!("branch: {}", b.subject)));
@@ -2428,7 +2429,7 @@ impl Workspace {
                         }
                         let (rev, path) = (c.hash, c.path);
                         let action = crate::ShowCommit { rev, path };
-                        crate::palette::Entry::new(action, title, Some(doc))
+                        crate::palette::Entry::new(action, title, Some(doc)).found_by_doc()
                     })
                     .collect();
                 Ok((entries, None))
@@ -2542,7 +2543,7 @@ impl Workspace {
                         let title = format!("{} {}", c.hash, c.subject);
                         let doc = format!("{} {}", crate::code::history::date(c.time), c.author);
                         let action = crate::ShowCommitDiff { rev: c.hash };
-                        crate::palette::Entry::new(action, title, Some(doc))
+                        crate::palette::Entry::new(action, title, Some(doc)).found_by_doc()
                     })
                     .collect();
                 if older {
@@ -5359,6 +5360,18 @@ impl Render for Workspace {
                     this.tell(error, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &crate::GoToHighlight, window, cx| {
+                if let Err(error) = this.choose_bookmark(window, cx) {
+                    this.tell(error, cx);
+                }
+            }))
+            .on_action(
+                cx.listener(|this, to: &crate::bookmarks::ShowBookmark, window, cx| {
+                    if let Err(error) = this.show_bookmark(to.id, &to.root, window, cx) {
+                        this.tell(error, cx);
+                    }
+                }),
+            )
             .on_action(
                 cx.listener(|this, note: &crate::bookmarks::WriteNote, _, cx| {
                     if let Err(error) = this.write_note(note, cx) {

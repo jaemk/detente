@@ -2330,6 +2330,31 @@ fn the_activity_list_keeps_its_latest_entries(cx: &mut TestAppContext) {
         let shown = &ws.activity[ws.activity_at.unwrap()];
         assert_eq!(shown.summary(), format!("open a.rs:{ACTIVITY_LIMIT}"));
     });
+
+    // The panel follows what is added, until it is scrolled to an older entry.
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.update(|_, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.activity_at = None;
+            ws.toggle_side_panel(cx);
+            cx.notify();
+        })
+    });
+    let drawn = |vcx: &mut VisualTestContext, entry: usize| {
+        vcx.run_until_parked();
+        let row: &'static str = format!("activity-{entry}").leak();
+        vcx.debug_bounds(row).is_some()
+    };
+    record(vcx, 1, 1);
+    assert!(drawn(vcx, ACTIVITY_LIMIT - 1));
+    record(vcx, 2, 2);
+    assert!(drawn(vcx, ACTIVITY_LIMIT - 1));
+    vcx.update(|window, cx| workspace.update(cx, |ws, cx| ws.show_activity(5, window, cx)))
+        .unwrap();
+    assert!(drawn(vcx, 5));
+    record(vcx, 3, 3);
+    assert!(drawn(vcx, 5));
+    assert!(!drawn(vcx, ACTIVITY_LIMIT - 1));
 }
 
 #[gpui::test]
