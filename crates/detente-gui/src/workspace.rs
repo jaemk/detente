@@ -2279,42 +2279,32 @@ impl Workspace {
             self.tell("no repository is shown", cx);
             return;
         };
-        let reading = cx.background_spawn(async move {
+        let read = move || {
             let branches = repo.branches().map_err(|e| e.to_string())?;
-            let commits = repo.log(50).map_err(|e| e.to_string())?;
-            Ok::<_, String>((branches, commits))
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let read = reading.await;
-            let _ = this.update_in(cx, |this, window, cx| match read {
-                Ok((branches, commits)) => {
-                    let entry = |rev: String, title: String, doc: String| {
-                        crate::palette::Entry::new(
-                            crate::CompareWithRevision { rev },
-                            title,
-                            Some(doc),
-                        )
-                    };
-                    let branches = branches
-                        .into_iter()
-                        .map(|b| entry(b.name.clone(), b.name, format!("branch: {}", b.subject)));
-                    let commits = commits.into_iter().map(|c| {
-                        let title = format!("{} {}", c.name, c.subject);
-                        entry(c.name, title, "commit".into())
-                    });
-                    let entries = branches.chain(commits).collect();
-                    this.palette_show(
-                        entries,
-                        "Compare the work tree with a branch or commit",
-                        "no branches or commits match",
-                        window,
-                        cx,
-                    );
-                }
-                Err(error) => this.tell(error, cx),
-            });
-        })
-        .detach();
+            let commits = repo.history(0, 50).map_err(|e| e.to_string())?;
+            Ok((branches, commits))
+        };
+        self.palette_read(
+            "Compare the work tree with a branch or commit",
+            "no branches or commits match",
+            read,
+            |(branches, commits)| {
+                let entry = |rev: String, title: String, doc: String| {
+                    let action = crate::CompareWithRevision { rev };
+                    crate::palette::Entry::new(action, title, Some(doc))
+                };
+                let branches = (branches.into_iter())
+                    .map(|b| entry(b.name.clone(), b.name, format!("branch: {}", b.subject)));
+                let commits = commits.into_iter().map(|c| {
+                    let title = format!("{} {}", c.hash, c.subject);
+                    let date = crate::code::history::date(c.time);
+                    entry(c.hash, title, format!("commit: {date} {}", c.author))
+                });
+                Ok((branches.chain(commits).collect(), None))
+            },
+            window,
+            cx,
+        );
     }
 
     /// Lists the commits that changed the shown code view's file in the palette (NAVIGA-12),
@@ -2357,40 +2347,32 @@ impl Workspace {
             return;
         }
         let asked = path.clone();
-        let reading =
-            cx.background_spawn(async move { repo.file_log(rev.as_deref(), &asked, 200) });
-        cx.spawn_in(window, async move |this, cx| {
-            let read = reading.await;
-            let _ = this.update_in(cx, |this, window, cx| match read {
-                Ok(commits) if commits.is_empty() => {
-                    this.tell(format!("{} has no commits", path.display()), cx)
+        self.palette_read(
+            "Commits that changed the file, newest first",
+            "no commits match",
+            move || (repo.file_log(rev.as_deref(), &asked, 200)).map_err(|e| e.to_string()),
+            move |commits| {
+                if commits.is_empty() {
+                    return Err(format!("{} has no commits", path.display()));
                 }
-                Ok(commits) => {
-                    let entries = (commits.into_iter())
-                        .map(|c| {
-                            let title = format!("{} {}", c.hash, c.subject);
-                            let mut doc =
-                                format!("{} {}", crate::code::history::date(c.time), c.author);
-                            if c.path != path {
-                                doc.push_str(&format!(", as {}", c.path.display()));
-                            }
-                            let (rev, path) = (c.hash, c.path);
-                            let action = crate::ShowCommit { rev, path };
-                            crate::palette::Entry::new(action, title, Some(doc))
-                        })
-                        .collect();
-                    this.palette_show(
-                        entries,
-                        "Commits that changed the file, newest first",
-                        "no commits match",
-                        window,
-                        cx,
-                    );
-                }
-                Err(error) => this.tell(error.to_string(), cx),
-            });
-        })
-        .detach();
+                let entries = (commits.into_iter())
+                    .map(|c| {
+                        let title = format!("{} {}", c.hash, c.subject);
+                        let date = crate::code::history::date(c.time);
+                        let mut doc = format!("{date} {}", c.author);
+                        if c.path != path {
+                            doc.push_str(&format!(", as {}", c.path.display()));
+                        }
+                        let (rev, path) = (c.hash, c.path);
+                        let action = crate::ShowCommit { rev, path };
+                        crate::palette::Entry::new(action, title, Some(doc))
+                    })
+                    .collect();
+                Ok((entries, None))
+            },
+            window,
+            cx,
+        );
     }
 
     /// Reads the log of job `show.job` off the UI thread and shows it in a code view, at its
@@ -2479,15 +2461,14 @@ impl Workspace {
             return;
         };
         // One more than listed says whether there are older ones.
-        let reading = cx.background_spawn(async move { repo.history(skip, PAGE + 1) });
-        cx.spawn_in(window, async move |this, cx| {
-            let read = reading.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                let mut commits = match read {
-                    Ok(commits) if commits.is_empty() => return this.tell("no commits yet", cx),
-                    Ok(commits) => commits,
-                    Err(error) => return this.tell(error.to_string(), cx),
-                };
+        self.palette_read(
+            "Commits of the branch, newest first",
+            "no commits match",
+            move || (repo.history(skip, PAGE + 1)).map_err(|e| e.to_string()),
+            move |mut commits| {
+                if commits.is_empty() {
+                    return Err("no commits yet".into());
+                }
                 let older = commits.len() > PAGE;
                 commits.truncate(PAGE);
                 let mut entries: Vec<_> = (commits.into_iter())
@@ -2502,16 +2483,11 @@ impl Workspace {
                     let next = crate::MoreHistory { skip: skip + PAGE };
                     entries.push(crate::palette::Entry::new(next, "More...", None));
                 }
-                this.palette_show(
-                    entries,
-                    "Commits of the branch, newest first",
-                    "no commits match",
-                    window,
-                    cx,
-                );
-            });
-        })
-        .detach();
+                Ok((entries, None))
+            },
+            window,
+            cx,
+        );
     }
 
     /// Opens the shown code view's file as it was before the commit that last changed the

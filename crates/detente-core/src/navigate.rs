@@ -449,9 +449,10 @@ impl Repo {
             .files(rev)?
             .into_iter()
             .filter_map(|path| {
-                let full = fold(&path.to_string_lossy());
+                let shown = path.to_string_lossy();
+                let full = fold(&shown);
                 let name = fold(&path.file_name()?.to_string_lossy());
-                let (tier, spread) = path_match(&words, &full, &name)?;
+                let (tier, spread) = path_match(&words, &shown, &full, &name)?;
                 Some((tier, spread, full.len(), path))
             })
             .collect();
@@ -695,23 +696,72 @@ impl Repo {
     }
 }
 
-/// How a path matches every one of `words` (already case-folded as `full` and `name`), best
-/// first: the tier (0 all in the file's name, 1 all in the path, each as written; 2 and 3 the
-/// same with each word's characters in order but apart), then how far the characters spread.
-/// `None` when a word is not in the path even apart.
-fn path_match(words: &[String], full: &str, name: &str) -> Option<(u8, usize)> {
+/// How `path` matches every one of `words` (already case-folded as `full`, the path, and `name`,
+/// its end), best first: the tier (0 all in the file's name, 1 all in the path, each as written;
+/// 2 and 3 the same with each word's characters in order but apart, see [`apart`]), then how far
+/// the characters spread. `None` when a word is not in the path even apart.
+fn path_match(words: &[String], path: &str, full: &str, name: &str) -> Option<(u8, usize)> {
     if words.iter().all(|w| name.contains(w.as_str())) {
         return Some((0, 0));
     }
     if words.iter().all(|w| full.contains(w.as_str())) {
         return Some((1, 0));
     }
-    let spread =
-        |hay: &str| -> Option<usize> { words.iter().map(|w| subsequence_spread(hay, w)).sum() };
-    if let Some(spread) = spread(name) {
+    let starts = part_starts(match path.chars().count() == full.chars().count() {
+        true => path,
+        false => full,
+    });
+    let in_name = starts.len() - name.chars().count().min(starts.len());
+    let spread = |hay: &str, starts: &[bool]| -> Option<usize> {
+        words.iter().map(|w| apart(hay, starts, w)).sum()
+    };
+    if let Some(spread) = spread(name, &starts[in_name..]) {
         return Some((2, spread));
     }
-    spread(full).map(|spread| (3, spread))
+    spread(full, &starts).map(|spread| (3, spread))
+}
+
+/// Whether each character of `path` starts a part of it: a directory, a word in a name, or a
+/// capital after a small letter.
+pub(crate) fn part_starts(path: &str) -> Vec<bool> {
+    let mut last = '/';
+    (path.chars())
+        .map(|c| {
+            let starts = c.is_alphanumeric()
+                && (!last.is_alphanumeric() || c.is_uppercase() && !last.is_uppercase());
+            last = c;
+            starts
+        })
+        .collect()
+}
+
+/// How many characters of `hay` those of `word` spread over in order ([`subsequence_spread`]),
+/// when that can be what was meant: they are near each other, or each run of them starts a part of
+/// `hay`, as `starts` has it. The characters of a common word are in most long paths otherwise.
+pub(crate) fn apart(hay: &str, starts: &[bool], word: &str) -> Option<usize> {
+    let spread = subsequence_spread(hay, word)?;
+    let near = 2 * word.chars().count() + 2;
+    (spread <= near || at_starts(hay, starts, word)).then_some(spread)
+}
+
+/// Whether the characters of `word` are in `hay` in order, each next to the one before or at one
+/// of its `starts`.
+fn at_starts(hay: &str, starts: &[bool], word: &str) -> bool {
+    let hay: Vec<char> = hay.chars().collect();
+    // Where the character before was found.
+    let mut last = vec![false; hay.len()];
+    for (nth, c) in word.chars().enumerate() {
+        let mut found = vec![false; hay.len()];
+        let mut before = nth == 0;
+        for i in 0..hay.len() {
+            let next = i > 0 && last[i - 1];
+            let start = before && starts.get(i) == Some(&true);
+            found[i] = hay[i] == c && (next || start);
+            before |= last[i];
+        }
+        last = found;
+    }
+    last.contains(&true)
 }
 
 /// How many characters of `hay` the characters of `needle`, in order, spread over at the
@@ -1055,6 +1105,29 @@ mod tests {
             paths(&repo.find(None, "rs", 50).unwrap()),
             ["src/token.rs", "a_new_token.rs", "src/parse/lexer.rs"]
         );
+        // Far apart they only do at the starts of the path's parts.
+        assert_eq!(
+            paths(&repo.find(None, "spl", 50).unwrap()),
+            ["src/parse/lexer.rs"]
+        );
+        assert!(repo.find(None, "sarlx", 50).unwrap().files.is_empty());
+    }
+
+    #[test]
+    fn letters_apart_match_near_each_other_or_at_the_starts_of_parts() {
+        let of = |path: &str, word: &str| {
+            let (full, name) = (path.to_lowercase(), path.rsplit('/').next().unwrap());
+            path_match(&[word.to_owned()], path, &full, &name.to_lowercase())
+        };
+        let gui = "crates/detente-gui/src/menu_bar.rs";
+        assert_eq!(of(gui, "bar"), Some((0, 0)));
+        assert_eq!(of(gui, "detente-gui"), Some((1, 0)));
+        assert_eq!(of(gui, "mbar"), Some((2, 8)));
+        assert_eq!(of(gui, "cdgm"), Some((3, 24)), "initials");
+        assert_eq!(of("src/StringConcatFactory.java", "scf"), Some((2, 13)));
+        let long = "acceptance/testdata/pr/pr-create-respects-user-colon-branch.txtar";
+        assert_eq!(of(long, "return"), None);
+        assert_eq!(of(long, "prcrub"), Some((2, 31)));
     }
 
     #[test]

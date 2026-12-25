@@ -63,6 +63,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A long name in the file tree keeps its extension in view, and shows whole on hover.
 - What can be done with a question, a tour's step, a patch, and the findings stays in view under what
   scrolls. A patch's files take the panel's height.
+- The lines beside a list of results are in the syntax colors, and there are more of them.
+- Go to Symbol lists the best matches first whatever their file, a line each with its file and line.
+- Find Everywhere lists the first 8 files over the lines found, and the rest on Show all. Letters apart
+  match a path, or an entry of the command palette's lists, only near each other or at the starts of its
+  parts: a common word matched most long ones.
+- Compare With gives each commit's date and author.
+- Compare With, History, and the lists of branches and stashes open at once, saying they are read, and
+  take what is typed meanwhile. Nothing showed until they were read, and keys went to the view.
 - The list of a tour's steps gives the first line of each note in place of its file and lines.
 - The titles of findings, patches, and a question's options show code between backticks as code, and a
   place of one line is `a.rs:20`.
@@ -70,6 +78,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The highlighted row of a list of results stays in view with the arrow keys, and the outline opens with
+  the declaration of the cursor in view.
+- Listing the references of a name with thousands of them (`err` in a Go repository) froze the window.
+- An outline opened while a search ran was replaced by what the search found.
 - Tab, enter after an opening brace, and Indent in a file indented with tabs or by 4 spaces type that.
   They typed 2 spaces in every file.
 - A file's indentation is what most of its lines have, for these, vim's `>` and `=`, and formatting. A

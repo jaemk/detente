@@ -163,7 +163,7 @@ impl CodeView {
                     }
                     Ok(edits) => match this.apply_file_edits(&client, &edits, window, cx) {
                         Ok((0, _)) => "nothing to rename".into(),
-                        Ok((n, 1)) => format!("renamed {n} places"),
+                        Ok((n, 1)) => format!("renamed {}", crate::activity::counted(n, "place")),
                         Ok((n, files)) => format!("renamed {n} places in {files} files"),
                         Err(error) => error,
                     },
@@ -226,13 +226,13 @@ impl CodeView {
                         this.status = "no code actions here".into();
                     }
                     Ok(actions) => {
-                        this.finding = false;
-                        this.name_matches = 0;
+                        this.close_find();
                         this.found_query.clear();
-                        this.load_choices(vec![at.clone(); actions.len()], cx);
-                        this.previews = actions.iter().map(|a| a.title.clone()).collect();
+                        let titles = actions.iter().map(|a| a.title.clone()).collect();
+                        this.list(vec![at.clone(); actions.len()], Some(titles), cx);
                         this.actions = actions;
                         this.acting_with = Some(client);
+                        this.lay_choices(cx);
                         this.status = match this.actions.len() {
                             1 => "1 code action".into(),
                             n => format!("{n} code actions"),
@@ -261,7 +261,7 @@ impl CodeView {
         }
         let actions = std::mem::take(&mut self.actions);
         let client = self.acting_with.take();
-        self.choices.clear();
+        self.clear_choices();
         let (Some(action), Some(client)) = (actions.get(ix), client) else {
             return true;
         };

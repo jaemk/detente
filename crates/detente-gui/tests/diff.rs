@@ -2214,6 +2214,48 @@ fn diffs_from_the_last_review_snapshot(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_list_git_fills_opens_at_once_and_takes_what_is_typed(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["branch", "old", "HEAD~1"]);
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let open = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| {
+            w.workspace.update(cx, |ws, cx| {
+                ws.compare_with(window, cx);
+                // There is nothing to choose yet, so enter leaves it open.
+                ws.palette_run(None, window, cx);
+                let palette = ws.palette.as_ref().expect("open while it is read");
+                assert!(palette.is_reading() && palette.entries.is_empty());
+            });
+            window.draw(cx).clear(cx);
+        });
+        assert!(vcx.debug_bounds("palette-reading").is_some());
+    };
+    open(vcx);
+    vcx.simulate_input("old");
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let palette = w.workspace.read(cx).palette.as_ref().unwrap();
+        assert!(!palette.is_reading());
+        let shown = palette.shown.iter().map(|&at| &palette.entries[at].title);
+        assert_eq!(shown.collect::<Vec<_>>(), ["old"]);
+    });
+
+    // Closed before it is read, it does not open again.
+    open(vcx);
+    vcx.update(|window, cx| {
+        w.workspace
+            .update(cx, |ws, cx| ws.palette_close(window, cx))
+    });
+    vcx.run_until_parked();
+    vcx.update(|_, cx| assert!(w.workspace.read(cx).palette.is_none()));
+}
+
+#[gpui::test]
 fn compare_with_lists_branches_and_commits_and_diffs_from_the_merge_base(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

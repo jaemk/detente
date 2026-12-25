@@ -17,10 +17,13 @@ Secondary-click (Cmd on macOS, Ctrl elsewhere) on an identifier, or F12, opens i
 With several candidates, a picker drawn over the top of the code (so the code does not move,
 at most 60% of its height, the list scrolling inside it) lists them grouped by file, each file under
 its path with a count and each candidate as its line number and line, those in the file shown
-first, with the lines around the highlighted one beside the list (`CodeView::surroundings`):
-up/down move, enter goes and closes, escape or Close closes,
+first, with the lines around the highlighted one beside the list, in the syntax colors
+(`crates/detente-gui/src/code/choices.rs`, `crates/detente-gui/src/excerpt.rs`):
+up/down move, keeping the highlighted one in view, enter goes and closes, escape or Close closes,
 and clicking a row goes and leaves the picker open, with the keys, to go on to the others
-(`CodeView::open_choice`; history takes the first visit to each place only). From the
+(`CodeView::open_choice`; history takes the first visit to each place only). Only the rows in view
+are drawn, a long line is cut around what was searched for, and the files are read off the UI
+thread, in one git process per revision. From the
 conflict view, the code view opens at the first candidate with the picker shown. While a
 search runs the status bar says `searching for NAME...` (the diff's too, REVIEW-8), and one
 that finds nothing says `no definition of NAME`. Escape while one runs cancels it
@@ -95,9 +98,11 @@ Search everywhere (secondary-shift-f or secondary-p, over the editor's replace o
 to type in, starting with the selected text (within a line), else the last search in any view,
 else the word at the cursor, and lists as it is typed: the files whose path holds every word
 typed (those whose name does first, then shorter paths), then those holding each word's
-characters in order but apart (in the name first, then by how far they spread; `lxr` finds
-`lexer.rs`), under a Files heading, then the lines holding what was typed, grouped by file with
-the preview of NAVIGA-2.
+characters in order but apart, near each other or at the starts of the path's parts (in the name
+first, then by how far they spread; `lxr` finds `lexer.rs`, and `cdgm`
+`crates/detente-gui/src/menu_bar.rs`), under a Files heading, then the lines holding what was typed,
+grouped by file with the preview of NAVIGA-2. With lines below, the first 8 files are listed until
+Show all is clicked.
 Matching ignores case unless the query has an uppercase letter; one character matches paths
 only. It searches the view's revision, or the work tree's tracked files for lines and its
 tracked and untracked (not ignored) files for paths, with 100 results of each kind at most
@@ -136,7 +141,7 @@ asks the running language servers (`workspace/symbol`), keeping those in the wor
 none running or none found, and in other revisions, it takes `Repo::symbols`: the files
 `git grep` finds holding the text, and the declarations of NAVIGA-6's outline whose name holds it
 (exact names, then those starting with it, then the rest, shorter names first; at most 100).
-Each is its kind and name, each file's under it in the order of its best
+Each is a row in that order: its kind and name, with its file and line at the right
 (`crates/detente-gui/tests/code.rs`, `crates/detente-gui/tests/lsp.rs`).
 
 Once the cursor rests on a name for 200 ms, its places in the shown file are filled, when there are

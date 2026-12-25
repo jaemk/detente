@@ -782,7 +782,7 @@ impl Repo {
 
     /// The text of each of `paths` in revision `rev`, or in the work tree when `None`; `None`
     /// for one that is not there or not text.
-    pub(crate) fn read_all(
+    pub fn read_all(
         &self,
         rev: Option<&str>,
         paths: &[PathBuf],
