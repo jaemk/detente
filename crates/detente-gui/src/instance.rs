@@ -65,10 +65,10 @@ pub async fn run(
     let read = match &request.command {
         Command::Follow { repo, link } => {
             let (repo, link) = (repo.clone(), link.clone());
-            let folders = cx.update(|cx| crate::links::folders(&link, cx));
+            let places = cx.update(|cx| crate::links::places(&link, cx));
             let finding = cx
                 .background_executor()
-                .spawn(async move { find_link(&repo, &link, folders) });
+                .spawn(async move { find_link(&repo, &link, &places) });
             finding.await?
         }
         Command::Open { .. }
@@ -390,11 +390,11 @@ enum Read {
     Draft(Repo),
 }
 
-/// Finds what `link` is to in the repository at `repo`, else in the first of `folders` that has
+/// Finds what `link` is to in the repository at `repo`, else in the first of `places` that has
 /// its repository.
-fn find_link(repo: &Path, link: &str, folders: Vec<PathBuf>) -> Result<Read, String> {
+fn find_link(repo: &Path, link: &str, places: &crate::links::Places) -> Result<Read, String> {
     let link = detente_core::links::parse(link).ok_or(format!("detente does not show {link}"))?;
-    match crate::links::find(link.clone(), Repo::discover(repo).ok(), folders)? {
+    match crate::links::find(link.clone(), Repo::discover(repo).ok(), places)? {
         crate::links::Found::Nowhere => {
             let of = link.repository().map(|r| r.to_string()).unwrap_or_default();
             Err(format!("{of} is in no folder opened here: clone it first"))
@@ -452,7 +452,7 @@ fn read(command: &Command) -> Result<Read, String> {
             let read = crate::diff::Read::new(&repo, base, Some(&pull.head_oid), None)?;
             Ok(Read::Pull(repo, Box::new(read)))
         }
-        Command::Follow { repo, link } => find_link(repo, link, Vec::new()),
+        Command::Follow { repo, link } => find_link(repo, link, &Default::default()),
         Command::GetConflicts { repo }
         | Command::ResolveConflict { repo, .. }
         | Command::MarkResolved { repo, .. }

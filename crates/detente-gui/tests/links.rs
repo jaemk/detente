@@ -9,6 +9,7 @@ use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::github::Client;
 use detente_gui::diff::GitHub;
 use detente_gui::instance::Instance;
+use detente_gui::links::StandIns;
 use detente_gui::pulls::Recent;
 use detente_gui::start::RecentFolders;
 use detente_gui::workspace::Workspace;
@@ -201,6 +202,36 @@ fn a_page_a_text_links_to_opens_here_or_in_the_browser(cx: &mut TestAppContext) 
     let url = "https://github.com/who/else/issues/7";
     assert_eq!(cx.opened_url().as_deref(), Some(url));
     assert_eq!(notice(&ws, cx), "");
+
+    // An issue and a run need no clone, and leave the folders opened lately and the repository
+    // shown as they are; a pull request does.
+    let stand_ins = tempfile::tempdir().unwrap();
+    let dir = Some(stand_ins.path().to_path_buf());
+    cx.update(|_, cx| cx.set_global(StandIns(dir)));
+    let lately = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cx.global::<RecentFolders>().folders.clone())
+    };
+    let folders = lately(cx);
+    page(cx, "who/else/issues/8");
+    let root = stand_ins.path().canonicalize().unwrap().join("who/else");
+    let issue = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| match ws.read(cx).views(cx).pop() {
+            Some(view) => (view.repo, view.path.display().to_string()),
+            None => Default::default(),
+        })
+    };
+    assert_eq!(issue(cx), (root.clone(), "issue #8".into()));
+    let button = cx.debug_bounds("issue-github").expect("its page");
+    cx.simulate_click(button.center(), Modifiers::none());
+    let url = "https://github.com/who/else/issues/8";
+    assert_eq!(cx.opened_url().as_deref(), Some(url));
+    page(cx, "who/else/actions/runs/5");
+    assert_eq!(issue(cx), (root, "run 5".into()));
+    assert_eq!(lately(cx), folders);
+    follow(&ws, cx, "https://github.com/who/else/issues/7");
+    assert_eq!(notice(&ws, cx), "who/else is in no folder opened here");
+    follow(&ws, cx, "#7");
+    assert_eq!(shown(&ws, cx).as_deref(), Some("o/one#7"));
 }
 
 /// The bounds of the comment a link led to, when it is marked and in the window.

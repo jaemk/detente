@@ -1,14 +1,15 @@
 //! Opening links (WORKSP-17): `detente://` ones the system hands over, and those and GitHub's
 //! typed or pasted in the palette. What a link is to opens from the folder on disk that has its
-//! repository, which can be cloned when there is none.
+//! repository, which can be cloned when there is none. An issue and a run open without one.
 
 use std::path::PathBuf;
 
 use detente_core::git::Repo;
 use detente_core::github::{PullRequest, Repository};
 use detente_core::links::{self, Link, Place};
+use detente_core::stand_in;
 use gpui::component::ActiveTheme;
-use gpui::{App, AsyncApp, Context, Window};
+use gpui::{App, AsyncApp, Context, Global, Window};
 
 use crate::diff::GoTo;
 use crate::palette::Entry;
@@ -79,6 +80,20 @@ enum Elsewhere {
     Browse(String),
 }
 
+/// Where stand-ins for repositories not on disk are kept (`detente_core::stand_in`); with none known,
+/// as in tests that give none, nothing of such a repository opens here.
+#[derive(Default)]
+pub struct StandIns(pub Option<PathBuf>);
+
+impl Global for StandIns {}
+
+/// Where a link's repository is looked for.
+#[derive(Default)]
+pub(crate) struct Places {
+    folders: Vec<PathBuf>,
+    stand_ins: Option<PathBuf>,
+}
+
 /// What a link opens, found on disk.
 pub(crate) enum Found {
     Pull(Repo, Repository, u64),
@@ -89,7 +104,7 @@ pub(crate) enum Found {
     Run(Repo, Repository, u64),
     /// What a commit changed: from which revision, and it read.
     Commit(Repo, String, String, Box<crate::diff::Read>),
-    /// No folder has its repository.
+    /// No folder has its repository, and showing it takes one.
     Nowhere,
 }
 
@@ -103,13 +118,9 @@ pub(crate) fn entry(text: &str) -> Option<Entry> {
     Some(Entry::new(action, title, link.page()))
 }
 
-/// Finds what `link` is to in the first of `folders` that has its repository, `shown` being the
-/// work tree in front.
-pub(crate) fn find(
-    link: Link,
-    shown: Option<Repo>,
-    folders: Vec<PathBuf>,
-) -> Result<Found, String> {
+/// Finds what `link` is to in the first of the folders that has its repository, `shown` being the
+/// work tree in front. An issue and a run, which are GitHub's alone, do without one.
+pub(crate) fn find(link: Link, shown: Option<Repo>, places: &Places) -> Result<Found, String> {
     let Some(repository) = link.repository().cloned() else {
         let Link::Pull { number, .. } = link else {
             return Ok(Found::Nowhere);
@@ -118,13 +129,23 @@ pub(crate) fn find(
         let (_, repository) = repo.github()?;
         return Ok(Found::Pull(repo, repository, number));
     };
-    let others = folders
-        .iter()
-        .filter_map(|folder| Repo::discover(folder).ok());
+    let others = (places.folders.iter()).filter_map(|folder| Repo::discover(folder).ok());
+    let stand_in = || {
+        let made = |dir: &PathBuf| stand_in::of(&repository, dir);
+        places.stand_ins.as_ref().map(made).transpose()
+    };
     let found =
         (shown.into_iter().chain(others)).find(|repo| repo.remote_naming(&repository).is_some());
     let Some(repo) = found else {
-        return Ok(Found::Nowhere);
+        let stand_in = match link {
+            Link::Issue { .. } | Link::Run { .. } => stand_in()?,
+            _ => None,
+        };
+        return Ok(match (stand_in, link) {
+            (Some(repo), Link::Issue { number, .. }) => Found::Issue(repo, number),
+            (Some(repo), Link::Run { id, .. }) => Found::Run(repo, repository, id),
+            _ => Found::Nowhere,
+        });
     };
     Ok(match link {
         Link::Pull { number, .. } => Found::Pull(repo, repository, number),
@@ -132,10 +153,13 @@ pub(crate) fn find(
         Link::Issue { number, .. } => {
             // Issues are read of one of its remotes: a fork's clone has two.
             let (_, read) = repo.github()?;
-            if !read.same(&repository) {
-                return Err(format!("the issues shown here are {read}'s"));
+            match read.same(&repository) {
+                true => Found::Issue(repo, number),
+                false => match stand_in()? {
+                    Some(repo) => Found::Issue(repo, number),
+                    None => return Err(format!("the issues shown here are {read}'s")),
+                },
             }
-            Found::Issue(repo, number)
         }
         Link::Run { id, .. } => Found::Run(repo, repository, id),
         Link::Commit { sha, .. } => {
@@ -176,24 +200,36 @@ fn told_apart(found: Found, link: &Link, github: &crate::diff::GitHub) -> Found 
         .and_then(|mut client| client.is_pull(repository, *number))
         .unwrap_or(false);
     match found {
+        // Its commits are what is shown of it.
+        Found::Issue(repo, _) if pull && stand_in::is(&repo) => Found::Nowhere,
         Found::Issue(repo, number) if pull => Found::Pull(repo, repository.clone(), number),
         found => found,
     }
 }
 
-/// The folders the repository of the link `text` is looked for in: those opened lately, then
-/// where it would be cloned to.
-pub(crate) fn folders(text: &str, cx: &App) -> Vec<PathBuf> {
-    links::parse(text).map_or(Vec::new(), |link| folders_of(&link, cx))
+/// Puts `repo` among the folders opened lately, unless it only stands in for one.
+fn opened_lately(repo: &Repo, cx: &mut App) {
+    if !stand_in::is(repo) {
+        record_recent(repo.root(), cx);
+    }
 }
 
-fn folders_of(link: &Link, cx: &App) -> Vec<PathBuf> {
+/// The folders the repository of the link `text` is looked for in: those opened lately, then
+/// where it would be cloned to.
+pub(crate) fn places(text: &str, cx: &App) -> Places {
+    links::parse(text).map_or(Places::default(), |link| places_of(&link, cx))
+}
+
+fn places_of(link: &Link, cx: &App) -> Places {
     let mut folders: Vec<PathBuf> = (cx.try_global::<RecentFolders>())
         .map(|recent| recent.folders.clone())
         .unwrap_or_default();
     let clones = &crate::settings::settings(cx).clone;
     folders.extend((link.repository()).and_then(|r| clones.folder_of(r).ok()));
-    folders
+    Places {
+        folders,
+        stand_ins: cx.try_global::<StandIns>().and_then(|dir| dir.0.clone()),
+    }
 }
 
 /// Opens each of `urls`, which the system handed over, in the window in front, or in a new one.
@@ -303,12 +339,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let folders = (from.into_iter().chain(folders_of(&link, cx))).collect();
+        let mut places = places_of(&link, cx);
+        places.folders.splice(0..0, from);
         let (wanted, shown) = (link.clone(), self.shown_repo(cx));
         let looking = format!("Opening {}...", link.title());
         let github = cx.default_global::<crate::diff::GitHub>().clone();
         let found = crate::busy::transfer(looking, cx, async move {
-            find(wanted.clone(), shown, folders).map(|found| told_apart(found, &wanted, &github))
+            find(wanted.clone(), shown, &places).map(|found| told_apart(found, &wanted, &github))
         });
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
@@ -378,7 +415,7 @@ impl Workspace {
                 self.shown().ok_or_else(|| "nothing is open".into())
             }
             Found::Issue(repo, number) => {
-                record_recent(repo.root(), cx);
+                opened_lately(&repo, cx);
                 let view = self.reopen_issue_tab(&repo, number, window, cx)?;
                 if let Some(comment) = link.comment() {
                     self.go_to_issue_comment(repo.root(), number, comment, cx);
@@ -386,7 +423,7 @@ impl Workspace {
                 Ok(view)
             }
             Found::Run(repo, repository, id) => {
-                record_recent(repo.root(), cx);
+                opened_lately(&repo, cx);
                 self.open_run(repo, repository, id, window, cx)
             }
             Found::Commit(repo, base, sha, read) => {

@@ -390,8 +390,9 @@ impl Workspace {
             return Some((root, rev, PathBuf::new()));
         };
         let info = self.info(tab, cx);
-        // Conflicts of no repository list nothing new.
-        if info.repo.as_os_str().is_empty() {
+        // Conflicts of no repository list nothing new, nor what is of one not on disk.
+        let none = info.repo.as_os_str().is_empty();
+        if none || detente_core::stand_in::is(&Repo::at(&info.repo)) {
             let (root, rev) = self.tree.shown.clone()?;
             return Some((root, rev, PathBuf::new()));
         }

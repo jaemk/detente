@@ -493,6 +493,8 @@ impl Workspace {
             View::Run(run) => Some(run.read(cx).repo().clone()),
             View::Conflicts(_) | View::Issue(_) | View::Settings(_) | View::Waiting(_) => None,
         };
+        // A run of a repository not on disk, or a log of one, is of none.
+        let repo = |view: &View| repo(view).filter(|repo| !detente_core::stand_in::is(repo));
         self.active_view()
             .and_then(repo)
             .or_else(|| self.tabs().find_map(|tab| repo(&tab.view)))
