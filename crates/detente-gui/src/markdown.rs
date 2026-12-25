@@ -14,7 +14,7 @@ use gpui::{
     StyleRefinement, Window, div, prelude::*, px,
 };
 
-use crate::chrome::{clicked, link_target};
+use crate::chrome::{CopyButton, clicked, link_target};
 
 /// How many texts [`linked`] keeps.
 const KEPT: usize = 512;
@@ -94,13 +94,26 @@ pub(crate) fn open(url: String, event: &ClickEvent, window: &mut Window, cx: &mu
     window.dispatch_action(Box::new(crate::links::OpenPage { url }), cx);
 }
 
-/// `view` with alerts, `<details>`, and code drawn as the app does.
+/// `view` with alerts, `<details>`, and code drawn as the app does, code with a button that copies
+/// it.
 pub(crate) fn styled(view: TextView) -> TextView {
     static EXTENSIONS: OnceLock<MarkdownExtensions> = OnceLock::new();
     // Without a padding the box behind code is measured by the font's capitals, whose height
     // some fonts do not give (DejaVu Sans Mono): it then covers the lower half of the text.
     let code = StyleRefinement::default().pt(px(0.)).pb(px(0.));
     view.inline_code_style(code)
+        .code_block_actions(|block, _, cx| {
+            // In place of the language the block names in this corner.
+            let lang = block.lang().filter(|lang| !lang.is_empty());
+            let lang = lang.map(|lang| {
+                let muted = cx.theme().muted_foreground;
+                div().text_xs().text_color(muted).child(lang)
+            });
+            h_flex()
+                .gap_1()
+                .children(lang)
+                .child(CopyButton::new("copy-code", block.code()))
+        })
         .markdown_extensions(EXTENSIONS.get_or_init(extensions).clone())
 }
 

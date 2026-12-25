@@ -122,6 +122,13 @@ fn the_welcome_page_has_the_next_steps_until_a_repository_was_opened(cx: &mut Te
     click(vcx, "copy-connect");
     let copied = vcx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some(detente_gui::first_run::CONNECT));
+    // It says so for a moment.
+    assert!(vcx.debug_bounds("copy-connect-copied").is_some());
+    assert!(vcx.debug_bounds("copy-connect").is_none());
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("copy-connect").is_some());
 
     // Not signed in, it offers to.
     vcx.update(|_, cx| {

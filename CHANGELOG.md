@@ -45,6 +45,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   can have its groups, as `$1` or `${name}`.
 - A click on the revisions in the header of a work tree diff lists what else to compare it with, the last
   commit and the last review first.
+- Code blocks in comments, issues, and Markdown files have a button that copies them.
 - Assigned over the pull requests and issues searched lists those assigned to you.
 - Copy GitHub Link copies the link to the selected lines, and the file tree's right-click menu opens a file
   or folder on GitHub.
@@ -102,6 +103,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - What was done (a push, a branch switched to, an issue opened) is said in green with a check. It looked like
   a warning.
 - The files marked viewed and the changes marked read in a work tree's diff are kept when detente quits.
+- The buttons that copy the sign in's code and the line that connects an agent say that they did.
 - The marks beside a diff shorter than the window are level with the lines they mark.
 - The settings tab lists its sections beside them, says what each setting does, and has the theme and font
   sizes as buttons in place of lists.
