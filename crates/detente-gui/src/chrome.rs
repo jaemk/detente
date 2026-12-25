@@ -19,6 +19,79 @@ use gpui::{
 /// Between the parts of a breadcrumb.
 const CRUMB_GAP: Pixels = px(4.);
 
+/// How long a [`CopyButton`] says that it copied.
+const COPIED_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A button that copies a text, and says so for a moment.
+#[derive(IntoElement)]
+pub(crate) struct CopyButton {
+    id: &'static str,
+    text: SharedString,
+    label: Option<&'static str>,
+}
+
+impl CopyButton {
+    /// One of an icon, which copies `text`.
+    pub(crate) fn new(id: &'static str, text: impl Into<SharedString>) -> Self {
+        Self {
+            id,
+            text: text.into(),
+            label: None,
+        }
+    }
+
+    /// Outlined and labeled `label`, in place of the icon.
+    pub(crate) fn label(mut self, label: &'static str) -> Self {
+        self.label = Some(label);
+        self
+    }
+}
+
+impl gpui::RenderOnce for CopyButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let CopyButton { id, text, label } = self;
+        // When it last copied, while it says so.
+        let key = SharedString::from(format!("{id}-copied"));
+        let at = window.use_keyed_state(key, cx, |_, _| None::<std::time::Instant>);
+        let copied = at.read(cx).is_some();
+        let done = Icon::from(IconName::Check).text_color(cx.theme().success);
+        Button::new(id)
+            .debug_selector(move || match copied {
+                true => format!("{id}-copied"),
+                false => id.into(),
+            })
+            .map(|button| match (label, copied) {
+                (Some(_), true) => button.outline().small().icon(done).label("Copied"),
+                (Some(label), false) => button.outline().small().label(label),
+                (None, true) => button.ghost().xsmall().icon(done).tooltip("Copied"),
+                (None, false) => button
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::from(IconName::Copy).text_color(cx.theme().muted_foreground))
+                    .tooltip("Copy"),
+            })
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string()));
+                let now = std::time::Instant::now();
+                at.update(cx, |at, cx| {
+                    *at = Some(now);
+                    cx.notify();
+                });
+                let at = at.downgrade();
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(COPIED_FOR).await;
+                    // Not when it copied again since.
+                    let _ = at.update(cx, |at, cx| {
+                        if at.take_if(|at| *at == now).is_some() {
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            })
+    }
+}
+
 /// One part of a breadcrumb: clicked, it shows `to` in the file tree.
 fn crumb(at: usize, name: String, to: PathBuf, dir: bool) -> gpui::Stateful<gpui::Div> {
     div()

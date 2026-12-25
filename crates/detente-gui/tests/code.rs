@@ -3633,6 +3633,23 @@ fn the_path_bar_names_the_declarations_around_the_cursor(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn code_in_markdown_is_copied_with_its_button(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let readme = "# App\n\n```sh\nmake\nmake test\n```\n";
+    std::fs::write(dir.path().join("README.md"), readme).unwrap();
+    let (_view, cx) = open(cx, repo, None, at("README.md", 0, 0));
+    let keys = "secondary-shift-v".replace("secondary", detente_gui::SECONDARY);
+    cx.simulate_keystrokes(&keys);
+    cx.run_until_parked();
+    let copy = cx.debug_bounds("copy-code").expect("beside the code");
+    cx.simulate_click(copy.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("make\nmake test"));
+    assert!(cx.debug_bounds("copy-code-copied").is_some());
+}
+
+#[gpui::test]
 fn a_markdown_file_is_drawn_and_its_links_followed(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let d = dir.path();

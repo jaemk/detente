@@ -92,15 +92,7 @@ fn connect(cx: &App) -> gpui::Div {
         .text_color(theme.foreground)
         .font_family(theme.mono_font_family.clone())
         .child(CONNECT);
-    let copy = Button::new("copy-connect")
-        .debug_selector(|| "copy-connect".into())
-        .outline()
-        .small()
-        .label("Copy")
-        .on_click(|_, window, cx| {
-            let text = CONNECT.into();
-            window.dispatch_action(Box::new(crate::CopyText { text }), cx)
-        });
+    let copy = crate::chrome::CopyButton::new("copy-connect", CONNECT).label("Copy");
     let others = Button::new("other-agents")
         .link()
         .xsmall()

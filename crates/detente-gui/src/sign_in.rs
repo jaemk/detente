@@ -364,7 +364,7 @@ impl Workspace {
                 .child(waiting("Asking GitHub for a code..."))
                 .child(h_flex().child(close("Cancel"))),
             Step::Code { code, uri } => {
-                let (copied, uri_open) = (code.clone(), uri.clone());
+                let uri_open = uri.clone();
                 body.child(format!("Enter this code at {uri}:"))
                     .child(
                         h_flex()
@@ -376,16 +376,8 @@ impl Workspace {
                                     .child(code.clone()),
                             )
                             .child(
-                                Button::new("sign-in-copy")
-                                    .debug_selector(|| "sign-in-copy".into())
-                                    .outline()
-                                    .small()
-                                    .label("Copy")
-                                    .on_click(move |_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            copied.clone(),
-                                        ))
-                                    }),
+                                crate::chrome::CopyButton::new("sign-in-copy", code.clone())
+                                    .label("Copy"),
                             ),
                     )
                     .child(
