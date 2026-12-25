@@ -606,7 +606,7 @@ fn an_issue_is_closed_with_what_is_written(cx: &mut TestAppContext) {
         )
     );
     assert_eq!(hub.sent(), []);
-    vcx.simulate_keystrokes("ctrl-a");
+    vcx.simulate_keystrokes("secondary-a");
     vcx.simulate_input("#4");
     vcx.run_until_parked();
     click(vcx, "issue-close-duplicate");
