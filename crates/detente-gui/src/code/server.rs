@@ -11,7 +11,8 @@ use gpui::{
 
 use super::CodeView;
 
-/// `program`'s state, small and muted, with what is cut short, or why it failed, in a tooltip.
+/// `program`'s state, small and muted, with what is cut short, or why it does not run, in a
+/// tooltip.
 pub(crate) fn state_chip(program: &str, state: &State, cx: &App) -> Option<Stateful<Div>> {
     let theme = cx.theme();
     let color = theme.muted_foreground;
@@ -21,9 +22,10 @@ pub(crate) fn state_chip(program: &str, state: &State, cx: &App) -> Option<State
         State::Busy(what) => (color, format!("{program}: {what}")),
         State::Ready => (color, program.to_owned()),
         State::Failed(_) => (theme.warning, format!("{program} failed")),
+        State::Stopped(_) => (theme.warning, format!("{program} stopped")),
     };
     let whole = match state {
-        State::Failed(error) => error.clone(),
+        State::Failed(why) | State::Stopped(why) if !why.is_empty() => why.clone(),
         _ => text.clone(),
     };
     let chip = div()
@@ -46,13 +48,16 @@ impl CodeView {
         (self.server.as_ref()).map(|(program, state)| (program.as_str(), state))
     }
 
-    /// Reads where the shown file's server is, drawing again when that changed.
-    pub(super) fn read_server_state(&mut self, cx: &mut Context<Self>) {
+    /// Reads where the shown file's server is, drawing again when that changed. Returns whether it
+    /// did.
+    pub(super) fn read_server_state(&mut self, cx: &mut Context<Self>) -> bool {
         let server = self.server_now(cx);
-        if self.server != server {
+        let changed = self.server != server;
+        if changed {
             self.server = server;
             cx.notify();
         }
+        changed
     }
 
     /// The directory the language servers read the shown revision in: the work tree, or the
@@ -68,8 +73,8 @@ impl CodeView {
         crate::lsp::state(&self.server_root(cx)?, &self.shown.borrow(), cx)
     }
 
-    /// Ends the shown file's language server, or forgets that it did not start, and starts
-    /// another. One still starting is left to it.
+    /// Ends the shown file's language server, or forgets that it stopped or did not start, and
+    /// starts another. One still starting is left to it.
     pub fn restart_server(&mut self, cx: &mut Context<Self>) {
         if self.unreadable.is_some() || self.outside().is_some() {
             return;

@@ -214,7 +214,10 @@ Showing a work tree file of a language with a server starts it for the work tree
 thread, unless it runs, is starting, or failed to start (`detente_core::lsp::Servers::start`):
 one server per work tree and command, ended when the app quits. What it is sent is queued for a thread of its
 own to write, and it is ended on another, killed when it does not shut down within half a second, so nothing
-waits for one that hangs (`Client::stop`). Definitions (NAVIGA-1, NAVIGA-4)
+waits for one that hangs (`Client::stop`). One that stops is started again while a view shows a file of its
+language, at most 3 times in 5 minutes (`lsp::revive`, `Servers::starts_again`). The status says so with the
+last line of its standard error, and the status bar names it as stopped once it is not started again. Restart
+Language Server starts it in any case. Definitions (NAVIGA-1, NAVIGA-4)
 and references (NAVIGA-2) ask the running server first (in a diff of the work tree too, REVIEW-8), sending the shown text (unsaved edits
 included) when it changed; an empty answer, an error, or none within 5 seconds falls back to the
 search, as does a server still starting. References outside the work tree (a dependency's, the

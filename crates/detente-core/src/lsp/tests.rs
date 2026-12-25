@@ -555,11 +555,13 @@ fn a_stopped_server_fails_its_requests() {
     assert_eq!(error, STOPPED);
 }
 
-/// The command of a server that answers `initialize` without reading anything, then runs `then`.
+/// The command of a server that answers `initialize`, reading no more than its first line, then runs
+/// `then`.
 fn deaf(then: &str) -> Vec<String> {
     let body = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
     let length = body.len();
-    let script = format!("printf 'Content-Length: {length}\\r\\n\\r\\n%s' '{body}'; {then}");
+    let script =
+        format!("read -r _; printf 'Content-Length: {length}\\r\\n\\r\\n%s' '{body}'; {then}");
     ["sh", "-c", &script].map(str::to_owned).into()
 }
 
@@ -596,6 +598,53 @@ fn a_server_that_does_not_read_holds_nothing_up_and_is_killed() {
         assert!(Instant::now() < deadline, "not killed");
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn a_server_that_stops_too_often_is_not_started_again_until_it_is_removed() {
+    let dir = work_tree();
+    let (root, a) = (dir.path(), Path::new("a.rs"));
+    let mut settings = settings::Lsp::default();
+    let command = deaf("echo boom >&2; exec sleep 600");
+    settings.servers.insert("rust".into(), command);
+    let servers = Arc::new(Servers::new(settings));
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + WAIT;
+        while !done() {
+            assert!(Instant::now() < deadline, "not {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let stop = || {
+        let client = servers.get(root, a).unwrap().unwrap();
+        wait("logged", &|| client.logged() == "boom");
+        client.kill();
+        wait("stopped", &|| client.stopped());
+        assert_eq!(servers.state(root, a), State::Stopped("boom".into()));
+    };
+    for _ in 0..=RESTARTS.0 {
+        stop();
+    }
+    let error = servers.get(root, a).unwrap_err();
+    assert_eq!(error, format!("sh: {STOPPED}: boom"));
+    assert!(!servers.start(root, a, |_| {}));
+
+    assert!(servers.remove(root, a).is_some());
+    assert_eq!(servers.state(root, a), State::None);
+    stop();
+    assert!(servers.start(root, a, |_| {}), "counted anew");
+    wait("started", &|| servers.running(root, a).is_some());
+    servers.kill_all();
+}
+
+#[test]
+fn only_the_restarts_of_the_last_minutes_count() {
+    let first = Instant::now();
+    let after = |seconds| first + Duration::from_secs(seconds);
+    let mut times = vec![first, after(10), after(20)];
+    assert!(!may_restart(&mut times, after(299)));
+    assert!(may_restart(&mut times, after(300)));
+    assert_eq!(times, [after(10), after(20)]);
 }
 
 /// Waits until `client` has had `count` publications of diagnostics.

@@ -826,6 +826,53 @@ fn a_server_that_stops_is_started_again_while_its_file_shows(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn a_server_that_stops_too_often_says_why_and_is_left_until_restarted(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    // Answers `initialize`, then logs a line.
+    let answer = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
+    let script = format!(
+        "read -r _; printf 'Content-Length: {}\\r\\n\\r\\n%s' '{answer}'; echo boom >&2; exec sleep 600",
+        answer.len()
+    );
+    let servers = Arc::new(Servers::with_starter(
+        Lsp::default(),
+        Box::new(move |_: &[String], root: &Path, settings: &Value| {
+            let command = ["sh", "-c", &script].map(str::to_owned);
+            Client::spawn(&command, root, settings)
+        }),
+    ));
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    let stop = |cx: &mut VisualTestContext| {
+        wait_running(&servers, &root, "main.rs");
+        // It is seen to run.
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        let client = servers.running(&root, Path::new("main.rs")).unwrap();
+        wait_until("the log", || !client.logged().is_empty());
+        client.kill();
+        wait_until("the end", || client.stopped());
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| v.status.clone())
+    };
+    for _ in 0..3 {
+        assert_eq!(stop(cx), "restarting rust-analyzer, which stopped: boom");
+    }
+    assert_eq!(stop(cx), "rust-analyzer stopped: boom");
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    let state = servers.state(&root, Path::new("main.rs"));
+    assert_eq!(state, State::Stopped("boom".into()), "left as it is");
+    assert!(cx.debug_bounds("language-server").is_some(), "drawn");
+
+    cx.dispatch_action(detente_gui::RestartLanguageServer);
+    cx.run_until_parked();
+    wait_running(&servers, &root, "main.rs");
+    servers.kill_all();
+}
+
+#[gpui::test]
 fn the_status_bar_says_where_the_server_is_and_restarts_it(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let root: PathBuf = repo.root().to_owned();
@@ -1880,6 +1927,10 @@ fn work_tree_diffs_show_diagnostics_on_their_rows(cx: &mut TestAppContext) {
     }
     vcx.executor().advance_clock(Duration::from_millis(300));
     vcx.run_until_parked();
+    assert_eq!(
+        vcx.update(|_, cx| view.read(cx).status.clone()).as_deref(),
+        Some("restarting rust-analyzer, which stopped")
+    );
     wait_running(&servers, &root, "main.rs");
     let again = servers.running(&root, Path::new("main.rs")).unwrap();
     poll(vcx, &again, 1);

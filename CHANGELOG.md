@@ -545,6 +545,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in view lands a third down it, not near its bottom edge, and one in view is gone to without scrolling.
 - A language server that hangs, or is slow to read, does not hold up the window while a file is typed in,
   shown, or closed. One that does not shut down when asked is killed.
+- A language server that stopped said nothing, and was started again without end, or not at all. The status
+  bar says that it stopped and why, by the last line it logged, and it is started again at most 3 times in 5
+  minutes.
 
 ## [0.16.0] - 2026-12-24
 

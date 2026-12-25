@@ -135,11 +135,12 @@ pub fn servers(cx: &App) -> Option<Arc<Servers>> {
 }
 
 /// Starts the server for `path` in the work tree at `root` in the background, unless it is
-/// running, starting, or did not start; a failure is logged. A server whose program is not on
-/// `PATH` is listed in [`MissingServers`] for the windows to offer to install.
-pub fn start(root: &Path, path: &Path, cx: &mut App) {
+/// running, starting, did not start, or stops too often; a failure is logged. A server whose
+/// program is not on `PATH` is listed in [`MissingServers`] for the windows to offer to install.
+/// Returns whether it starts one.
+pub fn start(root: &Path, path: &Path, cx: &mut App) -> bool {
     let Some(servers) = servers(cx) else {
-        return;
+        return false;
     };
     let started = servers.start(root, path, |started| {
         if let Err(error) = started {
@@ -153,6 +154,25 @@ pub fn start(root: &Path, path: &Path, cx: &mut App) {
         // What the server will have read, to tell it what changes from here.
         check_root(root, servers, cx);
     }
+    started
+}
+
+/// Starts the server for `path` in the work tree at `root` again when it stopped, unless it does
+/// so too often. Returns whether it starts it, and what to say, when it stopped.
+pub(crate) fn revive(root: &Path, path: &Path, cx: &mut App) -> Option<(bool, String)> {
+    let (program, State::Stopped(logged)) = state(root, path, cx)? else {
+        return None;
+    };
+    let why = match logged.is_empty() {
+        true => String::new(),
+        false => format!(": {logged}"),
+    };
+    let again = start(root, path, cx);
+    let said = match again {
+        true => format!("restarting {program}, which stopped{why}"),
+        false => format!("{program} stopped{why}"),
+    };
+    Some((again, said))
 }
 
 /// A language server that is not installed, offered to be installed (ARCH-4).

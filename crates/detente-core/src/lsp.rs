@@ -248,6 +248,8 @@ struct Shared {
     pending: Mutex<HashMap<i64, mpsc::Sender<Reply>>>,
     /// Set once the server's output ends: it stopped.
     closed: AtomicBool,
+    /// The last line of the server's log (its standard error).
+    logged: Mutex<String>,
     /// The workspace folders, for `workspace/workspaceFolders`.
     folders: Value,
     /// The diagnostics the server last published for each file, by its path as published.
@@ -323,6 +325,15 @@ impl Shared {
         outbox.messages.clear();
         drop(outbox);
         self.finish();
+    }
+
+    /// `error`, with the last line of the server's log when there is one.
+    fn with_log(&self, error: &str) -> String {
+        let logged = self.logged.lock().unwrap_or_else(|e| e.into_inner());
+        match logged.is_empty() {
+            true => error.to_owned(),
+            false => format!("{error}: {logged}"),
+        }
     }
 
     /// Sends request `method` and waits up to `timeout` for its result.
@@ -445,9 +456,22 @@ fn read_message(reader: &mut impl BufRead) -> Option<Value> {
     Some(serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
+/// How long the end of a stopped server's log is waited for.
+const LOG_TIMEOUT: Duration = Duration::from_millis(100);
+
+/// Reads the server's log so that its pipe never fills, keeping the last line.
+fn log_loop(log: impl Read, shared: &Shared) {
+    for line in BufReader::new(log).lines().map_while(Result::ok) {
+        if !line.trim().is_empty() {
+            let mut logged = shared.logged.lock().unwrap_or_else(|e| e.into_inner());
+            *logged = line.trim().to_owned();
+        }
+    }
+}
+
 /// Hands the server's answers to the requests waiting for them and answers its requests,
-/// until its output ends.
-fn read_loop(reader: impl Read, shared: Arc<Shared>) {
+/// until its output ends, and its log, which `logging` closes with.
+fn read_loop(reader: impl Read, shared: Arc<Shared>, logging: mpsc::Receiver<()>) {
     let mut reader = BufReader::new(reader);
     while let Some(message) = read_message(&mut reader) {
         let method = message.get("method").and_then(Value::as_str);
@@ -494,6 +518,7 @@ fn read_loop(reader: impl Read, shared: Arc<Shared>) {
             _ => {}
         }
     }
+    let _ = logging.recv_timeout(LOG_TIMEOUT);
     shared.stop();
 }
 
@@ -597,47 +622,25 @@ impl Client {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("could not start {program}: {e}"))?;
-        let (Some(stdin), Some(stdout), Some(stderr)) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take())
-        else {
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.kill();
             return Err(format!("could not connect to {program}"));
         };
-        // Its log is read so the pipe never fills, keeping the last line to say why it
-        // stopped, if it does.
-        let last = Arc::new(Mutex::new(String::new()));
-        let logged = last.clone();
-        let _ = std::thread::Builder::new()
-            .name("lsp-stderr".into())
-            .spawn(move || {
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    if !line.trim().is_empty() {
-                        *logged.lock().unwrap_or_else(|e| e.into_inner()) = line;
-                    }
-                }
-            });
         let settings = settings.clone();
-        Client::connect(stdout, stdin, root, settings, Some(child), START_TIMEOUT).map_err(|e| {
-            // The log is read to its end once the process exits.
-            std::thread::sleep(Duration::from_millis(100));
-            let last = last.lock().unwrap_or_else(|e| e.into_inner());
-            if last.is_empty() {
-                format!("{program}: {e}")
-            } else {
-                format!("{program}: {e}: {}", last.trim())
-            }
-        })
+        Client::connect(stdout, stdin, root, settings, Some(child), START_TIMEOUT)
+            .map_err(|e| format!("{program}: {e}"))
     }
 
     /// Initializes the server reading from `reader` and writing to `writer`, for the work
     /// tree at `root`, waiting `timeout` for its answer. `settings` are what the server is
-    /// configured with, null for its defaults. `child` is its process, if any.
+    /// configured with, null for its defaults. `child` is its process, if any, whose standard
+    /// error is its log.
     pub fn connect(
         reader: impl Read + Send + 'static,
         writer: impl Write + Send + 'static,
         root: &Path,
         settings: Value,
-        child: Option<Child>,
+        mut child: Option<Child>,
         timeout: Duration,
     ) -> Result<Client, String> {
         let root = &std::path::absolute(root).map_err(|e| e.to_string())?;
@@ -652,12 +655,14 @@ impl Client {
             queued: Condvar::new(),
             pending: Mutex::default(),
             closed: AtomicBool::new(false),
+            logged: Mutex::default(),
             folders: folders.clone(),
             diagnostics: Mutex::default(),
             published: AtomicU64::new(0),
             settings: settings.clone(),
             progress: Mutex::default(),
         });
+        let log = child.as_mut().and_then(|child| child.stderr.take());
         let mut client = Client {
             shared: shared.clone(),
             root: root.to_owned(),
@@ -668,8 +673,18 @@ impl Client {
             child: Mutex::new(child),
         };
         let thread = |name: &str| std::thread::Builder::new().name(name.into());
+        let (ends_with_log, logging) = mpsc::channel::<()>();
+        if let Some(log) = log {
+            let shared = shared.clone();
+            let _ = thread("lsp-stderr").spawn(move || {
+                log_loop(log, &shared);
+                drop(ends_with_log);
+            });
+        } else {
+            drop(ends_with_log);
+        }
         let reading = shared.clone();
-        (thread("lsp-reader").spawn(move || read_loop(reader, reading)))
+        (thread("lsp-reader").spawn(move || read_loop(reader, reading, logging)))
             .and_then(|_| thread("lsp-writer").spawn(move || write_loop(writer, shared)))
             .map_err(|e| e.to_string())?;
         let mut params = json!({
@@ -715,7 +730,8 @@ impl Client {
         if !settings.is_null() {
             params["initializationOptions"] = settings.clone();
         }
-        let result = client.call("initialize", params, timeout)?;
+        let result = (client.call("initialize", params, timeout))
+            .map_err(|error| client.shared.with_log(&error))?;
         client.utf8 = result
             .pointer("/capabilities/positionEncoding")
             .and_then(Value::as_str)
@@ -839,6 +855,12 @@ impl Client {
     /// Whether the server stopped.
     pub fn stopped(&self) -> bool {
         self.shared.closed.load(Ordering::SeqCst)
+    }
+
+    /// The last line of the server's log, empty when it wrote none: why it stopped, once it did.
+    pub fn logged(&self) -> String {
+        let logged = self.shared.logged.lock();
+        logged.unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// The oldest work the server reports not finished, as it names it: `Indexing: 3/10`.
@@ -1646,6 +1668,18 @@ pub enum State {
     Ready,
     /// It did not start, and why.
     Failed(String),
+    /// It ran, and stopped, with the last line of its log.
+    Stopped(String),
+}
+
+/// How often a server that stops is started again, in how much time.
+const RESTARTS: (usize, Duration) = (3, Duration::from_secs(5 * 60));
+
+/// Whether a server that was started again at `times` may be once more at `now`. Forgets the
+/// times that no longer count.
+fn may_restart(times: &mut Vec<Instant>, now: Instant) -> bool {
+    times.retain(|at| now.duration_since(*at) < RESTARTS.1);
+    times.len() < RESTARTS.0
 }
 
 /// Starts a server: its command, the work tree it serves, and its settings.
@@ -1654,13 +1688,18 @@ pub type Starter = dyn Fn(&[String], &Path, &Value) -> Result<Client, String> + 
 /// A server once it started, or why it did not.
 type Slot = Arc<OnceLock<Result<Arc<Client>, String>>>;
 
+/// The work tree a server serves, and its command.
+type Key = (PathBuf, Vec<String>);
+
 /// The language servers of the work trees: one for each work tree and command, started the
 /// first time a file of its language asks for it.
 pub struct Servers {
     settings: Mutex<settings::Lsp>,
-    running: Mutex<HashMap<(PathBuf, Vec<String>), Slot>>,
+    running: Mutex<HashMap<Key, Slot>>,
     /// The servers [`Servers::start`] is starting.
-    starting: Mutex<HashSet<(PathBuf, Vec<String>)>>,
+    starting: Mutex<HashSet<Key>>,
+    /// When those that stopped were started again.
+    restarts: Mutex<HashMap<Key, Vec<Instant>>>,
     start: Box<Starter>,
 }
 
@@ -1676,6 +1715,7 @@ impl Servers {
             settings: Mutex::new(settings),
             running: Mutex::default(),
             starting: Mutex::default(),
+            restarts: Mutex::default(),
             start,
         }
     }
@@ -1708,27 +1748,46 @@ impl Servers {
             .map_or(Value::Null, Value::clone)
     }
 
-    fn slot(&self, root: &Path, command: Vec<String>) -> Slot {
+    /// Whether the server of `key`, which stopped, may be started again now; noted as done when
+    /// `restarts`.
+    fn starts_again(&self, key: &Key, restarts: bool) -> bool {
+        let mut times = self.restarts.lock().unwrap_or_else(|e| e.into_inner());
+        let times = times.entry(key.clone()).or_default();
+        let now = Instant::now();
+        let may = may_restart(times, now);
+        if may && restarts {
+            times.push(now);
+        }
+        may
+    }
+
+    /// The place of the server run by `command` for the work tree at `root`, empty when it is to
+    /// be started. One that stopped is started again, but for one that stops too often.
+    fn slot(&self, root: &Path, command: Vec<String>) -> Result<Slot, String> {
+        let program = command.first().cloned().unwrap_or_default();
+        let key = (root.to_owned(), command);
         let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
-        let slot = running.entry((root.to_owned(), command)).or_default();
-        // A server that stopped is started again.
-        if slot
-            .get()
-            .is_some_and(|s| s.as_ref().is_ok_and(|c| c.stopped()))
+        let slot = running.entry(key.clone()).or_default();
+        if let Some(Ok(client)) = slot.get()
+            && client.stopped()
         {
+            if !self.starts_again(&key, true) {
+                let error = client.shared.with_log(STOPPED);
+                return Err(format!("{program}: {error}"));
+            }
             *slot = Slot::default();
         }
-        slot.clone()
+        Ok(slot.clone())
     }
 
     /// The server for `path` in the work tree at `root`, started if it is not running,
     /// waiting while it starts: none when its language has no server, and an error when it
-    /// did not start, which is remembered rather than tried again.
+    /// did not start, which is remembered rather than tried again, or stops too often.
     pub fn get(&self, root: &Path, path: &Path) -> Result<Option<Arc<Client>>, String> {
         let Some(command) = self.command(path) else {
             return Ok(None);
         };
-        let slot = self.slot(root, command.clone());
+        let slot = self.slot(root, command.clone())?;
         let configured = self.configured(path);
         slot.get_or_init(|| (self.start)(&command, root, &configured).map(Arc::new))
             .clone()
@@ -1736,8 +1795,8 @@ impl Servers {
     }
 
     /// Starts the server for `path` in the work tree at `root` on another thread, then calls
-    /// `done` with what [`Servers::get`] gives, unless the server is running, starting, or
-    /// failed to start, or its language has none. Returns whether it starts one.
+    /// `done` with what [`Servers::get`] gives, unless the server is running, starting, failed to
+    /// start, or stops too often, or its language has none. Returns whether it starts one.
     pub fn start(
         self: &Arc<Self>,
         root: &Path,
@@ -1753,11 +1812,11 @@ impl Servers {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&key)
-            .and_then(|slot| {
-                slot.get()
-                    .map(|s| s.as_ref().map_or(true, |c| !c.stopped()))
-            })
-            .unwrap_or(false);
+            .and_then(|slot| slot.get())
+            .is_some_and(|server| match server {
+                Ok(client) => !client.stopped() || !self.starts_again(&key, false),
+                Err(_) => true,
+            });
         let mut starting = self.starting.lock().unwrap_or_else(|e| e.into_inner());
         if started || !starting.insert(key.clone()) {
             return false;
@@ -1779,7 +1838,7 @@ impl Servers {
         true
     }
 
-    fn not_starting(&self, key: &(PathBuf, Vec<String>)) {
+    fn not_starting(&self, key: &Key) {
         let mut starting = self.starting.lock().unwrap_or_else(|e| e.into_inner());
         starting.remove(key);
     }
@@ -1813,16 +1872,26 @@ impl Servers {
         match slot.get() {
             None => State::Starting,
             Some(Err(error)) => State::Failed(error.clone()),
-            Some(Ok(client)) if client.stopped() => State::None,
+            Some(Ok(client)) if client.stopped() => {
+                let logged = client.logged();
+                drop(running);
+                match starting() {
+                    true => State::Starting,
+                    false => State::Stopped(logged),
+                }
+            }
             Some(Ok(client)) => client.busy().map_or(State::Ready, State::Busy),
         }
     }
 
-    /// Forgets the server for `path` in the work tree at `root`, one that runs or one that did
+    /// Forgets the server for `path` in the work tree at `root`, one that runs, stopped, or did
     /// not start, so [`Servers::start`] starts another. One still starting is left to it.
     /// Returns the running one, which ends once it is dropped.
     pub fn remove(&self, root: &Path, path: &Path) -> Option<Arc<Client>> {
         let key = (root.to_owned(), self.command(path)?);
+        let mut restarts = self.restarts.lock().unwrap_or_else(|e| e.into_inner());
+        restarts.remove(&key);
+        drop(restarts);
         let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
         running.get(&key)?.get()?;
         running.remove(&key)?.get()?.clone().ok()
@@ -1831,6 +1900,9 @@ impl Servers {
     /// Forgets the servers of the work tree at `root`, which is going away: one still starting
     /// ends once it started. Returns the running ones, which end once they are dropped.
     pub fn remove_root(&self, root: &Path) -> Vec<Arc<Client>> {
+        let mut restarts = self.restarts.lock().unwrap_or_else(|e| e.into_inner());
+        restarts.retain(|(r, _), _| r != root);
+        drop(restarts);
         let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
         (running.extract_if(|(r, _), _| r == root))
             .filter_map(|(_, slot)| slot.get()?.clone().ok())
