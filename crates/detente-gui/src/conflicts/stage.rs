@@ -278,8 +278,7 @@ impl ConflictView {
     /// `why`.
     fn refuse(&mut self, i: usize, why: String) {
         if self.file != i {
-            self.show(i);
-            self.cursor = None;
+            self.select_file(i);
         }
         self.status = why;
     }

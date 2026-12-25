@@ -395,6 +395,46 @@ fn selecting_files_and_regions(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_file_with_nothing_open_is_at_its_first_conflict(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    cx.simulate_keystrokes("alt-left alt-left");
+    view.update(cx, |v, _| {
+        v.select_file(0);
+        assert_eq!((v.file, v.cursor), (0, at(0, 0)));
+    });
+    cx.simulate_keystrokes("alt-right");
+    view.read_with(cx, |v, _| {
+        assert_eq!(state(v, 0, 0), State::Chosen(Choice::Theirs));
+        assert_eq!(v.cursor, at(1, 0), "on to the next open one");
+    });
+
+    // With nothing left to step to, the cursor stays and the status says so.
+    cx.simulate_keystrokes("alt-left alt-left");
+    for keys in ["f7", "shift-f7"] {
+        view.update(cx, |v, _| v.status.clear());
+        cx.simulate_keystrokes(keys);
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.cursor, at(1, 2));
+            assert_eq!(v.status, "no conflicts left");
+        });
+    }
+}
+
+#[gpui::test]
+fn keys_say_that_a_file_has_no_conflict(cx: &mut TestAppContext) {
+    let session = Session {
+        files: vec![FileResolution::new("one".into(), "a\n", "b\n", "a\n")],
+        other: Vec::new(),
+    };
+    let (view, cx) = open(cx, session, None);
+    for keys in ["alt-left", "enter"] {
+        view.update(cx, |v, _| v.status.clear());
+        cx.simulate_keystrokes(keys);
+        view.read_with(cx, |v, _| assert_eq!(v.status, "no conflict in this file"));
+    }
+}
+
+#[gpui::test]
 fn sides_are_taken_from_the_conflict_s_row(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, session(), None);
     let chosen = |cx: &mut VisualTestContext, region: usize| {

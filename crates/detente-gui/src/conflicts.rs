@@ -149,6 +149,8 @@ pub fn settled_by(region: &Region) -> Option<(&'static str, &'static str)> {
 
 /// Pixels of rows laid out beyond each edge of the viewport.
 const OVERDRAW: f32 = 400.0;
+/// What a key for the current conflict says where there is none.
+const NO_CONFLICT: &str = "no conflict in this file";
 /// A view narrower than this leaves its columns some of the files' room.
 const NARROW: f32 = 900.;
 
@@ -368,15 +370,33 @@ impl ConflictView {
         }
     }
 
-    /// Makes `to` current, showing its file and scrolling its row into view.
+    /// Makes `to` current, showing its file and scrolling its row into view: without one, the
+    /// shown file's first open conflict, else its first settled one.
     fn go(&mut self, to: Option<Cursor>) {
         // Anything done in between drops a pending skip or abort question: it asks again.
         self.confirming = None;
+        let to = to.or_else(|| {
+            let file = self.session.files.get(self.file)?;
+            let region = file.open().next().or_else(|| file.conflicts().next())?;
+            Some(Cursor {
+                file: self.file,
+                region,
+            })
+        });
         if let Some(c) = to {
             self.show(c.file);
             self.reveal(c.region);
         }
         self.cursor = to;
+    }
+
+    /// Goes to `to`, or stays and says what is left when there is none to step to.
+    fn step_to(&mut self, to: Option<Cursor>) {
+        if to.is_some() {
+            return self.go(to);
+        }
+        self.confirming = None;
+        self.status = self.summary();
     }
 
     /// Scrolls row `ix` to the top, below one row of context, unless it is fully in view. Rows
@@ -395,18 +415,12 @@ impl ConflictView {
         }
     }
 
-    /// Shows `file`, at its first open conflict.
+    /// Shows `file`, at its first open conflict, else its first one.
     pub fn select_file(&mut self, file: usize) {
-        if file >= self.session.files.len() {
-            return;
+        if file < self.session.files.len() {
+            self.show(file);
+            self.go(None);
         }
-        self.show(file);
-        let to = self.session.files[file]
-            .open()
-            .next()
-            .map(|region| Cursor { file, region });
-        self.cursor = None;
-        self.go(to);
     }
 
     /// Makes conflict `region` of the shown file the current one.
@@ -426,24 +440,24 @@ impl ConflictView {
 
     pub fn next(&mut self) {
         let to = self.session.next_open(self.cursor);
-        self.go(to);
+        self.step_to(to);
     }
 
     pub fn previous(&mut self) {
         let to = self.session.previous_open(self.cursor);
-        self.go(to);
+        self.step_to(to);
     }
 
     /// Steps to the next conflict, settled ones too.
     pub fn next_any(&mut self) {
         let to = self.session.next_any(self.cursor);
-        self.go(to);
+        self.step_to(to);
     }
 
     /// Steps to the previous conflict, settled ones too.
     pub fn previous_any(&mut self) {
         let to = self.session.previous_any(self.cursor);
-        self.go(to);
+        self.step_to(to);
     }
 
     /// Gives the conflicts of the last choice, or of the magic wand's run, the states they had
@@ -478,8 +492,7 @@ impl ConflictView {
             Undo::Regions(file, regions) => {
                 self.set_regions(file, regions);
                 self.show(file);
-                let first = self.session.files[file].open().next();
-                self.go(first.map(|region| Cursor { file, region }));
+                self.go(None);
             }
         }
         self.status = self.summary();
@@ -549,7 +562,10 @@ impl ConflictView {
 
     /// Sets the current conflict's state; settling one moves to the next open conflict.
     pub fn set(&mut self, state: State) {
-        let Some(c) = self.cursor else { return };
+        let Some(c) = self.cursor else {
+            self.status = NO_CONFLICT.into();
+            return;
+        };
         if self.editing_whole(Some(c.file)) {
             return;
         }
@@ -597,7 +613,10 @@ impl ConflictView {
         if self.busy {
             return;
         }
-        let Some(c) = self.cursor else { return };
+        let Some(c) = self.cursor else {
+            self.status = NO_CONFLICT.into();
+            return;
+        };
         let Some(file) = self.session.files.get(c.file) else {
             return;
         };
@@ -731,9 +750,7 @@ impl ConflictView {
             let first = self.session.files[file].open().next();
             let to = (first.map(|region| Cursor { file, region }))
                 .or_else(|| self.session.next_open(Some(last)));
-            if to.is_some() {
-                self.go(to);
-            }
+            self.go(to);
         }
         self.status = self.summary();
     }

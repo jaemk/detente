@@ -63,8 +63,10 @@ theirs changed, same on both sides), the magic wand, or the choice taken or edit
 
 Next/previous conflict moves through the open conflicts across all files, wrapping around. For
 the current conflict: accept ours, accept theirs, accept both (ours first or theirs first),
-accept base, or edit the result directly. A settled conflict (including one the magic wand
-settled) can be reopened. NextAnyConflict and PreviousAnyConflict step through every conflict,
+accept base, or edit the result directly. A file shown is at its first open conflict, else at
+its first settled one, so that the keys have one to act on; with nothing left to step to, the
+status says so (test `a_file_with_nothing_open_is_at_its_first_conflict`). A settled conflict
+(including one the magic wand settled) can be reopened. NextAnyConflict and PreviousAnyConflict step through every conflict,
 settled ones too. UndoChoice gives the conflicts of the last choice the states they had before
 it, the magic wand's run counting as one choice, and goes to the first of them; it keeps the
 choices made since the files were last read, and there is no redo.
