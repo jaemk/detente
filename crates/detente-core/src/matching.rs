@@ -250,9 +250,11 @@ mod tests {
     };
     const REGEX: Matching = Matching { regex: true, ..ANY };
 
-    fn places(text: &str, query: &str, matching: Matching) -> Vec<Range<usize>> {
+    /// Where each place starts and ends.
+    fn places(text: &str, query: &str, matching: Matching) -> Vec<(usize, usize)> {
         let matcher = Matcher::new(query, matching).unwrap();
-        matcher.map_or_else(Vec::new, |matcher| matcher.places(text))
+        let places = matcher.map_or_else(Vec::new, |matcher| matcher.places(text));
+        places.into_iter().map(|at| (at.start, at.end)).collect()
     }
 
     #[test]
@@ -260,25 +262,28 @@ mod tests {
         let found = |query, matching| places("Run rerun run_all run", query, matching);
         let case = Matching { case: true, ..ANY };
         let word = Matching { word: true, ..ANY };
-        assert_eq!(found("run", ANY), [0..3, 6..9, 10..13, 18..21]);
-        assert_eq!(found("run", case), [6..9, 10..13, 18..21]);
-        assert_eq!(found("run", word), [0..3, 18..21]);
+        assert_eq!(found("run", ANY), [(0, 3), (6, 9), (10, 13), (18, 21)]);
+        assert_eq!(found("run", case), [(6, 9), (10, 13), (18, 21)]);
+        assert_eq!(found("run", word), [(0, 3), (18, 21)]);
         assert!(found("", ANY).is_empty());
-        assert_eq!(places("a.b aXb", "a.b", ANY), [0..3], "not an expression");
+        assert_eq!(places("a.b aXb", "a.b", ANY), [(0, 3)], "not an expression");
         assert!(places("aa_aa", "aa", word).is_empty());
     }
 
     #[test]
     fn places_of_an_expression_are_never_empty() {
-        assert_eq!(places("Run rerun", "r[eu]+n?", REGEX), [0..3, 4..6, 6..9]);
-        assert_eq!(places("baac", "a*", REGEX), [1..3]);
+        assert_eq!(
+            places("Run rerun", "r[eu]+n?", REGEX),
+            [(0, 3), (4, 6), (6, 9)]
+        );
+        assert_eq!(places("baac", "a*", REGEX), [(1, 3)]);
         assert!(places("\u{e9}", "x*", REGEX).is_empty());
-        assert_eq!(places("a  \r\n", " +$", REGEX), [1..3]);
+        assert_eq!(places("a  \r\n", " +$", REGEX), [(1, 3)]);
         let word = Matching {
             word: true,
             ..REGEX
         };
-        assert_eq!(places("fn_a fn b", "f\\w", word), [5..7]);
+        assert_eq!(places("fn_a fn b", "f\\w", word), [(5, 7)]);
     }
 
     #[test]
