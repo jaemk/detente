@@ -142,7 +142,7 @@ Review > Mark Work Tree Reviewed (`secondary-alt-r`) records the work tree as re
 
 ## Command palette
 
-`secondary-shift-p` (View > Command Palette...) lists every action that can be taken now, named as in the menus, with the menu it is in and the key bound to it. What the chosen one does is said below the list. The last five run are listed first, marked `recent`. Type to filter by name (`clos tab`, or letters in order), by menu (`git`), or by a word of what it does (`dark`), listed last; up and down (or `ctrl-n` and `ctrl-p`) choose, enter runs it, escape closes. Vim mode's actions are listed when vim mode is on. Help > Key Bindings opens the list of every [default binding](keys.md).
+`secondary-shift-p` (View > Command Palette...) lists every action that can be taken now, named as in the menus, with the menu it is in and the key bound to it. What the chosen one does is said below the list. The last five run are listed first, marked `recent`. Type to filter by name (`clos tab`, or letters in order), by menu (`git`), or by a word of what it does (`dark`), listed last, with an entry that finds in the settings what no command is named; up and down (or `ctrl-n` and `ctrl-p`) choose, enter runs it, escape closes. Vim mode's actions are listed when vim mode is on. Help > Key Bindings opens the list of every [default binding](keys.md).
 
 Typing the start of a key sequence (`secondary-k`, or in vim mode `g`, `ctrl-w`, `]`) shows what can follow it in a box at the window's bottom right, until the sequence ends.
 

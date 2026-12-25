@@ -3836,7 +3836,19 @@ fn the_command_palette_lists_and_runs_actions(cx: &mut TestAppContext) {
     assert_eq!(shown(vcx)[0], "Theme");
     vcx.simulate_keystrokes("secondary-a");
     vcx.simulate_input("dark");
-    assert_eq!(shown(vcx), ["Theme"]);
+    let settings = |text: &str| format!("Find \"{text}\" in Settings");
+    assert_eq!(shown(vcx), ["Theme".to_owned(), settings("dark")]);
+    // What no command is named is looked for in the settings.
+    vcx.simulate_keystrokes("secondary-a");
+    vcx.simulate_input("tab width");
+    assert_eq!(shown(vcx), [settings("tab width")]);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("settings-tab-width-4").is_some());
+    assert!(vcx.debug_bounds("settings-vim").is_none(), "not found");
+    vcx.dispatch_action(detente_gui::CloseTab);
+    vcx.simulate_keystrokes("secondary-shift-p");
+    vcx.run_until_parked();
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
     assert!(vcx.update(|_, cx| ws.read(cx).palette.is_none()));

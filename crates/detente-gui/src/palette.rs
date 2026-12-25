@@ -106,6 +106,16 @@ impl Entry {
         self
     }
 
+    /// Whether one of its names has each word of `text`.
+    fn is_named(&self, text: &str) -> bool {
+        let text = text.to_lowercase();
+        let has = |name: &String| {
+            let name = name.to_lowercase();
+            text.split_whitespace().all(|word| name.contains(word))
+        };
+        has(&self.title) || self.also.iter().any(has)
+    }
+
     /// Says that it is the one in use, when `is`.
     pub fn in_use(mut self, is: bool) -> Self {
         self.keys = is.then(|| IN_USE.to_owned());
@@ -344,7 +354,11 @@ impl Workspace {
             .typed
             .as_ref()
             .filter(|_| palette.typed_empty || !text.is_empty()))
-        .and_then(|make| make(text));
+        .and_then(|make| make(text))
+        .or_else(|| {
+            let unknown = palette.commands && !palette.entries.iter().any(|e| e.is_named(text));
+            unknown.then(|| crate::settings_view::find_entry(text))?
+        });
         if let Some(entry) = made {
             palette.shown.push(palette.entries.len());
             palette.entries.push(entry);
