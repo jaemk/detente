@@ -358,7 +358,8 @@ impl Workspace {
                 }
             }
             Change::Trash(path) => {
-                for (id, _) in self.views_in(root, path, cx) {
+                for (id, view) in self.views_in(root, path, cx) {
+                    view.update(cx, |view, cx| view.drop_shown(window, cx));
                     if let Err(error) = self.close(id, window, cx) {
                         self.tell(error, cx);
                     }
@@ -376,9 +377,16 @@ impl CodeView {
     /// A file at or in `path` with unsaved edits, shown here or navigated away from.
     pub(crate) fn unsaved_in(&self, path: &Path, cx: &gpui::App) -> Option<PathBuf> {
         let shown = (self.modified(cx)).then_some(&self.location.path);
-        (shown.into_iter().chain(self.unsaved.keys()))
+        let left = (self.unsaved.iter()).filter(|(_, (saved, edited))| saved != edited);
+        (shown.into_iter().chain(left.map(|(path, _)| path)))
             .find(|file| file.starts_with(path))
             .cloned()
+    }
+
+    /// Whether the text of the file at `path` is only here: it has unsaved edits, or it was
+    /// deleted on disk and navigated away from.
+    pub(crate) fn keeps(&self, path: &Path, cx: &gpui::App) -> bool {
+        self.unsaved.contains_key(path) || (self.modified(cx) && self.location.path == path)
     }
 
     /// Shows the file at its new path, once `from` has moved to `to`, with the cursor where it

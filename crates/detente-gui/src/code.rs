@@ -299,18 +299,22 @@ struct Views(Vec<WeakEntity<CodeView>>);
 impl gpui::Global for Views {}
 
 /// Saves the files of the work tree at `root` with unsaved edits, in every window, as
-/// [`CodeView::save_all`] does those of a view: what runs there reads the disk. Returns the first
-/// refusal, after trying them all.
+/// [`CodeView::save_files`] does those of a view: what runs there reads the disk. Files deleted
+/// there stay so. Returns the first refusal, after trying them all.
 pub(crate) fn save_work_tree(root: &Path, window: &mut Window, cx: &mut App) -> Result<(), String> {
     let views = (cx.try_global::<Views>()).map_or_else(Vec::new, |views| views.0.clone());
     let mut saved = Ok(());
     for view in views.iter().filter_map(WeakEntity::upgrade) {
         if view.read(cx).repo.root() == root {
-            saved = saved.and(view.update(cx, |view, cx| view.save_all(window, cx)));
+            let written = view.update(cx, |view, cx| view.save_files(false, window, cx));
+            saved = saved.and(written.map(|_| ()));
         }
     }
     saved
 }
+
+/// What the status says of a file deleted on disk.
+const DELETED: &str = "deleted on disk; saving writes it again";
 
 /// The last search everywhere, which the next one starts with when nothing is selected.
 struct LastFind(String, Matching);
@@ -546,7 +550,8 @@ pub struct CodeView {
     /// The shown file's text as last read or saved.
     pub(crate) saved: String,
     /// Unsaved edits of files navigated away from, by path: the text they were made to, and
-    /// the edited text (NAVIGA-9).
+    /// the edited text (NAVIGA-9). A file deleted on disk is among them without an edit too: its
+    /// text is nowhere else.
     pub unsaved: HashMap<PathBuf, (String, String)>,
     /// The changed disk contents the last save refused to overwrite.
     overwrite: Option<Vec<u8>>,
@@ -2270,22 +2275,17 @@ impl CodeView {
             && *self.editor.read(cx).text() != self.saved.as_str()
     }
 
-    /// Whether the shown file or one navigated away from has unsaved edits.
+    /// Whether the shown file or one navigated away from has unsaved edits, or was deleted on disk,
+    /// so its text would go with the view.
     pub fn has_unsaved(&self, cx: &App) -> bool {
-        self.modified(cx) || !self.unsaved.is_empty()
+        self.modified(cx) || self.gone || !self.unsaved.is_empty()
     }
 
-    /// The files navigated away from with unsaved edits, by path.
+    /// The files navigated away from that [`CodeView::has_unsaved`] is about, by path.
     pub fn left_unsaved(&self) -> Vec<PathBuf> {
         let mut left: Vec<PathBuf> = self.unsaved.keys().cloned().collect();
         left.sort();
         left
-    }
-
-    /// Every file with unsaved edits: the shown one, then those navigated away from.
-    pub(crate) fn unsaved_files(&self, cx: &App) -> Vec<PathBuf> {
-        let shown = self.modified(cx).then(|| self.shown.borrow().clone());
-        shown.into_iter().chain(self.left_unsaved()).collect()
     }
 
     /// Writes the shown file to the work tree (NAVIGA-9). A file changed on disk since it was
@@ -2321,10 +2321,22 @@ impl CodeView {
         self.save(window, cx);
     }
 
-    /// Writes every file with unsaved edits: the shown one and those navigated away from,
-    /// refusing those changed on disk, which only [`CodeView::save`] overwrites. A file
+    /// Writes every file [`CodeView::has_unsaved`] is about: the shown one and those navigated away
+    /// from, refusing those changed on disk, which only [`CodeView::save`] overwrites. A file
     /// written is no longer unsaved. Returns the first refusal, after trying them all.
     pub fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        self.save_files(true, window, cx).map(|_| ())
+    }
+
+    /// [`CodeView::save_all`], with files deleted on disk that have no edits written again only when
+    /// `deleted`. Returns how many it wrote.
+    pub(crate) fn save_files(
+        &mut self,
+        deleted: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<usize, String> {
+        let mut written = 0;
         let mut refused = None;
         let mut refuse = |path: &Path, error: SaveError| {
             let why = match error {
@@ -2333,18 +2345,23 @@ impl CodeView {
             };
             refused.get_or_insert(format!("could not save {}: {why}", path.display()));
         };
-        if self.modified(cx)
-            && let Err(error) = self.save_shown(None, window, cx)
-        {
-            refuse(&self.shown.borrow(), error);
+        if self.modified(cx) || (deleted && self.gone) {
+            match self.save_shown(None, window, cx) {
+                Ok(_) => written += 1,
+                Err(error) => refuse(&self.shown.borrow(), error),
+            }
         }
         for path in self.left_unsaved() {
             let Some((saved, edited)) = self.unsaved.get(&path) else {
                 continue;
             };
+            if !deleted && saved == edited {
+                continue;
+            }
             let text = keep_crlf(saved, edited.clone());
             match self.write_file(&path, saved, &text, None) {
                 Ok(()) => {
+                    written += 1;
                     self.unsaved.remove(&path);
                     crate::lsp::saved(self.repo.root(), &path, &text, true, cx);
                 }
@@ -2357,7 +2374,7 @@ impl CodeView {
                 self.status = refused.clone();
                 Err(refused)
             }
-            None => Ok(()),
+            None => Ok(written),
         }
     }
 
@@ -2423,8 +2440,28 @@ impl CodeView {
     /// Drops every unsaved edit, the shown file's too.
     pub(crate) fn drop_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.drop_unsaved(cx);
+        self.drop_shown(window, cx);
+    }
+
+    /// Drops the shown file's unsaved edits, and lets its text go when it was deleted on disk.
+    pub(crate) fn drop_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.gone = false;
         if self.modified(cx) {
             self.reload_text(self.saved.clone(), window, cx);
+        }
+    }
+
+    /// Stops keeping files navigated away from after they were deleted on disk, once they are there
+    /// again.
+    fn drop_restored(&mut self, cx: &mut Context<Self>) {
+        let restored: Vec<PathBuf> = (self.unsaved.iter())
+            .filter(|(path, (saved, edited))| saved == edited && !self.missing(path))
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in restored {
+            self.unsaved.remove(&path);
+            crate::lsp::close(self.repo.root(), &path, cx);
+            cx.notify();
         }
     }
 
@@ -2467,6 +2504,7 @@ impl CodeView {
         if self.read_only().is_some() {
             return false;
         }
+        self.drop_restored(cx);
         let path = self.shown.borrow().clone();
         // Not read again while its size and time stay, once they have settled.
         let stamp = self.disk_stamp_of(&path);
@@ -2487,7 +2525,7 @@ impl CodeView {
         let Ok(disk) = self.repo.read(None, &path) else {
             if !self.gone && self.missing(&path) {
                 self.gone = true;
-                self.status = "deleted on disk; saving writes it again".into();
+                self.status = DELETED.into();
                 cx.notify();
             }
             return false;
@@ -2609,14 +2647,14 @@ impl CodeView {
             };
             match read {
                 Ok((saved, shown)) => {
-                    if self.modified(cx) {
+                    if self.modified(cx) || self.gone {
                         let edited = self.editor.read(cx).text().to_string();
                         let from = self.shown.borrow().clone();
                         self.unsaved.insert(from, (self.saved.clone(), edited));
                     }
                     self.unsaved.remove(&to.path);
                     self.overwrite = None;
-                    self.gone = false;
+                    self.gone = restored && self.missing(&to.path);
                     self.disk_stamp = match self.rev {
                         None if !restored => self.disk_stamp_of(&to.path),
                         _ => None,
@@ -2689,14 +2727,17 @@ impl CodeView {
         self.location = to;
         // The status line shows where the cursor is.
         self.status.clear();
+        if self.gone && !same_file {
+            self.status = DELETED.into();
+        }
         if !self.scratch {
             window.set_window_title(&self.title());
         }
         true
     }
 
-    /// Leaves `path`, navigated away from, in its server: open with the text its unsaved edits
-    /// made, else closed, for the server to read it from disk again.
+    /// Leaves `path`, navigated away from, in its server: open with the text kept of it, else
+    /// closed, for the server to read it from disk again.
     fn leave_in_server(&self, root: &Path, path: &Path, cx: &mut App) {
         let Some((_, edited)) = self.unsaved.get(path) else {
             return crate::lsp::close(root, path, cx);

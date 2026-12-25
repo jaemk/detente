@@ -1558,6 +1558,52 @@ fn a_file_deleted_while_open_says_so_and_saving_writes_it_again(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn the_text_of_a_deleted_file_is_kept_like_unsaved_edits(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    let file = dir.path().join("main.rs");
+    let was = text(&view, cx);
+    let check = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| v.check_disk(window, cx));
+        view.read_with(cx, |v, cx| (v.gone(), v.has_unsaved(cx)))
+    };
+    let go = |to: Location, cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| v.navigate(to, window, cx))
+    };
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(check(cx), (true, true));
+
+    // Going to another file and back.
+    go(at("lib.rs", 0, 0), cx);
+    assert_eq!(check(cx), (false, true));
+    go(at("main.rs", 0, 0), cx);
+    assert_eq!(text(&view, cx), was);
+    view.read_with(cx, |v, _| {
+        assert!(v.gone());
+        assert_eq!(v.status, "deleted on disk; saving writes it again");
+    });
+
+    // Closing asks, and Save writes it, also from another file.
+    go(at("lib.rs", 0, 0), cx);
+    assert!(!cx.simulate_close(), "held back");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    view.update_in(cx, |v, window, cx| v.save_all(window, cx).unwrap());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), was);
+    assert_eq!(check(cx), (false, false));
+
+    // Written by someone else while another file is shown: nothing is kept.
+    go(at("main.rs", 0, 0), cx);
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(check(cx), (true, true));
+    go(at("lib.rs", 0, 0), cx);
+    std::fs::write(&file, "other\n").unwrap();
+    assert_eq!(check(cx), (false, false));
+    go(at("main.rs", 0, 0), cx);
+    assert_eq!(text(&view, cx), "other\n");
+}
+
+#[gpui::test]
 fn saving_over_a_change_on_disk_takes_a_second_save(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));

@@ -4083,6 +4083,28 @@ fn vim_quits_a_tab_once_the_files_left_in_it_are_saved_or_dropped(cx: &mut TestA
 }
 
 #[gpui::test]
+fn vim_quits_a_deleted_file_only_when_told_to(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let (ws, code, vcx) = left_unsaved(d, cx);
+    std::fs::remove_file(d.join("b.rs")).unwrap();
+    code.update_in(vcx, |code, window, cx| code.check_disk(window, cx));
+    // Only edits are written.
+    ex("wa", vcx);
+    let notice = vcx.update(|_, cx| ws.read(cx).notice.clone());
+    assert_eq!(notice.as_deref(), Some("saved 1 file"));
+    assert!(!d.join("b.rs").exists());
+    ex("q", vcx);
+    let status = code.read_with(vcx, |v, _| v.status.clone());
+    let why = "b.rs was deleted on disk: :w writes it again, :q! drops it";
+    assert_eq!(status, why);
+    ex("q!", vcx);
+    assert_eq!(vcx.update(|_, cx| ws.read(cx).tabs().count()), 0);
+    assert!(!d.join("b.rs").exists());
+}
+
+#[gpui::test]
 fn vim_saves_and_quits_every_file(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

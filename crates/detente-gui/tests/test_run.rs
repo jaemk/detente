@@ -379,6 +379,15 @@ fn unsaved_edits_are_saved_before_the_tests_run(cx: &mut TestAppContext) {
     edit("c", &mut s);
     let status = s.vcx.update(|_, cx| run.read(cx).status());
     assert_eq!(status, "not started: could not save a.rs: changed on disk");
+
+    // One deleted on disk is not written again for them.
+    code.update_in(s.vcx, |code, window, cx| code.save(window, cx));
+    code.update_in(s.vcx, |code, window, cx| code.save(window, cx));
+    std::fs::remove_file(s.dir.path().join("a.rs")).unwrap();
+    code.update_in(s.vcx, |code, window, cx| code.check_disk(window, cx));
+    s.vcx.dispatch_action(RunTests);
+    s.wait(&run, |run| !run.running());
+    assert!(!s.dir.path().join("a.rs").exists());
 }
 
 #[gpui::test]

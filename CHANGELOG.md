@@ -384,6 +384,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Files with unsaved edits are saved before the tests of the work tree run, all of them. Run Test Here saved
   only the one in front, and Run Tests ran without the edits and did not say so. With a file changed on disk
   since, nothing runs. A test asked for while others run is not started, and the window says what still runs.
+- The text of a file deleted on disk is kept as unsaved edits are: going to another file in its tab, or
+  closing the tab or the window, dropped it without asking.
 
 ## [0.16.0] - 2026-12-24
 

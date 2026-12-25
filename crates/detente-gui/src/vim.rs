@@ -3085,7 +3085,7 @@ impl CodeView {
                     true => self.save_over(window, cx),
                     false => self.save(window, cx),
                 }
-                if !self.modified(cx) {
+                if self.vim_kept(cx).is_none() {
                     self.vim_quit(false, window, cx);
                 }
             }
@@ -3196,25 +3196,35 @@ impl CodeView {
         .detach();
     }
 
-    /// Closes the tab (`:q`), with unsaved edits to the shown file only when `force` (`:q!`),
-    /// dropping them. With some to a file navigated away from, shows that one instead, as vim
-    /// does before its last window closes.
+    /// Why `:q` does not close the tab: what the shown file would lose.
+    fn vim_kept(&self, cx: &App) -> Option<String> {
+        let path = self.location.path.display();
+        match (self.modified(cx), self.gone()) {
+            (true, _) => Some(format!(
+                "{path} has unsaved edits: :w saves them, :q! drops them"
+            )),
+            (false, true) => Some(format!(
+                "{path} was deleted on disk: :w writes it again, :q! drops it"
+            )),
+            (false, false) => None,
+        }
+    }
+
+    /// Closes the tab (`:q`), with unsaved edits to the shown file, or its text once it was deleted
+    /// on disk, only when `force` (`:q!`), dropping them. With such a file navigated away from,
+    /// shows that one instead, as vim does before its last window closes.
     fn vim_quit(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.modified(cx) {
+        if let Some(why) = self.vim_kept(cx) {
             if !force {
-                self.vim_fail("unsaved edits: :w saves them, :q! drops them");
+                self.vim_fail(why);
                 return;
             }
-            self.reload_text(self.saved.clone(), window, cx);
+            self.drop_shown(window, cx);
         }
         let Some(path) = self.left_unsaved().into_iter().next() else {
             window.dispatch_action(Box::new(crate::CloseTab), cx);
             return;
         };
-        let unsaved = format!(
-            "{} has unsaved edits: :w saves them, :q! drops them",
-            path.display()
-        );
         let last = self.back.iter().rev().find(|at| at.path == path).cloned();
         let to = last.unwrap_or(Location {
             path,
@@ -3222,7 +3232,9 @@ impl CodeView {
             column: 0,
         });
         self.navigate(to, window, cx);
-        self.vim_fail(unsaved);
+        if let Some(why) = self.vim_kept(cx) {
+            self.vim_fail(why);
+        }
     }
 
     /// `:s`: replaces `pattern` (the last search's when empty) with `replacement` in the lines
