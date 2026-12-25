@@ -1339,6 +1339,7 @@ mod tests {
             "{commit:?}"
         );
         assert_eq!(commit.message, "signed");
+        assert_eq!(repo.last_message().as_deref(), Some("signed"));
 
         assert!(is_parent_of("HEAD~1^", "HEAD~1"));
         assert!(is_parent_of("abc~", "abc"));

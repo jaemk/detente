@@ -756,7 +756,8 @@ impl Repo {
 
     /// The last commit's message, which amending it starts from.
     pub fn last_message(&self) -> Option<String> {
-        let out = self.git(&["log", "-1", "--format=%B"]).ok()?;
+        let log = ["log", "-1", "--no-show-signature", "--format=%B"];
+        let out = self.git(&log).ok()?;
         Some(String::from_utf8_lossy(&out).trim_end().to_owned())
     }
 }

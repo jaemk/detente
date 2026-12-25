@@ -317,6 +317,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `.gitattributes` or git's `core.autocrlf` set to `input`.
 - A branch whose upstream was deleted looked up to date and had no button to push it. The arrow beside the
   branch pushes it, and its tooltip says that the upstream is gone, as does `get_status` to agents.
+- Amend started from a message with what git says of the last commit's signature in it, with git's
+  `log.showSignature` on.
 
 ## [0.16.0] - 2026-12-24
 
