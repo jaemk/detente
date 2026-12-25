@@ -2214,6 +2214,15 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
     assert_eq!(title, "#7 Crash");
     let refused = Some("not changed: \"U_cat\" refused".to_owned());
     assert_eq!(shown_there, Some(("Half".into(), refused)));
+    // Who it is assigned to is beside what it says with room for both, else over it.
+    for (width, beside) in [(1000., false), (1900., true)] {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
+        vcx.run_until_parked();
+        let assigned = vcx.debug_bounds("unassign-U_bob").unwrap();
+        let aside = vcx.debug_bounds("issue-aside");
+        assert_eq!(aside.is_some(), beside, "{width}");
+        assert!(aside.is_none_or(|aside| aside.contains(&assigned.center())));
+    }
     click(vcx, "unassign-U_bob");
     let refused = Some("not changed: \"U_bob\" refused".to_owned());
     assert_eq!(tab(vcx).2, Some(("Half".into(), refused)));

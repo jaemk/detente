@@ -13,7 +13,7 @@ use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, ScrollHandle, WeakEntity, Window, div,
+    AnyElement, App, Context, Entity, FocusHandle, Pixels, ScrollHandle, WeakEntity, Window, div,
     prelude::*, px,
 };
 
@@ -235,21 +235,57 @@ impl IssueTab {
     }
 }
 
+/// The widest an issue is drawn in its tab.
+const TEXT: Pixels = px(760.);
+
+/// The width of what is beside it, and the narrowest tab with room for both.
+const ASIDE: Pixels = px(300.);
+const WITH_ASIDE: Pixels = px(960.);
+
 impl Render for IssueTab {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let key = (self.root.clone(), self.number);
-        let panel = (self.workspace).update(cx, |workspace, cx| {
-            let shown = workspace.issue_tabs.get(&key)?;
-            Some((workspace.issue_panel(shown, cx), shown.scroll.clone()))
+        let workspace = self.workspace.clone();
+        let page = gpui::container_query(move |size, _, cx| {
+            let wide = size.width >= WITH_ASIDE;
+            let read = workspace.update(cx, |workspace, cx| {
+                let shown = workspace.issue_tabs.get(&key)?;
+                let (page, aside) = workspace.issue_panel(shown, wide, cx);
+                Some((page, aside, shown.scroll.clone()))
+            });
+            let Some((page, aside, scroll)) = read.ok().flatten() else {
+                return div().into_any_element();
+            };
+            h_flex()
+                .size_full()
+                .items_start()
+                .child(
+                    div()
+                        .id("issue-tab")
+                        .h_full()
+                        .flex_1()
+                        .min_w_0()
+                        .when(aside.is_some(), |d| d.max_w(TEXT))
+                        .overflow_y_scroll()
+                        .track_scroll(&scroll)
+                        .child(div().max_w(TEXT).p_3().child(page)),
+                )
+                .children(aside.map(|aside| {
+                    // It stays in view as the comments scroll.
+                    div()
+                        .id("issue-aside")
+                        .debug_selector(|| "issue-aside".into())
+                        .h_full()
+                        .w(ASIDE)
+                        .flex_none()
+                        .overflow_y_scroll()
+                        .py_3()
+                        .pr_3()
+                        .child(aside)
+                }))
+                .into_any_element()
         });
-        let (panel, scroll) = panel.ok().flatten().unzip();
-        div()
-            .id("issue-tab")
-            .size_full()
-            .overflow_y_scroll()
-            .when_some(scroll.as_ref(), |d, scroll| d.track_scroll(scroll))
-            .track_focus(&self.focus)
-            .child(div().max_w(px(760.)).p_3().children(panel))
+        div().size_full().track_focus(&self.focus).child(page)
     }
 }
 
@@ -1472,8 +1508,14 @@ impl Workspace {
             .filter(|shown| shown.root == root && shown.number == number)
     }
 
-    /// The list panel's view of the shown issue.
-    pub(crate) fn issue_panel(&self, shown: &ShownIssue, cx: &mut Context<Self>) -> AnyElement {
+    /// The shown issue, in the list panel or its tab, and when `wide` what goes beside it: who it
+    /// is assigned to, its labels, and its details, which else are over what it says.
+    pub(crate) fn issue_panel(
+        &self,
+        shown: &ShownIssue,
+        wide: bool,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, Option<AnyElement>) {
         let theme = cx.theme();
         let (muted, danger, tint, border, fg) = (
             theme.muted_foreground,
@@ -1536,10 +1578,12 @@ impl Workspace {
         };
         // What the boxes and buttons under the click act on.
         let at = (shown.tab.is_some()).then(|| (shown.root.clone(), shown.number));
+        let here = at.clone();
         let mut body = v_flex()
             .gap_2()
             .capture_any_mouse_down(cx.listener(move |this, _, _, _| this.issue_at = at.clone()))
             .children(header);
+        let mut aside = None;
         if let Some(issue) = &shown.issue {
             let open = issue.state == "open";
             let state = match issue.state_reason.as_deref() {
@@ -1725,6 +1769,37 @@ impl Workspace {
                 let card = card(who, None, &item.at, shown.into_any_element());
                 Some(comments::LedTo::mark(led_to, item, card, scroll, cx))
             };
+            let details = shown.about.clone();
+            let over = match wide {
+                true => {
+                    aside = Some(
+                        v_flex()
+                            .gap_3()
+                            .capture_any_mouse_down(
+                                cx.listener(move |this, _, _, _| this.issue_at = here.clone()),
+                            )
+                            .children(about)
+                            .children(labels)
+                            .children(details)
+                            .into_any_element(),
+                    );
+                    None
+                }
+                false => Some(
+                    v_flex()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .flex_wrap()
+                                .items_start()
+                                .gap_x_4()
+                                .gap_y_1()
+                                .children(about)
+                                .children(labels),
+                        )
+                        .children(details),
+                ),
+            };
             body = body
                 .child(
                     h_flex()
@@ -1735,16 +1810,7 @@ impl Workspace {
                         .children(edit)
                         .children(beside),
                 )
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .items_start()
-                        .gap_x_4()
-                        .gap_y_1()
-                        .children(about)
-                        .children(labels),
-                )
-                .children(shown.about.clone())
+                .children(over)
                 .child(card(author, Some("opened"), &issue.created_at, description))
                 .children(issue.comments.iter().enumerate().flat_map(|(i, item)| {
                     // What happened since the last comment, then this one.
@@ -1773,13 +1839,13 @@ impl Workspace {
         } else if shown.loading {
             body = body.child(crate::busy::placeholder("issue-reading", 3));
         }
-        body.children(
+        let body = body.children(
             shown
                 .error
                 .clone()
                 .map(|error| div().text_xs().text_color(danger).child(error)),
-        )
-        .into_any_element()
+        );
+        (body.into_any_element(), aside)
     }
 }
 
