@@ -13,6 +13,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   right-click menu. In a commit's message they are links, as are `#12`, `owner/name#12`, and whole hashes.
 - In a diff, `alt-f12` (or Peek Definition in the right-click menu) shows a definition by its row. The mouse
   resting on a name, or `ctrl-k ctrl-i` (`cmd` on macOS), shows its type, its docs, and the problems there.
+- A run of tests says how many failed and passed, lists those that failed, a click going to why, and runs
+  only those again (Run failed). Errors, warnings, and passed tests are colored in its output, its tab's
+  icon turns green or red, and a window behind others notifies when it ends.
 - The settings tab finds settings by name, description, or key (`ctrl-f`, `cmd-f` on macOS), marks the
   ones the settings file changes, shows only those with Changed, and puts one back with Default.
 - Settings `wrap_lines` (whether files open with long lines wrapped) and `diff.all_files` (whether diffs

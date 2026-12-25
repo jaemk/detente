@@ -10,19 +10,20 @@ use std::time::{Duration, Instant};
 
 use detente_core::git::Repo;
 use detente_core::navigate::Location;
+use detente_core::results::{self, Results, Tally, Tone};
 use detente_core::runs::{self, End, Files, Place, Run};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::input::{Input, InputEvent, InputState};
-use gpui::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Global,
+    AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Global, Hsla,
     ListHorizontalSizingBehavior, PromptLevel, ScrollStrategy, SharedString,
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
 use crate::workspace::{View, Workspace};
-use crate::{Confirm, SelectNext, SelectPrevious, TEST_RUN_CONTEXT};
+use crate::{Confirm, RunFailedTests, SelectNext, SelectPrevious, TEST_RUN_CONTEXT};
 
 /// How often the output is read.
 const EVERY: Duration = Duration::from_millis(100);
@@ -81,6 +82,9 @@ pub struct OpenPlace {
     pub to: Location,
 }
 
+/// Tells the window that a run ended by itself.
+pub struct Finished;
+
 pub struct TestRun {
     repo: Repo,
     pub of: Of,
@@ -95,12 +99,20 @@ pub struct TestRun {
     pub lines: Vec<String>,
     /// How many lines of the output were read or dropped before the last of `lines`.
     seen: usize,
+    /// What the output says of the tests.
+    pub results: Results,
+    /// The command of the box when the run started, which `results` are of.
+    ran: String,
+    /// Whether it runs only the tests that failed in the one before.
+    pub only_failed: bool,
     /// The places named, by line.
     pub places: BTreeMap<usize, Vec<Place>>,
     /// The longest line, whose width the list scrolls to.
     longest: usize,
     /// The line of the place last gone to.
     pub selected: Option<usize>,
+    /// The failed test that line is about.
+    pub failure: Option<usize>,
     started: Instant,
     took: Duration,
     /// The commit held for it (see [`crate::hidden::hold`]).
@@ -109,6 +121,7 @@ pub struct TestRun {
 }
 
 impl EventEmitter<OpenPlace> for TestRun {}
+impl EventEmitter<Finished> for TestRun {}
 
 impl TestRun {
     fn new(
@@ -158,9 +171,13 @@ impl TestRun {
             count: 0,
             lines: Vec::new(),
             seen: 0,
+            results: Results::default(),
+            ran: String::new(),
+            only_failed: false,
             places: BTreeMap::new(),
             longest: 0,
             selected: None,
+            failure: None,
             started: Instant::now(),
             took: Duration::ZERO,
             held: None,
@@ -190,15 +207,36 @@ impl TestRun {
     /// Runs the command in the box, or when it is empty the one known for the repository, of
     /// what is tested as it is now. What runs already runs on.
     pub fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_command(None, window, cx);
+    }
+
+    /// The command that runs only the tests that failed, once a run ended with some.
+    pub fn again(&self) -> Option<String> {
+        let ended = matches!(self.state, State::Ended(_));
+        ended.then(|| self.results.again(&self.ran)).flatten()
+    }
+
+    /// Runs only the tests that failed again (`RunFailedTests`). The box keeps its command.
+    pub fn start_failed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(command) = self.again() {
+            self.run_command(Some(command), window, cx);
+        }
+    }
+
+    /// Runs `failed`, which is of the tests that failed, else as [`TestRun::start`] does.
+    fn run_command(&mut self, failed: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         if self.running() {
             return;
         }
         self.state = State::Preparing;
         self.count += 1;
         self.run = None;
+        self.only_failed = failed.is_some();
         self.lines.clear();
+        self.results = Results::default();
         self.places.clear();
-        (self.seen, self.longest, self.selected) = (0, 0, None);
+        (self.seen, self.longest) = (0, 0);
+        (self.selected, self.failure) = (None, None);
         cx.notify();
         let count = self.count;
         let commit = self.of.commit().map(str::to_owned);
@@ -226,13 +264,22 @@ impl TestRun {
                     return;
                 }
             }
-            let _ = this.update_in(cx, |this, window, cx| this.prepare(count, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.prepare(count, failed, window, cx)
+            });
         })
         .detach();
     }
 
-    /// Lists the files where the tests run, finds the command, and starts it.
-    fn prepare(&mut self, count: u64, window: &mut Window, cx: &mut Context<Self>) {
+    /// Lists the files where the tests run, finds the command unless it is `failed`, and starts
+    /// it.
+    fn prepare(
+        &mut self,
+        count: u64,
+        failed: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Stopped while the code was checked out.
         if self.count != count || self.state != State::Preparing {
             return;
@@ -241,12 +288,12 @@ impl TestRun {
             return self.refuse("the code is not checked out".into(), cx);
         };
         let typed = self.command.read(cx).value().trim().to_owned();
-        let typed = Some(typed).filter(|typed| !typed.is_empty());
+        let typed = Some(typed).filter(|typed| failed.is_none() && !typed.is_empty());
         if let Some(typed) = &typed {
             let known = &mut cx.default_global::<Typed>().0;
             known.insert(self.repo.root().to_owned(), typed.clone());
         }
-        let known = typed.or_else(|| {
+        let known = failed.or(typed).or_else(|| {
             let known = &cx.try_global::<Typed>()?.0;
             known.get(self.repo.root()).cloned()
         });
@@ -293,9 +340,12 @@ impl TestRun {
                         this.run = Some(run);
                         this.command.update(cx, |input, cx| {
                             if input.value().is_empty() {
-                                input.set_value(command, window, cx);
+                                input.set_value(command.clone(), window, cx);
                             }
                         });
+                        if !this.only_failed {
+                            this.ran = command;
+                        }
                         this.follow(count, Arc::new(files), cx);
                     }
                     Ok(None) => this.state = State::Waiting,
@@ -384,6 +434,9 @@ impl TestRun {
         }
         self.places
             .extend(places.into_iter().map(|(at, places)| (from + at, places)));
+        for (at, line) in lines.iter().enumerate() {
+            self.results.read(from + at, line);
+        }
         self.lines.extend(lines);
         // None when it all fits.
         if self.scroll.is_scrolled_to_end().unwrap_or(true) {
@@ -394,13 +447,16 @@ impl TestRun {
 
     fn ended(&mut self, end: End, cx: &mut Context<Self>) {
         self.took = self.started.elapsed();
-        if matches!(end, End::Failed(_)) {
+        if matches!(end, End::Failed(_)) && !self.go_to_failure(0, cx) {
             let named: Vec<usize> = self.places.keys().copied().collect();
             if let Some(at) = runs::first_failure(&self.lines, &named) {
                 self.select(at, cx);
             }
         }
         self.state = State::Ended(end);
+        if self.state != State::Ended(End::Stopped) {
+            cx.emit(Finished);
+        }
         cx.notify();
     }
 
@@ -422,8 +478,29 @@ impl TestRun {
 
     fn select(&mut self, at: usize, cx: &mut Context<Self>) {
         self.selected = Some(at);
+        let before = self.results.failures().iter().enumerate();
+        let before = before.filter(|(_, failure)| failure.line <= at);
+        self.failure = before
+            .max_by_key(|(_, failure)| failure.line)
+            .map(|(index, _)| index);
         self.scroll.scroll_to_item(at, ScrollStrategy::Center);
         cx.notify();
+    }
+
+    /// Goes to why the failed test `index` did, the first place that the output names about it,
+    /// and says whether there is one.
+    pub fn go_to_failure(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        let failures = self.results.failures();
+        let Some(from) = failures.get(index).map(|failure| failure.line) else {
+            return false;
+        };
+        let others = failures.iter().map(|failure| failure.line);
+        let next = others.filter(|at| *at > from).min();
+        let to = next.unwrap_or(self.lines.len());
+        let end = (from + 1..to).find(|at| results::ends_failure(&self.lines[*at]));
+        let named = self.places.range(from..end.unwrap_or(to)).next();
+        self.select(named.map_or(from, |(at, _)| *at), cx);
+        true
     }
 
     /// Goes to the next line that names a place, or the one before when `back`, around the ends.
@@ -463,26 +540,103 @@ impl TestRun {
 
     /// What the header says of the run.
     pub fn status(&self) -> String {
+        let tests = said(self.results.tally());
+        let so_far = tests.as_ref().map(|tests| format!(": {tests}"));
+        let so_far = so_far.unwrap_or_default();
+        let took = match self.took.as_secs() {
+            // Of a short one a second is much.
+            ..10 => format!("{:.1} s", self.took.as_secs_f32()),
+            _ => seconds(self.took),
+        };
         match &self.state {
             State::Waiting => "no command is known for this repository: type one".into(),
             State::Preparing => "starting...".into(),
-            State::Running => format!("running, {}", seconds(self.started.elapsed())),
-            State::Ended(End::Passed) => format!("passed in {}", seconds(self.took)),
-            State::Ended(End::Failed(Some(status))) => {
-                format!("failed (exit {status}) in {}", seconds(self.took))
-            }
-            State::Ended(End::Failed(None)) => {
-                format!("ended by a signal after {}", seconds(self.took))
-            }
-            State::Ended(End::Stopped) => "stopped".into(),
+            State::Running => format!("running, {}{so_far}", seconds(self.started.elapsed())),
+            State::Ended(End::Passed) => match tests {
+                Some(tests) => format!("{tests} in {took}"),
+                None => format!("passed in {took}"),
+            },
+            State::Ended(End::Failed(Some(status))) => match tests {
+                Some(tests) if self.results.tally().failed > 0 => format!("{tests} in {took}"),
+                _ => format!("failed (exit {status}) in {took}{so_far}"),
+            },
+            State::Ended(End::Failed(None)) => format!("ended by a signal after {took}{so_far}"),
+            State::Ended(End::Stopped) => format!("stopped{so_far}"),
             State::Refused(error) => format!("not started: {error}"),
         }
+    }
+
+    /// The color that says how the tests do, once some failed or the run ended.
+    pub(crate) fn color(&self, cx: &App) -> Option<Hsla> {
+        let theme = cx.theme();
+        match &self.state {
+            State::Ended(End::Passed) => Some(theme.success),
+            State::Ended(End::Failed(_)) | State::Refused(_) => Some(theme.danger),
+            _ => (self.results.tally().failed > 0).then_some(theme.danger),
+        }
+    }
+
+    /// The tests that failed, a line each: a click goes to why.
+    fn failed(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let failures = self.results.failures();
+        if failures.is_empty() {
+            return None;
+        }
+        let theme = cx.theme();
+        let (danger, over, shown) = (theme.danger, theme.list_hover, theme.list_active);
+        let rows = failures.iter().take(MOST_FAILED).enumerate();
+        let rows = rows.map(|(index, failure)| {
+            let here = self.failure == Some(index);
+            h_flex()
+                .id(("failed-test", index))
+                .debug_selector(move || format!("failed-test-{index}"))
+                .flex_none()
+                .h(px(ROW))
+                .px_3()
+                .gap_2()
+                .cursor_pointer()
+                .when(here, |d| d.bg(shown))
+                .hover(|d| d.bg(over))
+                .child(Icon::from(IconName::CircleX).xsmall().text_color(danger))
+                .child(div().min_w_0().truncate().child(failure.name.clone()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.go_to_failure(index, cx);
+                }))
+        });
+        let more = failures.len().saturating_sub(MOST_FAILED);
+        let more = (more > 0).then(|| {
+            let muted = theme.muted_foreground;
+            div()
+                .px_3()
+                .text_color(muted)
+                .child(format!("and {more} more"))
+        });
+        Some(
+            v_flex()
+                .id("failed-tests")
+                .flex_none()
+                .max_h(px(ROW * 6.5))
+                .overflow_y_scroll()
+                .pb_1()
+                .border_b_1()
+                .border_color(theme.border)
+                .font_family(theme.mono_font_family.clone())
+                .text_sm()
+                .children(rows)
+                .children(more),
+        )
     }
 
     fn row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (link, selected) = (theme.info, theme.list_active);
         let line = &self.lines[at];
+        let color = results::tone(line).map(|tone| match tone {
+            Tone::Bad => theme.danger,
+            Tone::Warning => theme.warning,
+            Tone::Good => theme.success,
+            Tone::Quiet => theme.muted_foreground,
+        });
         let mut parts: Vec<AnyElement> = Vec::new();
         let mut from = 0;
         let text = |range: Range<usize>| SharedString::from(line[range].to_owned());
@@ -507,6 +661,7 @@ impl TestRun {
             .min_w_full()
             .px_3()
             .whitespace_nowrap()
+            .when_some(color, |d, color| d.text_color(color))
             .when(self.selected == Some(at), |d| d.bg(selected))
             .children(parts)
             .into_any_element()
@@ -515,6 +670,20 @@ impl TestRun {
 
 /// A row's height.
 const ROW: f32 = 20.;
+/// The most failed tests that are listed.
+const MOST_FAILED: usize = 200;
+
+/// `tally` as it is said, what failed first: `2 failed, 30 passed`. `None` when no test is counted.
+fn said(tally: Tally) -> Option<String> {
+    let counts = [
+        (tally.failed, "failed"),
+        (tally.passed, "passed"),
+        (tally.skipped, "skipped"),
+    ];
+    let counts = counts.into_iter().filter(|(n, _)| *n > 0);
+    let said: Vec<String> = counts.map(|(n, how)| format!("{n} {how}")).collect();
+    (!said.is_empty()).then(|| said.join(", "))
+}
 
 /// `time` as it is said: `12 s`, `3 min 5 s`.
 pub(crate) fn seconds(time: Duration) -> String {
@@ -532,11 +701,7 @@ impl Render for TestRun {
             theme.border,
             theme.mono_font_family.clone(),
         );
-        let color = match &self.state {
-            State::Ended(End::Passed) => theme.success,
-            State::Ended(End::Failed(_)) | State::Refused(_) => theme.danger,
-            _ => muted,
-        };
+        let color = self.color(cx).unwrap_or(muted);
         let running = self.running();
         let run = match running {
             true => Button::new("stop-tests")
@@ -582,6 +747,13 @@ impl Render for TestRun {
             .on_click(cx.listener(|this, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(this.lines.join("\n")));
             }));
+        let failed = self.again().map(|command| {
+            Button::new("run-failed-tests")
+                .label("Run failed")
+                .small()
+                .tooltip(command)
+                .on_click(cx.listener(|this, _, window, cx| this.start_failed(window, cx)))
+        });
         let header = h_flex()
             .flex_none()
             .gap_2()
@@ -597,12 +769,17 @@ impl Render for TestRun {
                     .font_family(mono.clone())
                     .child(Input::new(&self.command).small()),
             )
+            .children(failed)
             .child(run.small())
             .child(steps)
             .child(copy);
         let of = match &self.of {
             Of::WorkTree => "in the work tree".to_owned(),
             Of::Pull { number, head } => format!("#{number} at {}", crate::short_rev(head)),
+        };
+        let of = match self.only_failed {
+            true => format!("{of}, only the tests that failed"),
+            false => of,
         };
         let status = h_flex()
             .flex_none()
@@ -641,6 +818,11 @@ impl Render for TestRun {
             .size_full()
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.step(false, cx)))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.step(true, cx)))
+            .when(self.again().is_some(), |d| {
+                d.on_action(cx.listener(|this, _: &RunFailedTests, window, cx| {
+                    this.start_failed(window, cx);
+                }))
+            })
             .on_action(cx.listener(|this, _: &Confirm, window, cx| {
                 if crate::chrome::on_button(&this.focus, window) {
                     return cx.propagate();
@@ -651,6 +833,7 @@ impl Render for TestRun {
             }))
             .child(header)
             .child(status)
+            .children(self.failed(cx))
             .child(rows)
     }
 }
@@ -749,6 +932,7 @@ impl Workspace {
                     }
                 })
                 .detach();
+                cx.subscribe_in(&run, window, Self::notify_tests).detach();
                 match self.add_tab(self.focused, View::TestRun(run.clone())) {
                     Ok((pane, index, _)) => (pane, index, run),
                     Err(error) => return self.tell(error, cx),

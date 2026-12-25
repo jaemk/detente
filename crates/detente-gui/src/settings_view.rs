@@ -529,7 +529,7 @@ fn notifications(settings: &Settings, cx: &Context<SettingsView>) -> Vec<Row> {
             Flag::NotifyChecks,
             "settings-notify-checks",
             "Checks",
-            "The checks of the pull request in front finished.",
+            "The checks of the pull request in front, or tests you ran, finished.",
             cx,
         ),
         flag(

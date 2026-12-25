@@ -51,6 +51,7 @@ pub mod recent;
 pub mod remotes;
 pub mod replace;
 pub mod resolution;
+pub mod results;
 pub mod runs;
 pub mod saved;
 pub mod settings;

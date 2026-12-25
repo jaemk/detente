@@ -1,6 +1,6 @@
 //! Desktop notifications (WORKSP-7): sent about a window that is not active, for a question,
-//! tour, or patch from the agent, and when the checks of its pull request finish. Clicking one
-//! activates the window and shows what it is about. What others did on GitHub is in
+//! tour, or patch from the agent, and when the checks of its pull request or the tests it runs
+//! finish. Clicking one activates the window and shows what it is about. What others did on GitHub is in
 //! [`crate::news`].
 
 use gpui::{App, Global, SystemNotification};
@@ -16,6 +16,8 @@ pub(crate) enum Subject {
     Patch(u64),
     /// A pull request, by number.
     Pull(u64),
+    /// A run of tests, by its tab's id.
+    Tests(u64),
 }
 
 impl Subject {
@@ -25,6 +27,7 @@ impl Subject {
             Subject::Tour(id) => ("tour", id),
             Subject::Patch(id) => ("patch", id),
             Subject::Pull(number) => ("pull", number),
+            Subject::Tests(view) => ("tests", view),
         }
     }
 }
@@ -45,6 +48,7 @@ fn parse(tag: &str) -> Option<(u64, Subject)> {
         "tour" => Subject::Tour(id),
         "patch" => Subject::Patch(id),
         "pull" => Subject::Pull(id),
+        "tests" => Subject::Tests(id),
         _ => return None,
     };
     Some((window.parse().ok()?, subject))
@@ -62,7 +66,7 @@ pub(crate) fn notify(
 ) {
     let settings = &crate::settings::settings(cx).notify;
     let on = match subject {
-        Subject::Pull(_) => settings.checks,
+        Subject::Pull(_) | Subject::Tests(_) => settings.checks,
         _ => settings.agent,
     };
     if active || !on {
@@ -113,4 +117,23 @@ fn clicked(tag: &str, cx: &mut App) {
             ws.show_notified(subject, window, cx)
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tag_names_its_window_and_what_it_is_about() {
+        for subject in [
+            Subject::Question(1),
+            Subject::Tour(2),
+            Subject::Patch(3),
+            Subject::Pull(4),
+            Subject::Tests(5),
+        ] {
+            assert_eq!(parse(&tag(7, subject)), Some((7, subject)));
+        }
+        assert_eq!(parse("window-7/other-1"), None);
+    }
 }

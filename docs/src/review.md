@@ -59,6 +59,8 @@ A server can run the code it reads (rust-analyzer runs build scripts and macros)
 
 Run tests, in Actions (or Review > Run Tests), runs the tests of the pull request's code in a hidden copy like the one above, in a tab. The output shows as it is written, and each place it names in the repository (`src/a.rs:12:5`, `File "a.py", line 3`) is a link to that line at the pull request's head. When the tests fail, the first place about a failure is selected; up and down go to the others, and enter opens one. Stop ends the run and what it started. Code that is not yours is asked about first: it runs on your computer, as you.
 
+How many tests failed and passed is said over the output as it is written, and those that failed are listed: a click goes to why. Run failed (or Review > Run Failed Tests Again) runs only those again, for `cargo test`, `cargo nextest run`, `go test`, `pytest`, and `mix test`. Tests of Jest, Vitest, Mocha, Node, and RSpec are counted and listed too. The tab's icon turns green or red, and a window behind others [notifies](settings.md#notifications) when they finish.
+
 The command is in a box at the top of the tab, to edit and run again with enter; it is kept until detente quits. It starts as `[tests]` in the [settings](settings.md) says, or as the usual one for the repository's files: `cargo test`, `go test ./...`, `npm test`, `pytest`, and so on. The copy stays until the tab is closed, so a second run builds only what changed.
 
 With no pull request in front, Run Tests runs the tests of the work tree.

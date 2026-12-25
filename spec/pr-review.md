@@ -720,6 +720,17 @@ the end of only one file's, with a line (`runs::Files::places`). When the run fa
 them about a failure is selected (`runs::first_failure`). They open in a code view at the revision
 tested (`crates/detente-gui/tests/test_run.rs`). The tab is not shown again after a restart.
 
+The output is read for how many tests passed, failed, and were skipped, and which failed
+(`detente_core::results::Results`): as they are named one by one, then as each run's summary counts
+them. It knows cargo's, nextest's, Go's, pytest's, Jest's, Vitest's, Mocha's, Node's, Elixir's, and
+RSpec's; of others the exit status is said. The status line says the counts, the failed tests are
+listed under it, and a click on one goes to the first place its failure names, else to where it is
+said to have failed. Lines are colored by what they say (`results::tone`), those of tests that
+passed muted. Once a run ended with failures, Run failed (`RunFailedTests`, Review > Run Failed Tests
+Again) runs only those, where the command is one that can be asked to (`Results::again`); the box
+keeps its command. The tab's icon has the color of the result, and an inactive window sends a
+notification (`notify.checks`, WORKSP-7).
+
 ## REVIEW-13 Writing without a connection
 
 Comments, replies, and viewed marks made while GitHub cannot be reached are kept, shown as not sent
