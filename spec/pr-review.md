@@ -257,7 +257,8 @@ Enterprise Server), the open one whose branch it is opened into and those opened
 It is read once the pull request shows and each time it is read again (`Client::stack`), one
 request for a whole stack on GitHub, else one for each step: down to the one opened into the
 default branch, and up through those opened into each branch; a fork's branch has none on it.
-Clicking it lists the stack in the palette, the highest first; choosing one shows it as one of the
+Clicking it lists the stack in the palette, the highest first, each with its base and where it stands
+(draft, approved, checks fail, conflicts); choosing one shows it as one of the
 lists is.
 The conversation's Stack card (`DiffView::stack_card`) has a row for each, the highest first, over
 the branch the lowest is opened into: its state, title, whether it conflicts or is behind, its

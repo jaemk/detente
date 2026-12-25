@@ -75,19 +75,62 @@ impl<'a> Layer<'a> {
             },
         }
     }
+
+    /// Of the pull request shown.
+    fn shown(pull: &'a PullRequest) -> Layer<'a> {
+        let said =
+            |what: fn(&Reviewer) -> bool| pull.reviewers.iter().filter(|r| what(r)).count() as u64;
+        Layer {
+            number: pull.number,
+            title: &pull.title,
+            state: pull.state,
+            draft: pull.draft,
+            additions: pull.additions,
+            deletions: pull.deletions,
+            checks: pull.checks_state.as_deref(),
+            reviews: Reviews {
+                approved: said(Reviewer::approves),
+                changes_requested: said(Reviewer::against),
+            },
+            unfit: None,
+        }
+    }
+
+    /// Where it stands, in words: nothing of what no one has to act on.
+    fn says(&self) -> Vec<&'static str> {
+        let state = match self.state {
+            PullState::Merged => Some("merged"),
+            PullState::Closed => Some("closed"),
+            PullState::Open => self.draft.then_some("draft"),
+        };
+        let reviews = match self.reviews {
+            reviews if reviews.changes_requested > 0 => Some("changes requested"),
+            reviews => (reviews.approved > 0).then_some("approved"),
+        };
+        let checks = (self.checks)
+            .map(detente_core::github::checks_text)
+            .filter(|text| *text != "checks pass");
+        // Once it is merged or closed the rest is past.
+        let open = self.state == PullState::Open;
+        let rest = [reviews, checks, self.unfit].into_iter().filter(|_| open);
+        [state].into_iter().chain(rest).flatten().collect()
+    }
 }
 
 /// The entries listing `stack`, the highest first, with `pull` among them.
 fn entries(pull: &PullRequest, stack: &Stack) -> Vec<Entry> {
-    let entry = |number: u64, title: &str, base: &str| {
+    let entry = |layer: Layer, base: &str| {
+        let number = layer.number;
+        let doc = std::iter::once(format!("into {base}"))
+            .chain(layer.says().into_iter().map(str::to_owned));
         Entry::new(
             ShowStacked { number },
-            format!("#{number} {title}"),
-            Some(format!("into {base}")),
+            format!("#{number} {}", layer.title),
+            Some(doc.collect::<Vec<_>>().join(", ")),
         )
     };
-    let stacked = |p: &Stacked| entry(p.number, &p.title, &p.base_ref);
-    let shown = entry(pull.number, &pull.title, &pull.base_ref).in_use(true);
+    let stacked = |p: &Stacked| entry(Layer::of(p), &p.base_ref);
+    let shown = entry(Layer::shown(pull), &pull.base_ref).in_use(true);
     (stack.above.iter().rev().map(stacked))
         .chain([shown])
         .chain(stack.below.iter().rev().map(stacked))
@@ -194,24 +237,8 @@ impl DiffView {
         if folded {
             return Some(v_flex().child(heading));
         }
-        let said =
-            |what: fn(&Reviewer) -> bool| pull.reviewers.iter().filter(|r| what(r)).count() as u64;
-        let shown = Layer {
-            number: pull.number,
-            title: &pull.title,
-            state: pull.state,
-            draft: pull.draft,
-            additions: pull.additions,
-            deletions: pull.deletions,
-            checks: pull.checks_state.as_deref(),
-            reviews: Reviews {
-                approved: said(Reviewer::approves),
-                changes_requested: said(Reviewer::against),
-            },
-            unfit: None,
-        };
         let layers: Vec<Layer> = (stack.above.iter().rev().map(Layer::of))
-            .chain([shown])
+            .chain([Layer::shown(pull)])
             .chain(stack.below.iter().rev().map(Layer::of))
             .collect();
         let rows: Vec<AnyElement> = (layers.iter().enumerate())

@@ -101,6 +101,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - A wrapped line in a diff goes on set in from the line's indent, as in files.
+- The list of a stack's pull requests, by its place in the header, says which are drafts, approved, or
+  held up, and shows code in titles as code.
 - "Copy Phone Link" is Copy Web App Link, and the "Phone site" setting is Web app.
 - The command palette names commands as the menus do, one a line with its menu, and says below the list
   what the chosen one does. It finds them by their menu (`git`), by a word of what they do (`dark`), and by

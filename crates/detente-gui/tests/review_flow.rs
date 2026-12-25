@@ -671,7 +671,11 @@ fn a_stack_is_named_listed_and_stepped_through(cx: &mut TestAppContext) {
                 read["down"] = json!({ "nodes": [stacked(11, "one", "main")] });
             }
             if variables["up0"] == "fix" {
-                read["up0"] = json!({ "nodes": [stacked(13, "three", "fix")] });
+                let mut three = stacked(13, "three", "fix");
+                three["isDraft"] = true.into();
+                let commit = json!({ "statusCheckRollup": { "state": "FAILURE" } });
+                three["commits"] = json!({ "nodes": [{ "commit": commit }] });
+                read["up0"] = json!({ "nodes": [three] });
             }
             json!({ "data": { "repository": read } })
         })
@@ -696,7 +700,7 @@ fn a_stack_is_named_listed_and_stepped_through(cx: &mut TestAppContext) {
     });
     let entry = |title: &str, doc: &str| (title.to_owned(), doc.to_owned());
     let all = vec![
-        entry("#13 Part 13", "into fix"),
+        entry("#13 Part 13", "into fix, draft, checks fail"),
         entry("#12 Fix", "into one"),
         entry("#11 Part 11", "into main"),
     ];
