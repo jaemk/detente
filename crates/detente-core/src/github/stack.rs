@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     CHECKS_STATE_FIELDS, Client, GITHUB, MERGE_FIELDS, MergeMethod, MergeState, PullRequest,
-    PullState, Repository, RestMethod, Reviews, UNLISTED, merge_state, timeline,
+    PullState, PullSummary, Repository, RestMethod, Reviews, UNLISTED, merge_state, timeline,
 };
 
 /// A pull request's place in a stack on GitHub.
@@ -42,6 +42,89 @@ impl StackPlace {
             size: entry["stack"]["size"].as_u64()?,
         })
     }
+}
+
+/// The branches of a listed pull request, by which one is stacked on another.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Branches {
+    /// The one it is opened into, and the one it is from.
+    pub base: String,
+    pub head: String,
+    /// Whether none is stacked on it: its branch is a fork's, or the default one, which a
+    /// release may be from.
+    #[serde(skip)]
+    pub apart: bool,
+}
+
+impl Branches {
+    /// The fields of a pull request [`Branches::read`] reads.
+    pub(super) const FIELDS: &str = "baseRefName headRefName isCrossRepository \
+         baseRepository { defaultBranchRef { name } }";
+
+    pub(super) fn read(node: &Value) -> Option<Branches> {
+        let base = node["baseRefName"].as_str()?.to_owned();
+        let head = node["headRefName"].as_str()?.to_owned();
+        let default = node["baseRepository"]["defaultBranchRef"]["name"].as_str();
+        let fork = node["isCrossRepository"].as_bool() == Some(true);
+        Some(Branches {
+            apart: fork || default == Some(&head),
+            base,
+            head,
+        })
+    }
+
+    /// Whether the pull request of these is stacked on the one of `other`, of the same repository.
+    pub fn on(&self, other: &Branches) -> bool {
+        !other.apart && self.base == other.head && self != other
+    }
+}
+
+/// The order that lists stacked pull requests together, where the first of each stack was: of
+/// `count`, each `on` another or none. The lowest of a stack is first, then what is on it; with
+/// `highest_first` they are the other way around.
+pub fn stack_order(
+    count: usize,
+    on: impl Fn(usize) -> Option<usize>,
+    highest_first: bool,
+) -> Vec<usize> {
+    let below: Vec<Option<usize>> = (0..count).map(on).collect();
+    let mut order = Vec::with_capacity(count);
+    let mut placed = vec![false; count];
+    for first in 0..count {
+        // Down to the lowest of its stack. One that goes in a circle ends anywhere in it.
+        let lowest = (0..count).fold(first, |at, _| below[at].unwrap_or(at));
+        // Then what is on it, on that, and so on.
+        let start = order.len();
+        let mut left = vec![lowest];
+        while let Some(at) = left.pop() {
+            if !std::mem::replace(&mut placed[at], true) {
+                order.push(at);
+                let above = (0..count).filter(|&p| below[p] == Some(at));
+                match highest_first {
+                    true => left.extend(above),
+                    false => left.extend(above.rev()),
+                }
+            }
+        }
+        if highest_first {
+            order[start..].reverse();
+        }
+    }
+    order
+}
+
+/// `pulls`, open ones of a repository, with those of a stack together, the highest first.
+pub(super) fn by_stack(pulls: Vec<PullSummary>) -> Vec<PullSummary> {
+    let on = |at: usize| {
+        let branches = pulls[at].branches.as_ref()?;
+        (pulls.iter()).position(|p| p.branches.as_ref().is_some_and(|b| branches.on(b)))
+    };
+    let order = stack_order(pulls.len(), on, true);
+    let mut pulls: Vec<Option<PullSummary>> = pulls.into_iter().map(Some).collect();
+    order
+        .into_iter()
+        .filter_map(|at| pulls[at].take())
+        .collect()
 }
 
 /// A pull request of a stack.
@@ -551,6 +634,80 @@ mod tests {
     fn a_circle_ends() {
         let open: Open = &[(1, "a", "b", false), (2, "b", "a", false)];
         assert_eq!(stack_of(open), (vec![2], vec![], 2));
+    }
+
+    /// `pulls` as (number, branch, base, apart), in the order [`by_stack`] gives them.
+    fn ordered(pulls: Open) -> Vec<u64> {
+        let pulls = pulls
+            .iter()
+            .map(|&(number, head, base, apart)| PullSummary {
+                number,
+                branches: Some(Branches {
+                    base: base.into(),
+                    head: head.into(),
+                    apart,
+                }),
+                ..PullSummary::default()
+            });
+        by_stack(pulls.collect()).iter().map(|p| p.number).collect()
+    }
+
+    #[test]
+    fn listed_stacks_are_kept_together_the_highest_first() {
+        // The stack 3 on 2 on 1 is where 2 was; 9 is alone.
+        let open: Open = &[
+            (9, "x", "main", false),
+            (2, "b", "a", false),
+            (8, "y", "main", false),
+            (1, "a", "main", false),
+            (3, "c", "b", false),
+        ];
+        assert_eq!(ordered(open), [9, 3, 2, 1, 8]);
+        // Two on one: each with what is on it, then the one.
+        let open: Open = &[
+            (1, "a", "main", false),
+            (2, "b", "a", false),
+            (4, "d", "a", false),
+            (5, "e", "d", false),
+        ];
+        assert_eq!(ordered(open), [2, 5, 4, 1]);
+        // Not on a fork's branch of the name, nor on the merge of `main` into a release.
+        let open: Open = &[
+            (1, "a", "main", true),
+            (2, "b", "a", false),
+            (3, "main", "release", true),
+        ];
+        assert_eq!(ordered(open), [1, 2, 3]);
+        // To review them, the lowest first.
+        let below = [None, Some(0), Some(0), Some(2)];
+        assert_eq!(stack_order(4, |at| below[at], false), [0, 1, 2, 3]);
+        assert_eq!(stack_order(4, |at| below[at], true), [1, 3, 2, 0]);
+        let below = [Some(2), None, None, Some(0)];
+        assert_eq!(stack_order(4, |at| below[at], false), [2, 0, 3, 1]);
+        // In a circle each is listed once.
+        let mut circle = ordered(&[(1, "a", "b", false), (2, "b", "a", false)]);
+        circle.sort_unstable();
+        assert_eq!(circle, [1, 2]);
+        // Without their branches they stay as they were.
+        let plain = |number| PullSummary {
+            number,
+            ..PullSummary::default()
+        };
+        let pulls = vec![plain(2), plain(1)];
+        assert_eq!(by_stack(pulls.clone()), pulls);
+    }
+
+    #[test]
+    fn a_listed_pull_request_has_its_branches() {
+        let node = |fork: bool, head: &str| {
+            json!({ "baseRefName": "main", "headRefName": head, "isCrossRepository": fork,
+                "baseRepository": { "defaultBranchRef": { "name": "main" } } })
+        };
+        let apart = |fork, head| Branches::read(&node(fork, head)).unwrap().apart;
+        assert!(!apart(false, "fix"));
+        assert!(apart(true, "fix"));
+        assert!(apart(false, "main"));
+        assert_eq!(Branches::read(&json!({})), None);
     }
 
     /// A pull request of the tests: number, branch, base.

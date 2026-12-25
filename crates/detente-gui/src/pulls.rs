@@ -272,8 +272,8 @@ pub struct PullList {
     scroll: ScrollHandle,
     /// Set when the cursor moves: its row scrolls into view when next drawn.
     reveal: Rc<Cell<bool>>,
-    /// Where the pull request last reviewed was among those asking for review.
-    reviewed_at: usize,
+    /// Where the pull request last reviewed was among those asking for review, and its branches.
+    reviewed: (usize, Option<github::Branches>),
     /// Reads pull requests ahead ([`Workspace::read_ahead`]), until the list closes or is read
     /// again.
     ahead: Option<Task<()>>,
@@ -526,7 +526,7 @@ impl Workspace {
             ),
             None => (None, cx.focus_handle(), ScrollHandle::new(), Rc::default()),
         };
-        let reviewed_at = kept.as_ref().map_or(0, |list| list.reviewed_at);
+        let reviewed = (kept.as_ref()).map_or((0, None), |list| list.reviewed.clone());
         let writing_issue = kept.as_ref().is_some_and(|list| list.writing_issue);
         let mut kept = kept;
         let runs = (kept.as_mut())
@@ -563,7 +563,7 @@ impl Workspace {
             focus,
             scroll,
             reveal,
-            reviewed_at,
+            reviewed,
             ahead: None,
             _poll: cx.spawn(async move |this, cx| {
                 let mut ticks = 0;
@@ -1852,15 +1852,20 @@ impl Workspace {
                         }))
                     })
                 });
+            let layers: Vec<Layer> = (search.items.iter())
+                .map(|item| Layer::of(None, item))
+                .collect();
             let rows = search.items.iter().enumerate().map(|(at, item)| {
                 let number = item.number;
+                let below = stacked_on(&layers, at);
                 let (icon, color) = item_icon(item, issues, cx);
                 let mark = (!issues && shown != Some(number))
                     .then_some(list.repository.as_ref())
                     .flatten()
                     .filter(|repository| unseen(repository, number, &item.updated_at, cx))
                     .map(|_| unseen_mark(number, cx));
-                let details = item_details(mark, format!("#{number}"), item, cx);
+                let details =
+                    item_details(mark, format!("#{number}"), author(item), item, below, cx);
                 entry(
                     (if issues { "issue" } else { "item" }, number as usize),
                     icon,
@@ -1873,6 +1878,7 @@ impl Workspace {
                     cursor_at(at),
                     cx,
                 )
+                .children(below.and_then(|below| stack_line(below, number, cx)))
                 .children(reveal(at))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     // A pull request opens in a pane; an issue in this panel.
@@ -1939,14 +1945,22 @@ impl Workspace {
         if list.tab == ListTab::ForYou {
             let for_you = &list.for_you;
             let (reading, shown) = self.pulls_in_tabs(cx);
+            let layers: Vec<Layer> = (for_you.requests.iter())
+                .map(|(repository, item)| Layer::of(Some(repository), item))
+                .collect();
             let rows = (for_you.requests.iter().enumerate()).map(|(at, (repository, item))| {
+                let below = stacked_on(&layers, at);
                 let is = |(r, number): &Numbered| *number == item.number && r.same(repository);
                 let (icon, color) = item_icon(item, false, cx);
                 let shown = shown.as_ref().is_some_and(is);
                 let changed = unseen(repository, item.number, &item.updated_at, cx);
                 let mark = (changed && !shown).then(|| unseen_mark(item.number, cx));
                 let name = format!("{repository}#{}", item.number);
-                let details = item_details(mark, name, item, cx);
+                let by = match (for_you.concern, &item.branches) {
+                    (Concern::Opened, Some(branches)) => Some(branches.head.clone()),
+                    _ => author(item),
+                };
+                let details = item_details(mark, name, by, item, below, cx);
                 entry(
                     ("request", at),
                     icon,
@@ -1959,6 +1973,7 @@ impl Workspace {
                     cursor_at(at),
                     cx,
                 )
+                .children(below.and_then(|below| stack_line(below, item.number, cx)))
                 .children(reveal(at))
                 .on_click(cx.listener(move |this, _, window, cx| this.open_request(at, window, cx)))
             });
@@ -2030,7 +2045,17 @@ impl Workspace {
         }
         let mut first = 0;
         for (heading, key, pulls, none) in sections {
-            let rows = pulls.iter().zip(first..).map(|(pull, at)| {
+            let layers: Vec<Layer> = (pulls.iter())
+                .map(|pull| Layer {
+                    repository: None,
+                    // One merged or closed is not what another waits for.
+                    branches: (pull.branches.as_ref())
+                        .filter(|_| pull.state == Some(PullState::Open)),
+                    number: pull.number,
+                })
+                .collect();
+            let rows = (pulls.iter().enumerate().zip(first..)).map(|((index, pull), at)| {
+                let below = stacked_on(&layers, index);
                 let number = pull.number;
                 // Until they are read, the recently viewed have no state: their icon is muted.
                 let (icon, color) = match (pull.state, key) {
@@ -2042,29 +2067,34 @@ impl Workspace {
                 let changed = (list.repository.as_ref())
                     .is_some_and(|r| unseen(r, number, &pull.updated_at, cx));
                 let mark = (changed && shown != Some(number)).then(|| unseen_mark(number, cx));
-                let details = h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_2()
-                    .children(mark)
-                    .child(div().flex_none().child(format!("#{number}")))
-                    .child(
-                        div().flex_1().min_w_0().truncate().children(
-                            pull.author
-                                .as_deref()
-                                .map(|a| crate::chrome::login(a).to_owned()),
-                        ),
-                    )
-                    .when(pull.draft, |d| d.child(crate::chrome::chip("draft", muted)))
-                    .child(marks(
-                        pull.conflicts,
-                        pull.comments,
-                        pull.stack,
-                        pull.reviews,
-                        pull.checks_state.as_deref(),
-                        pull.lines,
-                        cx,
-                    ));
+                let details =
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_2()
+                        .children(mark)
+                        .child(div().flex_none().child(format!("#{number}")))
+                        .child(
+                            // The viewer's own are told apart by their branches.
+                            div().flex_1().min_w_0().truncate().children(
+                                match (&pull.branches, key) {
+                                    (Some(branches), "mine") => Some(branches.head.clone()),
+                                    _ => (pull.author.as_deref())
+                                        .map(|a| crate::chrome::login(a).to_owned()),
+                                },
+                            ),
+                        )
+                        .children(below.and_then(stacked_text))
+                        .when(pull.draft, |d| d.child(crate::chrome::chip("draft", muted)))
+                        .child(marks(
+                            pull.conflicts,
+                            pull.comments,
+                            pull.stack,
+                            pull.reviews,
+                            pull.checks_state.as_deref(),
+                            pull.lines,
+                            cx,
+                        ));
                 entry(
                     (key, number as usize),
                     icon,
@@ -2077,6 +2107,7 @@ impl Workspace {
                     cursor_at(at),
                     cx,
                 )
+                .children(below.and_then(|below| stack_line(below, number, cx)))
                 .children(reveal(at))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let result = this.open_listed(number, window, cx);
@@ -2182,6 +2213,72 @@ impl Workspace {
     }
 }
 
+/// A row of the lists, by which one is stacked on another.
+struct Layer<'a> {
+    /// None when all are of one.
+    repository: Option<&'a Repository>,
+    branches: Option<&'a github::Branches>,
+    number: u64,
+}
+
+impl<'a> Layer<'a> {
+    fn of(repository: Option<&'a Repository>, item: &'a Item) -> Layer<'a> {
+        Layer {
+            repository,
+            // One merged or closed is not what another waits for.
+            branches: item.branches.as_ref().filter(|_| item.state == "open"),
+            number: item.number,
+        }
+    }
+}
+
+/// The listed pull request that another is stacked on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Below {
+    /// In the next row.
+    Next,
+    /// Elsewhere in the list, by its number.
+    Listed(u64),
+}
+
+/// What the pull request at `at` of `rows` is stacked on, when that is listed too.
+fn stacked_on(rows: &[Layer], at: usize) -> Option<Below> {
+    let of = rows[at].branches?;
+    let found = rows.iter().position(|row| {
+        row.branches.is_some_and(|branches| of.on(branches))
+            && match (rows[at].repository, row.repository) {
+                (Some(a), Some(b)) => a.same(b),
+                _ => true,
+            }
+    })?;
+    Some(match found == at + 1 {
+        true => Below::Next,
+        false => Below::Listed(rows[found].number),
+    })
+}
+
+/// Says in a row what it is stacked on, when no [`stack_line`] does.
+fn stacked_text(below: Below) -> Option<impl IntoElement> {
+    let Below::Listed(number) = below else {
+        return None;
+    };
+    Some(div().flex_none().child(format!("on #{number}")))
+}
+
+/// The line from the icon of pull request `number` to that of the next row, which it is on.
+fn stack_line(below: Below, number: u64, cx: &App) -> Option<impl IntoElement + use<>> {
+    (below == Below::Next).then(|| {
+        div()
+            .debug_selector(move || format!("stack-line-{number}"))
+            .absolute()
+            .left(px(13.))
+            .top(px(22.))
+            .bottom(px(-8.))
+            .w(px(1.))
+            .bg(cx.theme().muted_foreground.opacity(0.5))
+    })
+}
+
 /// The row of `item`, a pull request of `repository`, outside the list.
 pub(crate) fn request_row(
     id: impl Into<gpui::ElementId>,
@@ -2193,15 +2290,28 @@ pub(crate) fn request_row(
     let changed = unseen(repository, item.number, &item.updated_at, cx);
     let mark = changed.then(|| unseen_mark(item.number, cx));
     let name = format!("{repository}#{}", item.number);
-    let details = item_details(mark, name, item, cx);
+    let details = item_details(mark, name, author(item), item, None, cx);
     let (title, updated) = (item.title.clone(), &item.updated_at);
     entry(
         id, icon, color, title, updated, details, false, false, false, cx,
     )
 }
 
-/// What the second line of a searched pull request or issue shows, `name` first.
-fn item_details(mark: Option<AnyElement>, name: String, item: &Item, cx: &App) -> gpui::Div {
+/// The login of who opened `item`.
+fn author(item: &Item) -> Option<String> {
+    (item.author.as_deref()).map(|author| crate::chrome::login(author).to_owned())
+}
+
+/// What the second line of a searched pull request or issue shows, `name` first, then who it is
+/// `by`: its author, or for the viewer's own its branch.
+fn item_details(
+    mark: Option<AnyElement>,
+    name: String,
+    by: Option<String>,
+    item: &Item,
+    below: Option<Below>,
+    cx: &App,
+) -> gpui::Div {
     h_flex()
         .flex_1()
         .min_w_0()
@@ -2214,10 +2324,7 @@ fn item_details(mark: Option<AnyElement>, name: String, item: &Item, cx: &App) -
                 .min_w_0()
                 .gap_2()
                 .overflow_hidden()
-                .children(item.author.as_deref().map(|author| {
-                    let login = crate::chrome::login(author).to_owned();
-                    div().flex_none().child(login)
-                }))
+                .children(by.map(|by| div().min_w_0().truncate().child(by)))
                 .when(!item.labels.is_empty(), |d| {
                     let labels = item.labels.iter().enumerate().map(|(i, name)| {
                         let color = item.label_colors.get(i).cloned().unwrap_or_default();
@@ -2226,6 +2333,7 @@ fn item_details(mark: Option<AnyElement>, name: String, item: &Item, cx: &App) -
                     d.child(crate::chrome::labels(labels.collect(), cx))
                 }),
         )
+        .children(below.and_then(stacked_text))
         .child(marks(
             item.conflicts,
             item.comments,

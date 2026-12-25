@@ -11,7 +11,16 @@ const LISTED: std::time::Duration = std::time::Duration::from_millis(100);
 struct Asking {
     pull: Numbered,
     title: String,
+    branches: Option<github::Branches>,
     row: Listed,
+}
+
+impl Asking {
+    /// Whether it is stacked on the one of `branches`, of `repository`.
+    fn on(&self, repository: &Repository, branches: Option<&github::Branches>) -> bool {
+        let both = self.branches.as_ref().zip(branches);
+        both.is_some_and(|(own, other)| own.on(other)) && self.pull.0.same(repository)
+    }
 }
 
 /// The pull request to review after the one shown, as its button says.
@@ -29,14 +38,30 @@ impl PullList {
         self.tab == ListTab::ForYou && !self.inbox.shown && self.for_you.concern == Concern::Review
     }
 
-    /// The pull requests asking for the user's review, in the list's order.
+    /// The pull requests asking for the user's review, in the list's order but for those of a
+    /// stack, the lowest of which is first: what is on it is read more easily after it.
     fn asking(&self) -> Vec<Asking> {
+        let listed = self.asking_as_listed();
+        let on = |at: usize| {
+            let of: &Asking = &listed[at];
+            (listed.iter()).position(|a| of.on(&a.pull.0, a.branches.as_ref()))
+        };
+        let order = github::stack_order(listed.len(), on, false);
+        let mut listed: Vec<Option<Asking>> = listed.into_iter().map(Some).collect();
+        order
+            .into_iter()
+            .filter_map(|at| listed[at].take())
+            .collect()
+    }
+
+    fn asking_as_listed(&self) -> Vec<Asking> {
         if self.lists_requests() {
             let requests = self.for_you.requests.iter().enumerate();
             return requests
                 .map(|(at, (repository, item))| Asking {
                     pull: (repository.clone(), item.number),
                     title: item.title.clone(),
+                    branches: item.branches.clone(),
                     row: Listed::Request(at),
                 })
                 .collect();
@@ -48,6 +73,7 @@ impl PullList {
             .map(|listed| Asking {
                 pull: (repository.clone(), listed.number),
                 title: listed.title.clone(),
+                branches: listed.branches.clone(),
                 row: Listed::Pull(listed.number),
             })
             .collect()
@@ -75,17 +101,19 @@ impl Workspace {
         };
         let mut asking = list.asking();
         let at = shown.and_then(|shown| asking.iter().position(|a| same(&a.pull, shown)));
-        let from = match at {
-            Some(at) => {
-                asking.remove(at);
-                at
-            }
-            None => list.reviewed_at,
+        let (from, branches) = match at {
+            Some(at) => (at, asking.remove(at).branches),
+            None => list.reviewed.clone(),
         };
         if !asking.is_empty() {
             let from = from % asking.len();
             asking.rotate_left(from);
         }
+        // What was on one reviewed is on none listed now, but still next.
+        let above = shown.and_then(|(repository, _)| {
+            (asking.iter()).position(|a| a.on(repository, branches.as_ref()))
+        });
+        asking.rotate_left(above.unwrap_or(0));
         asking
     }
 
@@ -151,10 +179,11 @@ impl Workspace {
         let (Some(shown), Some(list)) = (shown, self.pull_list.as_mut()) else {
             return;
         };
-        let Some(at) = (list.asking().iter()).position(|asking| same(&asking.pull, &shown)) else {
+        let mut asking = list.asking();
+        let Some(at) = asking.iter().position(|a| same(&a.pull, &shown)) else {
             return;
         };
-        list.reviewed_at = at;
+        list.reviewed = (at, asking.swap_remove(at).branches);
         if list.for_you.concern == Concern::Review {
             let requests = &mut list.for_you.requests;
             let requested = requests.len();
