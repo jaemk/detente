@@ -28,12 +28,12 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `ctrl-w` + `h l`, `W w` | the previous or next pane (also `k j`, `ctrl-w ctrl-w`) |
 | `ctrl-w` + `v s`, `c q` | split right, split down, close the tab |
 | `gt gT` | the next and previous tab |
-| `/ ? n N` | search forward, backward, repeat, repeat the other way |
+| `/ ? n N` | search forward, backward, repeat, repeat the other way (or the count's match) |
 | `* #` | search for the word at the cursor, forward and backward |
 | `g* g#` | the same, also matching inside other words |
 | `g; g,` | the place of an older and newer change (or the count's) |
 | `m` + letter | set a mark (a lowercase one in its file, an uppercase one in any; marks move with the lines around them) |
-| `` ` `` + letter, `'` + letter | go to a mark, go to its line |
+| `` ` `` + letter, `'` + letter | go to a mark, go to its line; with `'` or `` ` `` in place of the letter, to where the last jump was made from |
 | `ctrl-o ctrl-i` | back and forward through jumps |
 | `gd` | go to definition |
 | `K` | show the hover at the cursor |
@@ -49,7 +49,7 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `s S` | change the character at the cursor, change the line |
 | `r` + character | replace the character at the cursor (or the count's) |
 | `R` | replace mode: each character typed replaces the one at the cursor, or is added past the line's end, and enter adds a line break; backspace puts back what was replaced, or takes the line break back |
-| `o O` | open a line below or above, indented as the cursor's |
+| `o O` | open a line below or above, indented as the cursor's; escape with nothing typed leaves it empty |
 | `A I` | insert at the line's end, before its first non-blank character |
 | `J` | join the line with the next (or the count's lines) |
 | `gJ` | join as `J` does, adding and taking away no blanks |

@@ -2627,6 +2627,74 @@ fn vim_marks(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn vim_goes_back_to_where_the_last_jump_was_made(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("j.txt"), "one\n  two\nthree\nfour\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("j.txt", 1, 3));
+    vim(cx);
+    let run = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        cursor(&view, cx)
+    };
+    assert_eq!(run("shift-g", cx), (3, 0));
+    assert_eq!(run("` `", cx), (1, 3));
+    assert_eq!(run("` `", cx), (3, 0), "a jump too");
+    assert_eq!(run("' '", cx), (1, 2), "the line's first character");
+    run("d ' '", cx);
+    assert_eq!(text(&view, cx), "one\n");
+}
+
+#[gpui::test]
+fn vim_searches_take_a_count(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "foo foo\nx foo\nfoo y foo\n";
+    std::fs::write(dir.path().join("s.txt"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("s.txt", 0, 0));
+    vim(cx);
+    let run = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        cursor(&view, cx)
+    };
+    assert_eq!(run("3 / f o o enter", cx), (2, 0));
+    assert_eq!(run("n", cx), (2, 6), "of the search alone");
+    assert_eq!(run("2 ? f o o enter", cx), (1, 2));
+    assert_eq!(run("3 / escape j", cx), (2, 2), "left, it has no count");
+    run("g g 0 d 2 / f o o enter", cx);
+    assert_eq!(text(&view, cx), "foo\nfoo y foo\n");
+}
+
+#[gpui::test]
+fn vim_leaves_a_line_with_only_its_indentation_empty(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "  a\n";
+    std::fs::write(dir.path().join("i.txt"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("i.txt", 0, 0));
+    vim(cx);
+    for (keys, changed, at) in [
+        ("o escape", "  a\n\n", (1, 0)),
+        ("shift-o escape", "\n  a\n", (0, 0)),
+        ("2 o escape", "  a\n\n\n", (2, 0)),
+        ("shift-a enter escape", "  a\n\n", (1, 0)),
+        ("c c escape", "\n", (0, 0)),
+        ("shift-s escape", "\n", (0, 0)),
+        // Not blanks that were typed.
+        ("o space escape", "  a\n   \n", (1, 2)),
+        ("o x escape", "  a\n  x\n", (1, 2)),
+    ] {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        let shown = (text(&view, cx), cursor(&view, cx));
+        assert_eq!(shown, (changed.into(), at), "{keys}");
+        cx.simulate_keystrokes("u");
+        cx.run_until_parked();
+        assert_eq!(text(&view, cx), source, "{keys} is one change");
+        cx.simulate_keystrokes("g g");
+    }
+}
+
+#[gpui::test]
 fn vim_marks_follow_edits(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     std::fs::write(dir.path().join("m.txt"), "a\nb\nc\nd\n").unwrap();

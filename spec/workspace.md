@@ -906,7 +906,8 @@ so does a click or a move elsewhere. These modes have the `VimVisual` key contex
 
 `m` and a letter set a mark at the cursor; `` ` `` and the letter go to it, and `'` to its line's
 first character that is not blank. Marks belong to the view, name a file and place (so one in
-another file shows that file), and going to one is a jump. `]a` and `[a` step through the
+another file shows that file), and going to one is a jump. `'` and `` ` `` in place of the letter go to
+where the last jump in the file was made from. `]a` and `[a` step through the
 agent's activity (WORKSP-10), and `]d` and `[d` through the problems (NAVIGA-10).
 
 In the visual modes `o` moves the cursor to the selection's other end, and `y` copies the

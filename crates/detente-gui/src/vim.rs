@@ -835,6 +835,9 @@ pub struct Vim {
     pub block_insert: Option<BlockInsert>,
     /// Insert mode started with a count, until escape.
     pub insert_times: Option<InsertTimes>,
+    /// Whether the last key but escape was one that starts a line with an indentation (`o`, `cc`,
+    /// enter), which escape takes back.
+    pub indented: bool,
     /// The column `j` and `k` keep (`usize::MAX` after `$`: each line's end), and the byte they
     /// left the cursor at; another place starts from the cursor's column again.
     pub column: Option<(usize, usize)>,
@@ -1412,6 +1415,32 @@ impl CodeView {
         });
     }
 
+    /// Leaves the cursor's line empty when the key before escape gave it an indentation and there
+    /// is nothing else in it, as in vim.
+    fn vim_drop_indent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, at) = self.vim_at(cx);
+        let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+        let blank = text[start..at].chars().all(|c| c == ' ' || c == '\t');
+        let ends = matches!(text[at..].chars().next(), None | Some('\n' | '\r'));
+        if !self.vim.indented || start == at || !blank || !ends {
+            return;
+        }
+        let edit = vim::Edit {
+            range: start..at,
+            text: String::new(),
+            cursor: start,
+        };
+        self.vim_edit(edit, true, window, cx);
+        // Those that `2o` adds are empty too.
+        let insert = self.vim.insert_times.as_mut();
+        if let Some(insert) = insert.filter(|insert| insert.at == at) {
+            insert.at = start;
+            insert.text.replace_range(start..at, "");
+            let bare = insert.line.trim_end_matches([' ', '\t']).len();
+            insert.line.truncate(bare);
+        }
+    }
+
     /// Types what was typed since insert mode was entered with a count again; as in vim, not when
     /// the cursor was moved to another place in it.
     fn vim_insert_times_done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1695,8 +1724,8 @@ impl CodeView {
 
     /// Opens the box to type a search in.
     pub fn vim_search_start(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.vim.count = None;
-        // An operator waiting covers to what the search finds (`d/foo`).
+        // The count stays for once it is entered (`3/foo`), and an operator waiting covers to what
+        // it finds (`d/foo`).
         self.vim.typing = Some(forward);
         self.vim.trying = Some(Trying {
             pattern: String::new(),
@@ -1737,7 +1766,8 @@ impl CodeView {
             Err(why) => why,
             Ok(Some(pattern)) => {
                 let (text, at) = self.vim_at(cx);
-                let to = vim::search_count(&text, at, &pattern, forward, 1);
+                let count = self.vim.count.unwrap_or(1);
+                let to = vim::search_count(&text, at, &pattern, forward, count);
                 next = to
                     .and_then(|to| pattern.find_at(&text, to))
                     .map(|found| found.range());
@@ -1816,7 +1846,10 @@ impl CodeView {
                 forward,
                 ..last.clone()
             },
-            (true, None) => return self.vim_fail("no search to repeat"),
+            (true, None) => {
+                (self.vim.count, self.vim.operator) = (None, None);
+                return self.vim_fail("no search to repeat");
+            }
         };
         self.vim.search = Some(search);
         self.vim_search_again(false, window, cx);
@@ -2707,7 +2740,9 @@ impl CodeView {
                 }
             };
         }
-        let (Some(mark), None) = (chars.next().filter(|c| c.is_alphabetic()), chars.next()) else {
+        let jump = pending != Pending::SetMark && matches!(key, "'" | "`");
+        let known = |c: &char| c.is_alphabetic() || jump;
+        let (Some(mark), None) = (chars.next().filter(known), chars.next()) else {
             self.vim_fail(format!("not a mark: {key}"));
             return true;
         };
@@ -2725,7 +2760,12 @@ impl CodeView {
             self.vim.marks.insert(self.mark_key(mark), here);
             return true;
         }
-        let Some(to) = self.vim.marks.get(&self.mark_key(mark)).cloned() else {
+        let to = match jump {
+            // Where the last jump in the file was made from, which going there is one of.
+            true => (self.back.iter().rev()).find(|at| at.path == self.location.path),
+            false => self.vim.marks.get(&self.mark_key(mark)),
+        };
+        let Some(to) = to.cloned() else {
             self.vim_fail(format!("mark {mark} is not set"));
             return true;
         };
@@ -3365,6 +3405,12 @@ impl CodeView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        if keystroke.key != "escape" {
+            self.vim.indented = match keystroke.key.as_str() {
+                "o" | "c" | "enter" => true,
+                key => key == "s" && keystroke.modifiers.shift,
+            };
+        }
         if self.vim_repeating() {
             return;
         }
@@ -3895,6 +3941,7 @@ impl CodeView {
         if !self.vim.insert {
             return;
         }
+        self.vim_drop_indent(window, cx);
         self.vim_insert_times_done(window, cx);
         self.vim.insert = false;
         self.vim.history.last_insert = Some(self.editor.read(cx).cursor());
