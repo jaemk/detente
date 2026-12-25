@@ -627,7 +627,7 @@ impl Workspace {
                 graph.update(cx, |graph, cx| graph.search_for(&text, window, cx));
             }
         } else if let Some((root, rev)) = self.tree.shown.clone() {
-            self.history_of(Repo::at(root), rev, of.path.clone(), window, cx);
+            self.history_of(Repo::at(root), rev, of.path.clone(), 0, window, cx);
         }
     }
 

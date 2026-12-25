@@ -4748,14 +4748,15 @@ fn blame_and_file_history_show_the_commits_of_a_file(cx: &mut TestAppContext) {
     // File history lists the file's commits, newest first; choosing one shows it.
     vcx.dispatch_action(detente_gui::FileHistory);
     vcx.run_until_parked();
-    let titles = vcx.update(|_, cx| {
+    let (titles, docs) = vcx.update(|_, cx| {
         let palette = ws.read(cx).palette.as_ref().expect("listed");
-        (palette.entries.iter())
-            .map(|e| e.title.clone())
-            .collect::<Vec<_>>()
+        let docs = (palette.entries.iter()).map(|e| e.doc.clone().unwrap_or_default());
+        let titles = palette.entries.iter().map(|e| e.title.clone());
+        (titles.collect::<Vec<_>>(), docs.collect::<Vec<_>>())
     });
     assert_eq!(titles.len(), 2);
     assert!(titles[0].ends_with(" add four") && titles[1].ends_with(" one"));
+    assert!(docs[0].ends_with(", +1 -0"), "{docs:?}");
     vcx.simulate_input(" one");
     vcx.run_until_parked();
     vcx.simulate_keystrokes("enter");
@@ -4838,6 +4839,43 @@ fn history_lists_the_branch_s_commits_and_shows_one_whole(cx: &mut TestAppContex
         let files: Vec<PathBuf> = diff.files.iter().map(|f| f.path.clone()).collect();
         assert_eq!(files, [PathBuf::from("a.rs"), PathBuf::from("b.rs")]);
     });
+}
+
+#[gpui::test]
+fn a_long_file_history_is_listed_in_parts(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q"]);
+    for n in 0..202 {
+        std::fs::write(d.join("a.rs"), format!("{n}\n")).unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", &format!("write {n}")]);
+    }
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let titles = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let palette = w.workspace.read(cx).palette.as_ref().expect("listed");
+            (palette.entries.iter())
+                .map(|e| e.title.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    vcx.dispatch_action(detente_gui::FileHistory);
+    vcx.run_until_parked();
+    let listed = titles(vcx);
+    assert_eq!(listed.len(), 201);
+    assert!(listed[0].ends_with(" write 201") && listed[200] == "More...");
+    vcx.simulate_input("More");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let listed = titles(vcx);
+    assert_eq!(listed.len(), 2);
+    assert!(listed[0].ends_with(" write 1") && listed[1].ends_with(" write 0"));
 }
 
 #[gpui::test]
