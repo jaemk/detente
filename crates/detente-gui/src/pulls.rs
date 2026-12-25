@@ -298,6 +298,18 @@ pub enum Listed {
 }
 
 impl PullList {
+    /// Why the lists could not be read, unless what the shown tab lists says the same under it.
+    fn error_over(&self) -> Option<&String> {
+        let own = match self.tab {
+            ListTab::Yours => None,
+            ListTab::ForYou if self.inbox.shown => self.inbox.error.as_ref(),
+            ListTab::ForYou => self.for_you.error.as_ref(),
+            ListTab::Pulls | ListTab::Issues => self.search.as_ref().and_then(|s| s.error.as_ref()),
+            ListTab::Runs => self.runs.error.as_ref(),
+        };
+        self.error.as_ref().filter(|error| own != Some(error))
+    }
+
     /// Whether the lists show, not an issue, or a new one or pull request, in their place.
     fn listing(&self) -> bool {
         self.issue.is_none() && !self.creating && !self.writing_issue
@@ -1900,6 +1912,8 @@ impl Workspace {
                         .text_color(muted)
                         .child(if search.searching {
                             "searching...".to_string()
+                        } else if search.error.is_some() {
+                            String::new()
                         } else {
                             github::results(search.items.len(), search.total)
                         })
@@ -2159,7 +2173,7 @@ impl Workspace {
             panel
                 .child(header)
                 .child(tabs)
-                .children((list.error.as_ref()).map(|error| {
+                .children(list.error_over().map(|error| {
                     crate::sign_in::error_line("list-sign-in", error, page(false), cx)
                 }))
                 .child(body)

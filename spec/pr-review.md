@@ -349,7 +349,8 @@ deleted, renamed), its directory after its name, and a viewed circle (a check on
 under the mouse until then); a dot marks files changed since they were viewed, and a comment icon
 gives the number of the file's unresolved threads, or of its resolved ones, muted, when none are
 (`DiffView::file_threads`). Over the list of
-a pull request's files, the files viewed of the files listed, the lines viewed as a bar, and
+a pull request's files, the files viewed of the files listed, the share viewed as a bar (its lines, and
+one more for each file, as a picture or a rename may change none: `Progress::share`), and
 icon toggles for Unviewed and the directory tree. A box over the list filters it, ignoring case, by words that must all match: `*.ext` by
 extension, `!word` excluding, anything else a substring of the path, and for
 a pull request Unviewed leaves out viewed files. t (`FilterFiles`) gives it the keys: up and down
@@ -400,7 +401,7 @@ formats), shown as its old version beside its new one, or the one it has, labell
 deleted, each read when the file is selected (`diff/images.rs`). Buttons over the two, and
 `NextImageMode`, lay the new one over the old one instead, at one scale from the same corner:
 swipe shows the old one left of a line and the new one right of it, onion skin blends them, and
-dragging across moves the line or the blend. The choice is every diff's until the app closes
+dragging across moves the line or the blend. See-through parts are over squares, as in WORKSP-3. The choice is every diff's until the app closes
 (`crates/detente-gui/tests/diff.rs`). A file that is not UTF-8 text
 shows an error in place of its diff. Tree, over the list, shows it as a tree of directories, each
 before its files; clicking one collapses or expands it, and showing a file expands the

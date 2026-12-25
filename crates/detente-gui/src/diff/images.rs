@@ -18,7 +18,7 @@ use gpui::{
 };
 
 use super::DiffView;
-use crate::picture::{self, Picture};
+use crate::picture::{self, Picture, over, paint_squares};
 
 const TOO_LARGE: &str = "This image is over 20 MB, so it is not shown.";
 
@@ -164,28 +164,6 @@ pub(super) fn is_image(file: &Changed) -> bool {
     file.binary && picture::format_of(&file.path).is_some()
 }
 
-/// Where versions `old` and `new` pixels large go in `space`, one over the other: at one scale,
-/// that fits both and enlarges neither, from the same corner, and centered together.
-fn over(
-    space: Bounds<Pixels>,
-    old: (i32, i32),
-    new: (i32, i32),
-) -> (Bounds<Pixels>, Bounds<Pixels>) {
-    let large = (old.0.max(new.0) as f32, old.1.max(new.1) as f32);
-    let scale = (space.size.width / px(large.0.max(1.)))
-        .min(space.size.height / px(large.1.max(1.)))
-        .clamp(0., 1.);
-    let scaled = |w: f32, h: f32| size(px(w * scale), px(h * scale));
-    let all = scaled(large.0, large.1);
-    let corner = space.origin
-        + point(
-            (space.size.width - all.width) / 2.,
-            (space.size.height - all.height) / 2.,
-        );
-    let at = |(w, h): (i32, i32)| Bounds::new(corner, scaled(w as f32, h as f32));
-    (at(old), at(new))
-}
-
 impl DiffView {
     /// The shown file's versions, when it is an image.
     pub fn images(&self) -> Option<&Images> {
@@ -329,7 +307,8 @@ impl DiffView {
             None => beside(images, window, cx),
             Some(both) => {
                 let captions = (old.caption(), new.caption());
-                draw_over(both, captions, compare, images.over.clone(), cx)
+                let clear = old.sees_through() || new.sees_through();
+                draw_over(both, captions, clear, compare, images.over.clone(), cx)
             }
         };
         v_flex()
@@ -385,11 +364,12 @@ fn beside(images: &Images, window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-/// The new version over the old one, compared as dragging across them says. `place` is told
-/// where they are.
+/// The new version over the old one, compared as dragging across them says, over squares when one
+/// is see-through (`clear`). `place` is told where they are.
 fn draw_over(
     (old, new): (Arc<RenderImage>, Arc<RenderImage>),
     captions: (String, String),
+    clear: bool,
     compare: ImageCompare,
     place: Rc<Cell<Bounds<Pixels>>>,
     cx: &App,
@@ -412,6 +392,9 @@ fn draw_over(
                 let (old_at, new_at) = over(space, sizes[0], sizes[1]);
                 let all = old_at.union(&new_at);
                 place.set(all);
+                if clear {
+                    paint_squares(all, muted, window);
+                }
                 // Transparent parts of the new one show nothing of the old one at the end.
                 if !swipe && at < 1. {
                     paint(old, old_at, old_at, window);
@@ -501,27 +484,4 @@ fn draw_over(
                 .child(format!("{} -> {}; {says}", captions.0, captions.1)),
         )
         .into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn versions_are_laid_over_each_other_at_one_scale() {
-        let space = Bounds::new(point(px(10.), px(20.)), size(px(200.), px(100.)));
-        let at = |x, y, w, h| Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
-        // Both fit as they are: from one corner, the larger centered.
-        assert_eq!(
-            over(space, (100, 50), (50, 20)),
-            (at(60., 45., 100., 50.), at(60., 45., 50., 20.))
-        );
-        // Scaled down by the same, for the one that does not.
-        assert_eq!(
-            over(space, (400, 50), (200, 200)),
-            (at(10., 20., 200., 25.), at(10., 20., 100., 100.))
-        );
-        let (old, new) = over(space, (0, 0), (0, 0));
-        assert!(old.size.width == px(0.) && new.size.height == px(0.));
-    }
 }

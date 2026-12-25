@@ -89,6 +89,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   editor, which detente > Open Settings File still does.
 - The activity panel follows what is added to it, and shows the entry stepped to. Your highlights over it
   are listed by file name with their note or code, whole on hover.
+- Pictures that are see-through in places are drawn over gray squares. Black ones did not show on a dark
+  theme, nor white ones on a light one.
+- The side panel's button that hides it is in the line of its tabs when it has some, and what they show
+  has the panel's whole width.
 - The settings tab lists its sections beside them, says what each setting does, and has the theme and font
   sizes as buttons in place of lists.
 - The side panel's tab with the pull requests, issues, and runs is named GitHub.
@@ -136,6 +140,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The bar over the changed files was full with nothing viewed when only pictures or renames changed.
+- The GitHub panel said twice why GitHub could not be read, and "0 results" under it.
 - The highlighted row of a list of results stays in view with the arrow keys, and the outline opens with
   the declaration of the cursor in view.
 - Listing the references of a name with thousands of them (`err` in a Go repository) froze the window.

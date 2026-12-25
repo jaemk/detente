@@ -4899,9 +4899,30 @@ impl Render for Workspace {
         let hidden = self.side_panel_hidden() && (!attention || self.side_put_away) && !open;
         self.side_folded = hidden;
         let muted = cx.theme().muted_foreground;
-        // Tabs over the sections when there is more than one; a waiting one behind another is
-        // marked.
-        let tabs = (self.side_present.len() > 1).then(|| {
+        // An open conversation keeps the panel shown until it is closed in its own header.
+        let hide = (!open).then(|| {
+            Button::new("hide-side")
+                .ghost()
+                .xsmall()
+                .icon(IconName::PanelRightClose)
+                .tooltip_with_action(
+                    "Hide the side panel",
+                    &crate::ToggleSidePanel,
+                    Some(WORKSPACE_CONTEXT),
+                )
+                .debug_selector(|| "hide-side".into())
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_side_panel(cx)))
+        });
+        // Tabs over the sections when there is more than one, after the button that hides them; a
+        // waiting one behind another is marked. With one section the button has a strip down the
+        // panel's edge, where the show button is when it is hidden, so it does not take a line of
+        // its own.
+        let tabbed = self.side_present.len() > 1;
+        let (in_tabs, in_strip) = match tabbed {
+            true => (hide, None),
+            false => (None, hide),
+        };
+        let tabs = tabbed.then(|| {
             let theme = cx.theme();
             let (active, warning) = (theme.list_active, theme.warning);
             h_flex()
@@ -4912,6 +4933,7 @@ impl Render for Workspace {
                 .p_1()
                 .border_b_1()
                 .border_color(border)
+                .children(in_tabs)
                 .children(self.side_present.iter().map(|&tab| {
                     let shown = front == Some(tab);
                     h_flex()
@@ -4993,25 +5015,14 @@ impl Render for Workspace {
                 .h_full()
                 .children(tabs)
                 .child(v_flex().flex_1().min_h_0().children(panels));
-            // The hide button in a strip down the panel's edge, where the show button is
-            // when it is hidden, so it does not take a line of its own. An open conversation
-            // keeps the panel shown until it is closed in its own header, and has no strip.
-            let strip = (!open).then(|| {
+            let strip = in_strip.map(|hide| {
                 v_flex()
                     .debug_selector(|| "side-strip".into())
                     .flex_none()
                     .w(px(27.))
                     .h_full()
                     .pt_2()
-                    .child(
-                        Button::new("hide-side")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::PanelRightClose)
-                            .tooltip("Hide the side panel")
-                            .debug_selector(|| "hide-side".into())
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_side_panel(cx))),
-                    )
+                    .child(hide)
             });
             column.child(
                 h_flex()
