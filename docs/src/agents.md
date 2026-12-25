@@ -1,6 +1,6 @@
 # Working with an agent
 
-`detente mcp` is a stdio [MCP](https://modelcontextprotocol.io) server. Each server process is one agent session with its own window, titled with the session's label (the repository's directory name, unless the agent sets one). It starts the app when none is running, though not to watch the selection: an app you quit stays closed until the next tool call. If you close the window, the next command opens a new one. When the session ends the window stays and is marked disconnected. The next one started in the same directory takes it back, unless several were left there.
+`detente mcp` is a stdio [MCP](https://modelcontextprotocol.io) server. Each server process is one agent session with its own window, titled with the session's label (the repository's directory name, unless the agent sets one). It starts the app when none is running, though not to watch the selection: an app you quit stays closed until the next tool call. If you close the window, the agent is told what went with it, and its next command that shows something opens a new one. When the session ends the window stays and is marked disconnected. The next one started in the same directory takes it back, unless several were left there.
 
 For Claude Code:
 
@@ -49,7 +49,7 @@ Run the skill with an argument for a common step:
 | Command | The agent |
 | --- | --- |
 | `/detente inbox` (or `answers`) | reads what you did in the window: messages you sent, answers to its questions, tours, and patches, and the findings you ticked or noted, then acts on them |
-| `/detente fix` | fixes the findings you ticked, with your notes |
+| `/detente fix` | fixes the findings you ticked or sent with "Ask the agent to fix", with your notes |
 | `/detente review [BASE \| #PULL]` | reviews the changes against `BASE` (default `main`) or a pull request, and adds findings for you to tick |
 | `/detente show PATH[:LINES]` | opens the file in the window |
 | `/detente end` | ends its session |
@@ -102,7 +102,7 @@ Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
 | `get_layout`, `get_selection`, `get_visible` | Read what is open, what you have selected, and what is in view. |
 | `ask`, `await_answer`, `cancel_question` | Ask a question with options anchored to code. |
 | `tour`, `await_tour`, `cancel_tour` | Walk through ordered steps, each a place with a note. |
-| `add_findings`, `update_finding`, `list_findings`, `tour_findings`, `review_findings` | A list of findings you triage. |
+| `add_findings`, `update_finding`, `remove_findings`, `list_findings`, `tour_findings`, `review_findings` | A list of findings you triage. |
 | `propose_patch`, `await_patch`, `cancel_patch` | Show changes to files, as edits or a unified diff, without applying them. |
 | `draft_pull_request` | Fill the New Pull Request form from the branch checked out. You edit it and open the pull request. |
 | `add_review_comments`, `get_review`, `remove_review_comment`, `submit_review` | Comments of a pull request's pending review, on new lines or removed ones. |
@@ -112,7 +112,8 @@ Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
 | `get_status`, `stage`, `commit` | Read what is changed and staged, stage files or the changes at given lines, and commit. The commit is listed in the window's activity, where a click shows what it changed. |
 | `get_messages` | Read what you sent from the window. |
 
-`list_pull_requests` lists the open pull requests. With `query` or `state` it searches instead, with
+`list_pull_requests` lists the open pull requests that ask for your review and your own, and those
+opened in detente lately. With `query` or `state` it searches them all instead, with
 `limit` and `after` to page through the matches.
 
 Paths are absolute, or relative to the server's working directory. Lines are 1-based and inclusive. An argument a tool does not take is refused, with those it does; `null` leaves one out.
@@ -124,6 +125,8 @@ A tool call that waits for you blocks the agent's turn, so you could not talk to
 ```sh
 detente wait question ID --window W
 ```
+
+It names detente by its full path, as it may not be on the agent's `PATH`: a permission rule for it has to match that.
 
 The agent runs it in the background (in Claude Code, Bash with `run_in_background`) and is told when it exits with your answer, so the chat stays free. The pending result says so in its `next` field, as do the server's instructions, the tools' descriptions, and the `detente` skill. `await_answer`, `await_tour`, and `await_patch` wait inside a call instead (50 seconds by default) and block the agent meanwhile, so agents use them only when you ask them to wait.
 

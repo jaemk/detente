@@ -101,7 +101,7 @@ it) and prints `N messages waiting; read them with get_messages`. It counts them
 A closed window has no result: it exits 2, saying so
 (`crates/detente/tests/wait.rs`).
 
-## CLI-9 `detente config [show | edit | path | check | socket]`
+## CLI-9 `detente config [show | edit | path | check | socket | keys]`
 
 Works on the settings file (WORKSP-12): `DETENTE_CONFIG`, else
 `$XDG_CONFIG_HOME/detente/config.toml`, else `~/.config/detente/config.toml`. `show` (the

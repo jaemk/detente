@@ -1759,10 +1759,9 @@ fn initialize(params: &Value, settings: &Settings) -> Value {
             open shows a file (optionally at a revision, scrolled to and highlighting lines) in \
             this session's window and returns the view id; open_diff shows what changed \
             (in the repository, a directory, or a file) between revisions or against the work \
-            tree; open_pr shows a GitHub pull request and its changes; open_link shows an \
-            issue, a GitHub Actions run (which the user can approve there), or a commit; \
-            highlight and clear mark \
-            lines in a \
+            tree; open_pr shows a GitHub pull request and its changes; open_link shows what \
+            another GitHub link is to: an issue, an Actions run (which the user can approve \
+            there), a commit, a comparison, or a file; highlight and clear mark lines in a \
             view; get_layout and layout read and arrange the window's panes, e.g. to show two \
             files side by side; get_selection reads what the user selected; ask puts a question \
             with options (each optionally pointing at code) in the window; tour walks the user \
@@ -2352,7 +2351,7 @@ pub fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "question": { "type": "string", "description": "The question, as plain text." },
+                    "question": { "type": "string", "description": "The question, in Markdown." },
                     "options": {
                         "type": "array",
                         "items": { "type": "object", "properties": choice, "required": ["label"] },
@@ -2619,7 +2618,7 @@ pub fn tools() -> Value {
         {
             "name": "list_highlights",
             "title": "Read the highlights",
-            "description": "Read the highlights and annotations in this session's window, by view then id: each with its id, view, file, lines, columns (when not whole lines), style, owner, and note. Those with owner `user` are lines the user marked in the window (alt-h) to point at them; the rest are `agent`. Those a tour or the lines of an open placed are listed too; clear removes one by its id.",
+            "description": "Read the highlights and annotations in this session's window, by view then id: each with its id, view, file, lines, columns (when not whole lines), style, owner, and note. Those with owner `user` are lines the user marked in the window (alt-h, or cmd-ctrl-h on macOS) to point at them; the rest are `agent`. Those a tour or the lines of an open placed are listed too; clear removes one by its id.",
             "inputSchema": { "type": "object", "properties": {} },
         },
     ]);
