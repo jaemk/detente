@@ -206,6 +206,15 @@ impl Repo {
         (ours, theirs)
     }
 
+    /// The commits of the sides [`Self::side_names`] names, which stay the same when a branch
+    /// at one is made, moved, or renamed.
+    pub fn side_commits(&self) -> (Option<String>, Option<String>) {
+        let theirs = self
+            .their_head()
+            .and_then(|head| self.text(&["rev-parse", head]));
+        (self.head_id(), theirs)
+    }
+
     /// A local branch at `rev`, or else its short id and subject.
     fn name_commit(&self, rev: &str) -> Option<String> {
         let branches = [
@@ -836,6 +845,8 @@ mod tests {
         // A rebase is detached on `main`, replaying topic's first commit.
         git(d, &["checkout", "-q", "topic"]);
         assert!(!try_git(d, &["rebase", "-q", "main"]));
+        let commits = repo.side_commits();
+        assert!(commits.0.is_some() && commits.1.is_some() && commits.0 != commits.1);
         let (ours, theirs) = repo.side_names();
         assert_eq!(ours.as_deref(), Some("main"));
         let theirs = theirs.unwrap();

@@ -330,6 +330,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   there was replaced by the message chosen before the rebase. That one is shown, and what is typed is committed.
 - A file marked resolved in the conflict view and then changed there, by undoing or taking another side, left the
   list as if it was added with git, and Continue committed the first resolution.
+- Every choice in the conflict view was dropped when a branch at one of the sides' commits was renamed, moved, or
+  deleted.
 
 ## [0.16.0] - 2026-12-24
 

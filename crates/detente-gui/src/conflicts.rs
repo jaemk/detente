@@ -182,6 +182,8 @@ pub struct ConflictView {
     pub operation: Option<Operation>,
     /// What ours and theirs are: a branch, or a commit's short id and subject.
     pub sides: (Option<String>, Option<String>),
+    /// The commits they are.
+    commits: (Option<String>, Option<String>),
     /// Whether the next abort runs: the first one asks.
     confirming: Option<Step>,
     /// Whether closing the edited result editor was asked about once.
@@ -246,9 +248,11 @@ impl ConflictView {
         let count = session.files.get(file).map_or(0, |f| f.regions.len());
         let operation = repo.as_ref().and_then(Repo::operation);
         let sides = repo.as_ref().map(Repo::side_names).unwrap_or_default();
+        let commits = repo.as_ref().map(Repo::side_commits).unwrap_or_default();
         let mut view = ConflictView {
             operation,
             sides,
+            commits,
             confirming: None,
             confirm_cancel: false,
             overwrite: None,
@@ -1058,16 +1062,12 @@ impl ConflictView {
                 Step::Skip => repo.skip_operation(op),
                 Step::Abort => repo.abort_operation(op),
             };
-            let sides = repo.side_names();
-            (done, Session::load(&repo), repo.operation(), sides)
+            (done, watch::Reading::of(&repo, &[]))
         });
         cx.spawn(async move |this, cx| {
-            let (done, session, now, sides) = task.await;
+            let (done, now) = task.await;
             let _ = this.update(cx, |this, cx| {
-                // On to another commit: what stopped it are that one's conflicts.
-                let moved = this.sides.1 != sides.1;
-                this.sides = sides;
-                this.stepped(op, step, done, session, now, moved);
+                this.stepped(op, step, done, now);
                 cx.notify();
             });
         })
@@ -1079,13 +1079,16 @@ impl ConflictView {
         op: Operation,
         step: Step,
         done: Result<(), git::Error>,
-        session: Result<Session, git::Error>,
-        now: Option<Operation>,
-        moved: bool,
+        reading: watch::Reading,
     ) {
         self.busy = false;
+        // On to another commit: what stopped it are that one's conflicts.
+        let moved = self.commits.1 != reading.commits.1;
+        let now = reading.operation;
         self.operation = now;
-        let session = match session {
+        self.sides = reading.sides;
+        self.commits = reading.commits;
+        let session = match reading.session {
             Ok(session) => session,
             Err(error) => {
                 self.status = error.to_string();

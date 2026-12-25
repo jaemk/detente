@@ -1999,6 +1999,26 @@ fn a_file_reopened_after_it_was_marked_stays(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn choices_are_kept_when_a_branch_is_renamed(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.dispatch_action(AcceptOurs);
+
+    git(d, &["branch", "-m", "topic", "feature"]);
+    std::fs::write(d.join("g"), "both\n").unwrap();
+    git(d, &["add", "g"]);
+    tick(cx);
+    assert_eq!(paths(&view, cx), ["f"]);
+    view.read_with(cx, |v, _| {
+        assert_eq!(state(v, 0, 0), State::Chosen(Choice::Ours));
+        assert_eq!(v.sides, (Some("main".into()), Some("feature".into())));
+    });
+}
+
+#[gpui::test]
 fn files_whose_versions_change_are_read_again(cx: &mut TestAppContext) {
     let dir = two_conflicting_commits();
     let d = dir.path();
