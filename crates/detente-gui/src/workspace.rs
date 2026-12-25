@@ -2412,6 +2412,29 @@ impl Workspace {
         .detach();
     }
 
+    /// Shows the next of the places last listed, or the one before, in a code view, when the view
+    /// in front does not go there itself (`CodeView::step_result`).
+    fn step_result(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(step) = crate::code::results::step(forward, cx) else {
+            return self.tell(
+                "No results to go through: find references or a text first",
+                cx,
+            );
+        };
+        let shown = self.show(step.repo, step.rev, step.to, None, window, cx);
+        match shown.map(|view| self.view(view).cloned()) {
+            Ok(code) => {
+                if let Some(code) = code {
+                    code.update(cx, |code, cx| {
+                        code.status = step.said;
+                        cx.notify();
+                    });
+                }
+            }
+            Err(error) => self.tell(format!("{}: {error}", step.said), cx),
+        }
+    }
+
     /// Shows `location` in the tab showing its file, else in a new tab of pane `pane` (the
     /// focused one when `None`).
     pub(crate) fn show(
@@ -5752,6 +5775,12 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &GoForward, window, cx| {
                 this.go_view(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::NextResult, window, cx| {
+                this.step_result(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::PreviousResult, window, cx| {
+                this.step_result(false, window, cx);
             }))
             // Mouse buttons 4 and 5 go back and forward in the focused view first, as the keys do.
             .on_mouse_down(

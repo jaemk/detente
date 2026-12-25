@@ -141,6 +141,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `detente auth logout` is in the help.
 - `@name` in the box over a diff's files lists those of a code owner, as `CODEOWNERS` at the diff's base
   says, and `!@` those without one. A file's tooltip names its owners.
+- `f4` and `shift-f4` (Go > Next Result, Previous Result; `] q` and `[ q` in vim mode) go through the
+  references, definitions, callers, or lines last listed without the list, saying which of how many it is.
 
 ### Changed
 

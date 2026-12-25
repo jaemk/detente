@@ -68,6 +68,15 @@ server`, and a server that does not offer one says `the language server does not
 (`crates/detente-core/src/lsp/tests.rs`, `crates/detente-gui/tests/lsp.rs`). In a diff they
 answer for the work tree's rows.
 
+The places last listed, in any window, are kept once the list closes (`crates/detente-gui/src/code/results.rs`):
+definitions, references, implementations, types, and callers when they are listed, and the lines of Find
+Everywhere when one is gone to. F4 and shift-F4 (`NextResult`, `PreviousResult`, also in the Go menu; `] q` and
+`[ q` in vim mode) go through them, around at the ends, from the one the cursor was on or was gone to, and the
+status says `3 of 17 references to helper`, also of one whose file is gone, which the next step goes past. A code
+view of the same revision goes there itself, closing its list; from any other view the workspace shows the place in
+a code view (`crates/detente-gui/tests/code.rs`, `crates/detente-gui/tests/diff.rs`). In a diff f4 is the next
+commit's.
+
 ## NAVIGA-3 History
 
 Back and forward (secondary-[ and secondary-], or secondary-alt-left/right; mouse buttons 4/5)

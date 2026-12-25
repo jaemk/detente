@@ -42,6 +42,7 @@ mod preview;
 mod problems;
 pub mod refactor;
 pub mod replace;
+pub(crate) mod results;
 pub(crate) mod server;
 mod symbols;
 use place::Landing;
@@ -1020,6 +1021,13 @@ impl CodeView {
         self.choices_title = self.status.clone();
         self.found_query.clear();
         self.list(choices, None, cx);
+        self.listed.what = Some(what.to_owned());
+        // They are gone through from the one the cursor is on.
+        let here = self.here(cx);
+        let on = |to: &Location| {
+            to.path == here.path && to.line == here.line && to.column <= here.column
+        };
+        self.keep_results(self.choices.iter().rposition(on), cx);
     }
 
     /// The identifier at the editor's cursor.
@@ -1608,6 +1616,7 @@ impl CodeView {
         let Some(to) = self.choices.get(ix).cloned() else {
             return;
         };
+        self.keep_results(Some(ix), cx);
         self.clear_choices();
         self.close_find();
         self.navigate(to, window, cx);
@@ -1623,6 +1632,7 @@ impl CodeView {
         let Some(to) = self.choices.get(ix).cloned() else {
             return;
         };
+        self.keep_results(Some(ix), cx);
         self.chosen = ix;
         // Going to the choice it is already at would only grow the history.
         if self.location != to {
@@ -3623,6 +3633,17 @@ impl CodeView {
             }))
             .on_action(cx.listener(|this, _: &crate::PreviousProblem, window, cx| {
                 this.step_problem(false, window, cx);
+            }))
+            // Those of another revision are the workspace's to show.
+            .on_action(cx.listener(|this, _: &crate::NextResult, window, cx| {
+                if !this.step_result(true, window, cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::PreviousResult, window, cx| {
+                if !this.step_result(false, window, cx) {
+                    cx.propagate();
+                }
             }))
             .when(self.server.is_some(), |d| {
                 d.on_action(

@@ -822,6 +822,64 @@ fn escape_cancels_a_search_and_its_result_is_dropped(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_places_last_listed_are_gone_through_without_the_list(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("lib.rs", 0, 9));
+    let step = |cx: &mut VisualTestContext, forward| {
+        let went = view.update_in(cx, |v, window, cx| v.step_result(forward, window, cx));
+        cx.run_until_parked();
+        let (at, said) = view.read_with(cx, |v, _| (v.location.clone(), v.status.clone()));
+        (went, at, said)
+    };
+    let said = |n| format!("{n} of {TWO_REFERENCES}");
+    assert!(!step(cx, true).0, "nothing was listed");
+
+    // From the reference the cursor is on, around at the ends.
+    cx.simulate_keystrokes("shift-f12");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    let main = (true, at("main.rs", 1, 4), said(2));
+    assert_eq!(step(cx, true), main);
+    assert_eq!(step(cx, true), (true, at("lib.rs", 0, 7), said(1)));
+    assert_eq!(step(cx, false), main);
+
+    // With the list open it closes, going on from the one chosen there.
+    view.update_in(cx, |v, window, cx| v.find_references(window, cx));
+    cx.run_until_parked();
+    view.update_in(cx, |v, window, cx| v.open_choice(0, window, cx));
+    assert_eq!(step(cx, true), main);
+    view.update_in(cx, |v, window, cx| {
+        assert!(v.choices.is_empty());
+        let editor = gpui::Focusable::focus_handle(&v.editor, cx);
+        assert_eq!(window.focused(cx), Some(editor));
+    });
+
+    // A file that is gone is said, and gone past.
+    std::fs::remove_file(dir.path().join("lib.rs")).unwrap();
+    let (went, stays, gone) = step(cx, true);
+    assert!(
+        went && gone.starts_with(&format!("{}: ", said(1))),
+        "{gone}"
+    );
+    assert_eq!(stays, at("main.rs", 1, 4));
+    assert_eq!(step(cx, true), main);
+
+    // The lines of a search, once one is gone to: not the files found by their names.
+    std::fs::write(dir.path().join("main.txt"), "main\nmain\n").unwrap();
+    cx.simulate_keystrokes(&format!("{}-shift-f", detente_gui::SECONDARY));
+    cx.simulate_input("main");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    let (names, lines) = view.read_with(cx, |v, _| (v.name_matches, v.choices.len()));
+    assert_eq!((names, lines), (2, 5));
+    view.update_in(cx, |v, window, cx| v.pick(names + 1, window, cx));
+    let (_, there, which) = step(cx, true);
+    assert_eq!(which, "3 of 3 lines with main");
+    assert_eq!(there, at("main.txt", 1, 0));
+}
+
+#[gpui::test]
 fn a_name_without_a_definition_says_so(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     std::fs::write(
