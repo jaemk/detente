@@ -456,6 +456,10 @@ fn themed(config: &Rc<ThemeConfig>, palette: &Palette) -> Rc<ThemeConfig> {
             return config.clone();
         }
     };
+    if config.mode.is_dark() {
+        // The theme's own is too dark to read on a table's head: without it it is that of muted text.
+        value["colors"]["table.head.foreground"] = serde_json::Value::Null;
+    }
     for (name, color) in palette.theme_colors() {
         let key = match name {
             "focus" => "primary.background",

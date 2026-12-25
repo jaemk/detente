@@ -240,6 +240,7 @@ fn colors_replace_the_theme_s_own(cx: &mut TestAppContext) {
     assert_eq!(theme.primary, color("#0000ff"));
     let lighter = |theme: &Theme| theme.popover.l > theme.background.l;
     assert!(lighter(&theme), "a menu is told from what it is over");
+    assert_eq!(theme.table_head_foreground, theme.muted_foreground);
     set(
         cx,
         "theme = \"dark\"\n[colors.dark]\nbackground = \"#1e1e2e\"\n",
