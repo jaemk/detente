@@ -78,6 +78,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the language servers, across files. `alt-f8` and `alt-shift-f8` go through those of a diff's file.
 - Errors and warnings are marked beside a file's scrollbar. A click on their counts in the status bar lists
   them all.
+- The file tree and a diff's changed files count the errors of each file, or its warnings when it has no
+  errors.
+- The lines changed since the last commit are marked beside a file's scrollbar too.
 
 ### Changed
 
@@ -196,6 +199,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   view does while the file tree had the keys.
 - An error with a hint at the same place (as rust-analyzer shows a compiler's help) was underlined as the
   hint, and showed one of them. It is underlined as the error, with both messages.
+- Highlights kept the colors of the theme they were made in when it changed. The one around lines opened did
+  not show after going from dark to light.
 
 ## [0.16.0] - 2026-12-24
 

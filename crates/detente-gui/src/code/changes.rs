@@ -7,13 +7,14 @@ use std::time::{Duration, SystemTime};
 
 use detente_core::diff::{Diff, LineMark, MarkKind};
 use detente_core::navigate::Location;
-use gpui::component::ActiveTheme;
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::{Sizable as _, h_flex, v_flex};
+use gpui::component::input::{OverviewRulerDecoration, OverviewRulerLane, RopeExt as _};
+use gpui::component::{ActiveTheme, Sizable as _, Theme, h_flex, v_flex};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, AppContext as _, Context, CursorStyle, HitboxBehavior, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, Point, StatefulInteractiveElement, Styled, Window, div, px,
+    App, AppContext as _, Context, CursorStyle, HitboxBehavior, Hsla, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Pixels, Point, StatefulInteractiveElement, Styled,
+    Window, div, px,
 };
 
 use super::{CodeView, GUTTER_WIDTH};
@@ -45,6 +46,15 @@ fn stamp(log: Option<&PathBuf>) -> Option<(u64, SystemTime)> {
     Some((meta.len(), meta.modified().ok()?))
 }
 
+/// The color a change is marked in.
+fn mark_color(kind: MarkKind, theme: &Theme) -> Hsla {
+    match kind {
+        MarkKind::Added => theme.success,
+        MarkKind::Changed => theme.info,
+        MarkKind::Removed => theme.danger,
+    }
+}
+
 impl CodeView {
     /// The shown file's changes from `HEAD`, in order.
     pub fn line_marks(&self) -> &[LineMark] {
@@ -70,6 +80,7 @@ impl CodeView {
                 epoch: self.changes.epoch + 1,
                 ..Changes::default()
             };
+            self.mark_scrollbar(cx);
         }
         if !self.marks_changes() {
             return;
@@ -131,11 +142,35 @@ impl CodeView {
                 if this.changes.epoch == epoch && this.changes.marks != marks {
                     this.changes.marks = marks;
                     this.changes.peek = None;
+                    this.mark_scrollbar(cx);
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    /// Marks the changes beside the scrollbar, in their colors beside the line numbers.
+    pub(super) fn mark_scrollbar(&self, cx: &mut Context<Self>) {
+        let text = self.editor.read(cx).text();
+        let marks = (self.changes.marks.iter())
+            .map(|mark| {
+                let start = text.line_start_offset(mark.lines.start);
+                let end = match mark.lines.is_empty() {
+                    true => start,
+                    false => text.line_end_offset(mark.lines.end - 1),
+                };
+                OverviewRulerDecoration::new(start..end)
+                    .with_lane(OverviewRulerLane::Center)
+                    .with_color(mark_color(mark.kind, cx.theme()))
+            })
+            .collect();
+        self.decorations.changes.set(marks, cx);
+    }
+
+    /// The bytes the marks of changes beside the scrollbar are at.
+    pub fn changes_marked(&self, cx: &App) -> Vec<std::ops::Range<usize>> {
+        self.decorations.changes.get_ranges(cx)
     }
 
     /// Compares again once the edits settle.
@@ -242,8 +277,12 @@ impl CodeView {
     /// Paints the marks beside the line numbers; clicking one peeks at it.
     pub(super) fn paint_changes(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity();
-        let theme = cx.theme();
-        let colors = (theme.success, theme.info, theme.danger);
+        let color = |kind| mark_color(kind, cx.theme());
+        let colors = (
+            color(MarkKind::Added),
+            color(MarkKind::Changed),
+            color(MarkKind::Removed),
+        );
         let marks = self.changes.marks.clone();
         gpui::canvas(
             {

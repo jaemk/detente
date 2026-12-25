@@ -247,7 +247,8 @@ In a work tree diff the shown file's diagnostics are underlined on the rows of i
 new version's side), and the status bar shows the cursor's row's (the most severe under the caret,
 else of the row) with its severity, message, and source. The diff gives the server the file from disk
 when no code view has it open, and reads what it published every 250ms
-(`detente_gui::diff::DiffView::check_diagnostics`, `crates/detente-gui/tests/lsp.rs`).
+(`detente_gui::diff::DiffView::check_diagnostics`, `crates/detente-gui/tests/lsp.rs`). The changed
+files, and the file tree, count each file's errors, or with none its warnings.
 
 ## NAVIGA-9 Basic editing
 

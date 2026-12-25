@@ -95,6 +95,8 @@ pub struct FileTree {
     revealed: Option<PathBuf>,
     /// The work tree's changed files and their marks (`Repo::status`); empty for a revision.
     pub marks: BTreeMap<PathBuf, char>,
+    /// The errors and warnings of its files, once a language server runs.
+    pub problems: crate::lsp::FileProblems,
     /// What the work tree has checked out, read with the marks; `None` for a revision.
     pub checkout: Option<Checkout>,
     /// The directories holding a changed file.
@@ -233,6 +235,7 @@ impl Default for FileTree {
             rows: Vec::new(),
             revealed: None,
             marks: BTreeMap::new(),
+            problems: Default::default(),
             checkout: None,
             changed_dirs: HashSet::new(),
             error: None,
@@ -480,6 +483,9 @@ impl Workspace {
     /// Lists the files of the shown view's repository when that changed, and opens the
     /// directories of its file once, so the tree shows where it is.
     pub(crate) fn sync_file_tree(&mut self, cx: &mut Context<Self>) {
+        let read = (self.tree.shown.as_ref())
+            .and_then(|(root, rev)| crate::hidden::root_at(root, rev.as_deref(), cx));
+        self.tree.problems.follow(read.as_deref(), cx);
         let Some((root, rev, path)) = self.tree_subject(cx) else {
             return;
         };
@@ -1272,10 +1278,16 @@ impl Workspace {
         let changed = mark.map(color).or_else(|| {
             (row.dir && self.tree.changed_dirs.contains(&row.path)).then_some(theme.warning)
         });
+        // Those in an open directory are at its files.
+        let problems = (!row.open).then(|| self.tree.problems.chip(&row.path, cx));
+        let problems = problems.flatten().map(|chip| chip.ml_auto().pl_2());
         let mark = mark.map(|m| {
             div()
                 .flex_none()
-                .ml_auto()
+                .map(|d| match problems.is_some() {
+                    true => d.pl_1p5(),
+                    false => d.ml_auto(),
+                })
                 .text_xs()
                 .text_color(color(m))
                 .child(m.to_string())
@@ -1354,6 +1366,7 @@ impl Workspace {
             .when_some(changed, |d, color| d.text_color(color));
         if row.dir {
             base.child(name)
+                .children(problems)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.tree.cursor = Some(path.clone());
                     window.focus(&this.tree_focus(cx), cx);
@@ -1362,6 +1375,7 @@ impl Workspace {
                 .into_any_element()
         } else {
             base.child(name)
+                .children(problems)
                 .children(mark)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_from_tree(path.clone(), window, cx)

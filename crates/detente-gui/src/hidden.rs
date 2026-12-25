@@ -57,15 +57,20 @@ fn clean(dir: PathBuf, cx: &App) {
 /// The directory a language server reads the files of `repo` in revision `rev` in: the work
 /// tree when `None`, and the hidden tree of a commit that has one.
 pub fn root(repo: &Repo, rev: Option<&str>, cx: &App) -> Option<PathBuf> {
+    root_at(repo.root(), rev, cx)
+}
+
+/// [`root`] of the repository at `work_tree`.
+pub(crate) fn root_at(work_tree: &Path, rev: Option<&str>, cx: &App) -> Option<PathBuf> {
     let Some(rev) = rev else {
-        return Some(repo.root().to_owned());
+        return Some(work_tree.to_owned());
     };
     let trees = cx.try_global::<HiddenTrees>()?;
     // Asked each frame and poll: mostly there are none.
     if trees.held.is_empty() {
         return None;
     }
-    let held = trees.held.get(&(repo.root().to_owned(), rev.to_owned()))?;
+    let held = trees.held.get(&(work_tree.to_owned(), rev.to_owned()))?;
     Some(held.tree.root().to_owned())
 }
 

@@ -3518,6 +3518,9 @@ fn lines_changed_since_head_are_marked_and_stepped_through(cx: &mut TestAppConte
     let added = (MarkKind::Added, 3..4);
     let removed = (MarkKind::Removed, 6..6);
     assert_eq!(marks(&view, cx), [changed, added, removed]);
+    // Beside the scrollbar too, a removed line as a place.
+    let beside = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.changes_marked(cx));
+    assert_eq!(beside(cx), [2..3, 6..9, 14..14]);
 
     let line =
         |cx: &mut VisualTestContext| view.read_with(cx, |v, _| (v.location.line, v.status.clone()));

@@ -1101,6 +1101,107 @@ fn stepping_goes_through_the_errors_and_warnings_of_every_file(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn lists_of_files_count_their_errors_and_warnings(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let d = dir.path();
+    std::fs::create_dir_all(d.join("src/deep")).unwrap();
+    std::fs::write(d.join("src/deep/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(d.join("src/b.rs"), "fn b() {}\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "two"]);
+    std::fs::write(d.join("src/b.rs"), "fn b() { c() }\n").unwrap();
+    std::fs::write(d.join("main.rs"), "fn main() { helper() }\n").unwrap();
+    let root: PathBuf = repo.root().to_owned();
+    // Each notification publishes for one file: opening one for a file in a directory, saving
+    // one for main.rs, and changing one for the first, which has none left.
+    let (servers, _) = fakes(|root, method| {
+        let (file, diagnostics) = match method {
+            "textDocument/didOpen" => (
+                "src/b.rs",
+                json!([
+                    diagnostic(0, 9, 10, 1, "no `c`"),
+                    diagnostic(0, 3, 4, 2, "unused"),
+                    diagnostic(0, 9, 10, 4, "a hint"),
+                ]),
+            ),
+            "textDocument/didSave" => ("main.rs", json!([diagnostic(0, 3, 7, 2, "unused")])),
+            "textDocument/didChange" => ("src/b.rs", json!([])),
+            _ => return Value::Null,
+        };
+        json!({
+            "method": "textDocument/publishDiagnostics",
+            "params": {"uri": file_uri(&root.join(file)), "diagnostics": diagnostics},
+        })
+    });
+    cx.update(detente_gui::init);
+    let global = LanguageServers(servers.clone());
+    cx.update(|cx| cx.set_global(global));
+    let open = Command::OpenDiff {
+        repo: d.to_path_buf(),
+        path: None,
+        base: None,
+        rev: None,
+        pane: None,
+    };
+    assert!(run(cx, open).is_ok());
+    wait_running(&servers, &root, "main.rs");
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let diff = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    poll(vcx, &client, 1);
+
+    // The changed files beside the diff.
+    let of = |vcx: &mut VisualTestContext, path: &str| {
+        vcx.update(|_, cx| diff.read(cx).file_problems.of(Path::new(path)))
+    };
+    assert_eq!(of(vcx, "src/b.rs"), (1, 1));
+    assert_eq!(of(vcx, "main.rs"), (0, 0));
+    assert!(vcx.debug_bounds("problems-src/b.rs").is_some());
+    assert!(vcx.debug_bounds("problems-main.rs").is_none());
+
+    // The file tree has them at the closed directory a file is in, and at the file once it is
+    // open.
+    let open = Command::Open {
+        repo: d.to_path_buf(),
+        path: "main.rs".into(),
+        lines: None,
+        rev: None,
+        pane: None,
+    };
+    assert!(run(cx, open).is_ok());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    poll(vcx, &client, 1);
+    let tree = |vcx: &mut VisualTestContext, path: &str| {
+        vcx.update(|_, cx| w.workspace.read(cx).tree.problems.of(Path::new(path)))
+    };
+    assert_eq!(tree(vcx, "src"), (1, 1));
+    assert_eq!(tree(vcx, "src/deep"), (0, 0));
+    assert!(vcx.debug_bounds("problems-src").is_some());
+    assert!(vcx.debug_bounds("problems-src/b.rs").is_none());
+    let src = vcx.debug_bounds("tree-src").expect("the directory");
+    vcx.simulate_click(src.center(), Default::default());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("problems-src").is_none());
+    assert!(vcx.debug_bounds("problems-src/b.rs").is_some());
+
+    // They follow what the server publishes.
+    client.saved(Path::new("main.rs")).unwrap();
+    poll(vcx, &client, 2);
+    assert_eq!(tree(vcx, "main.rs"), (0, 1));
+    assert!(vcx.debug_bounds("problems-main.rs").is_some());
+    vcx.update(|window, cx| {
+        let view = w.workspace.read(cx).active_view().unwrap();
+        let view = view.code().expect("the file").clone();
+        let editor = view.read(cx).editor.clone();
+        editor.update(cx, |state, cx| state.replace("// ", window, cx));
+    });
+    poll(vcx, &client, 3);
+    assert_eq!(tree(vcx, "src"), (0, 0));
+    assert!(vcx.debug_bounds("problems-src/b.rs").is_none());
+}
+
+#[gpui::test]
 fn problems_need_a_running_server(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     std::fs::write(dir.path().join("README"), "notes\n").unwrap();

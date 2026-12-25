@@ -3,6 +3,7 @@
 //! none answers.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
@@ -12,8 +13,14 @@ use detente_core::command::{Command, Diagnostic, Outcome, SourcePlace, SymbolAsk
 use detente_core::git::Repo;
 use detente_core::lsp::{Client, DiskState, Problem, Servers, State, changes_since, language_of};
 use detente_core::navigate::Location;
+use gpui::assets::IconName;
 use gpui::component::input::{HoverProvider, Rope};
-use gpui::{App, AppContext, AsyncApp, Global, Task, Window};
+use gpui::component::tooltip::Tooltip;
+use gpui::component::{ActiveTheme, Icon, Sizable, h_flex};
+use gpui::{
+    App, AppContext, AsyncApp, Div, Global, InteractiveElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Task, Window,
+};
 use lsp_types::DiagnosticSeverity;
 
 /// How long a definition or reference request waits for the server before searching instead.
@@ -477,6 +484,80 @@ pub fn problems(root: &Path, cx: &App) -> Option<Vec<Problem>> {
     Some(problems)
 }
 
+/// How many errors and warnings the servers of a work tree published for each of its files, for a
+/// list of files to show (NAVIGA-10).
+#[derive(Debug, Default, Clone)]
+pub struct FileProblems {
+    counts: BTreeMap<PathBuf, (usize, usize)>,
+    /// The work tree, and its servers with how many times each had published.
+    from: Option<(PathBuf, Vec<(usize, u64)>)>,
+}
+
+impl FileProblems {
+    /// Counts those of the work tree at `root` again when its servers published since. True when
+    /// a file's changed.
+    pub(crate) fn follow(&mut self, root: Option<&Path>, cx: &App) -> bool {
+        let clients = root
+            .zip(servers(cx))
+            .map_or(Vec::new(), |(root, servers)| servers.clients(root));
+        let mut published: Vec<(usize, u64)> = (clients.iter())
+            .map(|client| (Arc::as_ptr(client) as usize, client.published()))
+            .collect();
+        published.sort_unstable();
+        let from = root.map(|root| (root.to_owned(), published));
+        if self.from == from {
+            return false;
+        }
+        self.from = from;
+        let mut counts: BTreeMap<PathBuf, (usize, usize)> = BTreeMap::new();
+        for (path, (errors, warnings)) in clients.iter().flat_map(|c| c.problem_counts()) {
+            if errors + warnings > 0 {
+                let of = counts.entry(path).or_default();
+                *of = (of.0 + errors, of.1 + warnings);
+            }
+        }
+        let changed = self.counts != counts;
+        self.counts = counts;
+        changed
+    }
+
+    /// The errors and warnings of `path`, or for a directory, of the files below it.
+    pub fn of(&self, path: &Path) -> (usize, usize) {
+        (self.counts.range(path.to_owned()..))
+            .take_while(|(file, _)| file.starts_with(path))
+            .fold((0, 0), |sum, (_, of)| (sum.0 + of.0, sum.1 + of.1))
+    }
+
+    /// The errors and warnings of `path` for its row in a list: how many errors there are, or
+    /// with none how many warnings, and both on hover.
+    pub(crate) fn chip(&self, path: &Path, cx: &App) -> Option<Stateful<Div>> {
+        let (errors, warnings) = self.of(path);
+        let (icon, count, color) = match (errors, warnings) {
+            (0, 0) => return None,
+            (0, warnings) => (IconName::TriangleAlert, warnings, cx.theme().warning),
+            (errors, _) => (IconName::CircleX, errors, cx.theme().danger),
+        };
+        let all = [(errors, "error"), (warnings, "warning")];
+        let all: Vec<String> = (all.into_iter())
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, what)| plural(n, what))
+            .collect();
+        let all = all.join(", ");
+        let name = SharedString::from(format!("problems-{}", path.display()));
+        let chip = h_flex()
+            .id(name.clone())
+            .debug_selector(move || name.to_string())
+            .flex_none()
+            .gap_0p5()
+            .text_xs()
+            .text_color(color)
+            .child(Icon::from(icon).xsmall())
+            .child(count.to_string())
+            .tooltip(move |window, cx| Tooltip::new(all.clone()).build(window, cx));
+        Some(chip)
+    }
+}
+
 /// A problem as the picker lists it: its severity and the first line of its message.
 pub fn problem_label(problem: &Problem) -> String {
     let message = problem.message.lines().next().unwrap_or_default();
@@ -505,7 +586,6 @@ pub fn severity_rank(severity: Option<DiagnosticSeverity>) -> u8 {
 
 /// How a severity is colored.
 pub fn severity_color(severity: Option<DiagnosticSeverity>, cx: &App) -> gpui::Hsla {
-    use gpui::component::ActiveTheme;
     let theme = cx.theme();
     match severity {
         Some(DiagnosticSeverity::ERROR) => theme.danger,
