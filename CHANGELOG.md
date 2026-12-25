@@ -101,6 +101,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A job's log opens at the first error of the step that failed, not where Actions says that it did, and reads
+  as on GitHub: titles, errors, and warnings are filled in place of their `##[error]` marks. `f8` and
+  `shift-f8` go through the errors and warnings. An agent's `get_check_log` has the same text.
+- A run lists its failed jobs first.
 - Long issues and pull request conversations scroll smoothly: only the comments in view are laid out and
   drawn.
 - A wrapped line in a diff goes on set in from the line's indent, as in files.

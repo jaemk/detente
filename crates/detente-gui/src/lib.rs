@@ -175,7 +175,8 @@ actions!(
         /// (NAVIGA-10).
         Problems,
         /// Go to the next error or warning the language servers reported, across the work tree's
-        /// files, or in a diff, on the shown file's rows (NAVIGA-10).
+        /// files, or in a diff, on the shown file's rows (NAVIGA-10). In a job's log, to the next
+        /// line that is one.
         NextProblem,
         /// Go to the previous error or warning.
         PreviousProblem,

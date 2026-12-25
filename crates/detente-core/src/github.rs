@@ -1668,11 +1668,6 @@ fn is_timestamp(word: &str) -> bool {
     bytes.len() >= 20 && bytes[4] == b'-' && bytes[10] == b'T' && word.ends_with('Z')
 }
 
-/// The line of a job's log (from 0) where its first error is, as Actions marks it.
-pub fn first_log_error(log: &str) -> Option<usize> {
-    log.lines().position(|line| line.contains("##[error]"))
-}
-
 /// The most a REST answer is read, in bytes: a job's log can be long.
 const REST_LIMIT: u64 = 20 << 20;
 
@@ -7454,7 +7449,6 @@ mod tests {
             "##[group]Run tests\ncargo test\n##[error]Process completed with exit code 1.\n\
              no stamp here\n"
         );
-        assert_eq!(first_log_error(&text), Some(2));
         let sent = asked.lock().unwrap().clone();
         let path = "/repos/o/r/actions/jobs/7/logs".to_owned();
         assert_eq!(sent, [(RestMethod::Get, path)]);

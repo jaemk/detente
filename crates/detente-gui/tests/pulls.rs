@@ -5438,7 +5438,10 @@ fn a_failed_actions_check_shows_its_log_at_the_first_error(cx: &mut TestAppConte
                 }
                 seen.lock().unwrap().push(path.to_owned());
                 let stamp = "2024-05-01T10:00:00.0000000Z";
-                let log = format!("{stamp} cargo test\n{stamp} ##[error]it failed\n");
+                let log = format!(
+                    "{stamp} ##[group]Run cargo test\n{stamp} ##[endgroup]\n\
+                     {stamp} warning: old\n{stamp} ##[error]it failed\n"
+                );
                 Ok(log.into_bytes())
             })))
         })))
@@ -5494,12 +5497,35 @@ fn a_failed_actions_check_shows_its_log_at_the_first_error(cx: &mut TestAppConte
         let editor = code.editor.read(cx);
         assert_eq!(
             editor.text().to_string(),
-            "cargo test\n##[error]it failed\n"
+            "Run cargo test\nwarning: old\nError: it failed\n"
         );
-        assert_eq!(editor.cursor_position().line, 1);
+        assert_eq!(editor.cursor_position().line, 2);
+        assert_eq!(code.problem_counts(cx), (1, 1));
+        assert_eq!(code.problems_marked(cx).len(), 2);
         assert_eq!(code.title(), "detente: test - linux.log (read-only)");
     });
     assert!(vcx.debug_bounds("outside-path").is_some());
+
+    // Its errors and warnings are gone through and listed as a file's are.
+    let code = |cx: &gpui::App| match w.workspace.read(cx).active_view() {
+        Some(detente_gui::workspace::View::Code(code)) => code.clone(),
+        _ => panic!("not a code view"),
+    };
+    let line = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| code(cx).read(cx).editor.read(cx).cursor_position().line)
+    };
+    vcx.dispatch_action(detente_gui::NextProblem);
+    assert_eq!(line(vcx), 1);
+    vcx.dispatch_action(detente_gui::NextProblem);
+    assert_eq!(line(vcx), 2);
+    vcx.dispatch_action(detente_gui::Problems);
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let code = code(cx).read(cx);
+        assert_eq!(code.previews, ["warning: old", "error: it failed"]);
+        assert_eq!(code.choices_title, "2 problems: 1 error, 1 warning");
+    });
 }
 
 #[gpui::test]

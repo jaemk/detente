@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::command::{self, Command, Layout, Lines, Outcome, Style, Target};
 use crate::github;
+use crate::job_log::JobLog;
 use crate::settings::{LinksTo, Settings};
 
 /// The protocol version answered when the client asks for none.
@@ -838,13 +839,13 @@ impl<'a> Server<'a> {
         let job = check.job.ok_or_else(|| {
             format!("{name}: not a GitHub Actions job, so it has no log to read (see its url)")
         })?;
-        let log = client.check_log(&pull.repository, job)?;
+        let log = JobLog::new(&client.check_log(&pull.repository, job)?);
         Ok(json!({
             "name": check.name,
             "state": check.state,
             "url": check.url,
-            "total_lines": log.lines().count(),
-            "first_error_line": github::first_log_error(&log).map(|at| at + 1),
+            "total_lines": log.text.lines().count(),
+            "first_error_line": log.first_error.map(|at| at + 1),
             "log": log_excerpt(&log, lines),
         }))
     }
@@ -1510,13 +1511,13 @@ impl<'a> Server<'a> {
 
 /// At most `lines` of the lines of a job's log: those around its first error and the last
 /// ones, saying how many are left out between them.
-fn log_excerpt(log: &str, lines: usize) -> String {
-    let all: Vec<&str> = log.lines().collect();
+fn log_excerpt(log: &JobLog, lines: usize) -> String {
+    let all: Vec<&str> = log.text.lines().collect();
     let total = all.len();
     if total <= lines {
         return all.join("\n");
     }
-    let error = github::first_log_error(log);
+    let error = log.first_error;
     let tail = if error.is_some() { lines / 2 } else { lines };
     // The last lines, and before them those around the error.
     let mut end = total - tail;
@@ -3597,7 +3598,7 @@ mod tests {
         );
         assert_eq!(
             read["log"],
-            "... 28 lines left out ...\nline 29\n##[error]boom\nline 31\nline 32\n\
+            "... 28 lines left out ...\nline 29\nError: boom\nline 31\nline 32\n\
              ... 64 lines left out ...\nline 97\nline 98\nline 99\nline 100"
         );
         assert_eq!(asked.lock().unwrap()[0], "/repos/o/n/actions/jobs/41/logs");
@@ -3614,13 +3615,14 @@ mod tests {
     #[test]
     fn a_log_s_excerpt_keeps_its_end_and_its_error() {
         let log: String = (1..=10).map(|n| format!("{n}\n")).collect();
-        assert_eq!(log_excerpt(&log, 3), "... 7 lines left out ...\n8\n9\n10");
-        assert_eq!(log_excerpt(&log, 20), log.trim_end());
+        let excerpt = |log: &str, lines| log_excerpt(&JobLog::new(log), lines);
+        assert_eq!(excerpt(&log, 3), "... 7 lines left out ...\n8\n9\n10");
+        assert_eq!(excerpt(&log, 20), log.trim_end());
         // The error's lines reach the last ones: one block.
-        let near = log.replace("8\n", "##[error]\n");
+        let near = log.replace("8\n", "##[error]no\n");
         assert_eq!(
-            log_excerpt(&near, 4),
-            "... 6 lines left out ...\n7\n##[error]\n9\n10"
+            excerpt(&near, 4),
+            "... 6 lines left out ...\n7\nError: no\n9\n10"
         );
     }
 

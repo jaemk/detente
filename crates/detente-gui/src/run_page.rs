@@ -69,6 +69,8 @@ impl RunAct {
 pub struct RunTab {
     repo: Repo,
     pub repository: Repository,
+    /// Whether the repository is not on disk: the page then says which it is.
+    apart: bool,
     pub id: u64,
     pub(crate) focus: FocusHandle,
     /// Whether it is its pane's shown tab: it is read again only then.
@@ -105,6 +107,7 @@ impl RunTab {
         cx: &mut Context<Self>,
     ) -> Self {
         RunTab {
+            apart: detente_core::stand_in::is(&repo),
             repo,
             repository,
             id,
@@ -188,7 +191,9 @@ impl RunTab {
             let _ = this.update(cx, |this, cx| {
                 this.reading = false;
                 match read {
-                    Ok((page, writes)) => {
+                    Ok((mut page, writes)) => {
+                        // As a pull request's checks are listed: what failed is why one looks.
+                        (page.jobs).sort_by_key(|job| crate::diff::check_rank(&job.state));
                         this.page = Some(page);
                         this.writes = Some(writes);
                         // What was asked about may have been decided meanwhile.
@@ -433,6 +438,7 @@ impl RunTab {
             .gap_y_1()
             .text_sm()
             .text_color(muted)
+            .children(self.apart.then(|| fact(None, self.repository.to_string())))
             .child(workflow)
             .children(event.map(|event| fact(None, event)))
             .children(pulls)
@@ -710,8 +716,8 @@ fn without_jobs(page: &RunPage) -> Option<&'static str> {
     Some(match (run.going(), run.failed()) {
         (true, _) => "No job has started yet.",
         (_, true) => {
-            "It failed before any job started: its workflow file is likely invalid. GitHub's page \
-             says where."
+            "It failed before any job started: its workflow file may be invalid. GitHub's page \
+             says why."
         }
         _ => "It ran no jobs.",
     })
