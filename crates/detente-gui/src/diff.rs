@@ -2678,13 +2678,47 @@ impl DiffView {
         cx.notify();
     }
 
-    /// The diagnostic on the cursor's row: the one under the caret, else the most severe.
+    /// The diagnostic on the cursor's row: the most severe under the caret, else of the row.
     pub fn problem(&self) -> Option<&RowProblem> {
         let on_row = || self.problems.iter().filter(|p| p.row == self.cursor);
+        let rank = |p: &&RowProblem| crate::lsp::severity_rank(p.severity);
         let caret = self.caret().map(|(_, at)| at);
         caret
-            .and_then(|at| on_row().find(|p| p.columns.contains(&at) || p.columns.end == at))
-            .or_else(|| on_row().min_by_key(|p| crate::lsp::severity_rank(p.severity)))
+            .and_then(|at| {
+                let under = |p: &&RowProblem| p.columns.contains(&at) || p.columns.end == at;
+                on_row().filter(under).min_by_key(rank)
+            })
+            .or_else(|| on_row().min_by_key(rank))
+    }
+
+    /// Goes to the next row with an error or a warning, or the previous one, going around at the
+    /// ends. With neither, to a row with another diagnostic.
+    pub fn step_problem(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = |at_least: u8| {
+            let severe = |p: &&RowProblem| crate::lsp::severity_rank(p.severity) <= at_least;
+            let mut rows: Vec<usize> = (self.problems.iter().filter(severe))
+                .map(|p| p.row)
+                .collect();
+            rows.sort_unstable();
+            rows.dedup();
+            rows
+        };
+        let mut found = rows(1);
+        if found.is_empty() {
+            found = rows(u8::MAX);
+        }
+        let at = self.cursor;
+        let next = match forward {
+            true => found.iter().find(|&&row| row > at).or(found.first()),
+            false => found.iter().rfind(|&&row| row < at).or(found.last()),
+        };
+        match next {
+            Some(&row) => self.move_to(row, window, cx),
+            None => {
+                self.status = Some("no problems in this file".into());
+                cx.notify();
+            }
+        }
     }
 
     /// Where byte `at` of row `row`'s line is for a language server, when one reads the diff's
@@ -3804,11 +3838,13 @@ impl DiffView {
                 let after = at + next.len_utf8();
                 Some(self.shown_offset(line, at)..self.shown_offset(line, after))
             });
-        // The language server's diagnostics are underlined, on the new version's side.
-        let problems: Vec<_> = self
-            .problems
-            .iter()
+        // The language server's diagnostics are underlined, on the new version's side: the most
+        // severe last, over the others.
+        let mut problems: Vec<&RowProblem> = (self.problems.iter())
             .filter(|p| p.row == row && id != "left-text")
+            .collect();
+        problems.sort_by_key(|p| std::cmp::Reverse(crate::lsp::severity_rank(p.severity)));
+        let problems: Vec<_> = (problems.into_iter())
             .filter_map(|p| {
                 let start = self.shown_offset(line, p.columns.start).min(text.len());
                 let end = self.shown_offset(line, p.columns.end).min(text.len());
@@ -4640,6 +4676,12 @@ impl Render for DiffView {
                 this.move_by(-(PAGE as isize), window, cx)
             }))
             .on_action(cx.listener(|this, _: &NextChange, window, cx| this.next_change(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::NextProblem, window, cx| {
+                this.step_problem(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::PreviousProblem, window, cx| {
+                this.step_problem(false, window, cx);
+            }))
             .on_action(
                 cx.listener(|this, _: &PreviousChange, window, cx| {
                     this.previous_change(window, cx)

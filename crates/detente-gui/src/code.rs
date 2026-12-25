@@ -15,7 +15,7 @@ use detente_core::matching::{Matcher, Matching};
 use detente_core::navigate::{Declared, Location, word_at};
 use detente_core::within::Within;
 
-use gpui::base::input::{DiagnosticEntry, DiagnosticSeverity, RopeExt};
+use gpui::base::input::RopeExt;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{
     self, DefinitionProvider, Editor, EditorState, GutterDecoration, GutterDecorationCollection,
@@ -37,6 +37,7 @@ pub mod history;
 mod notes;
 pub(crate) mod occurrences;
 mod preview;
+mod problems;
 pub mod refactor;
 pub mod replace;
 pub(crate) mod server;
@@ -339,6 +340,8 @@ struct Decorations {
     bands: Rc<Bands>,
     gutter: GutterDecorationCollection,
     ruler: OverviewRulerDecorationCollection,
+    /// The marks of the errors and warnings beside the scrollbar.
+    problems: OverviewRulerDecorationCollection,
     /// The label and color of each gutter bar, in the same order.
     labels: RefCell<Vec<(gpui::SharedString, Hsla)>>,
     /// The highlight of each gutter bar, in the same order: its range follows edits.
@@ -553,6 +556,8 @@ pub struct CodeView {
     /// Whether the text changed since the diagnostics were shown: the editor drops them on
     /// each edit, so they are shown again, whether or not the server publishes anew.
     diagnostics_stale: bool,
+    /// The errors and warnings last shown.
+    problem_tally: (usize, usize),
     /// After [`CodeView::show`] goes to a line: where it left the cursor, and where the cursor
     /// goes on the next frames. The editor scrolls only as far as the cursor, so passing
     /// through a line below the target keeps the lines after it in view.
@@ -785,6 +790,7 @@ impl CodeView {
                 bands: bands.clone(),
                 gutter,
                 ruler: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
+                problems: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
                 labels: RefCell::default(),
                 ids: RefCell::default(),
             }
@@ -855,6 +861,7 @@ impl CodeView {
             lsp_synced: false,
             diagnostics_shown: None,
             diagnostics_stale: false,
+            problem_tally: (0, 0),
             settling: None,
             // The editor's default.
             wrapped: true,
@@ -922,102 +929,6 @@ impl CodeView {
         code
     }
 
-    /// Gives the file's language server the shown text when it changed, and shows the
-    /// diagnostics it last published for the file when they are new (NAVIGA-10).
-    pub fn check_diagnostics(&mut self, cx: &mut Context<Self>) {
-        self.read_server_state(cx);
-        // A library's problems are not the user's, and its server has it once it is asked about
-        // a symbol there.
-        if self.unreadable.is_some() || self.outside().is_some() {
-            return;
-        }
-        let path = self.shown.borrow().clone();
-        let Some(root) = self.server_root(cx) else {
-            // The server on the pull request was stopped, or reads a newer head.
-            if self.diagnostics_shown.take().is_some() {
-                self.lsp_synced = false;
-                self.show_diagnostics(Vec::new(), cx);
-            }
-            return;
-        };
-        let Some(client) = crate::lsp::running(&root, &path, cx) else {
-            // A server that ran for the file stopped: it starts again, and is given the text
-            // once it runs. One that stops before it publishes is not started again.
-            if self.diagnostics_shown.take().is_some() {
-                self.lsp_synced = false;
-                crate::lsp::start(&root, &path, cx);
-            }
-            return;
-        };
-        // A server restarted elsewhere has not been given the file.
-        if !self.lsp_synced || !client.is_open(&path) {
-            self.lsp_synced = true;
-            self.diagnostics_stale = true;
-            let text = self.editor.read(cx).text().to_string();
-            let (client, path) = (client.clone(), path.clone());
-            cx.background_spawn(async move {
-                if let Err(error) = client.sync(&path, &text) {
-                    log::debug!("language server: {error}");
-                }
-            })
-            .detach();
-        }
-        let shown = Some((path.clone(), client.published()));
-        if self.diagnostics_shown == shown && !self.diagnostics_stale {
-            return;
-        }
-        let text = self.editor.read(cx).text().to_string();
-        // Only diagnostics of this text: another view of the file may have given the server
-        // its own, or this view's is still on its way.
-        if !client.holds(&path, &text) {
-            return;
-        }
-        self.diagnostics_shown = shown;
-        self.diagnostics_stale = false;
-        let found = client.diagnostics(&path, &text);
-        self.show_diagnostics(found, cx);
-    }
-
-    fn show_diagnostics(&mut self, found: Vec<lsp_types::Diagnostic>, cx: &mut Context<Self>) {
-        self.editor.update(cx, |state, cx| {
-            let text = state.text().clone();
-            if let Some(diagnostics) = state.diagnostics_mut() {
-                diagnostics.reset(&text);
-                diagnostics.extend(found);
-            }
-            cx.notify();
-        });
-        cx.notify();
-    }
-
-    /// The diagnostic under the mouse, else the one at the cursor.
-    pub fn problem(&self, cx: &App) -> Option<DiagnosticEntry> {
-        let editor = self.editor.read(cx);
-        if let Some(hovered) = editor.diagnostic_popover() {
-            return Some((*hovered).clone());
-        }
-        let cursor = editor.cursor();
-        editor
-            .diagnostics()?
-            .iter()
-            .find(|d| d.range.contains(&cursor) || d.range.end == cursor)
-            .cloned()
-    }
-
-    /// The shown file's errors and warnings.
-    pub fn problem_counts(&self, cx: &App) -> (usize, usize) {
-        let Some(diagnostics) = self.editor.read(cx).diagnostics() else {
-            return (0, 0);
-        };
-        diagnostics
-            .iter()
-            .fold((0, 0), |(e, w), d| match d.severity {
-                DiagnosticSeverity::Error => (e + 1, w),
-                DiagnosticSeverity::Warning => (e, w + 1),
-                _ => (e, w),
-            })
-    }
-
     /// The text of `path` as going there shows it: the editor's for the shown file, the
     /// unsaved edits of one left with them, else the revision's or the disk's.
     fn text_of(&self, path: &Path, cx: &App) -> Option<String> {
@@ -1043,36 +954,6 @@ impl CodeView {
         self.choices_title = self.status.clone();
         self.found_query.clear();
         self.list(choices, None, cx);
-    }
-
-    /// Lists the diagnostics the revision's language servers published in the picker, each
-    /// with its severity and message (NAVIGA-10).
-    pub fn show_problems(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(root) = self.server_root(cx) else {
-            self.status = "no language server reads this revision".into();
-            cx.notify();
-            return;
-        };
-        let Some(problems) = crate::lsp::problems(&root, cx) else {
-            self.status = "no language server is running".into();
-            cx.notify();
-            return;
-        };
-        if problems.is_empty() {
-            self.status = "no problems".into();
-            cx.notify();
-            return;
-        }
-        let labels: Vec<String> = problems.iter().map(crate::lsp::problem_label).collect();
-        let title = crate::lsp::problem_counts(&problems);
-        self.close_find();
-        self.found_query.clear();
-        let places = problems.into_iter().map(|p| p.location).collect();
-        self.list(places, Some(labels), cx);
-        window.focus(&self.picker, cx);
-        self.status = title.clone();
-        self.choices_title = title;
-        cx.notify();
     }
 
     /// The identifier at the editor's cursor.
@@ -2657,6 +2538,7 @@ impl CodeView {
                     self.vim_text_replaced();
                     self.lsp_synced = false;
                     self.diagnostics_shown = None;
+                    self.decorations.problems.set(Vec::new(), cx);
                     self.bookmarks.replaced();
                     self.decorate(cx);
                     if let Some(root) = root.filter(|_| to.path.is_relative()) {
@@ -3253,8 +3135,8 @@ impl Render for CodeView {
         let painted = relative || self.first_line > 0;
         let number_gap = px(NUMBER_GAP) + self.extra_digits_width(window, cx);
         let mode = self.vim_mode(cx);
-        let problem = self.problem(cx);
-        let (errors, warnings) = self.problem_counts(cx);
+        let problem = self.problem_line(cx);
+        let problems = self.problems_chip(cx);
         let server = self.server_chip(cx);
         let contexts = self.key_contexts(cx);
         let scratch = self.scratch;
@@ -3413,28 +3295,7 @@ impl Render for CodeView {
                 self.rename_prompt()
                     .map(|prompt| div().px_2().border_t_1().border_color(border).child(prompt)),
             )
-            .children(problem.map(|problem| {
-                let (label, color) = severity(problem.severity, cx);
-                let source = problem
-                    .source
-                    .as_ref()
-                    .map(|s| format!(" ({s})"))
-                    .unwrap_or_default();
-                h_flex()
-                    .px_2()
-                    .py_1()
-                    .gap_2()
-                    .items_start()
-                    .border_t_1()
-                    .border_color(border)
-                    .child(div().flex_none().text_color(color).child(label))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(format!("{}{source}", problem.message)),
-                    )
-            }))
+            .children(problem)
             .child(
                 crate::chrome::status_bar(cx)
                     .child(div().min_w_0().truncate().child(match mode {
@@ -3448,39 +3309,28 @@ impl Render for CodeView {
                             .child(format!("searching for {name}..."))
                     }))
                     .child({
-                        let plural = |n: usize, what: &str| match n {
-                            1 => format!("1 {what}"),
-                            n => format!("{n} {what}s"),
-                        };
-                        let (danger, warning) = (cx.theme().danger, cx.theme().warning);
-                        let place = h_flex()
-                            .gap_3()
-                            .children(server)
-                            .when(errors > 0, |d| {
-                                d.child(div().text_color(danger).child(plural(errors, "error")))
-                            })
-                            .when(warnings > 0, |d| {
-                                d.child(
-                                    div().text_color(warning).child(plural(warnings, "warning")),
-                                )
-                            })
-                            .when(shown, |d| {
-                                d.child(
-                                    div()
-                                        .id("cursor-position")
-                                        .text_color(muted)
-                                        .cursor_pointer()
-                                        .hover(|d| d.text_color(fg))
-                                        .child(self.position_text(cx))
-                                        .tooltip(|window, cx| {
-                                            gpui::component::tooltip::Tooltip::new("Go to Line")
-                                                .build(window, cx)
-                                        })
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.go_to_line_start(window, cx)
-                                        })),
-                                )
-                            });
+                        let place =
+                            h_flex()
+                                .gap_3()
+                                .children(server)
+                                .children(problems)
+                                .when(shown, |d| {
+                                    d.child(
+                                        div()
+                                            .id("cursor-position")
+                                            .text_color(muted)
+                                            .cursor_pointer()
+                                            .hover(|d| d.text_color(fg))
+                                            .child(self.position_text(cx))
+                                            .tooltip(|window, cx| {
+                                                gpui::component::tooltip::Tooltip::new("Go to Line")
+                                                    .build(window, cx)
+                                            })
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.go_to_line_start(window, cx)
+                                            })),
+                                    )
+                                });
                         crate::chrome::status_end(place, self.kind, cx)
                     }),
             )
@@ -3536,6 +3386,12 @@ impl CodeView {
             }))
             .on_action(cx.listener(|this, _: &crate::Problems, window, cx| {
                 this.show_problems(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::NextProblem, window, cx| {
+                this.step_problem(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::PreviousProblem, window, cx| {
+                this.step_problem(false, window, cx);
             }))
             .when(self.server.is_some(), |d| {
                 d.on_action(
@@ -3662,17 +3518,6 @@ impl CodeView {
                 },
                 muted,
             ))
-    }
-}
-
-/// How a diagnostic's severity is named and colored.
-fn severity(severity: DiagnosticSeverity, cx: &App) -> (&'static str, Hsla) {
-    let theme = cx.theme();
-    match severity {
-        DiagnosticSeverity::Error => ("error", theme.danger),
-        DiagnosticSeverity::Warning => ("warning", theme.warning),
-        DiagnosticSeverity::Info => ("info", theme.info),
-        DiagnosticSeverity::Hint => ("hint", theme.muted_foreground),
     }
 }
 

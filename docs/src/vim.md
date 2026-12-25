@@ -37,6 +37,7 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `ctrl-o ctrl-i` | back and forward through jumps |
 | `gd` | go to definition |
 | `K` | show the hover at the cursor |
+| `] d`, `[ d` | next and previous error or warning of the language servers |
 | `] a`, `[ a` | next and previous agent activity |
 | `i`, `a` | insert before or after the cursor |
 | `gi` | insert where insert mode was last left |
@@ -120,7 +121,7 @@ Vim's keys come before the window's: in vim mode `ctrl-w` starts a window comman
 
 ## Diff views
 
-While the view itself has the focus (not its filter or a comment box): `j k` move a row, `h l` the caret, `J K` extend the selection, `ctrl-d ctrl-u` and `ctrl-f ctrl-b` page, `ctrl-w` the window commands, `gg G` first and last row, `] c [ c` next and previous change, `] m [ m` next and previous changed declaration, `] f [ f` next and previous file, `] a [ a` through the activity, `gd` go to definition, and `y` copies the selected rows.
+While the view itself has the focus (not its filter or a comment box): `j k` move a row, `h l` the caret, `J K` extend the selection, `ctrl-d ctrl-u` and `ctrl-f ctrl-b` page, `ctrl-w` the window commands, `gg G` first and last row, `] c [ c` next and previous change, `] m [ m` next and previous changed declaration, `] f [ f` next and previous file, `] d [ d` next and previous error or warning, `] a [ a` through the activity, `gd` go to definition, and `y` copies the selected rows.
 
 ## Ex commands
 

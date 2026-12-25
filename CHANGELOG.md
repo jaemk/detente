@@ -74,6 +74,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The buttons that merge a pull request say how many commits they take, and into which branch.
 - Go > Go to Highlight... lists the lines you highlighted in the repository, with their notes or code.
 - The lists of commits (History, Compare With, a pull request's) find one by its author, date, or hash too.
+- `f8` and `shift-f8` in a file (Go > Next Problem, Previous Problem) go through the errors and warnings of
+  the language servers, across files. `alt-f8` and `alt-shift-f8` go through those of a diff's file.
+- Errors and warnings are marked beside a file's scrollbar. A click on their counts in the status bar lists
+  them all.
 
 ### Changed
 
@@ -107,6 +111,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The files marked viewed and the changes marked read in a work tree's diff are kept when detente quits.
 - The buttons that copy the sign in's code and the line that connects an agent say that they did.
 - The marks beside a diff shorter than the window are level with the lines they mark.
+- The list of problems colors their severities, and counts info and hints in its title.
 - The settings tab lists its sections beside them, says what each setting does, and has the theme and font
   sizes as buttons in place of lists.
 - The side panel's tab with the pull requests, issues, and runs is named GitHub.
@@ -189,6 +194,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   pages, and the list of key bindings no longer cite detente's own spec.
 - Menus showed only the first key of a sequence (`ctrl-k` for `ctrl-k ctrl-i`), and dimmed what the shown
   view does while the file tree had the keys.
+- An error with a hint at the same place (as rust-analyzer shows a compiler's help) was underlined as the
+  hint, and showed one of them. It is underlined as the error, with both messages.
 
 ## [0.16.0] - 2026-12-24
 

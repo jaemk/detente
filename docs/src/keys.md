@@ -66,6 +66,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-f12` | `PeekDefinition` | Show the definition of the identifier at the cursor below its line, without leaving the view. |
 | `f7` | `NextChange` | Go to the next change: of a diff, across files, or in a work tree file, of its changes from HEAD. |
 | `shift-f7` | `PreviousChange` | Go to the previous change. |
+| `f8` | `NextProblem` | Go to the next error or warning the language servers reported, across the work tree's files, or in a diff, on the shown file's rows. |
+| `shift-f8` | `PreviousProblem` | Go to the previous error or warning. |
 | `secondary-shift-m` | `Problems` | List the errors and warnings the work tree's language servers reported, by file. |
 | `secondary-k secondary-i` | `input::ShowHover` |  |
 | `secondary-shift-f` | `FindEverywhere` | Search the files and lines of the repository as one types, listing the results in a picker. |
@@ -180,6 +182,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `pageup` | `PageUp` | Move a diff's cursor up a page. |
 | `f8` | `NextFile` | Show the next file of a diff. |
 | `shift-f8` | `PreviousFile` | Show the previous file of a diff. |
+| `alt-f8` | `NextProblem` | Go to the next error or warning the language servers reported, across the work tree's files, or in a diff, on the shown file's rows. |
+| `alt-shift-f8` | `PreviousProblem` | Go to the previous error or warning. |
 | `alt-v` | `ToggleViewed` | Mark the shown file of a pull request or work tree diff viewed, or unviewed when it is. |
 | `alt-shift-v` | `MarkViewedAndNext` | Mark the shown file of a pull request or work tree diff viewed and show the next one not viewed. |
 | `alt-x` | `MarkChangeRead` | Mark the change at a diff's cursor, or those selected, read, and go to the file's next one that is not; after its last, mark the file viewed and show the next one not viewed. |
@@ -402,6 +406,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `m` | `vim::SetMark` | Set the mark of the letter typed next at the cursor (`m`). |
 | `'` | `vim::GoToMarkLine` | Go to the line of the mark of the letter typed next (`'`). |
 | ``` | `vim::GoToMark` | Go to the mark of the letter typed next (`` ` ``). |
+| `] d` | `NextProblem` | Go to the next error or warning the language servers reported, across the work tree's files, or in a diff, on the shown file's rows. |
+| `[ d` | `PreviousProblem` | Go to the previous error or warning. |
 | `] a` | `NextActivity` | Go to the next entry of the activity list. |
 | `[ a` | `PreviousActivity` | Go to the previous entry of the activity list. |
 | `v` | `vim::Visual` | Select from the cursor as it moves, or stop selecting (`v`). |
@@ -495,6 +501,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `[ f` | `PreviousFile` | Show the previous file of a diff. |
 | `] t` | `NextComment` | Go to a pull request's next unresolved thread, across files. |
 | `[ t` | `PreviousComment` | Go to a pull request's previous unresolved thread, across files. |
+| `] d` | `NextProblem` | Go to the next error or warning the language servers reported, across the work tree's files, or in a diff, on the shown file's rows. |
+| `[ d` | `PreviousProblem` | Go to the previous error or warning. |
 | `] a` | `NextActivity` | Go to the next entry of the activity list. |
 | `[ a` | `PreviousActivity` | Go to the previous entry of the activity list. |
 | `g d` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision. |

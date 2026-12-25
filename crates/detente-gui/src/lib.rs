@@ -173,6 +173,11 @@ actions!(
         /// List the errors and warnings the work tree's language servers reported, by file
         /// (NAVIGA-10).
         Problems,
+        /// Go to the next error or warning the language servers reported, across the work tree's
+        /// files, or in a diff, on the shown file's rows (NAVIGA-10).
+        NextProblem,
+        /// Go to the previous error or warning.
+        PreviousProblem,
         /// End the shown file's language server and start another (NAVIGA-8).
         RestartLanguageServer,
         /// Search the files and lines of the repository as one types, listing the results in a picker.
@@ -929,6 +934,9 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         // Alt and the arrows are the editor's, to move lines.
         KeyBinding::new("f7", NextChange, Some(CODE_CONTEXT)),
         KeyBinding::new("shift-f7", PreviousChange, Some(CODE_CONTEXT)),
+        // In a diff f8 goes to the next file.
+        KeyBinding::new("f8", NextProblem, Some(CODE_CONTEXT)),
+        KeyBinding::new("shift-f8", PreviousProblem, Some(CODE_CONTEXT)),
         KeyBinding::new(
             secondary("cmd-shift-m", "ctrl-shift-m"),
             Problems,
@@ -1067,6 +1075,8 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("pageup", PageUp, d),
         KeyBinding::new("f8", NextFile, d),
         KeyBinding::new("shift-f8", PreviousFile, d),
+        KeyBinding::new("alt-f8", NextProblem, d),
+        KeyBinding::new("alt-shift-f8", PreviousProblem, d),
         KeyBinding::new("alt-v", ToggleViewed, d),
         KeyBinding::new("alt-shift-v", MarkViewedAndNext, d),
         KeyBinding::new("alt-x", MarkChangeRead, d),
@@ -1489,6 +1499,8 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Next Change", NextChange),
                 MenuItem::action("Previous Change", PreviousChange),
+                MenuItem::action("Next Problem", NextProblem),
+                MenuItem::action("Previous Problem", PreviousProblem),
                 MenuItem::action("Other End of Moved Code", FollowMove),
                 MenuItem::action("Changed Declarations...", ChangedDeclarations),
                 MenuItem::action("Next Changed Declaration", NextDeclaration),

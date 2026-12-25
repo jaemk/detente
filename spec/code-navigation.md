@@ -221,22 +221,31 @@ Built: every 250 ms a code view of a work tree file whose server runs (NAVIGA-8)
 shown text when it changed (opened, edited, or read again from disk), unsaved edits included,
 and shows what the server last published for the file (`textDocument/publishDiagnostics`,
 `detente_core::lsp::Client::diagnostics`) as the editor's squiggles, colored by severity. An
-edit clears them until the server publishes again. The line above the status bar names the
-diagnostic under the mouse, else the one at the cursor (its severity, message, and source),
-and the status bar counts the file's errors and warnings (`CodeView::check_diagnostics`,
-`crates/detente-gui/tests/lsp.rs`). Saving a work tree file tells its server
+edit clears them until the server publishes again. Those of the same range are one: as severe as
+the most severe, with the messages of the others below its own (`lsp::joined`; rust-analyzer
+publishes a compiler's help as hints where its error is). The line above the status bar names the
+diagnostic under the mouse, else the most severe at the cursor (its severity, message, and source),
+and the status bar counts the file's errors and warnings, which a click lists. Each error and
+warning is marked beside the scrollbar, in a lane of its own
+(`crates/detente-gui/src/code/problems.rs`, `crates/detente-gui/tests/lsp.rs`). Saving a work tree file tells its server
 (`textDocument/didSave`), which some check the work tree on (rust-analyzer runs `cargo check`).
 
 Secondary-shift-m (`Problems`, View > Problems) lists every diagnostic the work tree's running
 servers published, in the definition picker by file and place, each as its severity and the
-first line of its message, titled with their count (`2 problems: 1 error, 1 warning`); enter
-goes to one. From a diff view it opens a code view at the first with the list. Without a
+first line of its message, the severity in its color, titled with how many there are of each
+(`3 problems: 1 error, 1 warning, 1 hint`); enter goes to one. From a diff view it opens a code view at the first with the list. Without a
 running server, or with nothing published, the status bar says so (`detente_core::lsp::Client::problems`,
 `crates/detente-gui/tests/lsp.rs`).
 
+F8 and shift-F8 (`NextProblem`, `PreviousProblem`, also in the Go menu; `] d` and `[ d` in vim mode)
+go to the next and the previous error or warning the servers published, by file and place, going
+around at the ends (`CodeView::step_problem`); with neither, through the info and hints. In a diff,
+where F8 goes to the next file, alt-F8 and alt-shift-F8 go through the shown file's rows
+(`DiffView::step_problem`).
+
 In a work tree diff the shown file's diagnostics are underlined on the rows of its lines (the
-new version's side), and the status bar shows the cursor's row's (the one under the caret, else
-the most severe) with its severity, message, and source. The diff gives the server the file from disk
+new version's side), and the status bar shows the cursor's row's (the most severe under the caret,
+else of the row) with its severity, message, and source. The diff gives the server the file from disk
 when no code view has it open, and reads what it published every 250ms
 (`detente_gui::diff::DiffView::check_diagnostics`, `crates/detente-gui/tests/lsp.rs`).
 

@@ -484,6 +484,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("m", SetMark, normal),
         KeyBinding::new("'", GoToMarkLine, normal),
         KeyBinding::new("`", GoToMark, normal),
+        KeyBinding::new("] d", crate::NextProblem, normal),
+        KeyBinding::new("[ d", crate::PreviousProblem, normal),
         // The agent's activity (WORKSP-10).
         KeyBinding::new("] a", crate::NextActivity, normal),
         KeyBinding::new("[ a", crate::PreviousActivity, normal),
@@ -546,6 +548,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("[ f", crate::PreviousFile, Some(DIFF_CONTEXT)),
         KeyBinding::new("] t", crate::NextComment, Some(DIFF_CONTEXT)),
         KeyBinding::new("[ t", crate::PreviousComment, Some(DIFF_CONTEXT)),
+        KeyBinding::new("] d", crate::NextProblem, Some(DIFF_CONTEXT)),
+        KeyBinding::new("[ d", crate::PreviousProblem, Some(DIFF_CONTEXT)),
         KeyBinding::new("] a", crate::NextActivity, Some(DIFF_CONTEXT)),
         KeyBinding::new("[ a", crate::PreviousActivity, Some(DIFF_CONTEXT)),
         KeyBinding::new("g d", crate::OpenInCode, Some(DIFF_CONTEXT)),

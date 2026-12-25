@@ -59,6 +59,8 @@ pub(super) struct Listed {
     digits: usize,
     /// Where the name starts in each choice's label, for declarations.
     names_at: Vec<usize>,
+    /// How severe each problem listed is, whose label starts with it.
+    pub(super) severities: Vec<Option<lsp_types::DiagnosticSeverity>>,
     /// Files whose path matched that are not listed.
     left: Vec<PathBuf>,
 }
@@ -296,6 +298,7 @@ impl CodeView {
         self.listed.rows.clear();
         self.listed.texts.clear();
         self.listed.names_at.clear();
+        self.listed.severities.clear();
         self.listed.left.clear();
     }
 
@@ -662,8 +665,17 @@ impl CodeView {
             };
             (0..at.min(label.len()), style)
         });
+        // A problem's severity is colored as its underline.
+        let severity = self.listed.severities.get(i).map(|&severity| {
+            let style = HighlightStyle {
+                color: Some(crate::lsp::severity_color(severity, cx)),
+                ..Default::default()
+            };
+            (0..crate::lsp::severity_name(severity).len(), style)
+        });
         let styles = kind
             .into_iter()
+            .chain(severity)
             .chain(fills.into_iter().map(|r| (r, fill)))
             .collect::<Vec<_>>();
         let plain = self.symboling || !self.actions.is_empty();
