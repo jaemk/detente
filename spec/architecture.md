@@ -76,7 +76,8 @@ install page until the app is installed somewhere, each step off the UI thread. 
 Cancel ends it. An error naming `detente auth login` for github.com (in the list panel, a
 pull request's header, or the window's notice) is shown without its commands and with a button
 that opens the panel. Once signed in, the connection is made anew (no token read before is
-used) and what failed for want of a token is read again. With `token = "gh"` or `"env"`,
+used) and what failed for want of a token is read again: the lists, and the pull requests, issues, and
+runs that are open. With `token = "gh"` or `"env"`,
 whose token a sign in would not change, the panel says so instead (tests in
 `crates/detente-gui/tests/sign_in.rs`).
 

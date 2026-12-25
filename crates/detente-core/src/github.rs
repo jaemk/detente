@@ -26,7 +26,9 @@ mod tasks;
 mod timeline;
 
 pub use about::{About, Deleted, HIDE_REASONS, Hiding, Linked, Milestone, Subscription};
-pub use actions::{ActionRun, Artifact, Gate, Job, RunFilter, RunPage, Runs, Step, Workflow};
+pub use actions::{
+    ActionRun, Artifact, Gate, Job, RUNS_LISTED, RunFilter, RunPage, Runs, Step, Workflow,
+};
 pub use details::{DETAILS, Details, fold_details};
 pub use inbox::{Notice, Subject};
 pub use installed::{Installed, Lacking};
@@ -3523,11 +3525,21 @@ impl Client {
             .ok_or_else(|| "GitHub did not say what it opened".into())
     }
 
-    /// Sets the title and description of the issue with node id `issue`.
-    pub fn update_issue(&mut self, issue: &str, title: &str, body: &str) -> Result<(), String> {
-        let query = "mutation($issue: ID!, $title: String!, $body: String!) { \
+    /// Sets the title and description of the issue with node id `issue`: each that is given.
+    pub fn update_issue(
+        &mut self,
+        issue: &str,
+        title: Option<&str>,
+        body: Option<&str>,
+    ) -> Result<(), String> {
+        let query = "mutation($issue: ID!, $title: String, $body: String) { \
              updateIssue(input: {id: $issue, title: $title, body: $body}) { clientMutationId } }";
-        let variables = json!({ "issue": issue, "title": title, "body": body });
+        let mut variables = json!({ "issue": issue });
+        for (name, value) in [("title", title), ("body", body)] {
+            if let Some(value) = value {
+                variables[name] = json!(value);
+            }
+        }
         self.graphql(query, variables).map(drop)
     }
 
@@ -6694,7 +6706,7 @@ mod tests {
         let repository = Repository::new("o", "n");
         client.close_issue("I_1", CloseReason::NotPlanned).unwrap();
         client.reopen_issue("I_1").unwrap();
-        client.update_issue("I_1", "New", "Text").unwrap();
+        client.update_issue("I_1", Some("New"), None).unwrap();
         let label = |id: &str, name: &str, color: &str| Label {
             id: id.into(),
             name: name.into(),
@@ -6714,7 +6726,8 @@ mod tests {
         assert!(query(2).contains("updateIssue("));
         assert_eq!(
             sent[2]["variables"],
-            json!({"issue": "I_1", "title": "New", "body": "Text"})
+            json!({"issue": "I_1", "title": "New"}),
+            "only what was changed"
         );
         assert_eq!(sent[3]["variables"]["after"], Value::Null);
         assert_eq!(sent[4]["variables"]["after"], "l1", "the next page");

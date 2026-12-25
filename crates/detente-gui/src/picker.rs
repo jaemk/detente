@@ -1,14 +1,19 @@
 //! Choosing the labels and people of an issue or pull request: the pill that adds or removes
-//! one, the list of those to add, and those chosen for one still being written.
+//! one, the list of those to add, those chosen for one still being written, and the changes sent
+//! to one on GitHub.
 
-use detente_core::github::{Label, Person, Repository};
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+use detente_core::github::{Client, Issue, Label, Person, PullRequest, Repository, Reviewer};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui::{
-    AnyElement, App, AppContext, Context, Div, ElementId, Entity, InteractiveElement, SharedString,
-    Stateful, Subscription, Task, Window, div, prelude::*, px,
+    AnyElement, App, AppContext, AsyncApp, Context, Div, ElementId, Entity, InteractiveElement,
+    SharedString, Stateful, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use crate::diff::GitHub;
@@ -106,6 +111,171 @@ pub(crate) fn assign_yourself<V: 'static>(
         .on_click(cx.listener(move |this, _, window, cx| click(this, window, cx)));
     let named = div().debug_selector(|| "assign-yourself".into());
     named.child(button).into_any_element()
+}
+
+/// A change to the labels, assignees, or reviewers of an issue or pull request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PeopleChange {
+    /// Adds or removes the label.
+    Label { label: Choice, add: bool },
+    /// Assigns or unassigns the user.
+    Assignee { user: Choice, add: bool },
+    /// Requests the user's review.
+    Reviewer { user: Choice },
+}
+
+impl PeopleChange {
+    /// The change that adds `choice` of `of`.
+    pub(crate) fn adding(of: Pick, choice: Choice) -> Self {
+        match of {
+            Pick::Label => PeopleChange::Label {
+                label: choice,
+                add: true,
+            },
+            Pick::Assignee => PeopleChange::Assignee {
+                user: choice,
+                add: true,
+            },
+            Pick::Reviewer => PeopleChange::Reviewer { user: choice },
+        }
+    }
+
+    /// What it changes, after "could not change".
+    pub(crate) fn what(&self) -> &'static str {
+        match self {
+            PeopleChange::Label { .. } => "the labels",
+            PeopleChange::Assignee { .. } => "the assignees",
+            PeopleChange::Reviewer { .. } => "the reviewers",
+        }
+    }
+
+    /// Shows it on `pull` before GitHub has it.
+    pub(crate) fn show_on_pull(&self, pull: &mut PullRequest) {
+        match self {
+            PeopleChange::Label { label, add } => {
+                pull.labels.retain(|l| l.id != label.id);
+                if *add {
+                    pull.labels.push(Label {
+                        id: label.id.clone(),
+                        name: label.name.clone(),
+                        color: label.color.clone().unwrap_or_default(),
+                    });
+                }
+            }
+            PeopleChange::Assignee { user, add } => {
+                pull.assignees.retain(|a| a.id != user.id);
+                if *add {
+                    pull.assignees.push(Person {
+                        id: user.id.clone(),
+                        login: user.name.clone(),
+                    });
+                }
+            }
+            PeopleChange::Reviewer { user } => {
+                let of_user = |r: &Reviewer| r.user_id.as_ref() == Some(&user.id);
+                let against = pull.reviewers.iter().any(|r| of_user(r) && r.against());
+                pull.reviewers.retain(|r| !of_user(r));
+                pull.reviewers.push(Reviewer {
+                    name: user.name.clone(),
+                    state: None,
+                    user_id: Some(user.id.clone()),
+                    still_against: against,
+                });
+            }
+        }
+    }
+
+    /// Shows it on `issue`, which has no reviewers, before GitHub has it.
+    pub(crate) fn show_on_issue(&self, issue: &mut Issue) {
+        match self {
+            PeopleChange::Label { label, add } => {
+                let color = label.color.clone().unwrap_or_default();
+                let of = (&label.id, [&label.name, &color]);
+                let lists = [&mut issue.labels, &mut issue.label_colors];
+                change_lists(&mut issue.label_ids, lists, of, *add);
+            }
+            PeopleChange::Assignee { user, add } => {
+                let of = (&user.id, [&user.name]);
+                let lists = [&mut issue.assignees];
+                change_lists(&mut issue.assignee_ids, lists, of, *add);
+            }
+            PeopleChange::Reviewer { .. } => {}
+        }
+    }
+
+    /// Makes it on GitHub, to the issue or pull request with node id `to`.
+    fn send(self, client: &mut Client, to: &str) -> Result<(), String> {
+        match self {
+            PeopleChange::Label { label, add } => client.set_labels(to, &[label.id], add),
+            PeopleChange::Assignee { user, add } => client.set_assignees(to, &[user.id], add),
+            PeopleChange::Reviewer { user } => client.request_review(to, &user.id),
+        }
+    }
+}
+
+/// Adds the one with node id `id` to `ids` and its `values` to the `lists` that go with it, or
+/// takes them out.
+fn change_lists<const N: usize>(
+    ids: &mut Vec<String>,
+    lists: [&mut Vec<String>; N],
+    (id, values): (&String, [&String; N]),
+    add: bool,
+) {
+    let at = ids.iter().position(|i| i == id);
+    if at.is_some() == add {
+        return;
+    }
+    if let Some(at) = at {
+        ids.remove(at);
+    } else {
+        ids.push(id.clone());
+    }
+    for (list, value) in lists.into_iter().zip(values) {
+        match at {
+            Some(at) if at < list.len() => drop(list.remove(at)),
+            Some(_) => {}
+            None => list.push(value.clone()),
+        }
+    }
+}
+
+/// The changes to one issue or pull request that wait for one being sent: several labels are
+/// picked faster than GitHub takes them.
+#[derive(Clone, Default)]
+pub(crate) struct Changes(Rc<RefCell<VecDeque<PeopleChange>>>);
+
+impl Changes {
+    /// Sends `change` after those that wait.
+    pub(crate) fn add(&self, change: PeopleChange) {
+        self.0.borrow_mut().push_back(change);
+    }
+
+    /// Sends those that wait to the issue or pull request with node id `to`, one after another,
+    /// also those added meanwhile. Fails with why the first that GitHub refused was, once the
+    /// others are sent. Nothing is awaited once the last is.
+    pub(crate) async fn send(
+        &self,
+        to: String,
+        client: impl Fn() -> Result<Client, String> + Clone + Send + 'static,
+        cx: &mut AsyncApp,
+    ) -> Result<(), String> {
+        let mut result = Ok(());
+        loop {
+            let Some(change) = self.0.borrow_mut().pop_front() else {
+                return result;
+            };
+            let what = change.what();
+            let (to, client) = (to.clone(), client.clone());
+            let sent = cx.update(|cx| {
+                crate::busy::spawn(format!("Changing {what}..."), cx, async move {
+                    change.send(&mut client()?, &to)
+                })
+            });
+            if let Err(error) = sent.await {
+                result = result.and(Err(format!("could not change {what}: {error}")));
+            }
+        }
+    }
 }
 
 /// The labels, assignees, and reviewers chosen for an issue or a pull request being written.

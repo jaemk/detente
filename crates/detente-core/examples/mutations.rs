@@ -92,6 +92,10 @@ fn main() -> Result<(), String> {
             "update_pull",
             client.update_pull(missing, Some("probe"), Some("probe"), Some("main")),
         ),
+        (
+            "update_issue",
+            client.update_issue(missing, Some("probe"), None),
+        ),
     ];
     for (name, result) in results {
         println!("{name}: {result:?}");

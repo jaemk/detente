@@ -6,31 +6,9 @@ use gpui::component::Sizable;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::{AnyElement, Context, InteractiveElement, Window, div, prelude::*};
 
-use crate::picker::{self, Choice, Pick, Picking};
+use crate::picker::{self, Changes, Choice, PeopleChange, Pick, Picking};
 
 use super::DiffView;
-
-/// A change to a pull request's labels, assignees, or reviewers.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PeopleChange {
-    /// Adds or removes the label with this node id.
-    Label { id: String, add: bool },
-    /// Assigns or unassigns the user with this node id.
-    Assignee { id: String, add: bool },
-    /// Requests the review of the user with this node id.
-    Reviewer { id: String },
-}
-
-impl PeopleChange {
-    /// What it changed, after "could not change".
-    fn what(&self) -> &'static str {
-        match self {
-            PeopleChange::Label { .. } => "the labels",
-            PeopleChange::Assignee { .. } => "the assignees",
-            PeopleChange::Reviewer { .. } => "the reviewers",
-        }
-    }
-}
 
 /// Whether `pull` has the found `(id, name)` already, so it is not offered: the author is never
 /// offered as a reviewer, and one who reviewed can be asked again.
@@ -93,7 +71,9 @@ impl DiffView {
         .detach();
     }
 
-    /// Makes `change` on GitHub, as the user, then reads the pull request again.
+    /// Makes `change` on GitHub, as the user, then reads the pull request again. It shows at once,
+    /// and the list of those to add stays open, to add another: one made while another is sent
+    /// is sent after it.
     pub fn change_people(
         &mut self,
         change: PeopleChange,
@@ -107,32 +87,37 @@ impl DiffView {
         }
         let id = pull.id.clone();
         let what = change.what();
-        let changing = self.begin(format!("Changing {what}..."), cx)?;
+        let doing = format!("Changing {what}...");
+        let waiting = self.pr.people.clone();
+        if waiting.is_some() {
+            self.pr.acting = Some(doing.into());
+        } else {
+            self.begin(doing, cx)?;
+        }
+        if let Some(pull) = self.pull.as_mut() {
+            change.show_on_pull(pull);
+        }
+        cx.notify();
+        if let Some(changes) = waiting {
+            changes.add(change);
+            return Ok(());
+        }
+        let changes = Changes::default();
+        changes.add(change);
+        self.pr.people = Some(changes.clone());
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
-        let sent = crate::busy::spawn(changing, cx, async move {
-            let mut client = connect.client()?;
-            match change {
-                PeopleChange::Label { id: label, add } => client.set_labels(&id, &[label], add),
-                PeopleChange::Assignee { id: user, add } => client.set_assignees(&id, &[user], add),
-                PeopleChange::Reviewer { id: user } => client.request_review(&id, &user),
-            }
-        });
         cx.spawn_in(window, async move |this, cx| {
-            let result = sent.await;
+            let sent = changes.send(id, move || connect.client(), cx).await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
             drop(writing);
             let _ = this.update_in(cx, |this, window, cx| {
+                this.pr.people = None;
                 this.pr.acting = None;
-                match result {
-                    Ok(()) => {
-                        this.pr.picking = None;
-                        let _ = this.refresh_pull(window, cx);
-                        // After the refresh, which clears the notice.
-                        this.say_done(format!("changed {what}"), cx);
-                    }
-                    Err(error) => {
-                        this.pr.sync_error = Some(format!("could not change {what}: {error}"));
-                    }
+                // Also when one was refused, as it shows here. After it, as it clears both.
+                let _ = this.refresh_pull(window, cx);
+                match sent {
+                    Ok(()) => this.say_done(format!("changed {what}"), cx),
+                    Err(error) => this.pr.sync_error = Some(error),
                 }
                 cx.notify();
             });
@@ -158,10 +143,10 @@ impl DiffView {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let may = pull.may_triage() && pull.assignees.is_empty();
-        let id = pull.viewer.as_ref().filter(|_| may)?.id.clone();
+        let viewer = Choice::from(pull.viewer.clone().filter(|_| may)?);
         Some(picker::assign_yourself(cx, move |this, window, cx| {
-            let (id, add) = (id.clone(), true);
-            let result = this.change_people(PeopleChange::Assignee { id, add }, window, cx);
+            let change = PeopleChange::adding(Pick::Assignee, viewer.clone());
+            let result = this.change_people(change, window, cx);
             this.report(result, cx);
         }))
     }
@@ -171,17 +156,10 @@ impl DiffView {
         let picking = self.pr.picking.as_ref().filter(|p| p.of == of)?;
         let pull = self.pull.as_ref()?;
         let applied = |id: &str, name: &str| applied(pull, of, id, name);
-        Some(
-            picking.list(applied, cx, move |this, Choice { id, .. }, window, cx| {
-                let change = match of {
-                    Pick::Label => PeopleChange::Label { id, add: true },
-                    Pick::Assignee => PeopleChange::Assignee { id, add: true },
-                    Pick::Reviewer => PeopleChange::Reviewer { id },
-                };
-                let result = this.change_people(change, window, cx);
-                this.report(result, cx);
-            }),
-        )
+        Some(picking.list(applied, cx, move |this, choice, window, cx| {
+            let result = this.change_people(PeopleChange::adding(of, choice), window, cx);
+            this.report(result, cx);
+        }))
     }
 
     /// The assignees as pills, which remove them when the viewer may.
@@ -193,14 +171,15 @@ impl DiffView {
                     .child(person.login.clone())
                     .into_any_element();
             }
-            let id = person.id.clone();
-            let selector = format!("unassign-{id}");
+            let user = Choice::from(person.clone());
+            let selector = format!("unassign-{}", user.id);
             let tip = "Unassign";
             crate::picker::pill(("assignee", i), &person.login, IconName::X, tip, cx)
                 .debug_selector(move || selector)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    let (id, add) = (id.clone(), false);
-                    let result = this.change_people(PeopleChange::Assignee { id, add }, window, cx);
+                    let (user, add) = (user.clone(), false);
+                    let change = PeopleChange::Assignee { user, add };
+                    let result = this.change_people(change, window, cx);
                     this.report(result, cx);
                 }))
                 .into_any_element()
@@ -216,16 +195,16 @@ impl DiffView {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         self.pull.as_ref().filter(|p| p.may_triage())?;
-        let id = label.id.clone();
-        let selector = format!("remove-label-{id}");
+        let label = Choice::from(label.clone());
+        let selector = format!("remove-label-{}", label.id);
         let button = Button::new(("remove-label", i))
             .xsmall()
             .ghost()
             .icon(IconName::X)
             .tooltip("Remove the label")
             .on_click(cx.listener(move |this, _, window, cx| {
-                let (id, add) = (id.clone(), false);
-                let result = this.change_people(PeopleChange::Label { id, add }, window, cx);
+                let (label, add) = (label.clone(), false);
+                let result = this.change_people(PeopleChange::Label { label, add }, window, cx);
                 this.report(result, cx);
             }));
         let name = div().debug_selector(move || selector);

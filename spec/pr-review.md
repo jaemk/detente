@@ -154,7 +154,8 @@ chip says `not planned` or `duplicate` for one closed so. Only its author and th
 access close or reopen it, and only the latter label and assign it (`Issue::may_close`,
 `Issue::may_triage`): the controls are left out for others, and shown when what the viewer may do is
 not known. When the viewer can edit it, a pencil opens boxes for its title and description (Save or
-secondary-enter, `Client::update_issue`; text not saved is kept for the issue as a comment is,
+secondary-enter sends what was changed in them, `Client::update_issue`, and closes them unless more was
+typed meanwhile; text not saved is kept for the issue as a comment is,
 `Workspace::issue_texts`). Its assignees are pills that take them off, and a button lists who to
 add (`Workspace::pick_for_issue`); while it has none, Assign yourself assigns the viewer. Open in Tab moves the issue to a tab of the focused
 pane (`Workspace::open_issue_tab`), with what is written in it; opening it from the list shows that
@@ -162,8 +163,9 @@ tab, and closing the tab keeps what is written (`Workspace::issue_tabs`). A tab 
 wide has who it is assigned to, its labels, and its details beside the conversation, where they stay in
 view as it scrolls. Each label
 is a pill whose x removes it, and a button lists the repository's other labels as pills under a box
-that narrows them, and stays open to add more than one; each change is made off the UI thread and
-then the issue is read again, and a failure shows in the panel (`Client::close_issue`,
+that narrows them, and stays open to add more than one, as the assignees' does: each picked shows at once,
+and one picked while another is sent is sent after it (`picker::Changes`). Each change is made off the UI
+thread and then the issue is read again, and a failure shows in the panel (`Client::close_issue`,
 `Client::close_as_duplicate`, `Client::reopen_issue`, `Client::set_labels`). Issues (a back arrow) goes back to the list, Refresh reads it again, and GitHub
 opens it in the browser (`crates/detente-gui/src/issue.rs`). The list opens on the tab shown
 last while the app runs (`LastTab`); secondary-alt-o (ListIssues, Review > Issues) opens it on
@@ -294,7 +296,8 @@ with a button that lists what can be added, narrowed by what is typed: the users
 assigned (`Client::assignable_users`), less the author and those already asked for reviewers, and
 the repository's labels. Choosing one adds it (`Client::set_labels`, `Client::set_assignees`,
 `Client::request_review`); an assignee's pill and a label's x remove them, and Assign yourself, while it
-has no assignees, assigns the viewer. The pull request is then read again. Teams are not offered, and a review request cannot be withdrawn here.
+has no assignees, assigns the viewer. It shows at once, the list stays open, and one chosen while another is
+sent is sent after it (`picker::Changes`), then the pull request is read again. Teams are not offered, and a review request cannot be withdrawn here.
 
 Built: the state and branches in the pull request's header (REVIEW-1). The
 labels, reviewers (latest review state, or requested), the head commit's checks, and every page
@@ -321,7 +324,8 @@ The first error is the first line that is one in the step Actions says failed. A
 `get_check_log` (the lines around the first error and the last ones, 200 unless told otherwise).
 Re-run failed, over the checks, starts the failed jobs of each Actions run with a failed or
 cancelled check again (`PullAction::RerunFailed`, `Client::rerun_failed_jobs`), once per run, then
-reads the pull request; GitHub's refusal is shown. Agents have no tool for it.
+reads the pull request; GitHub's refusal of one is shown, and does not keep the others from it. Agents
+have no tool for it.
 A check the base branch's rules require says so (`PullRequest::requires_check`).
 A check that a later run of the same workflow has again, for the same event, is left out,
 as on GitHub; with a token that may not read workflow runs, every run's checks are listed. GitHub's
@@ -806,7 +810,8 @@ again every 12 s, and sooner after it was acted on.
 
 ListRuns lists the repository's latest runs in the pull request list's place: all, those that wait
 for an approval, those that go on, and those that failed, and of these only one workflow's or the
-checked out branch's, each with how long it ran (`crates/detente-gui/src/pulls/runs.rs`). A pull
+checked out branch's, each with how long it ran (`crates/detente-gui/src/pulls/runs.rs`). It lists 50
+(`github::RUNS_LISTED`), and says so when there are as many, with a link to GitHub's page. A pull
 request's Checks list the runs of its head that wait for an approval, with Review, and a check of
 GitHub Actions opens its run (`crates/detente-gui/src/diff/waiting_runs.rs`). A link to a run opens it (WORKSP-17), and an agent
 can show one (AGENT-12) but has no tool that approves. A tab of a run shows again after a restart.

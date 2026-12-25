@@ -519,6 +519,7 @@ impl DiffView {
     ) -> Result<(), String> {
         let pull = self.pull.as_ref().ok_or("not a pull request")?;
         let runs = failed_runs(&pull.checks);
+        let failed = runs.len();
         if action == PullAction::RerunFailed && runs.is_empty() {
             return Err("no failed check can be run again".into());
         }
@@ -642,8 +643,15 @@ impl DiffView {
                 PullAction::DisableAutoMerge => client.disable_auto_merge(&id)?,
                 PullAction::Draft => client.convert_to_draft(&id)?,
                 PullAction::RerunFailed => {
-                    for run in runs {
-                        client.rerun_failed_jobs(&repository, run)?;
+                    // One that is refused, as too old to run again, does not keep the rest.
+                    let refused: Vec<String> = (runs.into_iter())
+                        .filter_map(|run| client.rerun_failed_jobs(&repository, run).err())
+                        .collect();
+                    if let Some(why) = refused.first() {
+                        return Err(match failed - refused.len() {
+                            0 => why.clone(),
+                            started => format!("{started} of {failed} runs started; {why}"),
+                        });
                     }
                 }
             }
@@ -705,6 +713,10 @@ impl DiffView {
                         }
                     }
                     Err(error) => {
+                        // Some of them may have started. Before the error, which it clears.
+                        if action == PullAction::RerunFailed {
+                            let _ = this.refresh_pull(window, cx);
+                        }
                         this.pr.sync_error = Some(format!("could not {}: {error}", action.verb()));
                     }
                 }

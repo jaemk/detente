@@ -8,12 +8,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use detente_core::command::{Command, Request, Target};
+use detente_core::git::Repo;
+use detente_core::github::Repository;
 use detente_core::github_app::{AppToken, Code, Polled};
 use detente_gui::diff::GitHub;
 use detente_gui::instance::Instance;
 use detente_gui::pulls::{ListTab, Recent};
 use detente_gui::sign_in::{Service, SigningIn, Step};
-use detente_gui::workspace::Workspace;
+use detente_gui::workspace::{View, Workspace};
 use gpui::{App, Entity, Modifiers, TestAppContext, VisualTestContext};
 
 const NO_TOKEN: &str = "no GitHub token: run `detente auth login` or `gh auth login`";
@@ -229,6 +231,40 @@ fn an_error_for_want_of_a_token_signs_in(cx: &mut TestAppContext) {
     assert_eq!(step(&ws, vcx), Some(Step::Done { login }));
     click(vcx, "sign-in-close");
     assert_eq!(step(&ws, vcx), None);
+}
+
+#[gpui::test]
+fn open_issues_and_runs_are_read_again_once_signed_in(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Arc::new(Fake::default());
+    let (ws, vcx) = window(dir.path(), &fake, cx);
+    let repo = Repo::discover(dir.path()).unwrap();
+    let run = vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.list_pulls(cx).unwrap();
+            ws.open_issue(7, window, cx);
+            ws.open_issue_tab(window, cx);
+            let of = Repository::new("o", "n");
+            ws.open_run(repo, of, 9, window, cx).unwrap();
+            match ws.active_view() {
+                Some(View::Run(run)) => run.clone(),
+                _ => panic!("the run is not in front"),
+            }
+        })
+    });
+    vcx.run_until_parked();
+    let errors = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let issue = ws.read(cx).issue_tabs.values().next().unwrap();
+            [issue.error.clone(), run.read(cx).error.clone()].map(Option::unwrap_or_default)
+        })
+    };
+    assert_eq!(errors(vcx), [NO_TOKEN, NO_TOKEN]);
+    vcx.dispatch_action(detente_gui::SignIn);
+    vcx.run_until_parked();
+    fake.then_poll(done());
+    pass(vcx, 5);
+    assert_eq!(errors(vcx), ["GitHub is down", "GitHub is down"]);
 }
 
 #[gpui::test]

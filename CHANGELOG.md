@@ -115,6 +115,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   for up to a minute.
 - Commits pushed while a merge waits to be confirmed or a review is written take the question back, and the
   header says so. The next click merged them unseen.
+- Labels and people picked for an issue or pull request show at once and are sent one after another, and
+  the list stays open. Those picked while another was sent were dropped.
+- The Runs tab says that it lists the latest 50, with a link to the rest on GitHub.
 - A job's log opens at the first error of the step that failed, not where Actions says that it did, and reads
   as on GitHub: titles, errors, and warnings are filled in place of their `##[error]` marks. `f8` and
   `shift-f8` go through the errors and warnings. An agent's `get_check_log` has the same text.
@@ -226,6 +229,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Posting a comment took the keys from what the user went on to type in, and left the comment in the box
   when that had moved to other lines, to be posted twice.
 - What was written and not sent when detente quit is said to be back again: the note was wiped at once.
+- Saving an issue's title no longer undoes an edit made to its description on GitHub meanwhile, nor closes
+  the boxes over what was typed while it was sent.
+- Re-run failed starts the other runs when GitHub refuses one, as too old.
+- Issues, runs, and their details open while signing in are read again once signed in.
 - Copilot's reviews show how severe each of their findings is, and a comment's `<picture>` its
   version for dark themes in one.
 - The head of a table in a comment can be read in the dark theme.

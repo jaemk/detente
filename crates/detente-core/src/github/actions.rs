@@ -186,7 +186,7 @@ pub struct Workflow {
 }
 
 /// How many runs are listed.
-const LISTED: usize = 50;
+pub const RUNS_LISTED: usize = 50;
 /// How many jobs are read at once, the most GitHub gives, and in how many pages at most.
 const JOBS: usize = 100;
 const JOB_PAGES: usize = 5;
@@ -407,7 +407,7 @@ impl Client {
         }
         runs.sort_by(|a: &ActionRun, b| b.started_at.cmp(&a.started_at).then(b.id.cmp(&a.id)));
         runs.dedup_by_key(|run| run.id);
-        runs.truncate(LISTED);
+        runs.truncate(RUNS_LISTED);
         Ok(runs)
     }
 
@@ -430,7 +430,10 @@ impl Client {
         query: &str,
     ) -> Result<Vec<ActionRun>, String> {
         let of = workflow.map_or(String::new(), |id| format!("workflows/{id}/"));
-        let read = self.read_actions(repository, &format!("{of}runs?per_page={LISTED}{query}"))?;
+        let read = self.read_actions(
+            repository,
+            &format!("{of}runs?per_page={RUNS_LISTED}{query}"),
+        )?;
         let runs = read["workflow_runs"].as_array().into_iter().flatten();
         Ok(runs.filter_map(read_run).collect())
     }

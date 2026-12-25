@@ -87,6 +87,14 @@ impl AboutCard {
         .detach();
     }
 
+    /// Reads them again when they could not be read for want of a token.
+    pub(crate) fn signed_in(&mut self, cx: &mut Context<Self>) {
+        if (self.error.as_deref()).is_some_and(crate::sign_in::of_token) {
+            self.error = None;
+            self.read(cx);
+        }
+    }
+
     /// Lists the open milestones to choose from, reading them, or closes the list.
     pub fn choose_milestone(&mut self, cx: &mut Context<Self>) {
         cx.notify();

@@ -1,6 +1,6 @@
 //! The Runs tab of the list panel (REVIEW-14): the listed repository's GitHub Actions runs.
 
-use detente_core::github::{ActionRun, RunFilter, Runs, Workflow, run_word};
+use detente_core::github::{ActionRun, RUNS_LISTED, RunFilter, Runs, Workflow, run_word};
 
 use super::*;
 use crate::diff::{check_icon, state_color};
@@ -309,20 +309,38 @@ impl Workspace {
         };
         let empty = runs.runs.is_empty();
         let none = (empty && !runs.loading && runs.error.is_none()).then_some(none);
+        let page = (list.repository.as_ref()).map(|r| format!("{}/actions", r.url()));
+        // Older ones are not read.
+        let more = (runs.runs.len() >= RUNS_LISTED).then(|| {
+            let page = page.clone().map(|page| {
+                Button::new("runs-page")
+                    .ghost()
+                    .xsmall()
+                    .label("Open on GitHub")
+                    .on_click(move |_, _, cx| cx.open_url(&page))
+            });
+            h_flex()
+                .debug_selector(|| "runs-more".into())
+                .gap_1()
+                .items_center()
+                .child(muted_text(format!("The latest {RUNS_LISTED}"), muted))
+                .children(page)
+        });
         v_flex()
             .gap_2()
             .child(h_flex().flex_wrap().gap_1().children(choices))
             .child(filters)
             .children(picker)
-            .children((runs.error.as_ref()).map(|error| {
-                let page = (list.repository.as_ref()).map(|r| format!("{}/actions", r.url()));
-                crate::sign_in::error_line("runs-sign-in", error, page, cx)
-            }))
+            .children(
+                (runs.error.as_ref())
+                    .map(|error| crate::sign_in::error_line("runs-sign-in", error, page, cx)),
+            )
             .children(none.map(|none| div().text_xs().text_color(muted).child(none)))
             .when(empty && runs.loading, |d| {
                 d.child(crate::busy::placeholder("runs-reading", 6))
             })
             .child(v_flex().gap_0p5().children(rows))
+            .children(more)
             .into_any_element()
     }
 }

@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use crate::comments::{self, Act, Comments, Found, Open, Said, flip};
 use crate::diff::GitHub;
-use crate::picker::{self, Choice, Pick, Picking};
+use crate::picker::{self, Changes, Choice, PeopleChange, Pick, Picking};
 use crate::workspace::{View, Workspace};
 
 /// An issue shown in the list panel, or in a tab.
@@ -52,8 +52,13 @@ pub struct ShownIssue {
     pub closing: Option<Closing>,
     /// The boxes its title and description are edited in, while they are.
     pub texts: Option<(Entity<InputState>, Entity<TextareaState>)>,
+    /// The title and description those boxes opened with, unless given back before it was read:
+    /// GitHub's may change while they are open.
+    texts_from: Option<(String, String)>,
     /// The list of the labels to add or of who can be assigned, while one is open.
     picking: Option<Picking>,
+    /// The changes of labels and assignees to send after the one being sent, while one is.
+    people: Option<Changes>,
     /// Counts reads, so a read another one replaced is dropped.
     pub read_id: u64,
     /// Comments posted while it was read: the read may be from before them.
@@ -81,6 +86,9 @@ pub struct ShownIssue {
     /// Where its tab is scrolled to.
     scroll: ScrollHandle,
 }
+
+/// Why a change to an issue is not sent.
+const CHANGING: &str = "a change to the issue is being sent";
 
 /// What is asked before an issue is closed.
 pub enum Closing {
@@ -163,13 +171,35 @@ impl ShownIssue {
         })
     }
 
-    /// The title and description in the boxes editing them, while they are not the issue's.
+    /// The title and description in the boxes editing them, while they are not what those opened
+    /// with nor the issue's.
     fn unsaved_texts(&self, cx: &App) -> Option<(String, String)> {
+        let (title, body) = self.changed_texts(cx)?;
+        if title.is_none() && body.is_none() {
+            return None;
+        }
+        let (title, body) = self.texts.as_ref()?;
+        Some((
+            title.read(cx).value().to_string(),
+            body.read(cx).value().to_string(),
+        ))
+    }
+
+    /// Of the title and description in the boxes editing them, trimmed, each that was changed
+    /// here: so saving one does not undo an edit made on GitHub to the other.
+    fn changed_texts(&self, cx: &App) -> Option<(Option<String>, Option<String>)> {
         let (title, body) = self.texts.as_ref()?;
         let issue = self.issue.as_ref()?;
-        let (title, body) = (title.read(cx).value(), body.read(cx).value());
-        let same = title.trim() == issue.title.trim() && body.trim() == issue.body.trim();
-        (!same).then(|| (title.to_string(), body.to_string()))
+        let from = self.texts_from.as_ref();
+        let changed = |written: &str, from: Option<&String>, now: &str| {
+            let written = written.trim();
+            let same = written == now.trim() || from.is_some_and(|from| written == from.trim());
+            (!same).then(|| written.to_owned())
+        };
+        Some((
+            changed(&title.read(cx).value(), from.map(|f| &f.0), &issue.title),
+            changed(&body.read(cx).value(), from.map(|f| &f.1), &issue.body),
+        ))
     }
 
     /// What is written and not sent.
@@ -458,7 +488,9 @@ impl Workspace {
             changing: false,
             closing: None,
             texts: None,
+            texts_from: None,
             picking: None,
+            people: None,
             read_id: 0,
             posted: Vec::new(),
             editing,
@@ -746,6 +778,24 @@ impl Workspace {
         .detach();
     }
 
+    /// Reads again the shown issues that could not be read or changed for want of a token.
+    pub(crate) fn issues_signed_in(&mut self, cx: &mut Context<Self>) {
+        let listed = self.pull_list.as_ref().and_then(|list| list.issue.as_ref());
+        let shown: Vec<&ShownIssue> = self.issue_tabs.values().chain(listed).collect();
+        let cards: Vec<_> = shown.iter().filter_map(|s| s.about.clone()).collect();
+        let failed =
+            |shown: &&&ShownIssue| (shown.error.as_deref()).is_some_and(crate::sign_in::of_token);
+        let failed: Vec<(PathBuf, u64)> = (shown.iter().filter(failed))
+            .map(|shown| (shown.root.clone(), shown.number))
+            .collect();
+        for card in cards {
+            card.update(cx, |card, cx| card.signed_in(cx));
+        }
+        for (root, number) in failed {
+            self.read_issue_at(&root, number, cx);
+        }
+    }
+
     /// Asks why to close the shown issue, or stops asking.
     pub fn ask_issue_close(&mut self, ask: bool, cx: &mut Context<Self>) {
         if let Some(shown) = self.acted_issue_mut() {
@@ -859,6 +909,7 @@ impl Workspace {
         })
         .detach();
         shown.texts = Some((title_box, body_box));
+        shown.texts_from = None;
         cx.notify();
     }
 
@@ -872,9 +923,12 @@ impl Workspace {
             return;
         };
         let (title, body) = (issue.title.clone(), issue.body.clone());
-        self.make_issue_boxes(title, body, window, cx);
-        let shown = self.acted_issue();
-        if let Some((title, _)) = shown.and_then(|s| s.texts.clone()) {
+        self.make_issue_boxes(title.clone(), body.clone(), window, cx);
+        let Some(shown) = self.acted_issue_mut() else {
+            return;
+        };
+        shown.texts_from = Some((title, body));
+        if let Some((title, _)) = shown.texts.clone() {
             title.update(cx, |state, cx| state.focus(window, cx));
         }
     }
@@ -887,25 +941,37 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Saves the title and description in the boxes, which close once GitHub has them.
+    /// Saves the title and description in the boxes: each that was changed. Once GitHub has them
+    /// the boxes close, unless more was typed meanwhile.
     pub fn save_issue_texts(&mut self, cx: &mut Context<Self>) {
         let Some(shown) = self.acted_issue_mut() else {
             return;
         };
-        let Some((title, body)) = &shown.texts else {
+        let Some((title, body)) = shown.changed_texts(cx) else {
             return;
         };
-        let title = title.read(cx).value().trim().to_owned();
-        let body = body.read(cx).value().trim().to_owned();
-        if title.is_empty() {
+        if title.as_ref().is_some_and(String::is_empty) {
             shown.error = Some("it needs a title".into());
             cx.notify();
             return;
         }
+        if title.is_none() && body.is_none() {
+            return self.cancel_issue_edit(cx);
+        }
+        let (sent_title, sent_body) = (title.clone(), body.clone());
         self.change_issue_then(
             cx,
-            move |client, id| client.update_issue(id, &title, &body),
-            |shown| shown.texts = None,
+            move |client, id| client.update_issue(id, sent_title.as_deref(), sent_body.as_deref()),
+            move |shown, cx| {
+                let Some(issue) = shown.issue.as_mut() else {
+                    return;
+                };
+                issue.title = title.unwrap_or_else(|| issue.title.clone());
+                issue.body = body.unwrap_or_else(|| issue.body.clone());
+                if shown.unsaved_texts(cx).is_none() {
+                    shown.texts = None;
+                }
+            },
         );
     }
 
@@ -993,19 +1059,56 @@ impl Workspace {
         .detach();
     }
 
-    /// Assigns the user with node id `user` to the shown issue, or takes them off.
-    pub fn assign_issue(&mut self, user: String, add: bool, cx: &mut Context<Self>) {
-        self.change_issue_then(
-            cx,
-            move |client, id| client.set_assignees(id, &[user], add),
-            |shown| shown.picking = None,
-        );
-    }
-
-    /// Adds the label with node id `label` to the shown issue, or takes it off. The list of
-    /// labels stays open, to add another.
-    pub fn label_issue(&mut self, label: String, add: bool, cx: &mut Context<Self>) {
-        self.change_issue(cx, move |client, id| client.set_labels(id, &[label], add));
+    /// Labels or assigns the shown issue on GitHub, or takes that off, then reads it again. It
+    /// shows at once, and the list of those to add stays open, to add another: one made while
+    /// another is sent is sent after it.
+    pub fn change_issue_people(&mut self, change: PeopleChange, cx: &mut Context<Self>) {
+        let Some((root, number)) = self.shown_key() else {
+            return;
+        };
+        let Some(shown) = self.shown_issue(&root, number) else {
+            return;
+        };
+        let Some(issue) = shown.issue.as_mut() else {
+            return;
+        };
+        if shown.changing && shown.people.is_none() {
+            shown.error = Some(CHANGING.into());
+            cx.notify();
+            return;
+        }
+        change.show_on_issue(issue);
+        cx.notify();
+        if let Some(changes) = &shown.people {
+            changes.add(change);
+            return;
+        }
+        let changes = Changes::default();
+        changes.add(change);
+        shown.people = Some(changes.clone());
+        shown.changing = true;
+        shown.error = None;
+        let id = issue.id.clone();
+        let connect = cx.default_global::<GitHub>().clone();
+        let at = root.clone();
+        let client = move || connect.0(&github::repo_host(&at)?);
+        cx.spawn(async move |this, cx| {
+            let sent = changes.send(id, client, cx).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(shown) = this.shown_issue(&root, number) else {
+                    return;
+                };
+                shown.people = None;
+                shown.changing = false;
+                // Also when one was refused, as it shows here. After it, as it clears the error.
+                this.read_issue_at(&root, number, cx);
+                if let (Err(error), Some(shown)) = (sent, this.shown_issue(&root, number)) {
+                    shown.error = Some(error);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Adds `body` to the shown issue's comment box quoted, and focuses the box.
@@ -1028,7 +1131,7 @@ impl Workspace {
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut github::Client, &str) -> Result<(), String> + Send + 'static,
     ) {
-        self.change_issue_then(cx, change, |_| {});
+        self.change_issue_then(cx, change, |_, _| {});
     }
 
     /// As `change_issue`, running `done` on the shown issue once GitHub has the change.
@@ -1036,7 +1139,7 @@ impl Workspace {
         &mut self,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut github::Client, &str) -> Result<(), String> + Send + 'static,
-        done: impl FnOnce(&mut ShownIssue) + 'static,
+        done: impl FnOnce(&mut ShownIssue, &App) + 'static,
     ) {
         let Some((root, number)) = self.shown_key() else {
             return;
@@ -1048,6 +1151,8 @@ impl Workspace {
             return;
         };
         if shown.changing {
+            shown.error = Some(CHANGING.into());
+            cx.notify();
             return;
         }
         shown.changing = true;
@@ -1068,7 +1173,7 @@ impl Workspace {
                 shown.changing = false;
                 match changed {
                     Ok(()) => {
-                        done(shown);
+                        done(shown, cx);
                         this.read_issue_at(&root, number, cx);
                     }
                     Err(error) => shown.error = Some(format!("not changed: {error}")),
@@ -1894,6 +1999,7 @@ impl Workspace {
                     Button::new(id)
                         .small()
                         .label(label)
+                        .disabled(sending)
                         .debug_selector(move || id.into())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.end_issue(Ending::Close(reason), window, cx)
@@ -1926,7 +2032,7 @@ impl Workspace {
                 let close = Button::new("issue-close-duplicate")
                     .small()
                     .label("Close as duplicate")
-                    .disabled(blank)
+                    .disabled(blank || sending)
                     .debug_selector(|| "issue-close-duplicate".into())
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.end_as_duplicate(window, cx);
@@ -1945,6 +2051,8 @@ impl Workspace {
             None => {}
         }
         let writes = shown.writes_comment(cx);
+        // Its labels show as changed already, and a saved title at its own button.
+        let changing = shown.changing && shown.people.is_none() && shown.texts.is_none();
         let state = issue.may_close().then(|| {
             let icon = if open {
                 IconName::CircleX
@@ -1955,8 +2063,10 @@ impl Workspace {
                 .small()
                 .ghost()
                 .icon(icon)
-                .label(match (shown.changing, open, writes) {
-                    (true, ..) => "Changing",
+                .loading(changing)
+                .label(match (changing, open, writes) {
+                    (true, true, _) => "Closing...",
+                    (true, false, _) => "Reopening...",
                     (false, true, false) => "Close issue",
                     (false, true, true) => "Close with comment",
                     (false, false, false) => "Reopen issue",
@@ -1997,8 +2107,7 @@ impl Workspace {
             return None;
         }
         let assigned = issue.assignees.iter().enumerate().map(|(i, name)| {
-            let id = issue.assignee_ids.get(i).filter(|_| may);
-            let Some(id) = id.cloned() else {
+            let Some(id) = issue.assignee_ids.get(i).filter(|_| may).cloned() else {
                 return h_flex()
                     .gap_1()
                     .child(shown.badge(name))
@@ -2006,11 +2115,17 @@ impl Workspace {
                     .into_any_element();
             };
             let selector = format!("unassign-{id}");
+            let user = Choice {
+                id,
+                name: name.clone(),
+                color: None,
+            };
             picker::pill(("issue-assignee", i), name, IconName::X, "Unassign", cx)
                 .debug_selector(move || selector)
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.assign_issue(id.clone(), false, cx)),
-                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let (user, add) = (user.clone(), false);
+                    this.change_issue_people(PeopleChange::Assignee { user, add }, cx)
+                }))
                 .into_any_element()
         });
         let assigned: Vec<AnyElement> = assigned.collect();
@@ -2023,15 +2138,16 @@ impl Workspace {
         });
         let viewer = issue.viewer.as_ref().filter(|_| may && assigned.is_empty());
         let yourself = viewer.map(|viewer| {
-            let id = viewer.id.clone();
+            let viewer = Choice::from(viewer.clone());
             picker::assign_yourself(cx, move |this: &mut Self, _, cx| {
-                this.assign_issue(id.clone(), true, cx)
+                let change = PeopleChange::adding(Pick::Assignee, viewer.clone());
+                this.change_issue_people(change, cx)
             })
         });
         let list = picking.map(|picking| {
             let applied = |id: &str, _: &str| issue.assignee_ids.iter().any(|a| a == id);
-            picking.list(applied, cx, |this: &mut Self, Choice { id, .. }, _, cx| {
-                this.assign_issue(id, true, cx)
+            picking.list(applied, cx, |this: &mut Self, user, _, cx| {
+                this.change_issue_people(PeopleChange::adding(Pick::Assignee, user), cx)
             })
         });
         let row = h_flex()
@@ -2077,12 +2193,18 @@ impl Workspace {
                 return crate::chrome::label(name.clone(), color, cx).into_any_element();
             };
             let selector = format!("remove-label-{id}");
+            let label = Choice {
+                id,
+                name: name.clone(),
+                color: Some(color.to_owned()),
+            };
             let tip = "Remove the label";
             picker::label_pill(("issue-label", i), name, color, IconName::X, tip, cx)
                 .debug_selector(move || selector)
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.label_issue(id.clone(), false, cx)),
-                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let (label, add) = (label.clone(), false);
+                    this.change_issue_people(PeopleChange::Label { label, add }, cx)
+                }))
                 .into_any_element()
         });
         let labels: Vec<AnyElement> = labels.collect();
@@ -2095,8 +2217,8 @@ impl Workspace {
         });
         let list = picking.map(|picking| {
             let applied = |id: &str, _: &str| issue.label_ids.iter().any(|label| label == id);
-            picking.list(applied, cx, |this: &mut Self, Choice { id, .. }, _, cx| {
-                this.label_issue(id, true, cx)
+            picking.list(applied, cx, |this: &mut Self, label, _, cx| {
+                this.change_issue_people(PeopleChange::adding(Pick::Label, label), cx)
             })
         });
         let none = labels.is_empty().then_some("labels");

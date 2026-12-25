@@ -71,7 +71,7 @@ mod tree;
 mod unsent;
 mod waiting_runs;
 
-pub use crate::picker::Pick;
+pub use crate::picker::{PeopleChange, Pick};
 pub use actions::{PullAction, checkout_branch};
 pub(crate) use conversation::{GoTo, check_icon, check_rank, fold_heading, state_color};
 pub use declarations::{GoToChanged, ListChanged};
@@ -83,7 +83,6 @@ pub use glance::OpenPeeked;
 pub use images::{ImageCompare, ImageMode, ImageSide, Images};
 pub(crate) use opening::keep_copy;
 pub use opening::{Opening, PullCopies, SinceLeft};
-pub use people::PeopleChange;
 pub use pull::PullViewState;
 pub use review::new_thread;
 pub use stack::{ListStack, OpenStacked, ShowStacked};
@@ -217,6 +216,7 @@ impl DiffView {
 }
 
 /// Makes the client a write is sent with, of its pull request's host.
+#[derive(Clone)]
 pub(crate) struct Writer {
     github: GitHub,
     host: String,
