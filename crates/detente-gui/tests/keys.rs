@@ -13,6 +13,8 @@ fn the_key_page_is_current(cx: &mut TestAppContext) {
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ");
+            // The spec's names for things mean nothing to who reads the page.
+            let doc = detente_core::palette::without_refs(&doc);
             Some(match doc.find(". ") {
                 Some(end) => doc[..=end].to_owned(),
                 None => doc,

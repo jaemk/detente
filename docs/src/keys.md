@@ -9,8 +9,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | Keys | Action | Does |
 |------|--------|------|
 | `secondary-q` | `Quit` | Quit the application. |
-| `secondary-shift-n` | `NewWindow` | Open an empty workspace window (WORKSP-1). |
-| `secondary-,` | `ShowSettings` | Show the settings in a tab, as switches and lists over the settings file (WORKSP-12). |
+| `secondary-shift-n` | `NewWindow` | Open an empty workspace window. |
+| `secondary-,` | `ShowSettings` | Show the settings in a tab, as switches and lists over the settings file. |
 | `secondary-=` | `ZoomIn` | Make the text larger in every window, until the app quits. |
 | `secondary--` | `ZoomOut` | Make the text smaller in every window, until the app quits. |
 | `secondary-0` | `ResetZoom` | Show the text at the sizes the settings give. |
@@ -19,7 +19,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 
 | Keys | Action | Does |
 |------|--------|------|
-| `secondary-shift-m` | `MagicWand` | Settle every conflict that merges cleanly word by word (CONFLI-3). |
+| `secondary-shift-m` | `MagicWand` | Settle every conflict that merges cleanly word by word. |
 | `f7` | `NextConflict` | Go to the next open conflict, across files. |
 | `alt-down` | `NextConflict` | Go to the next open conflict, across files. |
 | `shift-f7` | `PreviousConflict` | Go to the previous open conflict, across files. |
@@ -35,13 +35,13 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-shift-b` | `ToggleBase` | Show or hide the merge base as a column of the conflict view. |
 | `alt-backspace` | `Reopen` | Reopen the current conflict. |
 | `secondary-s` | `MarkResolved` | Write and stage the shown file when it has no open conflicts. |
-| `secondary-]` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
-| `alt-cmd-right / ctrl-alt-right` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
+| `secondary-]` | `GoForward` | Go forward to the location gone back from. |
+| `alt-cmd-right / ctrl-alt-right` | `GoForward` | Go forward to the location gone back from. |
 | `enter` | `EditResult` | Edit the current conflict's result. |
 | `shift-enter` | `EditWholeResult` | Edit the shown file's whole result, open conflicts with their markers. |
 | `f12` | `input::GoToDefinition` |  |
-| `shift-f12` | `FindReferences` | List the references to the identifier at the cursor (NAVIGA-2). |
-| `alt-f12` | `PeekDefinition` | Show the definition of the identifier at the cursor below its line, without leaving the view (NAVIGA-4). |
+| `shift-f12` | `FindReferences` | List the references to the identifier at the cursor. |
+| `alt-f12` | `PeekDefinition` | Show the definition of the identifier at the cursor below its line, without leaving the view. |
 | `secondary-f` | `FindInConflicts` | Find text in the shown file across the conflict view's columns. |
 | `f3` | `FindNext` | Go to the next match of a diff's find, wrapping. |
 | `shift-f3` | `FindPrevious` | Go to the previous match of a diff's find, wrapping. |
@@ -57,37 +57,37 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | Keys | Action | Does |
 |------|--------|------|
 | `f12` | `input::GoToDefinition` |  |
-| `alt-cmd-left / ctrl-alt-left` | `GoBack` | Go back to the previous location (NAVIGA-3). |
-| `alt-cmd-right / ctrl-alt-right` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
-| `secondary-[` | `GoBack` | Go back to the previous location (NAVIGA-3). |
-| `secondary-]` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
-| `shift-f12` | `FindReferences` | List the references to the identifier at the cursor (NAVIGA-2). |
-| `ctrl-f12` | `GoToImplementation` | List where the identifier at the cursor is implemented (NAVIGA-2). |
-| `alt-f12` | `PeekDefinition` | Show the definition of the identifier at the cursor below its line, without leaving the view (NAVIGA-4). |
-| `f7` | `NextChange` | Go to the next change: of a diff, across files (WORKSP-8), or in a work tree file, of its changes from HEAD (WORKSP-3). |
+| `alt-cmd-left / ctrl-alt-left` | `GoBack` | Go back to the previous location. |
+| `alt-cmd-right / ctrl-alt-right` | `GoForward` | Go forward to the location gone back from. |
+| `secondary-[` | `GoBack` | Go back to the previous location. |
+| `secondary-]` | `GoForward` | Go forward to the location gone back from. |
+| `shift-f12` | `FindReferences` | List the references to the identifier at the cursor. |
+| `ctrl-f12` | `GoToImplementation` | List where the identifier at the cursor is implemented. |
+| `alt-f12` | `PeekDefinition` | Show the definition of the identifier at the cursor below its line, without leaving the view. |
+| `f7` | `NextChange` | Go to the next change: of a diff, across files, or in a work tree file, of its changes from HEAD. |
 | `shift-f7` | `PreviousChange` | Go to the previous change. |
-| `secondary-shift-m` | `Problems` | List the errors and warnings the work tree's language servers reported, by file (NAVIGA-10). |
+| `secondary-shift-m` | `Problems` | List the errors and warnings the work tree's language servers reported, by file. |
 | `secondary-k secondary-i` | `input::ShowHover` |  |
 | `secondary-shift-f` | `FindEverywhere` | Search the files and lines of the repository as one types, listing the results in a picker. |
-| `secondary-shift-o` | `Outline` | List the shown file's declarations in a picker, filtered as one types (NAVIGA-6). |
+| `secondary-shift-o` | `Outline` | List the shown file's declarations in a picker, filtered as one types. |
 | `secondary-t` | `GoToSymbol` | List the repository's declarations whose name holds what is typed, in a picker: the language servers' workspace symbols, else those found by name. |
-| `f2` | `Rename` | Ask for a new name for the identifier at the cursor and rename it everywhere the file's language server finds it (NAVIGA-11). |
-| `secondary-.` | `CodeActions` | List the edits the file's language server offers at the cursor or for the selection, such as quick fixes, in a picker; picking one makes it (NAVIGA-11). |
-| `secondary-shift-i` | `FormatDocument` | Lay out the shown work tree file as its language server's formatter does (NAVIGA-11). |
-| `secondary-s` | `Save` | Write the shown file to the work tree (NAVIGA-9). |
+| `f2` | `Rename` | Ask for a new name for the identifier at the cursor and rename it everywhere the file's language server finds it. |
+| `secondary-.` | `CodeActions` | List the edits the file's language server offers at the cursor or for the selection, such as quick fixes, in a picker; picking one makes it. |
+| `secondary-shift-i` | `FormatDocument` | Lay out the shown work tree file as its language server's formatter does. |
+| `secondary-s` | `Save` | Write the shown file to the work tree. |
 | `alt-z` | `ToggleWrap` | Soft wrap the shown file's lines, or stop wrapping them. |
-| `secondary-shift-v` | `TogglePreview` | Draw the shown Markdown file, or show its text again (WORKSP-3). |
-| `ctrl-g` | `GoToLine` | Ask for a line number, or LINE:COLUMN, and go there in the shown file (NAVIGA-3). |
+| `secondary-shift-v` | `TogglePreview` | Draw the shown Markdown file, or show its text again. |
+| `ctrl-g` | `GoToLine` | Ask for a line number, or LINE:COLUMN, and go there in the shown file. |
 
 ## `Code > Input`
 
 | Keys | Action | Does |
 |------|--------|------|
-| `secondary-[` | `GoBack` | Go back to the previous location (NAVIGA-3). |
-| `secondary-]` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
+| `secondary-[` | `GoBack` | Go back to the previous location. |
+| `secondary-]` | `GoForward` | Go forward to the location gone back from. |
 | `secondary-shift-f` | `FindEverywhere` | Search the files and lines of the repository as one types, listing the results in a picker. |
 | `alt-cmd-f / ctrl-h` | `input::Replace` |  |
-| `secondary-.` | `CodeActions` | List the edits the file's language server offers at the cursor or for the selection, such as quick fixes, in a picker; picking one makes it (NAVIGA-11). |
+| `secondary-.` | `CodeActions` | List the edits the file's language server offers at the cursor or for the selection, such as quick fixes, in a picker; picking one makes it. |
 
 ## `Picker`
 
@@ -122,13 +122,13 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `down` | `SelectNext` | Highlight the next item of a picker or list. |
 | `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
 | `escape` | `Cancel` | Close a picker, or leave a list. |
-| `secondary-f` | `SearchCommits` | Search the commit graph's commits (GITOPS-8). |
+| `secondary-f` | `SearchCommits` | Search the commit graph's commits. |
 
 ## `Settings`
 
 | Keys | Action | Does |
 |------|--------|------|
-| `secondary-f` | `FindSetting` | Type what to find a setting by, in the settings tab (WORKSP-12). |
+| `secondary-f` | `FindSetting` | Type what to find a setting by, in the settings tab. |
 | `escape` | `Cancel` | Close a picker, or leave a list. |
 
 ## `TestRun`
@@ -160,47 +160,47 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 
 | Keys | Action | Does |
 |------|--------|------|
-| `f7` | `NextChange` | Go to the next change: of a diff, across files (WORKSP-8), or in a work tree file, of its changes from HEAD (WORKSP-3). |
-| `alt-down` | `NextChange` | Go to the next change: of a diff, across files (WORKSP-8), or in a work tree file, of its changes from HEAD (WORKSP-3). |
+| `f7` | `NextChange` | Go to the next change: of a diff, across files, or in a work tree file, of its changes from HEAD. |
+| `alt-down` | `NextChange` | Go to the next change: of a diff, across files, or in a work tree file, of its changes from HEAD. |
 | `shift-f7` | `PreviousChange` | Go to the previous change. |
 | `alt-up` | `PreviousChange` | Go to the previous change. |
 | `alt-shift-down` | `NextDeclaration` | Go to the next declaration a diff changes, across files. |
 | `alt-shift-up` | `PreviousDeclaration` | Go to the previous declaration a diff changes, across files. |
-| `secondary-shift-o` | `ChangedDeclarations` | List the functions, types, and other declarations a diff changes, in all of its files, in a picker (REVIEW-3). |
-| `f6` | `NextComment` | Go to a pull request's next unresolved thread, across files (REVIEW-5). |
+| `secondary-shift-o` | `ChangedDeclarations` | List the functions, types, and other declarations a diff changes, in all of its files, in a picker. |
+| `f6` | `NextComment` | Go to a pull request's next unresolved thread, across files. |
 | `shift-f6` | `PreviousComment` | Go to a pull request's previous unresolved thread, across files. |
-| `f4` | `NextCommit` | Limit a pull request's diff to its next commit, or its first one (REVIEW-7). |
-| `shift-f4` | `PreviousCommit` | Limit a pull request's diff to its previous commit, or its last one (REVIEW-7). |
+| `f4` | `NextCommit` | Limit a pull request's diff to its next commit, or its first one. |
+| `shift-f4` | `PreviousCommit` | Limit a pull request's diff to its previous commit, or its last one. |
 | `down` | `LineDown` | Move a diff's cursor down a line. |
 | `up` | `LineUp` | Move a diff's cursor up a line. |
 | `pagedown` | `PageDown` | Move a diff's cursor down a page. |
 | `pageup` | `PageUp` | Move a diff's cursor up a page. |
 | `f8` | `NextFile` | Show the next file of a diff. |
 | `shift-f8` | `PreviousFile` | Show the previous file of a diff. |
-| `alt-v` | `ToggleViewed` | Mark the shown file of a pull request or work tree diff viewed, or unviewed when it is (REVIEW-3). |
-| `alt-shift-v` | `MarkViewedAndNext` | Mark the shown file of a pull request or work tree diff viewed and show the next one not viewed (REVIEW-3). |
+| `alt-v` | `ToggleViewed` | Mark the shown file of a pull request or work tree diff viewed, or unviewed when it is. |
+| `alt-shift-v` | `MarkViewedAndNext` | Mark the shown file of a pull request or work tree diff viewed and show the next one not viewed. |
 | `alt-x` | `MarkChangeRead` | Mark the change at a diff's cursor, or those selected, read, and go to the file's next one that is not; after its last, mark the file viewed and show the next one not viewed. |
-| `alt-i` | `ToggleStaged` | Stage the selected changed lines of a work tree diff, or the change its cursor is in; unstage them when they are (GITOPS-1). |
-| `alt-shift-i` | `ToggleFileStaged` | Stage the shown file of a work tree diff, or unstage it when it is (GITOPS-1). |
-| `alt-backspace` | `DiscardLines` | Ask to put the selected changed lines of a work tree diff, or the change its cursor is in, back as `HEAD` has them (GITOPS-1). |
-| `alt-m` | `WriteCommit` | Go to the box the message of a commit is written in (GITOPS-2). |
-| `f5` | `RefreshPull` | Read the shown pull request from GitHub again (REVIEW-1). |
-| `secondary-r` | `RefreshPull` | Read the shown pull request from GitHub again (REVIEW-1). |
-| `f12` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision (REVIEW-8). |
-| `shift-f12` | `FindReferences` | List the references to the identifier at the cursor (NAVIGA-2). |
-| `ctrl-f12` | `GoToImplementation` | List where the identifier at the cursor is implemented (NAVIGA-2). |
+| `alt-i` | `ToggleStaged` | Stage the selected changed lines of a work tree diff, or the change its cursor is in; unstage them when they are. |
+| `alt-shift-i` | `ToggleFileStaged` | Stage the shown file of a work tree diff, or unstage it when it is. |
+| `alt-backspace` | `DiscardLines` | Ask to put the selected changed lines of a work tree diff, or the change its cursor is in, back as `HEAD` has them. |
+| `alt-m` | `WriteCommit` | Go to the box the message of a commit is written in. |
+| `f5` | `RefreshPull` | Read the shown pull request from GitHub again. |
+| `secondary-r` | `RefreshPull` | Read the shown pull request from GitHub again. |
+| `f12` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision. |
+| `shift-f12` | `FindReferences` | List the references to the identifier at the cursor. |
+| `ctrl-f12` | `GoToImplementation` | List where the identifier at the cursor is implemented. |
 | `left` | `CaretLeft` | Move a diff's caret a character left in the cursor's line. |
 | `right` | `CaretRight` | Move a diff's caret a character right in the cursor's line. |
-| `alt-s` | `ToggleSplit` | Show a diff's old and new versions side by side, or unified again (WORKSP-8). |
-| `alt-a` | `ToggleAllFiles` | Show every file of a diff in one scroll, or one file at a time again (WORKSP-8). |
+| `alt-s` | `ToggleSplit` | Show a diff's old and new versions side by side, or unified again. |
+| `alt-a` | `ToggleAllFiles` | Show every file of a diff in one scroll, or one file at a time again. |
 | `alt-w` | `ToggleWhitespace` | Leave lines that differ only in whitespace out of a diff, or show them again. |
 | `shift-down` | `ExtendDown` | Move a diff's cursor down a line, selecting the lines it passes. |
 | `shift-up` | `ExtendUp` | Move a diff's cursor up a line, selecting the lines it passes. |
-| `alt-c` | `NewComment` | Open the box for a new comment on a pull request's selected lines (REVIEW-6). |
-| `secondary-shift-enter` | `FinishReview` | Open the box submitting or discarding the pull request review (REVIEW-6). |
+| `alt-c` | `NewComment` | Open the box for a new comment on a pull request's selected lines. |
+| `secondary-shift-enter` | `FinishReview` | Open the box submitting or discarding the pull request review. |
 | `escape` | `ClearSelection` | Clear a diff's selection. |
 | `secondary-c` | `CopyRows` | Copy a diff's selected rows, or the cursor's row, to the clipboard. |
-| `secondary-f` | `FindInDiff` | Find text in the shown file of a diff, filling each match (WORKSP-8). |
+| `secondary-f` | `FindInDiff` | Find text in the shown file of a diff, filling each match. |
 | `f3` | `FindNext` | Go to the next match of a diff's find, wrapping. |
 | `shift-f3` | `FindPrevious` | Go to the previous match of a diff's find, wrapping. |
 
@@ -208,20 +208,20 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 
 | Keys | Action | Does |
 |------|--------|------|
-| `alt-shift-backspace` | `PutBackDiscarded` | Put back what was discarded last in a work tree diff, then what was before it (GITOPS-1). |
+| `alt-shift-backspace` | `PutBackDiscarded` | Put back what was discarded last in a work tree diff, then what was before it. |
 | `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
-| `space` | `NextChange` | Go to the next change: of a diff, across files (WORKSP-8), or in a work tree file, of its changes from HEAD (WORKSP-3). |
+| `space` | `NextChange` | Go to the next change: of a diff, across files, or in a work tree file, of its changes from HEAD. |
 | `shift-space` | `PreviousChange` | Go to the previous change. |
 | `t` | `FilterFiles` | Type in the box that filters a diff's changed files. |
-| `v` | `MarkViewedAndNext` | Mark the shown file of a pull request or work tree diff viewed and show the next one not viewed (REVIEW-3). |
+| `v` | `MarkViewedAndNext` | Mark the shown file of a pull request or work tree diff viewed and show the next one not viewed. |
 | `x` | `MarkChangeRead` | Mark the change at a diff's cursor, or those selected, read, and go to the file's next one that is not; after its last, mark the file viewed and show the next one not viewed. |
-| `m` | `FollowMove` | Go from code that a diff moves to where it was, or from there to where it is (REVIEW-3). |
-| `c` | `NewComment` | Open the box for a new comment on a pull request's selected lines (REVIEW-6). |
-| `r` | `ReplyToThread` | Reply to the pull request thread at a diff's cursor (REVIEW-5). |
-| `shift-r` | `ResolveThread` | Resolve the pull request thread at a diff's cursor, or unresolve it (REVIEW-5). |
-| `e` | `ResolveThread` | Resolve the pull request thread at a diff's cursor, or unresolve it (REVIEW-5). |
-| `a` | `ApprovePull` | Open the box submitting the pull request review with Approve leading, so that `secondary-enter` approves (REVIEW-6). |
-| `?` | `CommandPalette` | List the actions the focused view can take, with their keys, to run one by typing its name (WORKSP-12). |
+| `m` | `FollowMove` | Go from code that a diff moves to where it was, or from there to where it is. |
+| `c` | `NewComment` | Open the box for a new comment on a pull request's selected lines. |
+| `r` | `ReplyToThread` | Reply to the pull request thread at a diff's cursor. |
+| `shift-r` | `ResolveThread` | Resolve the pull request thread at a diff's cursor, or unresolve it. |
+| `e` | `ResolveThread` | Resolve the pull request thread at a diff's cursor, or unresolve it. |
+| `a` | `ApprovePull` | Open the box submitting the pull request review with Approve leading, so that `secondary-enter` approves. |
+| `?` | `CommandPalette` | List the actions the focused view can take, with their keys, to run one by typing its name. |
 
 ## `DiffFind`
 
@@ -241,44 +241,44 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 
 | Keys | Action | Does |
 |------|--------|------|
-| `f9` | `NextStep` | Go to the next step of the tour under way (AGENT-5). |
+| `f9` | `NextStep` | Go to the next step of the tour under way. |
 | `shift-f9` | `PreviousStep` | Go to the previous step of the tour under way. |
-| `f10` | `NextFinding` | Select the next finding, in the list's order (AGENT-6). |
+| `f10` | `NextFinding` | Select the next finding, in the list's order. |
 | `shift-f10` | `PreviousFinding` | Select the previous finding. |
 | `alt-cmd-a / ctrl-alt-a` | `AcceptFinding` | Accept the selected finding, or reopen it when accepted. |
 | `alt-cmd-d / ctrl-alt-d` | `DismissFinding` | Dismiss the selected finding, or reopen it when dismissed. |
-| `alt-cmd-b / ctrl-alt-b` | `ToggleSidePanel` | Hide the side panel, or show it again (WORKSP-10). |
-| `secondary-b` | `ToggleFileTree` | Collapse the file tree to a strip, or show it again (WORKSP-13). |
+| `alt-cmd-b / ctrl-alt-b` | `ToggleSidePanel` | Hide the side panel, or show it again. |
+| `secondary-b` | `ToggleFileTree` | Collapse the file tree to a strip, or show it again. |
 | `ctrl-cmd-b / ctrl-shift-b` | `OpenInGitHub` | Open the selected lines (the cursor's when nothing is selected) of the focused view's file on GitHub, at the shown revision's commit, or `HEAD`'s for the work tree. |
 | `secondary-shift-e` | `FocusFileTree` | Give the file tree the keys, at the shown file. |
-| `secondary-shift-p` | `CommandPalette` | List the actions the focused view can take, with their keys, to run one by typing its name (WORKSP-12). |
+| `secondary-shift-p` | `CommandPalette` | List the actions the focused view can take, with their keys, to run one by typing its name. |
 | `secondary-shift-f` | `FindEverywhere` | Search the files and lines of the repository as one types, listing the results in a picker. |
 | `secondary-p` | `FindEverywhere` | Search the files and lines of the repository as one types, listing the results in a picker. |
-| `secondary-shift-h` | `ReplaceEverywhere` | Replace text in the tracked files of the work tree: type both, then choose the files in a diff of the changes (NAVIGA-13). |
+| `secondary-shift-h` | `ReplaceEverywhere` | Replace text in the tracked files of the work tree: type both, then choose the files in a diff of the changes. |
 | `secondary-t` | `GoToSymbol` | List the repository's declarations whose name holds what is typed, in a picker: the language servers' workspace symbols, else those found by name. |
-| `secondary-o` | `OpenFile` | Choose a file in the system's dialog and show it, in this window (WORKSP-14). |
+| `secondary-o` | `OpenFile` | Choose a file in the system's dialog and show it, in this window. |
 | `secondary-k secondary-o` | `OpenFolder` | Choose a folder in the system's dialog and open its repository as `detente PATH` does, in this window. |
-| `secondary-k secondary-l` | `OpenLink` | Open a link to a pull request, a file, or a repository, typed or pasted: GitHub's, or detente's own (WORKSP-17). |
-| `secondary-shift-m` | `Problems` | List the errors and warnings the work tree's language servers reported, by file (NAVIGA-10). |
-| `alt-]` | `NextActivity` | Go to the next entry of the activity list (WORKSP-10). |
+| `secondary-k secondary-l` | `OpenLink` | Open a link to a pull request, a file, or a repository, typed or pasted: GitHub's, or detente's own. |
+| `secondary-shift-m` | `Problems` | List the errors and warnings the work tree's language servers reported, by file. |
+| `alt-]` | `NextActivity` | Go to the next entry of the activity list. |
 | `alt-[` | `PreviousActivity` | Go to the previous entry of the activity list. |
-| `alt-cmd-m / ctrl-alt-m` | `MessageAgent` | Write a message to the agent with the selection (AGENT-9). |
-| `alt-cmd-p / ctrl-alt-p` | `ListPulls` | List the shown repository's pull requests, or close the list (REVIEW-1). |
-| `alt-cmd-n / ctrl-alt-n` | `NextReview` | Open the next pull request that asks for your review (REVIEW-1). |
-| `alt-cmd-o / ctrl-alt-o` | `ListIssues` | List the shown repository's issues, or close the list (REVIEW-1). |
-| `alt-cmd-u / ctrl-alt-u` | `ListRuns` | List the shown repository's GitHub Actions runs, or close the list (REVIEW-14). |
-| `alt-cmd-r / ctrl-alt-r` | `MarkReviewed` | Record the shown repository's work tree as reviewed (WORKSP-9). |
-| `alt-cmd-s / ctrl-alt-s` | `SwitchBranch` | List the shown repository's branches to switch to one, or make one of the name typed (GITOPS-4). |
-| `alt-cmd-g / ctrl-alt-g` | `ShowGraph` | Show the shown repository's commit graph (GITOPS-8). |
-| `alt-h` | `ToggleHighlight` | Highlight the selected lines as the user's, or remove that highlight (WORKSP-4). |
-| `alt-shift-h` | `NoteLines` | Highlight the selected lines as the user's with a note, or change its note (WORKSP-4). |
-| `alt-g` | `GoToAgent` | Go where the agent moved while its moves were held (WORKSP-7). |
-| `secondary-[` | `GoBack` | Go back to the previous location (NAVIGA-3). |
-| `secondary-]` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
-| `alt-cmd-left / ctrl-alt-left` | `GoBack` | Go back to the previous location (NAVIGA-3). |
-| `alt-cmd-right / ctrl-alt-right` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
-| `secondary-w` | `CloseTab` | Close the focused pane's shown tab (WORKSP-2). |
-| `secondary-shift-t` | `ReopenTab` | Open the tab closed last again, where it was (WORKSP-2). |
+| `alt-cmd-m / ctrl-alt-m` | `MessageAgent` | Write a message to the agent with the selection. |
+| `alt-cmd-p / ctrl-alt-p` | `ListPulls` | List the shown repository's pull requests, or close the list. |
+| `alt-cmd-n / ctrl-alt-n` | `NextReview` | Open the next pull request that asks for your review. |
+| `alt-cmd-o / ctrl-alt-o` | `ListIssues` | List the shown repository's issues, or close the list. |
+| `alt-cmd-u / ctrl-alt-u` | `ListRuns` | List the shown repository's GitHub Actions runs, or close the list. |
+| `alt-cmd-r / ctrl-alt-r` | `MarkReviewed` | Record the shown repository's work tree as reviewed. |
+| `alt-cmd-s / ctrl-alt-s` | `SwitchBranch` | List the shown repository's branches to switch to one, or make one of the name typed. |
+| `alt-cmd-g / ctrl-alt-g` | `ShowGraph` | Show the shown repository's commit graph. |
+| `alt-h` | `ToggleHighlight` | Highlight the selected lines as the user's, or remove that highlight. |
+| `alt-shift-h` | `NoteLines` | Highlight the selected lines as the user's with a note, or change its note. |
+| `alt-g` | `GoToAgent` | Go where the agent moved while its moves were held. |
+| `secondary-[` | `GoBack` | Go back to the previous location. |
+| `secondary-]` | `GoForward` | Go forward to the location gone back from. |
+| `alt-cmd-left / ctrl-alt-left` | `GoBack` | Go back to the previous location. |
+| `alt-cmd-right / ctrl-alt-right` | `GoForward` | Go forward to the location gone back from. |
+| `secondary-w` | `CloseTab` | Close the focused pane's shown tab. |
+| `secondary-shift-t` | `ReopenTab` | Open the tab closed last again, where it was. |
 | `ctrl-tab` | `NextTab` | Show the focused pane's next tab, wrapping. |
 | `ctrl-shift-tab` | `PreviousTab` | Show the focused pane's previous tab, wrapping. |
 | `cmd-} / ctrl-pagedown` | `NextTab` | Show the focused pane's next tab, wrapping. |
@@ -298,7 +298,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-k secondary-left` | `PreviousPane` | Focus the previous pane. |
 | `secondary-k shift-right` | `MoveTabToNextPane` | Move the focused pane's shown tab to the next pane. |
 | `secondary-k shift-left` | `MoveTabToPreviousPane` | Move the focused pane's shown tab to the previous pane. |
-| `alt-1` | `ChooseOption1` | Choose the open question's first option (AGENT-4). |
+| `alt-1` | `ChooseOption1` | Choose the open question's first option. |
 | `alt-2` | `ChooseOption2` | Choose the open question's second option. |
 | `alt-3` | `ChooseOption3` | Choose the open question's third option. |
 | `alt-4` | `ChooseOption4` | Choose the open question's fourth option. |
@@ -319,9 +319,9 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `left` | `CloseDirectory` | Close the file tree's directory at the cursor, or go to the one holding the row. |
 | `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
 | `escape` | `Cancel` | Close a picker, or leave a list. |
-| `f2` | `RenameFile` | Ask for the new path of the file or directory at the file tree's cursor, or of the shown file (WORKSP-18). |
-| `delete` | `TrashFile` | Move the file or directory at the file tree's cursor, or the shown file, to the trash, once confirmed (WORKSP-18). |
-| `secondary-backspace` | `TrashFile` | Move the file or directory at the file tree's cursor, or the shown file, to the trash, once confirmed (WORKSP-18). |
+| `f2` | `RenameFile` | Ask for the new path of the file or directory at the file tree's cursor, or of the shown file. |
+| `delete` | `TrashFile` | Move the file or directory at the file tree's cursor, or the shown file, to the trash, once confirmed. |
+| `secondary-backspace` | `TrashFile` | Move the file or directory at the file tree's cursor, or the shown file, to the trash, once confirmed. |
 
 ## `PullList`
 
@@ -383,8 +383,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-u` | `vim::HalfPageUp` | Move up half the lines in view, or the count (`ctrl-u`). |
 | `g d` | `input::GoToDefinition` |  |
 | `shift-k` | `input::ShowHover` |  |
-| `ctrl-o` | `GoBack` | Go back to the previous location (NAVIGA-3). |
-| `ctrl-i` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
+| `ctrl-o` | `GoBack` | Go back to the previous location. |
+| `ctrl-i` | `GoForward` | Go forward to the location gone back from. |
 | `/` | `vim::SearchForward` | Type a search for the text after the cursor (`/`). |
 | `?` | `vim::SearchBackward` | Type a search for the text before the cursor (`?`). |
 | `:` | `vim::ExCommand` | Open the box to type an ex command in (`:`): a line number, `w`, `q`, `wq`, `s`. |
@@ -399,7 +399,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `m` | `vim::SetMark` | Set the mark of the letter typed next at the cursor (`m`). |
 | `'` | `vim::GoToMarkLine` | Go to the line of the mark of the letter typed next (`'`). |
 | ``` | `vim::GoToMark` | Go to the mark of the letter typed next (`` ` ``). |
-| `] a` | `NextActivity` | Go to the next entry of the activity list (WORKSP-10). |
+| `] a` | `NextActivity` | Go to the next entry of the activity list. |
 | `[ a` | `PreviousActivity` | Go to the previous entry of the activity list. |
 | `v` | `vim::Visual` | Select from the cursor as it moves, or stop selecting (`v`). |
 | `shift-v` | `vim::VisualLine` | Select whole lines from the cursor's as it moves, or stop selecting (`V`). |
@@ -484,19 +484,19 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-u` | `PageUp` | Move a diff's cursor up a page. |
 | `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
 | `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
-| `] c` | `NextChange` | Go to the next change: of a diff, across files (WORKSP-8), or in a work tree file, of its changes from HEAD (WORKSP-3). |
+| `] c` | `NextChange` | Go to the next change: of a diff, across files, or in a work tree file, of its changes from HEAD. |
 | `[ c` | `PreviousChange` | Go to the previous change. |
 | `] m` | `NextDeclaration` | Go to the next declaration a diff changes, across files. |
 | `[ m` | `PreviousDeclaration` | Go to the previous declaration a diff changes, across files. |
 | `] f` | `NextFile` | Show the next file of a diff. |
 | `[ f` | `PreviousFile` | Show the previous file of a diff. |
-| `] t` | `NextComment` | Go to a pull request's next unresolved thread, across files (REVIEW-5). |
+| `] t` | `NextComment` | Go to a pull request's next unresolved thread, across files. |
 | `[ t` | `PreviousComment` | Go to a pull request's previous unresolved thread, across files. |
-| `] a` | `NextActivity` | Go to the next entry of the activity list (WORKSP-10). |
+| `] a` | `NextActivity` | Go to the next entry of the activity list. |
 | `[ a` | `PreviousActivity` | Go to the previous entry of the activity list. |
-| `g d` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision (REVIEW-8). |
+| `g d` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision. |
 | `y` | `CopyRows` | Copy a diff's selected rows, or the cursor's row, to the clipboard. |
-| `/` | `FindInDiff` | Find text in the shown file of a diff, filling each match (WORKSP-8). |
+| `/` | `FindInDiff` | Find text in the shown file of a diff, filling each match. |
 | `n` | `FindNext` | Go to the next match of a diff's find, wrapping. |
 | `shift-n` | `FindPrevious` | Go to the previous match of a diff's find, wrapping. |
 
@@ -516,8 +516,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `g shift-t` | `PreviousTab` | Show the focused pane's previous tab, wrapping. |
 | `ctrl-w v` | `SplitRight` | Move the focused pane's shown tab into a new pane to the right. |
 | `ctrl-w s` | `SplitDown` | Move the focused pane's shown tab into a new pane below. |
-| `ctrl-w c` | `CloseTab` | Close the focused pane's shown tab (WORKSP-2). |
-| `ctrl-w q` | `CloseTab` | Close the focused pane's shown tab (WORKSP-2). |
+| `ctrl-w c` | `CloseTab` | Close the focused pane's shown tab. |
+| `ctrl-w q` | `CloseTab` | Close the focused pane's shown tab. |
 
 ## `VimInsert > Input`
 
@@ -545,10 +545,10 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `l` | `OpenDirectory` | Open the file tree's directory at the cursor, or go into it when open. |
 | `h` | `CloseDirectory` | Close the file tree's directory at the cursor, or go to the one holding the row. |
 | `o` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
-| `a` | `NewFile` | Ask for the path of a file to make, in the directory at the file tree's cursor or of the shown file (WORKSP-18). |
-| `shift-a` | `NewFolder` | Ask for the path of a directory to make, as for a file (WORKSP-18). |
-| `r` | `RenameFile` | Ask for the new path of the file or directory at the file tree's cursor, or of the shown file (WORKSP-18). |
-| `d` | `TrashFile` | Move the file or directory at the file tree's cursor, or the shown file, to the trash, once confirmed (WORKSP-18). |
+| `a` | `NewFile` | Ask for the path of a file to make, in the directory at the file tree's cursor or of the shown file. |
+| `shift-a` | `NewFolder` | Ask for the path of a directory to make, as for a file. |
+| `r` | `RenameFile` | Ask for the new path of the file or directory at the file tree's cursor, or of the shown file. |
+| `d` | `TrashFile` | Move the file or directory at the file tree's cursor, or the shown file, to the trash, once confirmed. |
 | `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
 | `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
 
@@ -578,7 +578,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `u` | `Reopen` | Reopen the current conflict. |
 | `i` | `EditResult` | Edit the current conflict's result. |
 | `shift-i` | `EditWholeResult` | Edit the shown file's whole result, open conflicts with their markers. |
-| `ctrl-i` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
+| `ctrl-i` | `GoForward` | Go forward to the location gone back from. |
 | `g d` | `input::GoToDefinition` |  |
 | `/` | `FindInConflicts` | Find text in the shown file across the conflict view's columns. |
 | `n` | `FindNext` | Go to the next match of a diff's find, wrapping. |

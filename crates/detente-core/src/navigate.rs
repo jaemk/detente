@@ -623,10 +623,8 @@ impl Repo {
 
     /// The text of `path` in revision `rev`, or in the work tree when `None`.
     pub fn read(&self, rev: Option<&str>, path: &std::path::Path) -> Result<String, Error> {
-        String::from_utf8(self.read_bytes(rev, path)?).map_err(|_| Error {
-            command: format!("read {}", path.to_string_lossy()),
-            message: NOT_TEXT.into(),
-        })
+        String::from_utf8(self.read_bytes(rev, path)?)
+            .map_err(|_| Error::unread(path.display(), NOT_TEXT))
     }
 
     /// The bytes of `path` at `rev` (the work tree when `None`).
@@ -635,12 +633,12 @@ impl Repo {
         Ok(match rev {
             Some(rev) => {
                 let rev = self.revision("show", rev)?;
-                self.git(&["show", &format!("{rev}:{shown}")])?
+                (self.git(&["show", &format!("{rev}:{shown}")]))
+                    .map_err(|e| e.unread_at(rev, &shown))?
             }
-            None => std::fs::read(self.root().join(path)).map_err(|e| Error {
-                command: format!("read {shown}"),
-                message: e.to_string(),
-            })?,
+            None => {
+                std::fs::read(self.root().join(path)).map_err(|e| Error::unread_as(&shown, &e))?
+            }
         })
     }
 
@@ -662,10 +660,7 @@ impl Repo {
     /// filters and line end conversion, e.g. a Git LFS file's content rather than its pointer.
     pub fn read_checked_out(&self, rev: &str, path: &std::path::Path) -> Result<String, Error> {
         let bytes = self.read_checked_out_bytes(rev, path)?;
-        String::from_utf8(bytes).map_err(|_| Error {
-            command: format!("read {}", path.to_string_lossy()),
-            message: NOT_TEXT.into(),
-        })
+        String::from_utf8(bytes).map_err(|_| Error::unread(path.display(), NOT_TEXT))
     }
 
     /// [`Repo::read_checked_out`], as bytes.
@@ -687,10 +682,7 @@ impl Repo {
         match link {
             true => std::fs::read_link(&full)
                 .map(|target| target.to_string_lossy().into_owned())
-                .map_err(|e| Error {
-                    command: format!("read {}", path.display()),
-                    message: e.to_string(),
-                }),
+                .map_err(|e| Error::unread_as(path.display(), &e)),
             false => self.read(None, path),
         }
     }

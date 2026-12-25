@@ -809,17 +809,37 @@ fn read_item(node: &Value) -> Result<Item, String> {
     })
 }
 
-/// The reviews and checks of a listed pull request as the end of its line, e.g.
-/// ` 2 approved, checks fail`; empty with neither.
-fn standing(reviews: &Reviews, checks: Option<&str>) -> String {
-    let reviews = (!reviews.is_none()).then(|| reviews.text());
-    let parts: Vec<String> = (reviews.into_iter())
-        .chain(checks.map(|state| checks_text(state).to_owned()))
-        .collect();
-    match parts.is_empty() {
-        true => String::new(),
-        false => format!(" {}", parts.join(", ")),
+/// A pull request or issue as a line of text: `#N TITLE (LOGIN) [LABEL]...`, then `facts` with
+/// commas between them, those that are not empty.
+fn listed(
+    (number, title): (u64, &str),
+    author: Option<&str>,
+    labels: &[String],
+    facts: impl IntoIterator<Item = String>,
+) -> String {
+    let mut line = format!("#{number} {title}");
+    // `LOGIN (NAME)`: the login is enough here.
+    if let Some(login) = author.and_then(|author| author.split(' ').next()) {
+        line.push_str(&format!(" ({login})"));
     }
+    for name in labels {
+        line.push_str(&format!(" [{name}]"));
+    }
+    let facts: Vec<String> = facts.into_iter().filter(|f| !f.is_empty()).collect();
+    if !facts.is_empty() {
+        line.push_str(&format!(" {}", facts.join(", ")));
+    }
+    line
+}
+
+/// The reviews and checks of a listed pull request, for its line, e.g. `2 approved`,
+/// `checks fail`.
+fn standing(reviews: &Reviews, checks: Option<&str>) -> [String; 2] {
+    [
+        (!reviews.is_none()).then(|| reviews.text()),
+        checks.map(|state| checks_text(state).to_owned()),
+    ]
+    .map(Option::unwrap_or_default)
 }
 
 /// A pull request in a list (REVIEW-1). The recently viewed are kept without what follows their
@@ -894,25 +914,24 @@ impl PullSummary {
         })
     }
 
-    /// The pull request as a line: `#N TITLE (AUTHOR)`, then its reviews and checks
-    /// (`2 approved, checks pass`), and `draft` when so.
+    /// The pull request as a line: `#N TITLE (LOGIN)`, then its reviews, checks, place in a
+    /// stack, and state (`2 approved, checks pass, 1 of 3 in stack 9, draft`).
     pub fn line(&self) -> String {
-        let mut line = format!("#{} {}", self.number, self.title);
-        if let Some(author) = &self.author {
-            line.push_str(&format!(" ({author})"));
-        }
-        line.push_str(&standing(&self.reviews, self.checks_state.as_deref()));
-        line.push_str(&StackPlace::text(self.stack));
-        line.push_str(match self.state {
-            Some(PullState::Merged) => " merged",
-            Some(PullState::Closed) => " closed",
-            _ if self.conflicts => " conflicts",
+        let state = match self.state {
+            Some(PullState::Merged) => "merged",
+            Some(PullState::Closed) => "closed",
+            _ if self.conflicts => "conflicts",
             _ => "",
-        });
-        if self.draft {
-            line.push_str(" draft");
-        }
-        line
+        };
+        let facts = (standing(&self.reviews, self.checks_state.as_deref()).into_iter())
+            .chain([StackPlace::text(self.stack), state.to_owned()])
+            .chain(self.draft.then(|| "draft".to_owned()));
+        listed(
+            (self.number, &self.title),
+            self.author.as_deref(),
+            &[],
+            facts,
+        )
     }
 }
 
@@ -1072,31 +1091,30 @@ pub struct Item {
 }
 
 impl Item {
-    /// The item as a line: `#N TITLE (AUTHOR)`, then its labels in brackets, its comment
-    /// count, its reviews and checks (`2 approved, checks pass`), and `closed`, `merged`, or
-    /// `draft` when so.
+    /// The item as a line: `#N TITLE (LOGIN)`, then its labels in brackets, its comment count,
+    /// and what [`PullSummary::line`] says of a pull request.
     pub fn line(&self) -> String {
-        let mut line = format!("#{} {}", self.number, self.title);
-        if let Some(author) = &self.author {
-            line.push_str(&format!(" ({author})"));
-        }
-        for name in &self.labels {
-            line.push_str(&format!(" [{name}]"));
-        }
-        if self.comments > 0 {
-            line.push_str(&format!(" {} comments", self.comments));
-        }
-        line.push_str(&standing(&self.reviews, self.checks_state.as_deref()));
-        line.push_str(&StackPlace::text(self.stack));
-        if self.state != "open" {
-            line.push_str(&format!(" {}", self.state));
-        } else if self.conflicts {
-            line.push_str(" conflicts");
-        }
-        if self.draft {
-            line.push_str(" draft");
-        }
-        line
+        let comments = match self.comments {
+            0 => String::new(),
+            1 => "1 comment".into(),
+            count => format!("{count} comments"),
+        };
+        let state = match self.state.as_str() {
+            "open" if self.conflicts => "conflicts",
+            "open" => "",
+            state => state,
+        };
+        let facts = [comments]
+            .into_iter()
+            .chain(standing(&self.reviews, self.checks_state.as_deref()))
+            .chain([StackPlace::text(self.stack), state.to_owned()])
+            .chain(self.draft.then(|| "draft".to_owned()));
+        listed(
+            (self.number, &self.title),
+            self.author.as_deref(),
+            &self.labels,
+            facts,
+        )
     }
 }
 
@@ -1651,8 +1669,21 @@ pub fn rate_limited(error: &str) -> bool {
 /// answer.
 fn lost(error: &ureq::Error) -> String {
     match not_sent(error) {
-        true => format!("{UNREACHED}: {error}"),
-        false => format!("GitHub did not answer: {error}"),
+        true => unreached_for(error),
+        false => format!("GitHub did not answer: {}", plainly(error)),
+    }
+}
+
+/// Says that `error` kept GitHub from being reached.
+pub(crate) fn unreached_for(error: &ureq::Error) -> String {
+    format!("{UNREACHED}: {}", plainly(error))
+}
+
+/// What `error` says: of the connection, what the system said.
+fn plainly(error: &ureq::Error) -> String {
+    match error {
+        ureq::Error::Io(error) => crate::files::said(error),
+        error => error.to_string(),
     }
 }
 
@@ -1992,10 +2023,24 @@ fn explained(error: &str, host: &str) -> String {
     {
         format!("there is no repository {name}, or it is private and the token may not read it")
     } else {
-        return error.to_owned();
+        return no_such_number(error).unwrap_or_else(|| error.to_owned());
     };
     let install = crate::github_app::install_url(host, crate::github_app::SLUG);
     format!("{why}: install the GitHub App at {install}, or use another token (see {OTHER_TOKENS})")
+}
+
+/// `error` in plain words when it is GitHub's for a number that no pull request or issue has:
+/// `Could not resolve to a PullRequest with the number of 9.`
+fn no_such_number(error: &str) -> Option<String> {
+    let (_, rest) = error.split_once("Could not resolve to a")?;
+    let (what, number) = rest.split_once(" with the number of ")?;
+    let number: u64 = number.trim_end_matches('.').parse().ok()?;
+    let what = match what.trim_start_matches('n').trim() {
+        "PullRequest" => "pull request",
+        "Issue" => "issue",
+        _ => "issue or pull request",
+    };
+    Some(format!("there is no {what} #{number} in the repository"))
 }
 
 /// What the keychain holds for a host ([`kept_token`]).
@@ -5869,7 +5914,7 @@ mod tests {
         assert_eq!(
             lists.text(),
             "Review requested:\n  #3 T3 (a) 2 approved, 1 requesting changes, checks fail\n\n\
-             Mine:\n  #5 T5 (a) 2 approved, 1 requesting changes conflicts draft\n\n\
+             Mine:\n  #5 T5 (a) 2 approved, 1 requesting changes, conflicts, draft\n\n\
              Recently viewed:\n  none\n"
         );
         assert_eq!(
@@ -5982,7 +6027,15 @@ mod tests {
                 ..Item::default()
             }
         );
-        assert_eq!(found[1].line(), "#6 Add checks running merged");
+        assert_eq!(found[0].line(), "#7 Crash (ann) [bug] 3 comments");
+        assert_eq!(found[1].line(), "#6 Add checks running, merged");
+        let named = Item {
+            author: Some("ann (Ann Example)".into()),
+            comments: 1,
+            conflicts: true,
+            ..found[0].clone()
+        };
+        assert_eq!(named.line(), "#7 Crash (ann) [bug] 1 comment, conflicts");
         let page = Page {
             limit: 500,
             after: Some("c1".into()),
@@ -6164,6 +6217,15 @@ mod tests {
              #where-the-app-cannot-be-installed)"
         );
         assert_eq!(explained("Bad credentials", GITHUB), "Bad credentials");
+        for (what, said) in [
+            ("a PullRequest", "pull request"),
+            ("an Issue", "issue"),
+            ("an issue or pull request", "issue or pull request"),
+        ] {
+            let error = format!("Could not resolve to {what} with the number of 9.");
+            let said = format!("there is no {said} #9 in the repository");
+            assert_eq!(explained(&error, GITHUB), said);
+        }
         let rest = "GitHub answered 403 Forbidden: Resource not accessible by integration";
         assert!(
             explained(rest, "ghe.example.com")

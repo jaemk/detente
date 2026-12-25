@@ -2,7 +2,7 @@
 
 With no command, `detente [PATH]` opens the GUI on the repository containing PATH (the current
 directory by default): its merge conflicts if it has any, else its uncommitted changes (or its
-README) and, with a GitHub remote, its pull requests. PATH may be a file, which is shown. A directory named like a command (`issues`, `open`) is given as `./issues`.
+README) and, with a GitHub remote, its pull requests. PATH may be a file, which is shown. A directory named like a command (`issues`, `open`) is given as `./issues`. With nothing at PATH it exits 2 and opens no window.
 
 PATH may also be a link, which opens in the window in front: `detente://pr/OWNER/NAME/N`, `detente://open?repo=OWNER/NAME&path=PATH&line=N` (`line=N-M` for lines, `rev=REV` for a revision, no `path` for the repository), `detente://issue/OWNER/NAME/N`, `detente://run/OWNER/NAME/ID`, `detente://commit/OWNER/NAME/SHA`, or GitHub's link to one of these. See [links](views.md#links).
 
@@ -32,7 +32,7 @@ Lists the current repository's open issues (closed ones with `--closed`, both wi
 
 ## `detente conflicts [FILE...]`
 
-Prints each conflict hunk in the files as `PATH:START-END: OURS <-> THEIRS`. Without files, reads the repository's unmerged text files and names the others on stderr. Exits 0 when there are none, 1 when there are, 2 on an unreadable file or malformed markers.
+Prints each conflict hunk in the files as `PATH:START-END: OURS <-> THEIRS`. Without files, reads the repository's unmerged text files and names the others on stderr, or says `no unmerged files` there. Exits 0 when there are none, 1 when there are, 2 on an unreadable file or malformed markers.
 
 ## `detente resolve [--dry-run] [--force] [--keep ours|theirs] [FILE...]`
 

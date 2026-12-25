@@ -131,7 +131,7 @@ pub fn check() -> Result<Vec<Release>, String> {
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", concat!("detente/", env!("CARGO_PKG_VERSION")))
         .call()
-        .map_err(|e| format!("could not reach GitHub: {e}"))?;
+        .map_err(|e| crate::github::unreached_for(&e))?;
     let status = response.status();
     let listed: Value = (response.body_mut().read_json())
         .map_err(|e| format!("GitHub answered {status} with no JSON: {e}"))?;
@@ -384,7 +384,7 @@ fn download(asset: &Asset, to: &Path, wait: &Wait) -> Result<(), String> {
         .build()
         .header("User-Agent", concat!("detente/", env!("CARGO_PKG_VERSION")))
         .call()
-        .map_err(|e| format!("could not reach GitHub: {e}"))?;
+        .map_err(|e| crate::github::unreached_for(&e))?;
     if !response.status().is_success() {
         return Err(format!("GitHub answered {}", response.status()));
     }

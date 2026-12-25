@@ -74,6 +74,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `tab` and the arrows choose, `enter` answers, and `escape` cancels. Their text was cut, only the mouse
   answered them, and clicks went through to what was under them.
 - Compare With gives each commit's date and author.
+- `detente help` lists the commands in the order they are used, a line each, and ends with examples.
+- `detente review` and `detente issues` print the author's login alone, and commas between what they say
+  of each.
 - Compare With, History, and the lists of branches and stashes open at once, saying they are read, and
   take what is typed meanwhile. Nothing showed until they were read, and keys went to the view.
 - The list of a tour's steps gives the first line of each note in place of its file and lines.
@@ -107,6 +110,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   cannot leave half of it. A settings file that is a link stays one.
 - A window opened on kept tabs that are all diffs said "no repository is shown", and did not list the
   repository's pull requests.
+- `detente statsu`, a mistyped command, opened a window with an error in it. It says in the terminal that
+  nothing is there, and which command is like it.
+- Errors of the commands name a file once and say plainly what is missing (`a.rs: no such file in HEAD`,
+  `not in a git repository`, `there is no pull request #9 in the repository`), and the help, the man
+  pages, and the list of key bindings no longer cite detente's own spec.
 - Menus showed only the first key of a sequence (`ctrl-k` for `ctrl-k ctrl-i`), and dimmed what the shown
   view does while the file tree had the keys.
 

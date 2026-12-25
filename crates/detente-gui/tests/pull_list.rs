@@ -70,7 +70,7 @@ fn rows_name_the_pull_request() {
         size: 3,
     });
     let label = row_label(&pull);
-    assert!(label.ends_with("checks pass 2 of 3 in stack 9"), "{label}");
+    assert!(label.ends_with("checks pass, 2 of 3 in stack 9"), "{label}");
 }
 
 #[gpui::test]
@@ -1072,7 +1072,7 @@ fn search_results_name_labels_comments_and_state() {
     item.reviews.changes_requested = 1;
     let label = item_label(&item);
     assert!(
-        label.ends_with("2 comments 1 requesting changes"),
+        label.ends_with("2 comments, 1 requesting changes"),
         "{label}"
     );
     item.reviews = Reviews::default();
@@ -1080,7 +1080,7 @@ fn search_results_name_labels_comments_and_state() {
     item.draft = true;
     item.labels.clear();
     item.comments = 0;
-    assert_eq!(item_label(&item), "#4 Crash (ann) merged draft");
+    assert_eq!(item_label(&item), "#4 Crash (ann) merged, draft");
 }
 
 #[gpui::test]
