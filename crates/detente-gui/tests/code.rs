@@ -113,6 +113,120 @@ fn large_files_are_shown_unwrapped_until_wrapped(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn what_is_read_stays_in_place_when_the_lines_wrap_anew(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let long = "word ".repeat(30);
+    let lines: String = (0..300).map(|n| format!("{n} {long}\n")).collect();
+    std::fs::write(dir.path().join("long.txt"), lines).unwrap();
+    let (view, cx) = open(cx, repo, None, at("long.txt", 0, 0));
+    let resize = |cx: &mut VisualTestContext, width: f32| {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(600.)));
+        cx.run_until_parked();
+    };
+    // How many rows the text has, and the first line in view.
+    let seen = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| {
+            let rows = v.editor.read(cx).display_map().display_row_count();
+            (rows, v.visible_lines(cx).unwrap().start)
+        })
+    };
+
+    // With the cursor out of view the first line stays, whether or not the editor has the keys.
+    resize(cx, 1400.);
+    let (rows, _) = seen(cx);
+    view.update(cx, |v, cx| {
+        v.editor.update(cx, |state, cx| {
+            let height = f64::from(f32::from(state.line_height().unwrap()));
+            let row = state.display_map().buffer_line_to_display_row(200);
+            state.scroll_by_y_f64(-height * row as f64, cx);
+        })
+    });
+    assert_eq!(seen(cx), (rows, 201));
+    for focused in [true, false] {
+        cx.update(|window, cx| match focused {
+            true => view.update(cx, |v, cx| {
+                v.editor.update(cx, |state, cx| state.focus(window, cx))
+            }),
+            false => window.blur(cx),
+        });
+        resize(cx, 500.);
+        let (narrow, first) = seen(cx);
+        assert!(narrow > rows, "{narrow} > {rows}");
+        assert_eq!(first, 201);
+        resize(cx, 1400.);
+        assert_eq!(seen(cx), (rows, 201));
+    }
+    // So it does when wrapping is turned off and on.
+    view.update_in(cx, |v, window, cx| v.toggle_wrap(window, cx));
+    assert_eq!(seen(cx).1, 201);
+    view.update_in(cx, |v, window, cx| v.toggle_wrap(window, cx));
+    assert_eq!(seen(cx), (rows, 201));
+
+    // A cursor in view stays where it is in it.
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("long.txt", 150, 0), window, cx)
+    });
+    cx.run_until_parked();
+    let cursor = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let state = v.editor.read(cx);
+            let at = state.cursor();
+            state.range_to_bounds(&(at..at)).map(|b| b.top())
+        })
+    };
+    let before = cursor(cx).expect("in view");
+    resize(cx, 500.);
+    assert_eq!(cursor(cx), Some(before));
+    resize(cx, 1400.);
+    assert_eq!(cursor(cx), Some(before));
+
+    // Going somewhere else while the width changes goes there.
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("long.txt", 20, 0), window, cx)
+    });
+    resize(cx, 500.);
+    let lines = view.read_with(cx, |v, cx| v.visible_lines(cx).unwrap());
+    assert!((lines.start..=lines.end).contains(&21), "{lines:?}");
+}
+
+#[gpui::test]
+fn a_narrow_status_line_keeps_the_cursors_position(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));
+    view.update(cx, |v, cx| {
+        v.status = "reloaded, it changed on disk".into();
+        cx.notify();
+    });
+    // The right end of the position, and whether the language and the line ending are in view.
+    let shown = |cx: &mut VisualTestContext, width: f32| {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(300.)));
+        cx.run_until_parked();
+        let position = cx.debug_bounds("cursor-position").unwrap();
+        let in_line = |part: gpui::Bounds<gpui::Pixels>| part.top() < position.center().y;
+        (
+            position.right() <= gpui::px(width) && position.size.height < gpui::px(30.),
+            cx.debug_bounds("file-language").is_some_and(in_line),
+            cx.debug_bounds("file-ending").is_some_and(in_line),
+        )
+    };
+    assert_eq!(shown(cx, 900.), (true, true, true));
+    let mut seen = vec![(true, true, true)];
+    for width in (110..=600).rev().step_by(5) {
+        let now = shown(cx, width as f32);
+        if seen.last() != Some(&now) {
+            seen.push(now);
+        }
+    }
+    let less = [
+        (true, true, true),
+        (true, true, false),
+        (true, false, false),
+    ];
+    assert_eq!(seen, less, "the line ending goes first, then the language");
+}
+
+#[gpui::test]
 fn a_location_that_cannot_be_shown_leaves_the_history(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));

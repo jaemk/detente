@@ -36,6 +36,7 @@ mod choices;
 pub mod history;
 mod notes;
 pub(crate) mod occurrences;
+mod place;
 mod preview;
 mod problems;
 pub mod refactor;
@@ -578,6 +579,8 @@ pub struct CodeView {
     /// goes on the next frames. The editor scrolls only as far as the cursor, so passing
     /// through a line below the target keeps the lines after it in view.
     settling: Option<(Position, Vec<Position>)>,
+    /// What is in view, kept there when the lines wrap anew.
+    kept: place::Kept,
     /// Whether the shown file's lines are soft wrapped: by the `wrap_lines` setting and its size
     /// ([`wraps`]), or as
     /// `ToggleWrap` last set it.
@@ -880,6 +883,7 @@ impl CodeView {
             diagnostics_stale: false,
             problem_tally: (0, 0),
             settling: None,
+            kept: Default::default(),
             // The editor's default.
             wrapped: true,
             tabs: TabSize::default(),
@@ -3315,6 +3319,7 @@ impl Render for CodeView {
                                     .children(blame)
                                     .child(div().flex_1().min_w_0().h_full().child(editor)),
                             )
+                            .child(self.keep_place())
                             .child(self.paint_badges(cx))
                             .child(self.paint_notes(cx))
                             .child(self.paint_changes(cx))
@@ -3337,7 +3342,7 @@ impl Render for CodeView {
             .children(problem)
             .child(
                 crate::chrome::status_bar(cx)
-                    .child(div().min_w_0().truncate().child(match mode {
+                    .child(div().flex_auto().min_w_0().truncate().child(match mode {
                         Some(mode) => format!("{mode}  {}", self.status),
                         None => self.status.clone(),
                     }))
@@ -3347,31 +3352,29 @@ impl Render for CodeView {
                             .text_color(info)
                             .child(format!("searching for {name}..."))
                     }))
-                    .child({
-                        let place =
-                            h_flex()
-                                .gap_3()
-                                .children(server)
-                                .children(problems)
-                                .when(shown, |d| {
-                                    d.child(
-                                        div()
-                                            .id("cursor-position")
-                                            .text_color(muted)
-                                            .cursor_pointer()
-                                            .hover(|d| d.text_color(fg))
-                                            .child(self.position_text(cx))
-                                            .tooltip(|window, cx| {
-                                                gpui::component::tooltip::Tooltip::new("Go to Line")
-                                                    .build(window, cx)
-                                            })
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.go_to_line_start(window, cx)
-                                            })),
-                                    )
-                                });
-                        crate::chrome::status_end(place, self.kind, cx)
-                    }),
+                    .children(server)
+                    .children(problems)
+                    .when(shown, |d| {
+                        d.child(
+                            div()
+                                .id("cursor-position")
+                                .debug_selector(|| "cursor-position".into())
+                                .flex_none()
+                                .whitespace_nowrap()
+                                .text_color(muted)
+                                .cursor_pointer()
+                                .hover(|d| d.text_color(fg))
+                                .child(self.position_text(cx))
+                                .tooltip(|window, cx| {
+                                    gpui::component::tooltip::Tooltip::new("Go to Line")
+                                        .build(window, cx)
+                                })
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.go_to_line_start(window, cx)
+                                })),
+                        )
+                    })
+                    .child(crate::chrome::status_end(self.kind, cx)),
             )
     }
 }

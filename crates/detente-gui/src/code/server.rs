@@ -36,7 +36,7 @@ pub(crate) fn state_chip(program: &str, state: &State, cx: &App) -> Option<State
         .text_color(color)
         .child(text)
         .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
-    Some(chip)
+    Some(crate::chrome::gives_way(chip, 10.))
 }
 
 impl CodeView {

@@ -226,6 +226,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a hidden side panel. It brings it to the front.
 - The tabs of a narrow GitHub panel were cut to a few letters each, and the Changes button of a new pull
   request ran out of it.
+- What is read in a file stays in view when its view gets narrower or wider (it is split, a panel opens), the
+  font size changes, or wrapping is turned on or off. The lines wrapped anew and moved it out of view.
+- The status line of a narrow file or diff was cut off at the cursor's position. It leaves out the line ending,
+  then the language.
 
 ## [0.16.0] - 2026-12-24
 

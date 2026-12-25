@@ -4750,20 +4750,12 @@ impl Render for DiffView {
                                     )
                             })),
                     )
-                    .child(crate::chrome::status_end(
-                        h_flex()
-                            .gap_3()
-                            .children(self.pr.server.state().and_then(|(program, state)| {
-                                crate::code::server::state_chip(program, state, cx)
-                            }))
-                            .children(place)
-                            .children(at),
-                        match room {
-                            Room::Wide => self.kind,
-                            _ => Default::default(),
-                        },
-                        cx,
-                    )),
+                    .children(self.pr.server.state().and_then(|(program, state)| {
+                        crate::code::server::state_chip(program, state, cx)
+                    }))
+                    .children(place)
+                    .children(at)
+                    .child(crate::chrome::status_end(self.kind, cx)),
             );
         let header = match self.pull.clone() {
             Some(pull) => Some(self.pull_header(&pull, cx).into_any_element()),
