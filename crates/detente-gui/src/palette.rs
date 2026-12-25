@@ -99,6 +99,13 @@ impl Entry {
         }
     }
 
+    /// Finds it by its doc too: who made a commit, and when.
+    pub fn found_by_doc(mut self) -> Self {
+        let doc = self.doc.as_deref().unwrap_or_default();
+        self.also.push(format!("{} {doc}", self.title));
+        self
+    }
+
     /// Says that it is the one in use, when `is`.
     pub fn in_use(mut self, is: bool) -> Self {
         self.keys = is.then(|| IN_USE.to_owned());

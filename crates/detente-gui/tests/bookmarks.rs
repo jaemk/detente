@@ -336,6 +336,15 @@ fn the_side_panel_lists_a_repositorys_highlights(cx: &mut TestAppContext) {
     let path = w.vcx.update(|_, cx| code.read(cx).location.path.clone());
     assert_eq!(path, PathBuf::from("b.rs"));
 
+    // They are gone to by name too, or by what they mark.
+    w.vcx.dispatch_action(detente_gui::GoToHighlight);
+    w.vcx.simulate_input("three");
+    w.vcx.simulate_keystrokes("enter");
+    w.vcx.run_until_parked();
+    let code = w.code();
+    let path = w.vcx.update(|_, cx| code.read(cx).location.path.clone());
+    assert_eq!(path, PathBuf::from("a.rs"));
+
     w.click("bookmark-note-1");
     w.vcx.simulate_input("look");
     w.vcx.simulate_keystrokes("enter");
@@ -351,6 +360,9 @@ fn the_side_panel_lists_a_repositorys_highlights(cx: &mut TestAppContext) {
     w.click("bookmark-remove-0");
     assert!(w.written().is_empty());
     assert!(w.vcx.debug_bounds("bookmark-0").is_none());
+    w.vcx.dispatch_action(detente_gui::GoToHighlight);
+    let said = w.vcx.update(|_, cx| ws.read(cx).notice.clone());
+    assert!(said.is_some_and(|said| said.starts_with("no lines are highlighted")));
 }
 
 #[gpui::test]
