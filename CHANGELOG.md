@@ -222,6 +222,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Pictures and references inside HTML in a comment or description (a centered logo, a `<details>`'s
+  summary) showed as `[...](https://...)`.
 - A review or comment is sent for the commit that was read, also when another was pushed since.
 - A comment, or a review submitted, when a review of the pull request was started elsewhere (on GitHub's page or
   in the web app) failed with GitHub's refusal. The comment is added to that review, and its other comments
