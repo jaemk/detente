@@ -4948,7 +4948,11 @@ fn label(view: &View, cx: &gpui::App) -> String {
                 && let Some(commit) = &view.commit
                 && view.scope.is_none()
             {
-                return format!("{} {}", commit.hash, crate::truncate(commit.subject(), 40));
+                return format!(
+                    "{} {}",
+                    commit.hash,
+                    crate::truncate(&crate::chrome::plain_title(commit.subject()), 40)
+                );
             }
             let scope = name(view.scope.as_deref().unwrap_or(view.repo().root()));
             // What the diff is opened for most.
@@ -4965,7 +4969,7 @@ fn label(view: &View, cx: &gpui::App) -> String {
         View::Settings(_) => "Settings".to_owned(),
         View::Graph(view) => view.read(cx).title(),
         View::TestRun(view) => view.read(cx).title(),
-        View::Run(view) => crate::truncate(&view.read(cx).title(), 40),
+        View::Run(view) => crate::truncate(&crate::chrome::plain_title(&view.read(cx).title()), 40),
         View::Waiting(view) => view.read(cx).title.clone(),
     }
 }

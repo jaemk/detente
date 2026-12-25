@@ -806,7 +806,7 @@ impl Render for RunTab {
                                     .min_w_0()
                                     .text_lg()
                                     .font_semibold()
-                                    .child(run.title.clone()),
+                                    .child(crate::chrome::title(&run.title, cx)),
                             )
                             .child(crate::chrome::chip(
                                 run_word(&run.state),

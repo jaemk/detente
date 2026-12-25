@@ -73,7 +73,10 @@ impl Render for DraggedStep {
             .border_color(theme.border)
             .bg(theme.list_active)
             .text_color(theme.foreground)
-            .child(crate::truncate(&self.subject, 60))
+            .child(crate::truncate(
+                &crate::chrome::plain_title(&self.subject),
+                60,
+            ))
     }
 }
 
@@ -346,7 +349,7 @@ impl GraphView {
                     .truncate()
                     .when(joined, |d| d.pl_4().text_color(muted))
                     .when(dropped, |d| d.line_through().text_color(muted))
-                    .child(subject),
+                    .child(crate::chrome::title(&subject, cx)),
             )
             .children(step.branches.iter().map(|branch| {
                 div()
