@@ -789,8 +789,8 @@ pub enum Command {
     /// and comment are its finding's triage and comment.
     TourFindings,
     /// Adds the accepted findings on the shown pull request's files to its pending review as
-    /// comments (AGENT-6). The outcome lists those being sent; `in_review` is set on each once
-    /// GitHub has it.
+    /// comments (AGENT-6), but for those on lines of the work tree in a file that is not as at
+    /// the pull request's head. `in_review` is set on each once GitHub has it.
     ReviewFindings,
     /// Adds `comments` to the pending review of pull request `pull`, which the window shows
     /// (the one in front when `None`), starting a review when there is none, submitted by the user
@@ -1094,6 +1094,13 @@ pub enum Outcome {
     Findings {
         window: u64,
         findings: Vec<FindingState>,
+    },
+    /// The findings being added to a pending review, and why others are not.
+    ReviewingFindings {
+        window: u64,
+        findings: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        refused: Vec<String>,
     },
     /// Where a question stands.
     Answer {

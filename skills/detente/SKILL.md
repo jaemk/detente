@@ -197,8 +197,12 @@ The pending result repeats this in its `next` field.
 - `remove_findings`: `{"ids": [1, 2]}` takes fixed or withdrawn findings off the list.
 - The panel's "Ask the agent to fix N" sends a `get_messages` note starting "Fix these
   findings", naming the ticked ones and the user's notes. Fix those, not the others.
-- With a pull request open (`open_pr`), `review_findings` adds the accepted findings to its
-  pending GitHub review, and `add_review_comments` adds comments of your own; one without
+- Reviewing a pull request, open it (`open_pr`) and give every finding, tour step, and option
+  with a place its number, e.g. `"pull": 12`. Without it, lines are the work tree's, which may
+  have another branch checked out.
+- With a pull request open, `review_findings` adds the accepted findings to its
+  pending GitHub review, but for those without `pull` on a file that is not as at its head,
+  which `refused` names, and `add_review_comments` adds comments of your own; one without
   `start_line` is on the whole file, and one with `"side": "left"` on lines of the old version, such
   as removed ones. `get_review` reads the pending review back. `remove_review_comment`:
   `{"comment": "PRRC_..."}` takes one out by its id. The user's own comments are there too: leave

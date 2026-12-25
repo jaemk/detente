@@ -470,6 +470,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   said that the file was edited after it was staged.
 - An agent's patch, or your edit of one, whose hunks say the wrong number of lines or that ends without a
   newline is taken. Git refused it, or left lines of it out.
+- An agent's findings on lines of the work tree went into a pull request's review as comments on those line
+  numbers, also with another branch checked out. They are left out, by name, where the file is not as at the
+  pull request's head.
 
 ## [0.16.0] - 2026-12-24
 

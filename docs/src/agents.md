@@ -147,7 +147,7 @@ A finding has a severity (`high`, `medium`, `low`), a place, a title, and a Mark
 
 ![The findings panel listing a high and a low finding](images/findings.png)
 
-With a pull request shown, "Add N chosen to the review" adds the ticked ones on its files to its pending review as comments, with your notes. You submit it.
+With a pull request shown, "Add N chosen to the review" adds the ticked ones on its files to its pending review as comments, with your notes. You submit it. One the agent put on lines of the work tree (without `pull`) is left out, and named, when that file is not as at the pull request's head.
 
 ## Patches
 
