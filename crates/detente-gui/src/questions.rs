@@ -72,7 +72,9 @@ impl Workspace {
                 },
             )
             .detach();
-            if self.open_question().is_none() {
+            // What the user is typing elsewhere is not the answer.
+            let typing = self.busy() && crate::chrome::in_text(window);
+            if self.open_question().is_none() && !typing {
                 window.focus(&text.focus_handle(cx), cx);
             }
         }

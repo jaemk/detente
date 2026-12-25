@@ -348,6 +348,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   view are laid out.
 - Run failed after Run Test Here on a module or a file with `cargo nextest` ran no test, as the failed ones
   were named after `--`. Pressed a second time it ran the tests of the first time too.
+- An agent's question with a text box no longer takes the focus while you type in a file or another box: the
+  rest of what you typed went into the answer.
 
 ## [0.16.0] - 2026-12-24
 

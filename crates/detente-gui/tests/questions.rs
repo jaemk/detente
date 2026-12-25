@@ -553,6 +553,53 @@ fn questions_are_answered_with_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_question_leaves_the_focus_where_the_user_types(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let open = Command::Open {
+        repo: dir.path().to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let written = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let ws = w.workspace.read(cx);
+            let code = ws.tabs().next().unwrap().view.code().unwrap().read(cx);
+            let text = ws.questions[0].text.as_ref();
+            let answer = text.map(|text| text.read(cx).value().to_string());
+            (code.editor.read(cx).value().to_string(), answer)
+        })
+    };
+    let ask = || ask(vec![choice("a", None)], false, true);
+
+    vcx.simulate_input("// wh");
+    run(vcx, ask()).unwrap();
+    vcx.simulate_input("y ");
+    let text = "// why one\ntwo\nthree\n".to_owned();
+    assert_eq!(written(vcx), (text.clone(), Some(String::new())));
+
+    // Its box takes the focus from what is not one for text, as the file tree.
+    vcx.update(|_, cx| w.workspace.update(cx, |ws, cx| ws.dismiss(1, cx)))
+        .unwrap();
+    vcx.dispatch_action(detente_gui::FocusFileTree);
+    vcx.run_until_parked();
+    run(vcx, ask()).unwrap();
+    vcx.simulate_input("so");
+    vcx.update(|_, cx| {
+        let ws = w.workspace.read(cx);
+        let answer = ws.questions[1].text.as_ref().unwrap().read(cx).value();
+        assert_eq!(answer, "so");
+    });
+    assert_eq!(written(vcx).0, text);
+}
+
+#[gpui::test]
 fn open_questions_are_stepped_through(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let options = || vec![choice("a", None), choice("b", None)];
