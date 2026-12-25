@@ -5355,8 +5355,13 @@ impl Render for Workspace {
         if window.focused(cx).is_none() {
             window.focus(&focus, cx);
         }
+        let mut context = gpui::KeyContext::default();
+        context.add(WORKSPACE_CONTEXT);
+        if self.updating.is_some() {
+            context.add(crate::UPDATE_CONTEXT);
+        }
         v_flex()
-            .key_context(WORKSPACE_CONTEXT)
+            .key_context(context)
             .track_focus(&focus)
             .relative()
             .size_full()
@@ -5587,6 +5592,13 @@ impl Render for Workspace {
             )
             .on_action(cx.listener(|this, _: &crate::CheckForUpdates, window, cx| {
                 this.check_for_updates(window, cx)
+            }))
+            // The panel of a release found by the daily check has not the keys.
+            .on_action(cx.listener(|this, _: &crate::Cancel, window, cx| {
+                match this.updating.is_some() {
+                    true => this.close_update(window, cx),
+                    false => cx.propagate(),
+                }
             }))
             .on_action(
                 cx.listener(|this, _: &crate::NextReview, window, cx| this.next_review(window, cx)),

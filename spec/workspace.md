@@ -1009,8 +1009,8 @@ A check that fails is made again after an hour and says nothing. `[update] check
 (WORKSP-12) turns it off, and a build between releases (`-dev`) does not look on its own.
 
 Ignore closes the panel, which does not open on its own again for that version or an older one.
-Escape closes it until the next day. Update installs the latest release the way detente was
-installed (`detente_core::update::Install`, told by where the executable is):
+Later or Escape closes it until the next day, Escape also when it has not the keys. Update
+installs the latest release the way detente was installed (`detente_core::update::Install`, told by where the executable is):
 
 - Homebrew's formula or cask: `brew update`, then `brew upgrade`. When the version is not there
   yet, it says so.

@@ -454,7 +454,8 @@ impl Workspace {
                             .child(button("update-ignore", "Ignore").outline().on_click(
                                 cx.listener(|this, _, window, cx| this.ignore_update(window, cx)),
                             ))
-                            .child(page(newer)),
+                            .child(page(newer))
+                            .child(close("Later")),
                     )
             }
             Step::Updating(newer) => {
