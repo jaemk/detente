@@ -278,6 +278,8 @@ impl GraphView {
             .separator()
             .menu("Show Changes", Box::new(Confirm))
             .show(event.position, window, cx);
+        // Else the view around takes the focus back from the menu, and the keys with it.
+        cx.stop_propagation();
     }
 
     fn step_row(&self, at: usize, step: &Step, cx: &mut Context<Self>) -> AnyElement {

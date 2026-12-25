@@ -551,6 +551,7 @@ impl Workspace {
         self.tree.shown = Some(key);
         self.tree.marks_read = Some(cx.background_executor().now());
         self.tree.rebuild();
+        self.tell_graphs(cx);
         if (self.tree.reveal.take()).is_some_and(|path| self.tree.cursor == Some(path)) {
             self.scroll_tree_to_cursor();
         }
@@ -689,6 +690,7 @@ impl Workspace {
             // ask, so what `git status` says and the listing leaves out does not loop.
             self.tree.stale |= self.tree.files_changed(&marks);
             self.tree.set_marks(marks);
+            self.tell_graphs(cx);
             cx.notify();
         }
     }
@@ -1130,9 +1132,19 @@ impl Workspace {
                                             )
                                             .children(checkout.operation.map(|op| {
                                                 div()
+                                                    .id("tree-operation")
+                                                    .debug_selector(|| "tree-operation".into())
                                                     .flex_none()
+                                                    .pl_0p5()
                                                     .text_color(busy)
+                                                    .hover(|d| d.text_color(foreground))
                                                     .child(format!("{op}"))
+                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                        cx.stop_propagation();
+                                                        if let Some(repo) = this.tree_repo() {
+                                                            this.show_conflicts_of(repo, window, cx)
+                                                        }
+                                                    }))
                                             }))
                                     }))
                                     .when_some(tip, |d, tip| {

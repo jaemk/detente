@@ -1,7 +1,7 @@
 //! Branches (GITOPS-4) and stashes (GITOPS-7) of the shown repository, picked, named, and acted
 //! on in the palette's list.
 
-use detente_core::branches::{Applied, Branch, Deleted, Stash, Switched};
+use detente_core::branches::{Applied, Branch, Deleted, Left, Stash, Switched};
 use detente_core::git::Repo;
 use detente_core::operation::{Operation, Started};
 use gpui::{Context, PromptLevel, SharedString, Window};
@@ -28,6 +28,14 @@ pub enum Choice {
     Delete(String, bool),
     /// Ask for the name of a branch to make at this revision.
     NameAt(String),
+    /// Say what moving the branch checked out (its name) to this revision leaves behind, and ask.
+    AskReset(String, String),
+    /// Move it there, keeping what the commits left behind changed when `true`.
+    Reset(String, bool),
+    /// Ask for the name of a tag to make at this revision.
+    TagAt(String),
+    Tag(String, String),
+    DeleteTag(String),
     /// Check out this commit, and no branch.
     Detach(String),
     /// Start this operation with this branch or commit (GITOPS-5).
@@ -73,6 +81,53 @@ pub enum Pick {
     Merge,
     /// To put the one checked out on.
     Rebase,
+}
+
+/// Asks whether to move `branch` to `rev`, and what to do with the changes of the commits it
+/// then leaves behind.
+fn ask_reset(
+    branch: String,
+    rev: String,
+    left: Left,
+    repo: Repo,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let title = format!("Reset {branch} to {}?", crate::short_rev(&rev));
+    let commits = crate::remotes::commits(left.commits);
+    let mut detail = match left.commits {
+        0 => format!("It moves {branch} forward."),
+        _ => format!("{commits} of {branch} will no longer be in it."),
+    };
+    if left.alone > 0 {
+        let alone = match left.alone == left.commits {
+            true if left.commits == 1 => "It is".into(),
+            true => "They are".into(),
+            false if left.alone == 1 => "1 is".into(),
+            false => format!("{} are", left.alone),
+        };
+        detail += &format!(" {alone} on no other branch.");
+    }
+    if left.commits > 0 {
+        detail += " Keep Changes leaves what they changed staged in the work tree.";
+    }
+    detail += " Changes that are not committed stay.";
+    let answers: &[&str] = match left.commits {
+        0 => &["Reset", "Cancel"],
+        _ => &["Keep Changes", "Drop Changes", "Cancel"],
+    };
+    let answer = window.prompt(PromptLevel::Warning, &title, Some(&detail), answers, cx);
+    cx.spawn_in(window, async move |this, cx| {
+        let keep = match (answer.await, left.commits) {
+            (Ok(0), 1..) => true,
+            (Ok(0), 0) | (Ok(1), 1..) => false,
+            _ => return,
+        };
+        let _ = this.update_in(cx, |this, window, cx| {
+            this.git_choice(Choice::Reset(rev, keep), repo, window, cx)
+        });
+    })
+    .detach();
 }
 
 impl Workspace {
@@ -351,6 +406,41 @@ impl Workspace {
                 );
             }
             Choice::NameAt(rev) => self.name_branch_of(repo, Some(rev), window, cx),
+            Choice::AskReset(branch, rev) => {
+                let read = {
+                    let rev = rev.clone();
+                    move |repo: &Repo| repo.left_by(&rev)
+                };
+                self.with_repo(
+                    repo,
+                    "Reading the commits...",
+                    window,
+                    cx,
+                    read,
+                    move |_, left, repo, window, cx| ask_reset(branch, rev, left, repo, window, cx),
+                );
+            }
+            Choice::Reset(rev, keep) => {
+                let work = move |repo: &Repo| repo.reset_to(&rev, keep);
+                self.with_repo(repo, "Resetting...", window, cx, work, Self::did);
+            }
+            Choice::TagAt(rev) => {
+                let at = format!("at {}", crate::short_rev(&rev));
+                let make = move |name: &str| {
+                    let tag = Choice::Tag(name.into(), rev.clone());
+                    Some(entry(&repo, tag, format!("New tag {name}"), at.clone()))
+                };
+                self.palette_show(Vec::new(), "The new tag's name", "type a name", window, cx);
+                self.palette_types("", Box::new(make), window, cx);
+            }
+            Choice::Tag(name, rev) => {
+                let work = move |repo: &Repo| repo.create_tag(&name, &rev);
+                self.with_repo(repo, "Making the tag...", window, cx, work, Self::did);
+            }
+            Choice::DeleteTag(name) => {
+                let work = move |repo: &Repo| repo.delete_tag(&name);
+                self.with_repo(repo, "Deleting the tag...", window, cx, work, Self::did);
+            }
             Choice::Detach(ref rev) => {
                 let rev = rev.clone();
                 let label = format!("Checking out {}...", crate::short_rev(&rev));

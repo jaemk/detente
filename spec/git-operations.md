@@ -97,7 +97,15 @@ list in the palette (WORKSP-12):
   another branch, a remote's, a tag, or `HEAD` is deleted at once, saying the commit it was at. For
   one with commits of its own it asks, saying how many.
 
-Tests: `branches.rs` in the core and `crates/detente-gui/tests/branches.rs`.
+In the commit graph (GITOPS-8), a commit's menu makes a tag there (`Repo::create_tag`, with no
+message) and deletes one there, saying what it was at (`Repo::delete_tag`), neither on a remote. Reset
+BRANCH to Here... moves the branch checked out (`Repo::reset_to`), after a question that says how many
+commits it leaves behind and how many of those no other ref has (`Repo::left_by`). Keep Changes is
+`git reset --soft`: what they changed is staged. Drop Changes, and a move forward, is
+`git reset --keep`, which is refused when it would lose changes that are not committed. Neither is done
+while an operation is in progress.
+
+Tests: `branches.rs` in the core, and `branches.rs` and `graph.rs` in `crates/detente-gui/tests/`.
 
 ## GITOPS-5 Merge, rebase, cherry-pick, revert
 
@@ -165,6 +173,10 @@ result editor is open, asks before discarding it (as NAVIGA-9 does for edits). T
 rebase or sequence that stops on a later commit shows its conflicts, otherwise the status says
 the operation finished or was aborted.
 
+A work tree diff marks its files that conflict in place of their stage box, and says over the commit
+message how many there are, with Resolve. Either, or the operation's name beside the branch in the file
+tree, opens the conflict view (tests: `crates/detente-gui/tests/staging.rs`).
+
 ## GITOPS-7 Stash
 
 Stash (with message, optionally including untracked files), list, show, apply, pop, and drop.
@@ -197,9 +209,13 @@ around what has spaces. A hash's start alone finds its commit, also one of no br
 whole history is searched, 500 listed at first. Escape empties the box, and the graph is back at the
 commit selected among those found, read 10000 deep for it at most.
 
+A row over the commits says how many files are changed in the work tree, as the file tree last read
+it (`Workspace::tell_graphs`), and a click shows them (ShowChanges). It is not there while the commits
+are searched.
+
 Up and down select a commit; enter, or a click, shows what it changed. Its right-click menu copies
-the hash, switches to a branch there, checks the commit out, makes a branch at it, and starts the
-operations of GITOPS-5.
+the hash, compares the commit with the work tree, switches to a branch there, checks the commit out, makes a branch or tag at it or resets the
+branch checked out to it (GITOPS-4), and starts the operations of GITOPS-5.
 
 Tests: `graph.rs` in the core and `crates/detente-gui/tests/graph.rs`, and the acceptance suite's
 `graph`.

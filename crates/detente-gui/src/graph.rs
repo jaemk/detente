@@ -66,6 +66,8 @@ pub struct GraphView {
     more: bool,
     /// The hash of the commit the keys act on.
     pub selected: Option<String>,
+    /// How many files are changed in the work tree, told by the workspace as it reads them.
+    pub changed: usize,
     /// What the graph was read from ([`Repo::graph_state`]).
     state: Option<String>,
     reading: bool,
@@ -117,6 +119,7 @@ impl GraphView {
             count: PAGE,
             more: false,
             selected: None,
+            changed: 0,
             state: None,
             reading: false,
             again: false,
@@ -306,10 +309,15 @@ impl GraphView {
         let show = crate::ShowCommitDiff { rev: hash.clone() };
         let pull = crate::PullOfCommit { rev: hash.clone() };
         let copy = crate::CopyText { text: hash.clone() };
+        let compare = crate::CompareWithRevision { rev: hash.clone() };
         let mut items = vec![
             Some((
                 "Show Changes".to_owned(),
                 Box::new(show) as Box<dyn gpui::Action>,
+            )),
+            Some((
+                "Compare with Work Tree".to_owned(),
+                Box::new(compare) as Box<dyn gpui::Action>,
             )),
             Some((
                 "Open Pull Request".to_owned(),
@@ -360,6 +368,16 @@ impl GraphView {
             "New Branch Here...".into(),
             Choice::NameAt(hash.clone()),
         ));
+        items.push(choice(
+            "New Tag Here...".into(),
+            Choice::TagAt(hash.clone()),
+        ));
+        for label in &commit.labels {
+            if let Label::Tag(name) = label {
+                let delete = Choice::DeleteTag(name.clone());
+                items.push(choice(format!("Delete Tag {name}"), delete));
+            }
+        }
         items.push(None);
         if let (Some(branch), Some(false)) = (self.branch(), has) {
             let rev = named.unwrap_or_else(|| hash.clone());
@@ -380,8 +398,12 @@ impl GraphView {
         if has != Some(false) {
             let revert = Choice::Start(Operation::Revert, hash.clone());
             items.push(choice("Revert".into(), revert));
-            let edit = Choice::Edit(hash);
+            let edit = Choice::Edit(hash.clone());
             items.push(choice("Interactive Rebase from Here...".into(), edit));
+        }
+        if let (Some(branch), false) = (self.branch(), current) {
+            let reset = Choice::AskReset(branch.to_owned(), hash);
+            items.push(choice(format!("Reset {branch} to Here..."), reset));
         }
         items
     }
@@ -406,7 +428,39 @@ impl GraphView {
         self.selected = Some(commit.hash.clone());
         window.focus(&self.focus, cx);
         menu.show(event.position, window, cx);
+        // Else the view around takes the focus back from the menu, and the keys with it.
+        cx.stop_propagation();
         cx.notify();
+    }
+
+    /// The row over the commits for what is changed in the work tree and not in one yet.
+    fn changed_row(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let theme = cx.theme();
+        let (muted, hover) = (theme.muted_foreground, theme.list_hover);
+        // With commits found in place of the graph, it is above nothing.
+        (self.changed > 0 && self.searched.is_empty()).then(|| {
+            h_flex()
+                .id("graph-changed")
+                .debug_selector(|| "graph-changed".into())
+                .flex_none()
+                .h(px(ROW))
+                .pl(px(LANE * 0.75 - 6.))
+                .pr_3()
+                .gap_2()
+                .cursor_pointer()
+                .hover(|d| d.bg(hover))
+                .child(
+                    Icon::new(IconName::CircleDashed)
+                        .xsmall()
+                        .text_color(theme.warning),
+                )
+                .child("Uncommitted changes")
+                .child(div().text_xs().text_color(muted).child(match self.changed {
+                    1 => "1 file".to_owned(),
+                    n => format!("{n} files"),
+                }))
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::ShowChanges), cx))
+        })
     }
 
     fn row(&self, at: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -673,6 +727,7 @@ impl Render for GraphView {
                 (self.error.clone())
                     .map(|error| div().px_3().py_1().text_color(danger).child(error)),
             )
+            .children(self.changed_row(cx))
             .child(rows)
             .into_any_element()
     }
@@ -712,7 +767,26 @@ impl Workspace {
             }
         };
         self.activate(pane, index, window, cx);
+        self.tell_graphs(cx);
         Some(graph)
+    }
+
+    /// Tells the graph of the listed work tree how many files are changed there.
+    pub(crate) fn tell_graphs(&self, cx: &mut Context<Self>) {
+        let Some(repo) = self.tree_repo() else {
+            return;
+        };
+        let changed = self.tree.marks.len();
+        for tab in self.panes().iter().flat_map(|pane| &pane.tabs) {
+            if let Some(graph) = tab.view.graph().cloned() {
+                graph.update(cx, |graph, cx| {
+                    if graph.repo.root() == repo.root() && graph.changed != changed {
+                        graph.changed = changed;
+                        cx.notify();
+                    }
+                })
+            }
+        }
     }
 
     /// Lists the commits from `from` on, or those the branch's upstream does not have, in the
