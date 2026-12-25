@@ -1089,10 +1089,11 @@ fn find_everywhere_lists_files_and_lines_as_typed(cx: &mut TestAppContext) {
             [
                 at("helper_notes.md", 0, 0),
                 at("main.rs", 1, 4),
+                at("helper_notes.md", 0, 4),
                 at("lib.rs", 0, 7)
             ]
         );
-        assert_eq!(v.choices_title, "1 file named, 2 lines in 2 files");
+        assert_eq!(v.choices_title, "1 file named, 3 lines in 3 files");
     });
 
     // Typing replaces the query; up and down choose, enter goes there and closes it.

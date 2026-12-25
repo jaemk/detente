@@ -139,7 +139,7 @@ impl Matcher {
 }
 
 impl Repo {
-    /// The lines of the tracked files of `within` that `matcher` matches, in revision `rev` or in
+    /// The lines of the files of `within` that `matcher` matches, in revision `rev` or in
     /// the work tree when `None`: each at its first match, in the order of `within`, cut to
     /// `limit`.
     pub fn lines_matching(
@@ -197,7 +197,7 @@ impl Repo {
         Ok(found)
     }
 
-    /// The tracked files of `within` that `matcher` may match text in, in the work tree, in order.
+    /// The files of `within` that `matcher` may match text in, in the work tree, in order.
     pub(crate) fn files_matching(
         &self,
         matcher: &Matcher,
@@ -212,23 +212,15 @@ impl Repo {
         self.files_holding(None, &["-F", "-e", ""], within)
     }
 
-    /// The tracked text files of `within` that `git grep` with `pattern_args` finds, in its order.
+    /// The text files of `within` that `git grep` with `pattern_args` finds, in its order.
     fn files_holding(
         &self,
         rev: Option<&str>,
         pattern_args: &[&str],
         within: &Within,
     ) -> Result<Vec<PathBuf>, Error> {
-        let rev = rev.map(|rev| self.revision("grep", rev)).transpose()?;
-        let mut args = vec!["grep", "-l", "-z", "-I", "--no-color"];
-        args.push("--no-recurse-submodules");
-        args.extend(pattern_args);
-        args.extend(rev);
-        args.push("--");
-        let specs = within.pathspecs();
-        args.extend(specs.iter().map(String::as_str));
         let prefix = rev.map(|rev| format!("{rev}:")).unwrap_or_default();
-        let out = self.grep(&args)?;
+        let out = self.grep_in(rev, &[&["-l"], pattern_args].concat(), within)?;
         let mut paths: Vec<PathBuf> = (String::from_utf8_lossy(&out).split('\0'))
             .filter_map(|path| path.strip_prefix(prefix.as_str()))
             .filter(|path| !path.is_empty())

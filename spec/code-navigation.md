@@ -116,9 +116,8 @@ grouped by file with the preview of NAVIGA-2: those of the file it is searched f
 others in its folder, then of the folder that is in, and so on, each by path with what a dot hides last
 (`Within::near`). With lines below, the first 8 files are listed until Show all is clicked.
 Matching ignores case unless the query has an uppercase letter; one character matches paths
-only. It searches the view's revision, or the work tree's tracked files for lines and its
-tracked and untracked (not ignored) files for paths, with 500 results of each kind at most
-(`Repo::find`, `git grep -F`). Searching starts 150 ms after typing pauses, off the UI thread;
+only. It searches the view's revision, or the work tree's tracked and untracked (not ignored) files
+(`Repo::grep_in`), with 500 results of each kind at most (`Repo::find`, `git grep -F`). Searching starts 150 ms after typing pauses, off the UI thread;
 a search another replaced is dropped. Up and down choose, enter goes there and closes the
 picker, clicking a row goes there and keeps it open, escape or Close closes it. In a diff view
 the key first shows the cursor's line in a code view of the focused pane. Elsewhere (the file
@@ -204,7 +203,8 @@ Language servers run against the work tree, and a pull request's head when asked
 use the symbol index.
 
 `Repo::read(rev, path)` and `Repo::definitions(rev, name)` take any tree-ish, or `None` for the
-work tree's tracked files, and the code view keeps its revision while navigating.
+work tree, whose files not in git yet are searched too, but for ignored ones. The code view keeps its
+revision while navigating.
 
 Showing a work tree file of a language with a server starts it for the work tree, off the UI
 thread, unless it runs, is starting, or failed to start (`detente_core::lsp::Servers::start`):
@@ -396,7 +396,7 @@ Where there is none the diff says so, and stays.
 
 Built: secondary-shift-h (`ReplaceEverywhere`, Edit > Replace Everywhere...) opens the picker of
 NAVIGA-5 with a box more, "Replace with", from the same places, in the files its other box names. It lists the lines of the work
-tree's tracked files holding the text, 500 at most, matched and in order as there, but the same case at first.
+tree's tracked and untracked (not ignored) files holding the text, 500 at most, matched and in order as there, but the same case at first.
 Tab goes between the boxes; with text selected the keys start in the second. Other revisions say
 that replacing is for the work tree.
 

@@ -1,4 +1,4 @@
-//! Replacing text in every tracked file of the work tree (NAVIGA-13): the lines holding it, and
+//! Replacing text in every file of the work tree (NAVIGA-13): the lines holding it, and
 //! the patch that replaces it, to be shown and applied as a proposed one is (`crate::patch`).
 //! Also the patch that makes an agent's edits (AGENT-7).
 
@@ -89,8 +89,8 @@ fn file_patch(path: &str, text: &str, changed: &[(usize, String)]) -> String {
 }
 
 impl Repo {
-    /// Replaces `query` with `with` in the work tree's tracked files that are in `within`, as a
-    /// patch; nothing is written. Both are parts of a line.
+    /// Replaces `query` with `with` in the work tree's files that are in `within`, those not in
+    /// git yet too but no ignored ones, as a patch; nothing is written. Both are parts of a line.
     pub fn replacement(
         &self,
         query: &str,
@@ -283,38 +283,50 @@ mod tests {
             ("far.txt", far.as_bytes()),
             ("src/my file.txt", b"Old\n\n  old"),
             ("other.txt", b"nothing\n"),
+            (".gitignore", b"ignored.txt\n"),
         ]);
-        std::fs::write(dir.path().join("untracked.txt"), "old\n").unwrap();
+        for path in ["untracked.txt", "ignored.txt"] {
+            std::fs::write(dir.path().join(path), "old\n").unwrap();
+        }
 
         let made = repo
             .replacement("old", "$1", AS_TYPED, &Within::default())
             .unwrap();
-        assert_eq!((made.places, made.skipped.len()), (7, 0));
+        assert_eq!((made.places, made.skipped.len()), (8, 0));
         assert_eq!(
             repo.patch_paths(&made.patch).unwrap(),
-            [PathBuf::from("far.txt"), PathBuf::from("src/my file.txt")]
+            ["far.txt", "src/my file.txt", "untracked.txt"].map(PathBuf::from)
         );
         let hunks = made.patch.lines().filter(|l| l.starts_with("@@"));
         assert_eq!(
             hunks.collect::<Vec<_>>(),
-            ["@@ -1,12 +1,12 @@", "@@ -15,6 +15,6 @@", "@@ -1,3 +1,3 @@"]
+            [
+                "@@ -1,12 +1,12 @@",
+                "@@ -15,6 +15,6 @@",
+                "@@ -1,3 +1,3 @@",
+                "@@ -1,1 +1,1 @@"
+            ]
         );
         let within = |typed| {
             let made = (repo.replacement("old", "new", AS_TYPED, &Within::read(typed))).unwrap();
             repo.patch_paths(&made.patch).unwrap()
         };
         assert_eq!(within("src"), [PathBuf::from("src/my file.txt")]);
-        assert_eq!(within("!src, *.txt"), [PathBuf::from("far.txt")]);
+        assert_eq!(within("!src, f*.txt"), [PathBuf::from("far.txt")]);
         let read = |path: &str| std::fs::read_to_string(dir.path().join(path)).unwrap();
         assert_eq!(read("far.txt"), far, "nothing is written");
         repo.patch_trees(&made.patch).unwrap();
         repo.apply_patch(&made.patch, None).unwrap();
         assert_eq!(read("far.txt"), far.replace("old", "$1"));
         assert_eq!(read("src/my file.txt"), "Old\n\n  $1");
-        assert_eq!(read("untracked.txt"), "old\n");
-        repo.revert_patch(&made.patch, Some(&["src/my file.txt".into()]))
-            .unwrap();
+        assert_eq!(
+            (&*read("untracked.txt"), &*read("ignored.txt")),
+            ("$1\n", "old\n")
+        );
+        let taken_back = ["src/my file.txt", "untracked.txt"].map(PathBuf::from);
+        repo.revert_patch(&made.patch, Some(&taken_back)).unwrap();
         assert_eq!(read("src/my file.txt"), "Old\n\n  old");
+        assert_eq!(read("untracked.txt"), "old\n");
     }
 
     #[test]

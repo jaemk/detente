@@ -264,6 +264,20 @@ fn what_an_expression_matches_is_replaced(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_file_not_in_git_yet_is_replaced_in_and_taken_back(cx: &mut TestAppContext) {
+    let mut s = shown(cx, None);
+    let new = s.dir.path().join("new.rs");
+    std::fs::write(&new, "newer old\n").unwrap();
+    s.replace("newer old", "done");
+    assert_eq!(s.listed().1, ["new.rs:1"]);
+    s.click("replace-preview");
+    s.click("accept-patch");
+    assert_eq!(s.read("new.rs"), "done\n");
+    s.click("undo-patch");
+    assert_eq!(s.read("new.rs"), "newer old\n");
+}
+
+#[gpui::test]
 fn text_is_replaced_in_the_files_named(cx: &mut TestAppContext) {
     let mut s = shown(cx, None);
     s.replace("old", "new");
