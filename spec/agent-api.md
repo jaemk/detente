@@ -216,7 +216,8 @@ written through a temporary index, so nothing changes) in a tab named after the 
 The side panel shows one pending patch, the one whose diff was in front last, with buttons
 stepping to the others and their diffs when several are pending: its title, how many files it
 changes, and Accept, Reject, and Show; Accept applies it, and if that fails it stays pending with
-the error. While no pane shows its diff, Accept is disabled and Show is the button to press. Once
+the error, which `get_proposal` tells the agent once as `failed`, ending a wait for the decision;
+after that the status is `pending` again, as the user can accept it once more. While no pane shows its diff, Accept is disabled and Show is the button to press. Once
 it is decided, the next one's diff takes its place, and one proposed while the user writes about
 another opens behind it. A patch of several files
 lists them with checkboxes, all ticked, and All and None over them; Accept applies the ticked ones

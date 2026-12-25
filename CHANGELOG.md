@@ -506,6 +506,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   error says which of them is older and what to restart.
 - A tour of the open findings leaves out those you asked the agent to fix, and `/detente fix` fixes them.
   It found none, as sending them unticks them.
+- An agent waiting for you to decide on a patch is told when it could not be applied, and why. It went on
+  waiting while only the window showed the error.
 
 ## [0.16.0] - 2026-12-24
 

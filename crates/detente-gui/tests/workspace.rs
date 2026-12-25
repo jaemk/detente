@@ -1569,13 +1569,27 @@ diff --git a/a.rs b/a.rs
     .unwrap();
     assert_eq!(status(vcx, 2).0, ProposalStatus::Rejected, "decided stays");
 
-    // The work tree changes before it is accepted: it stays pending with the error.
+    // The work tree changes before it is accepted: it stays pending with the error, which an
+    // agent waiting for the decision is told once.
     run(vcx, Target::Focused, propose(&back)).unwrap();
     std::fs::write(d.join("a.rs"), "changed\n").unwrap();
+    for _ in 0..2 {
+        decide(vcx, 3, ProposalStatus::Accepted);
+        let wait = Command::Await {
+            check: Box::new(Command::GetProposal { proposal: 3 }),
+            timeout_ms: 60_000,
+        };
+        let told = run(vcx, Target::Focused, wait).unwrap();
+        assert!(!told.pending(), "{told:?}");
+        let Outcome::Proposal { status: told, .. } = told else {
+            panic!("{told:?}");
+        };
+        assert_eq!(told, ProposalStatus::Failed);
+        let (pending, error) = status(vcx, 3);
+        assert_eq!(pending, ProposalStatus::Pending, "they can try again");
+        assert!(error.unwrap().starts_with("git apply"));
+    }
     decide(vcx, 3, ProposalStatus::Accepted);
-    let (pending, error) = status(vcx, 3);
-    assert_eq!(pending, ProposalStatus::Pending);
-    assert!(error.unwrap().starts_with("git apply"));
     run(
         vcx,
         Target::Focused,

@@ -1290,7 +1290,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         }
         Command::GetProposal { proposal } => {
             let target = window(request.target, false, cx)?;
-            target.workspace.read(cx).proposal(proposal)
+            (target.workspace).update(cx, |ws, _| ws.told_proposal(proposal))
         }
         Command::CancelProposal { proposal } => {
             let target = window(request.target, false, cx)?;

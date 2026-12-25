@@ -566,6 +566,9 @@ pub enum ProposalStatus {
     Rejected,
     /// The agent cancelled it.
     Cancelled,
+    /// The user accepted it and applying it failed. Told once: it is pending again after, as
+    /// they can try again.
+    Failed,
 }
 
 /// Where a tour stands.

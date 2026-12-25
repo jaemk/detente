@@ -191,8 +191,9 @@ The pending result repeats this in its `next` field.
   delete, or rename a file, pass a unified diff against the work tree in `patch` instead, as
   `git diff` prints it. The user accepts (detente applies it), edits, or rejects it. Do not apply
   it yourself as well. `files` in the result means they applied only those, and `note` says why
-  they rejected it. They can take an accepted one back; a `get_messages` note then says its
-  changes are gone.
+  they rejected it. `"status": "failed"` means they accepted it and it could not be applied, as
+  `error` says: withdraw it with `cancel_patch` and propose one that fits the files as they are
+  now. They can take an accepted one back; a `get_messages` note then says its changes are gone.
 
 ## Findings and pull request reviews
 

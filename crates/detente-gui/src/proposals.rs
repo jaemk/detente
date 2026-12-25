@@ -38,6 +38,8 @@ pub struct Proposing {
     pub status: ProposalStatus,
     /// Why accepting it last failed, or the last edit was refused.
     pub error: Option<String>,
+    /// Whether accepting it failed since the agent last read where it stands.
+    failed: bool,
     /// Whether the user changed the patch.
     pub edited: bool,
     /// The box editing the patch, while it is open.
@@ -163,6 +165,7 @@ impl Workspace {
             rejecting: None,
             status: ProposalStatus::Pending,
             error: None,
+            failed: false,
             edited: false,
             editor: None,
             cancelling: false,
@@ -300,6 +303,18 @@ impl Workspace {
         })
     }
 
+    /// [`Self::proposal`] for the agent, which it tells once that accepting it failed: what
+    /// waits for the user then ends, though the proposal is still pending.
+    pub(crate) fn told_proposal(&mut self, id: u64) -> Result<Outcome, String> {
+        let p = self.proposing(id)?;
+        let failed = std::mem::take(&mut p.failed) && p.status == ProposalStatus::Pending;
+        let mut outcome = self.proposal(id)?;
+        if let (true, Outcome::Proposal { status, .. }) = (failed, &mut outcome) {
+            *status = ProposalStatus::Failed;
+        }
+        Ok(outcome)
+    }
+
     /// Opens the box editing pending proposal `id`'s patch, or closes it unsaved when not `open`.
     pub fn edit_proposal(
         &mut self,
@@ -399,6 +414,7 @@ impl Workspace {
             p.files = None;
         }
         p.error = None;
+        p.failed = false;
         p.cancelling = false;
         let same = p.editor.as_ref().map(|e| e.read(cx).value().to_string()) == typed;
         let typing = same && p.editor.take().is_some_and(|e| typing(&e, window, cx));
@@ -446,6 +462,7 @@ impl Workspace {
         }
         let p = self.proposing(id)?;
         p.deciding = true;
+        p.failed = false;
         p.rejecting = None;
         let (repo, patch, files) = (p.repo.clone(), p.patch.clone(), p.files.clone());
         let applying =
@@ -463,7 +480,10 @@ impl Workspace {
                             this.tell(error, cx);
                         }
                     }
-                    Err(error) => p.error = Some(error.to_string()),
+                    Err(error) => {
+                        p.error = Some(error.to_string());
+                        p.failed = true;
+                    }
                 }
                 cx.notify();
             });
