@@ -306,6 +306,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   while its folders had room. The file's name and the innermost one stay, and the others go first.
 - A pull, merge, or rebase with git's `autoStash` on, after which the changes you had not committed
   conflict, was reported as done. The conflicts open, saying that the changes are kept in the stash too.
+- With conflicts, an issue, or the settings in front, the Git menu and the arrows beside the branch acted on
+  the repository of another tab. They act on the one the file tree shows. Push with Force names the branch.
 
 ## [0.16.0] - 2026-12-24
 

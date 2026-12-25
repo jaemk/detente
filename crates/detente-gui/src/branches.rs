@@ -142,7 +142,7 @@ impl Workspace {
 
     /// Runs `work` on `repo` off the UI thread, saying `label` while it lasts, then `done` with
     /// what it made.
-    fn with_repo<T: Send + 'static>(
+    pub(crate) fn with_repo<T: Send + 'static>(
         &mut self,
         repo: Repo,
         label: impl Into<SharedString>,

@@ -49,7 +49,7 @@ impl Repo {
     }
 
     /// What is checked out, with how far it is from its upstream.
-    fn head(&self) -> Result<Head, String> {
+    pub fn head(&self) -> Result<Head, String> {
         self.status_and_head()
             .map(|(_, head)| head)
             .map_err(|e| e.to_string())

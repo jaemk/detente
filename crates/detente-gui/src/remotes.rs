@@ -1,7 +1,7 @@
 //! Fetching, pulling, and pushing the shown repository's branch (GITOPS-3), from the Git menu
 //! and the counts in the file tree's header.
 
-use detente_core::git::Repo;
+use detente_core::git::{Head, Repo};
 use detente_core::operation::Started;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants as _};
@@ -52,14 +52,14 @@ impl Workspace {
     /// The buttons at the right of the file tree's header: push what the branch is ahead of its
     /// upstream by, or the branch when it is on no remote, and pull what it is behind by.
     pub(crate) fn sync_buttons(&self, cx: &mut Context<Self>) -> Vec<Button> {
-        let checkout = self.tree_repo().and(self.tree.checkout.as_ref());
-        let Some(checkout) = checkout else {
+        let (Some(repo), Some(checkout)) = (self.tree_repo(), &self.tree.checkout) else {
             return Vec::new();
         };
         let head = &checkout.head;
         let upstream = head.upstream.as_deref().unwrap_or_default();
         let mut buttons = Vec::new();
         let mut button = |id: &'static str, count: usize, icon, tip: String, what: Sync| {
+            let repo = repo.clone();
             buttons.push(
                 Button::new(id)
                     .ghost()
@@ -71,7 +71,9 @@ impl Workspace {
                     .tooltip(tip)
                     .disabled(self.syncing)
                     .debug_selector(move || id.into())
-                    .on_click(cx.listener(move |this, _, window, cx| this.sync(what, window, cx))),
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.sync_of(repo.clone(), what, window, cx)
+                    })),
             )
         };
         let up = IconName::ArrowUp;
@@ -131,26 +133,41 @@ impl Workspace {
     /// Asks whether to replace what the remote's branch has, then pushes.
     pub fn ask_force_push(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Another may be shown by the time it is answered.
-        let Some(repo) = self.git_repo(cx) else {
-            return;
-        };
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            "Replace the remote's branch?",
-            Some(
-                "Commits there that yours does not have are lost to others. It is refused when it \
-                 has commits you have not fetched.",
-            ),
-            &["Push with Force", "Cancel"],
-            cx,
-        );
-        cx.spawn_in(window, async move |this, cx| {
-            if answer.await == Ok(0) {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    this.sync_of(repo, Sync::Force, window, cx)
-                });
-            }
-        })
-        .detach();
+        if let Some(repo) = self.git_repo(cx) {
+            let label = "Reading the branch...";
+            self.with_repo(repo, label, window, cx, Repo::head, ask_force);
+        }
     }
+}
+
+fn ask_force(
+    this: &mut Workspace,
+    head: Head,
+    repo: Repo,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let Some(branch) = head.branch else {
+        return this.tell_failed("could not push: no branch is checked out", cx);
+    };
+    let name = crate::conflicts::repo_name(&repo);
+    let detail = format!(
+        "It replaces the remote's branch with {branch} of {name}. Commits there that yours does \
+         not have are lost to others. It is refused when there are some you have not fetched."
+    );
+    let answer = window.prompt(
+        PromptLevel::Warning,
+        &format!("Push {branch} with force?"),
+        Some(&detail),
+        &["Push with Force", "Cancel"],
+        cx,
+    );
+    cx.spawn_in(window, async move |this, cx| {
+        if answer.await == Ok(0) {
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.sync_of(repo, Sync::Force, window, cx)
+            });
+        }
+    })
+    .detach();
 }

@@ -67,7 +67,8 @@ Fetch, pull (merge or rebase per config), and push, including setting upstream a
 force-with-lease. Progress shows while running.
 
 Built (`detente_core::remotes`, `crates/detente-gui/src/remotes.rs`): Fetch, Pull, Push, and Push
-with Force in the Git menu act on the shown repository's branch, one at a time, off the UI thread,
+with Force in the Git menu act on the branch of the repository the file tree lists, that of the view in
+front (also of conflicts and of an issue) or the last one's when it is of none. They run one at a time, off the UI thread,
 with git's progress and a Cancel in the activity indicator (WORKSP-15). What each did shows in
 the notice bar, a failure until it is dismissed. In the file tree's header, the count of commits the branch is ahead of its
 upstream is a button that pushes, and the count behind one that pulls. An up arrow without a count
@@ -80,7 +81,7 @@ is for a branch with no upstream.
 - A push of a branch without an upstream, or made from another branch's (`fix` from
   `origin/main`), goes to a branch of its own name, which becomes its upstream. The remote is git's
   configured one, `origin`, or the only one. With `push.default` set, git decides.
-- Push with Force asks first, and uses `--force-with-lease --force-if-includes`: it is refused
+- Push with Force asks first, naming the branch and the repository, and uses `--force-with-lease --force-if-includes`: it is refused
   when the remote has commits not seen here.
 - git never prompts. Missing credentials fail with what to run.
 

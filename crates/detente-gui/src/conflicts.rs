@@ -2196,7 +2196,7 @@ impl Render for ConflictView {
 }
 
 /// The name of `repo`'s directory.
-fn repo_name(repo: &Repo) -> String {
+pub(crate) fn repo_name(repo: &Repo) -> String {
     let root = repo.root();
     root.file_name().map_or_else(
         || root.display().to_string(),
