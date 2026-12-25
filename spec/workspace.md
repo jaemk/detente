@@ -713,7 +713,9 @@ titles starting with it, having each of its words, having words that start with 
 within others, and last with each
 word's characters in order, near each other or at the starts of words, closest first; the ones used
 lately lead among equals. An action's own
-name and its menu's are searched too, after titles that match as well (`rank_also`). Enter or a
+name and its menu's are searched too, after titles that match as well (`rank_also`), and after all
+of these come the commands whose documentation has the words (`rank_docs`). When no command is named with
+the words, a last entry finds them in the settings (`FindSettings`). Enter or a
 click gives the keys back and runs the action there; escape or a click outside gives them back.
 
 While the keys typed start a sequence, a box at the window's bottom right lists the keys that can

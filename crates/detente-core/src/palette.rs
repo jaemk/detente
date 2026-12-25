@@ -99,6 +99,25 @@ pub fn rank_also(query: &str, titles: &[String], also: &[Vec<String>]) -> Vec<us
     ranked.into_iter().map(|(_, i)| i).collect()
 }
 
+/// Which of `docs`, what each entry does, have a word starting with each of `query`'s: `dark`
+/// finds the command that chooses "the light or dark theme". Words of one or two letters, which
+/// start too many, find nothing.
+pub fn rank_docs(query: &str, docs: &[Option<&str>]) -> Vec<usize> {
+    let query = query.to_lowercase();
+    let words: Vec<&str> = query.split_whitespace().collect();
+    if words.is_empty() || words.iter().any(|word| word.chars().count() < 3) {
+        return Vec::new();
+    }
+    let has = |doc: &str| {
+        let doc = doc.to_lowercase();
+        let own: Vec<&str> = doc.split(|c: char| !c.is_alphanumeric()).collect();
+        (words.iter()).all(|word| own.iter().any(|own| own.starts_with(word)))
+    };
+    let found = docs.iter().enumerate();
+    let found = found.filter(|(_, doc)| doc.is_some_and(has));
+    found.map(|(i, _)| i).collect()
+}
+
 /// What [`by_words`] gives a title with each word.
 const HAS_WORDS: u8 = 2;
 
@@ -275,6 +294,21 @@ mod tests {
         // Letters in order are those of the title.
         assert_eq!(ranked("sbs"), ["Side by Side"]);
         assert_eq!(ranked("tglspl"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn what_a_command_does_finds_it() {
+        let docs = [
+            Some("Choose the light or dark theme."),
+            Some("Darken it, or go to the light."),
+            None,
+        ];
+        assert_eq!(rank_docs("dark", &docs), [0, 1]);
+        assert_eq!(rank_docs("Dark THEME", &docs), [0]);
+        assert!(rank_docs("ark", &docs).is_empty(), "not within a word");
+        for short in ["", "or", "dark or"] {
+            assert!(rank_docs(short, &docs).is_empty(), "{short}");
+        }
     }
 
     #[test]

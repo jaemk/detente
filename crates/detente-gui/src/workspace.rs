@@ -5707,6 +5707,15 @@ impl Render for Workspace {
                     view.clone().update(cx, |view, cx| view.find(window, cx));
                 }
             }))
+            .on_action(cx.listener(
+                |this, find: &crate::settings_view::FindSettings, window, cx| {
+                    this.show_settings(None, window, cx);
+                    if let Some(View::Settings(view)) = this.active_view() {
+                        let view = view.clone();
+                        view.update(cx, |view, cx| view.find_text(&find.text, window, cx));
+                    }
+                },
+            ))
             .on_action(
                 cx.listener(|this, _: &crate::ShowGitHubSettings, window, cx| {
                     this.show_settings(Some(crate::settings_view::GITHUB), window, cx)

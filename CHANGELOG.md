@@ -92,8 +92,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - The command palette names commands as the menus do, one a line with its menu, and says below the list
-  what the chosen one does. It finds them by their menu (`git`) and by the names the `[keys]` settings
-  use, and lists those the shown view takes while the file tree has the keys.
+  what the chosen one does. It finds them by their menu (`git`), by a word of what they do (`dark`), and by
+  the names the `[keys]` settings use, offers to find what no command is named in the settings, and lists those the shown view takes while the file tree has the keys.
 - In the dark theme menus, hovers, the command palette, and pickers are lighter than what they are over.
 - The box to rename a symbol opens by the symbol, and code actions are listed by the cursor's line.
 - Rows of the pull request and issue lists show the labels that fit and how many more there are, named

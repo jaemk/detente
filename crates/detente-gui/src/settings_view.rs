@@ -67,6 +67,22 @@ const TOKEN_SOURCES: [(TokenSource, &str); 4] = [
     (TokenSource::Keychain, "Keychain"),
 ];
 
+/// Shows the settings that have the words of `text`, which the palette was given.
+#[derive(Debug, Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct FindSettings {
+    pub text: String,
+}
+
+/// The palette's entry for `text`, when no command is named so.
+pub(crate) fn find_entry(text: &str) -> Option<crate::palette::Entry> {
+    let text = text.trim().to_owned();
+    (text.chars().count() >= 3).then(|| {
+        let title = format!("Find \"{text}\" in Settings");
+        crate::palette::Entry::new(FindSettings { text }, title, None)
+    })
+}
+
 impl SettingsView {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::account::ensure(cx);
@@ -119,6 +135,14 @@ impl SettingsView {
         self.show_all(window, cx);
         self.go_to = Some(title);
         self.at = Some(title);
+    }
+
+    /// Shows the settings that have the words of `text`.
+    pub(crate) fn find_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_all(window, cx);
+        self.find
+            .update(cx, |find, cx| find.set_value(text.to_owned(), window, cx));
+        self.find(window, cx);
     }
 
     /// Puts the cursor in the box settings are found by, over what it has.

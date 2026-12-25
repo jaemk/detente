@@ -3822,6 +3822,33 @@ fn the_command_palette_lists_and_runs_actions(cx: &mut TestAppContext) {
         (entry.title.clone(), entry.recent)
     });
     assert_eq!(top, ("Close Tab".to_owned(), true));
+
+    // A word of what a command does finds it, after those with it in their names.
+    vcx.simulate_input("theme");
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| -> Vec<String> {
+            let palette = ws.read(cx).palette.as_ref().unwrap();
+            let titles = palette.shown.iter().map(|i| &palette.entries[*i].title);
+            titles.cloned().collect()
+        })
+    };
+    assert_eq!(shown(vcx)[0], "Theme");
+    vcx.simulate_keystrokes("secondary-a");
+    vcx.simulate_input("dark");
+    let settings = |text: &str| format!("Find \"{text}\" in Settings");
+    assert_eq!(shown(vcx), ["Theme".to_owned(), settings("dark")]);
+    // What no command is named is looked for in the settings.
+    vcx.simulate_keystrokes("secondary-a");
+    vcx.simulate_input("tab width");
+    assert_eq!(shown(vcx), [settings("tab width")]);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("settings-tab-width-4").is_some());
+    assert!(vcx.debug_bounds("settings-vim").is_none(), "not found");
+    vcx.dispatch_action(detente_gui::CloseTab);
+    vcx.simulate_keystrokes("secondary-shift-p");
+    vcx.run_until_parked();
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
     assert!(vcx.update(|_, cx| ws.read(cx).palette.is_none()));
