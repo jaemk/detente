@@ -833,6 +833,8 @@ pub struct Vim {
     pub replacing: Option<Vec<Replaced>>,
     /// Insert mode started on a block, until escape.
     pub block_insert: Option<BlockInsert>,
+    /// Insert mode started with a count, until escape.
+    pub insert_times: Option<InsertTimes>,
     /// The column `j` and `k` keep (`usize::MAX` after `$`: each line's end), and the byte they
     /// left the cursor at; another place starts from the cursor's column again.
     pub column: Option<(usize, usize)>,
@@ -929,6 +931,18 @@ pub struct BlockInsert {
     pub pad: bool,
     /// After `$`: the typed text goes at each line's end, not at `column`.
     pub to_end: bool,
+}
+
+/// Insert mode started with a count (`3i`, `2o`): what is typed goes in again on escape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InsertTimes {
+    /// How many more times.
+    pub times: usize,
+    /// The byte typing started at, and the text then.
+    pub at: usize,
+    pub text: String,
+    /// What each time starts with: for `o` and `O`, a line break and the indentation.
+    pub line: String,
 }
 
 /// A search to repeat.
@@ -1381,6 +1395,48 @@ impl CodeView {
         }
         let text = self.editor.read(cx).text().to_string();
         self.vim_go(&text, block.at, window, cx);
+    }
+
+    /// In insert mode just entered with `count` before the command: what is typed goes in that
+    /// many times, each starting with `line`.
+    fn vim_insert_times(&mut self, count: Option<usize>, line: String, cx: &App) {
+        let times = count.unwrap_or(1).saturating_sub(1);
+        self.vim.insert_times = (times > 0).then(|| {
+            let (text, at) = self.vim_at(cx);
+            InsertTimes {
+                times,
+                at,
+                text,
+                line,
+            }
+        });
+    }
+
+    /// Types what was typed since insert mode was entered with a count again; as in vim, not when
+    /// the cursor was moved to another place in it.
+    fn vim_insert_times_done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(insert) = self.vim.insert_times.take() else {
+            return;
+        };
+        let (text, end) = self.vim_at(cx);
+        let (before, after) = insert.text.split_at(insert.at);
+        let typed = text
+            .strip_prefix(before)
+            .and_then(|rest| rest.strip_suffix(after))
+            .filter(|typed| insert.at + typed.len() == end);
+        let Some(typed) = typed else {
+            return;
+        };
+        let new = format!("{}{typed}", insert.line).repeat(insert.times);
+        if new.is_empty() {
+            return;
+        }
+        let edit = vim::Edit {
+            range: end..end,
+            cursor: end + new.len(),
+            text: new,
+        };
+        self.vim_edit(edit, true, window, cx);
     }
 
     /// Moves the cursor by `motion`, as many times as the count typed.
@@ -1881,7 +1937,7 @@ impl CodeView {
     /// Enters insert mode, after the cursor's character when `append`. A revision's file is
     /// read-only, so the view stays in normal mode there.
     pub fn vim_insert(&mut self, append: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.vim.count = None;
+        let count = self.vim.count.take();
         self.vim.operator = None;
         self.vim_sync(cx);
         if self.vim.visual.is_some() {
@@ -1902,11 +1958,13 @@ impl CodeView {
             }
         }
         self.vim.insert = true;
+        self.vim_insert_times(count, String::new(), cx);
         cx.notify();
     }
 
     /// Enters replace mode at the cursor (`R`).
     pub fn vim_replace_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.count = None;
         self.vim_insert(false, window, cx);
         if self.vim.insert {
             self.vim.replacing = Some(Vec::new());
@@ -2256,37 +2314,39 @@ impl CodeView {
             (Some(a), Some(b)) => Some(a.saturating_mul(b)),
             (a, b) => a.or(b),
         };
+        if let Some(visual) = self.vim.visual.as_mut() {
+            let selected = (visual.anchor, visual.head);
+            match vim::select_object(&text, selected, object, around, count) {
+                Some((anchor, head)) => {
+                    visual.anchor = anchor;
+                    visual.line = object.linewise();
+                    self.vim_go(&text, head, window, cx);
+                }
+                None => self.vim_beep(cx),
+            }
+            return;
+        }
+        let Some((operator, _)) = waiting else {
+            return;
+        };
         let Some(range) = vim::object_range(&text, at, object, around, count) else {
             self.vim_beep(cx);
             return;
         };
-        let line = object.linewise();
-        let last = text[..range.end]
-            .char_indices()
-            .next_back()
-            .map_or(range.start, |(i, _)| i);
-        if let Some((operator, _)) = waiting {
-            // An inner block of whole lines is taken as lines, as vim's exclusive rule makes it.
-            let line = line
-                || (!around
-                    && matches!(object, vim::Object::Pair(..))
-                    && vim::whole_lines_in(&text, &range));
-            let range = match line {
-                true => vim::line_range(&text, range.start, last, operator),
-                false => range,
-            };
-            self.vim_operate(operator, &text, range, line, window, cx);
-            return;
-        }
-        let Some(visual) = self.vim.visual.as_mut() else {
-            return;
+        // An inner block of whole lines is taken as lines, as vim's exclusive rule makes it.
+        let line = match object {
+            vim::Object::Pair(..) => !around && vim::whole_lines_in(&text, &range),
+            vim::Object::Word => operator == Operator::Delete && vim::takes_lines(&text, &range),
+            _ => object.linewise(),
         };
-        if range.is_empty() {
-            return;
-        }
-        visual.anchor = range.start;
-        visual.line = line;
-        self.vim_go(&text, last, window, cx);
+        let range = match line {
+            true => {
+                let last = vim::last_in(&text, object, &range);
+                vim::line_range(&text, range.start, last, operator)
+            }
+            false => range,
+        };
+        self.vim_operate(operator, &text, range, line, window, cx);
     }
 
     /// Swaps the case of the cursor's character and the count's after it in the line, moving
@@ -3351,6 +3411,7 @@ impl CodeView {
         let vim = &mut self.vim;
         vim.matches_stale = true;
         vim.block_insert = None;
+        vim.insert_times = None;
         vim.visual = None;
         vim.operator = None;
         vim.replacing = None;
@@ -3594,10 +3655,10 @@ impl CodeView {
     pub fn vim_repeat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.vim.count.take();
         self.vim.recording.clear();
-        let mut keys = self.vim.last_change.clone();
         if let Some(count) = count {
-            keys = with_count(&keys, count);
+            self.vim.last_change = with_count(&self.vim.last_change, count);
         }
+        let keys = self.vim.last_change.clone();
         self.vim_type(keys, 1, true, window, cx);
     }
 
@@ -3715,32 +3776,37 @@ impl CodeView {
 
     /// Opens a line below the cursor's, or above when `above`, in insert mode (`o`, `O`).
     pub fn vim_open_line(&mut self, above: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.vim.count = None;
+        let count = self.vim.count.take();
         if !self.vim_editable(cx) {
             return;
         }
         let (text, at) = self.vim_at(cx);
         let edit = vim::open_line(&text, at, above);
+        let line = match above {
+            true => {
+                let (indent, newline) = edit.text.split_at(edit.cursor - edit.range.start);
+                format!("{newline}{indent}")
+            }
+            false => edit.text.clone(),
+        };
         self.vim_edit(edit, true, window, cx);
+        self.vim_insert_times(count, line, cx);
     }
 
     /// `A` and `I` (`start`): insert mode at the line's end, or before its first character
     /// that is not blank.
     pub fn vim_insert_at(&mut self, start: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.vim.count = None;
+        let count = self.vim.count.take();
         if !self.vim_editable(cx) {
             return;
         }
-        match start {
-            true => {
-                self.vim_move(Motion::FirstNonBlank, window, cx);
-                self.vim_insert(false, window, cx);
-            }
-            false => {
-                self.vim_move(Motion::LineEnd, window, cx);
-                self.vim_insert(true, window, cx);
-            }
-        }
+        let motion = match start {
+            true => Motion::FirstNonBlank,
+            false => Motion::LineEnd,
+        };
+        self.vim_move(motion, window, cx);
+        self.vim.count = count;
+        self.vim_insert(!start, window, cx);
     }
 
     /// Joins the cursor's line with the next, or the count's lines, or in a visual mode those
@@ -3817,6 +3883,7 @@ impl CodeView {
         if !self.vim.insert {
             return;
         }
+        self.vim_insert_times_done(window, cx);
         self.vim.insert = false;
         self.vim.history.last_insert = Some(self.editor.read(cx).cursor());
         self.vim.replacing = None;
@@ -4286,8 +4353,8 @@ fn scroll_to_show(editor: &EditorState, offset: usize) -> gpui::Point<gpui::Pixe
     shown
 }
 
-/// `keys`, a change as typed, with `count` in place of its counts: the one before it (after a
-/// `"x` register) and the one after its operator (`d3w`, `gU2w`).
+/// `keys`, a change as typed, with `count` in place of its counts: the one before it (which a
+/// `"x` register may come before or after) and the one after its operator (`d3w`, `gU2w`).
 pub fn with_count(keys: &[gpui::Keystroke], count: usize) -> Vec<gpui::Keystroke> {
     let plain = |k: &gpui::Keystroke| k.modifiers == gpui::Modifiers::default();
     let digit = |k: &gpui::Keystroke, first: bool| {
@@ -4297,35 +4364,37 @@ pub fn with_count(keys: &[gpui::Keystroke], count: usize) -> Vec<gpui::Keystroke
                 .chars()
                 .all(|c| c.is_ascii_digit() && !(first && c == '0'))
     };
+    // The first key from `i` on that is not one of a count.
+    let past_count = |mut i: usize| {
+        let mut first = true;
+        while keys.get(i).is_some_and(|k| digit(k, first)) {
+            (i, first) = (i + 1, false);
+        }
+        i
+    };
     let mut out = Vec::new();
-    let mut i = 0;
-    if keys.first().is_some_and(|k| plain(k) && k.key == "\"") && keys.len() > 1 {
-        out.extend_from_slice(&keys[..2]);
-        i = 2;
-    }
-    let mut first = true;
-    while keys.get(i).is_some_and(|k| digit(k, first)) {
-        (i, first) = (i + 1, false);
+    let mut i = past_count(0);
+    if keys.len() > i + 1 && plain(&keys[i]) && keys[i].key == "\"" {
+        out.extend_from_slice(&keys[i..i + 2]);
+        i = past_count(i + 2);
     }
     const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
     for c in count.to_string().chars() {
         let digit = DIGITS[c.to_digit(10).unwrap_or(0) as usize];
         out.extend(gpui::Keystroke::parse(digit).ok());
     }
-    // The operator: one key, or two for `g` and `z` ones; then its own count goes.
-    let operator = match keys.get(i) {
-        Some(k) if plain(k) && (k.key == "g" || k.key == "z") => 2,
-        Some(_) => 1,
-        None => 0,
+    // An operator's own count goes. Other commands take text (`i10`, `r3`).
+    let key = |i: usize| keys.get(i).map_or("", |k| k.key.as_str());
+    let command = match key(i) {
+        "d" | "c" | "<" | ">" | "=" if plain(&keys[i]) => 1,
+        "g" if plain(&keys[i]) && matches!(key(i + 1), "u" | "~" | "c") => 2,
+        _ => 0,
     };
-    let end = (i + operator).min(keys.len());
-    out.extend_from_slice(&keys[i..end]);
-    let mut j = end;
-    let mut first = true;
-    while keys.get(j).is_some_and(|k| digit(k, first)) {
-        (j, first) = (j + 1, false);
+    out.extend_from_slice(&keys[i..i + command]);
+    if command > 0 {
+        i = past_count(i + command);
     }
-    out.extend_from_slice(&keys[j..]);
+    out.extend_from_slice(&keys[i..]);
     out
 }
 

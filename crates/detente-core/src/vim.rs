@@ -913,48 +913,246 @@ impl Object {
     }
 }
 
+/// The lines of a text, for the runs of them that are all blank or all not.
+struct Lines<'a> {
+    text: &'a str,
+    starts: Vec<usize>,
+}
+
+impl<'a> Lines<'a> {
+    fn new(text: &'a str) -> Self {
+        let starts = std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+            .filter(|&i| i < text.len() || i == 0)
+            .collect();
+        Self { text, starts }
+    }
+
+    fn at(&self, byte: usize) -> usize {
+        (self.starts.partition_point(|&start| start <= byte)).saturating_sub(1)
+    }
+
+    fn end_of(&self, line: usize) -> usize {
+        (self.starts.get(line + 1).copied()).unwrap_or(self.text.len())
+    }
+
+    fn blank(&self, line: usize) -> bool {
+        self.text[self.starts[line]..self.end_of(line)]
+            .trim()
+            .is_empty()
+    }
+
+    /// The last line of the run `line` is in, or the first with `back`.
+    fn run_end(&self, mut line: usize, back: bool) -> usize {
+        let kind = self.blank(line);
+        while let Some(next) = self.next(line, back).filter(|&n| self.blank(n) == kind) {
+            line = next;
+        }
+        line
+    }
+
+    /// The line after `line`, or before it with `back`.
+    fn next(&self, line: usize, back: bool) -> Option<usize> {
+        match back {
+            true => line.checked_sub(1),
+            false => Some(line + 1).filter(|&next| next < self.starts.len()),
+        }
+    }
+}
+
 /// `ip` and `ap`: the whole lines of the paragraph (a run of lines that are all blank or all
 /// not) the line at `at` is in, then the count's next runs; with `around`, the blank lines
 /// after it too, or before when none follow.
 fn paragraph(text: &str, at: usize, around: bool, count: usize) -> std::ops::Range<usize> {
-    let starts: Vec<usize> = std::iter::once(0)
-        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
-        .filter(|&i| i < text.len() || i == 0)
-        .collect();
-    let end_of = |line: usize| starts.get(line + 1).copied().unwrap_or(text.len());
-    let blank = |line: usize| text[starts[line]..end_of(line)].trim().is_empty();
-    let here = starts
-        .partition_point(|&start| start <= at)
-        .saturating_sub(1);
-    let run_end = |from: usize| {
-        let kind = blank(from);
-        (from..starts.len())
-            .take_while(|&line| blank(line) == kind)
-            .last()
-            .unwrap_or(from)
-    };
-    let mut first = here;
-    while first > 0 && blank(first - 1) == blank(here) {
-        first -= 1;
-    }
-    let mut last = run_end(here);
+    let lines = Lines::new(text);
+    let here = lines.at(at);
+    let mut first = lines.run_end(here, true);
+    let mut last = lines.run_end(here, false);
     for _ in 1..count {
-        if last + 1 >= starts.len() {
+        let Some(next) = lines.next(last, false) else {
             break;
-        }
-        last = run_end(last + 1);
+        };
+        last = lines.run_end(next, false);
     }
     if around {
-        let after = last + 1 < starts.len() && blank(last + 1) != blank(last);
-        if after {
-            last = run_end(last + 1);
-        } else if !blank(here) {
-            while first > 0 && blank(first - 1) {
-                first -= 1;
-            }
+        if let Some(next) = lines.next(last, false) {
+            last = lines.run_end(next, false);
+        } else if !lines.blank(here)
+            && let Some(before) = lines.next(first, true)
+        {
+            first = lines.run_end(before, true);
         }
     }
-    starts[first]..end_of(last)
+    lines.starts[first]..lines.end_of(last)
+}
+
+/// `ip` and `ap` in a visual mode with lines selected up to the one at `head`: the byte its
+/// moving end goes to, `count` paragraphs further, or before with `back`.
+fn more_paragraphs(
+    text: &str,
+    head: usize,
+    back: bool,
+    around: bool,
+    count: usize,
+) -> Option<usize> {
+    let lines = Lines::new(text);
+    let mut line = lines.at(head);
+    for _ in 0..count {
+        line = lines.run_end(lines.next(line, back)?, back);
+        if around && let Some(next) = lines.next(line, back) {
+            line = lines.run_end(next, back);
+        }
+    }
+    Some(lines.starts[line])
+}
+
+/// Whether a blank is at byte `at` of `text`, in its line.
+fn blank_at(text: &str, at: usize) -> bool {
+    let next = text[at..].chars().next();
+    !ends_line(text, at) && next.is_some_and(|c| kind(c) == Kind::Space)
+}
+
+/// Whether a blank is before byte `at` of `text`, in its line.
+fn blank_before(text: &str, at: usize) -> bool {
+    let last = text[..at].chars().next_back();
+    last.is_some_and(|c| c != '\n' && kind(c) == Kind::Space)
+}
+
+/// Whether byte `at` of `text` ends its line: its line break, or the text's end.
+fn ends_line(text: &str, at: usize) -> bool {
+    let rest = &text[at..];
+    rest.is_empty() || rest.starts_with('\n') || rest.starts_with("\r\n")
+}
+
+/// Whether the line at byte `at` of `text`, its start, is empty.
+fn empty_line(text: &str, at: usize) -> bool {
+    starts_line(text, at) && ends_line(text, at)
+}
+
+/// The start of the line after byte `at` of `text`, a line's end.
+fn line_after(text: &str, at: usize) -> Option<usize> {
+    let next = at + text[at..].find('\n')? + 1;
+    (next < text.len()).then_some(next)
+}
+
+/// The end of the characters like the one at byte `at` of `text`, in its line.
+fn run_after(text: &str, at: usize) -> usize {
+    let mut chars = text[at..].char_indices();
+    match chars.next() {
+        Some((_, first)) if !ends_line(text, at) => chars
+            .find(|&(i, c)| kind(c) != kind(first) || ends_line(text, at + i))
+            .map_or(text.len(), |(i, _)| at + i),
+        _ => at,
+    }
+}
+
+/// The start of the characters like the one before byte `at` of `text`, in its line.
+fn run_before(text: &str, at: usize) -> usize {
+    let mut chars = text[..at].char_indices().rev();
+    match chars.next() {
+        Some((start, last)) if last != '\n' => chars
+            .take_while(|&(_, c)| c != '\n' && kind(c) == kind(last))
+            .last()
+            .map_or(start, |(i, _)| i),
+        _ => at,
+    }
+}
+
+/// The end of the blanks at byte `at` of `text`, over line ends too, and of the word after them.
+/// An empty line past the first one ends them as a word does. `None` when no word follows.
+fn blanks_and_word(text: &str, mut at: usize) -> Option<usize> {
+    loop {
+        if blank_at(text, at) {
+            at = run_after(text, at);
+        }
+        if !ends_line(text, at) {
+            return Some(run_after(text, at));
+        }
+        at = line_after(text, at)?;
+        if empty_line(text, at) {
+            return Some(at);
+        }
+    }
+}
+
+/// The end of what one more `iw`, or `aw` with `around`, takes after byte `end` of `text`: a
+/// run of one kind of character, or a word and the blanks around it. An empty line is one too.
+fn word_after(text: &str, end: usize, around: bool) -> Option<usize> {
+    let from = match ends_line(text, end) {
+        true => line_after(text, end)?,
+        false => end,
+    };
+    if !around {
+        return Some(run_after(text, from));
+    }
+    if blank_at(text, from) || ends_line(text, from) {
+        return blanks_and_word(text, from);
+    }
+    let end = run_after(text, from);
+    Some(match blank_at(text, end) {
+        true => run_after(text, end),
+        false => end,
+    })
+}
+
+/// [`word_after`] the other way: the start of what one more takes before byte `start`.
+fn word_before(text: &str, start: usize, around: bool) -> Option<usize> {
+    // Over a line's start to the end of the one before.
+    let over = |at: usize| match starts_line(text, at) {
+        true => Some(before_cr(text, at.checked_sub(1)?)),
+        false => Some(at),
+    };
+    let from = over(start)?;
+    if !around {
+        return Some(run_before(text, from));
+    }
+    if !blank_before(text, from) && !starts_line(text, from) {
+        let word = run_before(text, from);
+        return Some(match blank_before(text, word) {
+            true => run_before(text, word),
+            false => word,
+        });
+    }
+    let mut at = from;
+    loop {
+        if blank_before(text, at) {
+            at = run_before(text, at);
+        }
+        if !starts_line(text, at) {
+            return Some(run_before(text, at));
+        }
+        at = over(at)?;
+        if starts_line(text, at) {
+            return Some(at);
+        }
+    }
+}
+
+/// `iw` and `aw` at byte `at` of `text`: the run of characters of one kind there, then the
+/// count's next ones; with `around`, the word there with the blanks after it, else before it, or
+/// the blanks there with the word after them, then the count's next. They go on in the lines
+/// after. `None` when there are fewer.
+fn words(text: &str, at: usize, around: bool, count: usize) -> Option<std::ops::Range<usize>> {
+    let same = |start: usize| start < at && run_after(text, start) > at;
+    let start = Some(run_before(text, at))
+        .filter(|&start| same(start))
+        .unwrap_or(at);
+    let blanks = blank_at(text, start) || ends_line(text, start);
+    let mut end = match (around, blanks) {
+        (true, true) => blanks_and_word(text, start)?,
+        (true, false) => word_after(text, start, true)?,
+        (false, _) => run_after(text, start),
+    };
+    for _ in 1..count {
+        end = word_after(text, end, around)?;
+    }
+    // A line's indentation is not the blanks before its first word.
+    let before = run_before(text, start);
+    let spaced = around && !blanks && !blank_before(text, end);
+    match spaced && blank_at(text, before) && !starts_line(text, before) {
+        true => Some(before..end),
+        false => Some(start..end),
+    }
 }
 
 /// An XML or HTML tag in `text`: its bytes, name, and whether it closes an element.
@@ -1028,9 +1226,10 @@ fn tag_object(text: &str, at: usize, around: bool, count: usize) -> Option<std::
 }
 
 /// The bytes of `text` text object `object` covers at byte `at`, inside it or with `around`
-/// its delimiters too (for a word, the blanks after it, else before it). Brackets take the
-/// `count`th pair around the cursor (or the one it is on); a quote, the pair around the cursor
-/// in its line, else the next one in the line. `None` when there is none.
+/// its delimiters too (for a word, the blanks after it, else before it). The `count` takes as many
+/// words or paragraphs, and the `count`th pair around the cursor (or the one it is on); a quote,
+/// the pair around the cursor in its line, else the next one in the line. `None` when there is
+/// none, or fewer words.
 pub fn object_range(
     text: &str,
     at: usize,
@@ -1042,38 +1241,7 @@ pub fn object_range(
     let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
     let line_end = text[at..].find('\n').map_or(text.len(), |i| at + i);
     match object {
-        Object::Word => {
-            let here = text[at..line_end].chars().next()?;
-            let same = |c: &char| kind(*c) == kind(here);
-            let start = text[line_start..at]
-                .char_indices()
-                .rev()
-                .take_while(|(_, c)| same(c))
-                .last()
-                .map_or(at, |(i, _)| line_start + i);
-            let end = text[at..line_end]
-                .char_indices()
-                .find(|(_, c)| !same(c))
-                .map_or(line_end, |(i, _)| at + i);
-            if !around || kind(here) == Kind::Space {
-                return Some(start..end);
-            }
-            let blank = |c: &char| c.is_whitespace();
-            let after = text[end..line_end]
-                .char_indices()
-                .find(|(_, c)| !blank(c))
-                .map_or(line_end, |(i, _)| end + i);
-            if after > end {
-                return Some(start..after);
-            }
-            let before = text[line_start..start]
-                .char_indices()
-                .rev()
-                .take_while(|(_, c)| blank(c))
-                .last()
-                .map_or(start, |(i, _)| line_start + i);
-            Some(before..end)
-        }
+        Object::Word => words(text, at, around, count.unwrap_or(1)),
         Object::Quote(quote) => {
             let line = &text[line_start..line_end];
             let mut quotes = Vec::new();
@@ -1163,6 +1331,89 @@ pub fn object_range(
             Some(from..to.max(from))
         }
     }
+}
+
+/// The last character that `range` of `text`, which `object` gave, covers, where a visual mode's
+/// cursor goes: an empty line that words end on is one.
+pub fn last_in(text: &str, object: Object, range: &std::ops::Range<usize>) -> usize {
+    if object == Object::Word
+        && range.end > range.start
+        && empty_line(text, range.end)
+        && !text[range.end..].is_empty()
+    {
+        return range.end;
+    }
+    text[..range.end]
+        .char_indices()
+        .next_back()
+        .map_or(range.start, |(i, _)| i.max(range.start))
+}
+
+/// Whether deleting `range` of `text`, words over more than a line, takes its whole lines, as in
+/// vim (`:help d-special`): nothing else is in them.
+pub fn takes_lines(text: &str, range: &std::ops::Range<usize>) -> bool {
+    let blank = |c: char| c == ' ' || c == '\t';
+    let start = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[range.end..]
+        .find('\n')
+        .map_or(text.len(), |i| range.end + i);
+    text[range.clone()].contains('\n')
+        && text[start..range.start].chars().all(blank)
+        && text[range.end..before_cr(text, end).max(range.end)]
+            .chars()
+            .all(blank)
+}
+
+/// What a visual mode selects, from `anchor` to `head`, once text object `object` is typed in it:
+/// the object, or with more than a character (or for paragraphs, a line) selected the count's
+/// words or paragraphs further on that way. An object with its delimiters that is selected gives
+/// way to the one around it. `None` when there is none.
+pub fn select_object(
+    text: &str,
+    (anchor, head): (usize, usize),
+    object: Object,
+    around: bool,
+    count: Option<usize>,
+) -> Option<(usize, usize)> {
+    let times = count.unwrap_or(1).max(1);
+    let back = head < anchor;
+    let lines = text[anchor.min(head)..anchor.max(head)].contains('\n');
+    match object {
+        Object::Word if anchor != head => {
+            let mut to = match back {
+                true => head,
+                false => head + text[head..].chars().next().map_or(0, char::len_utf8),
+            };
+            // An empty line selected is taken with its line break.
+            if !back && ends_line(text, head) {
+                to = head;
+            }
+            for _ in 0..times {
+                to = match back {
+                    true => word_before(text, to, around)?,
+                    false => word_after(text, to, around)?,
+                };
+            }
+            let head = match back {
+                true => to,
+                false => last_in(text, object, &(anchor..to)),
+            };
+            return Some((anchor, head));
+        }
+        Object::Paragraph if lines => {
+            let head = more_paragraphs(text, head, back, around, times)?;
+            return Some((anchor, head));
+        }
+        _ => {}
+    }
+    let mut range = object_range(text, head, object, around, count)?;
+    let selected = anchor.min(head)..anchor.max(head);
+    let nests = matches!(object, Object::Pair(..) | Object::Tag);
+    let last = last_in(text, object, &range);
+    if around && nests && range.start == selected.start && last == selected.end {
+        range = object_range(text, head, object, around, Some(times + 1))?;
+    }
+    (!range.is_empty()).then(|| (range.start, last_in(text, object, &range)))
 }
 
 /// Whether byte `at` of `text` starts a line.
@@ -2812,6 +3063,73 @@ mod tests {
         assert_eq!(obj(0, quote, false), Some("s \\\" t"));
         assert_eq!(obj(0, Object::Quote('\''), false), None);
         assert_eq!(object_range("()", 0, paren, false, None), Some(1..1));
+    }
+
+    #[test]
+    fn words_as_text_objects_take_counts_and_go_over_lines() {
+        let words = |text: &'static str, at, around, count| {
+            object_range(text, at, Object::Word, around, count).map(|r| &text[r])
+        };
+        let line = "one two three four five six";
+        assert_eq!(words(line, 4, true, None), Some("two "));
+        assert_eq!(words(line, 3, true, None), Some(" two"), "on a blank");
+        assert_eq!(words(line, 0, true, Some(2)), Some("one two "));
+        assert_eq!(words(line, 20, true, Some(2)), Some(" five six"));
+        assert_eq!(words(line, 0, true, Some(7)), None, "six words");
+        assert_eq!(words(line, 0, false, Some(2)), Some("one "));
+        assert_eq!(words(line, 4, false, Some(3)), Some("two three"));
+        assert_eq!(words(line, 0, false, Some(12)), None);
+
+        assert_eq!(words("  foo", 0, true, None), Some("  foo"));
+        assert_eq!(words("  foo", 2, true, None), Some("foo"), "indented");
+        assert_eq!(words("foo  \nbar", 4, true, None), Some("  \nbar"));
+        assert_eq!(words("foo  ", 4, true, None), None);
+        assert_eq!(words("one\ntwo x", 0, true, Some(2)), Some("one\ntwo "));
+        assert_eq!(words("one\n  two", 0, false, Some(2)), Some("one\n  "));
+        // An empty line is a word of its own.
+        assert_eq!(words("a\n\nb", 2, false, None), Some(""));
+        assert_eq!(words("a\n\nb", 2, true, None), Some("\nb"));
+        assert_eq!(words("a\r\n\r\nb", 3, true, None), Some("\r\nb"));
+        assert_eq!(words("a\n\n\nb", 0, false, Some(2)), Some("a\n"));
+
+        assert!(takes_lines("a\n\nb", &(2..4)));
+        assert!(takes_lines("  a\nb \nc", &(2..5)));
+        assert!(!takes_lines("  a\nb c", &(2..5)), "c is left");
+        assert!(!takes_lines("a b", &(0..3)), "in a line");
+    }
+
+    #[test]
+    fn a_text_object_typed_again_selects_more() {
+        let line = "one two three four five six";
+        let word = |at, around, count| select_object(line, at, Object::Word, around, count);
+        assert_eq!(word((0, 0), false, None), Some((0, 2)));
+        assert_eq!(word((0, 2), false, None), Some((0, 3)));
+        assert_eq!(word((0, 3), false, Some(2)), Some((0, 7)));
+        assert_eq!(word((0, 0), true, None), Some((0, 3)));
+        assert_eq!(word((0, 3), true, None), Some((0, 7)));
+        assert_eq!(word((0, 1), true, None), Some((0, 3)), "the word's rest");
+        assert_eq!(word((0, 26), false, None), None);
+        // Before the anchor, back.
+        assert_eq!(word((9, 7), false, None), Some((9, 4)));
+        assert_eq!(word((9, 7), true, None), Some((9, 3)));
+        assert_eq!(word((9, 0), true, None), None);
+
+        let text = "a\n\nb\nb\n\nc\n";
+        let lines = |at, around| select_object(text, at, Object::Paragraph, around, None);
+        assert_eq!(lines((0, 0), false), Some((0, 1)), "not the empty line");
+        assert_eq!(lines((0, 0), true), Some((0, 2)));
+        assert_eq!(lines((0, 2), true), Some((0, 7)));
+        assert_eq!(lines((0, 7), true), Some((0, 8)));
+        assert_eq!(lines((0, 8), true), None);
+        assert_eq!(lines((0, 2), false), Some((0, 5)));
+        assert_eq!(lines((8, 3), false), Some((8, 2)));
+
+        let paren = Object::Pair('(', ')');
+        let block = |at, around| select_object("f(a(b)c)", at, paren, around, None);
+        assert_eq!(block((4, 4), true), Some((3, 5)));
+        assert_eq!(block((3, 5), true), Some((1, 7)), "the one around it");
+        assert_eq!(block((4, 4), false), Some((4, 4)));
+        assert_eq!(select_object("()", (0, 0), paren, false, None), None);
     }
 
     #[test]

@@ -879,10 +879,11 @@ Normal mode edits a work tree file with `x` and `X` (as `dl` and `dh`), `s` and 
 `cc`), `r` and a character (replacing the count's characters), `o` and `O` (a line below or above,
 indented as the cursor's), `A` and `I` (insert at the line's end or first non-blank), and `J`
 (join lines with one space; `vim::join`). `u` undoes a change and `ctrl-r` redoes it, as many as
-the count: a change is what the text became from one key typed in plain normal mode to the next,
+the count. What is typed after `i a I A gi o O` with a count goes in that many times on escape, unless
+the cursor was moved (`CodeView::vim_insert_times_done`). A change is what the text became from one key typed in plain normal mode to the next,
 so `cw` and the text typed after it undo together (`vim::change`). Vim keeps this history itself,
 since the editor's replays only while it is editable. `.` types the last change's keys again,
-the count's times; keys that changed nothing, and `u`, do not replace it. On a revision's file
+a count taking the place of theirs (`vim::with_count`); keys that changed nothing, and `u`, do not replace it. On a revision's file
 these keys change nothing and say it is read-only.
 
 `/` and `?` open a box to type a search in (enter searches, escape leaves), `n` and `N` repeat
@@ -930,10 +931,13 @@ line). In the visual modes `>`, `<`, `u`, `U`, and `~` work on the selection; in
 swaps the case of the cursor's character (and the count's) and moves past. While an operator
 waits the view has the `VimOperator` key context, and while `gc` does `VimComment` too. Text objects, after an operator or in a
 visual mode (which selects them): `iw` and `aw` (a word, run of punctuation, or blanks; `aw` with
-the blanks after, else before), `i" a" i' a' i` a`` (the string around the cursor in its line,
+the blanks after, else before, or on a blank with the word after; as many as the count, over line ends
+too), `i" a" i' a' i` a`` (the string around the cursor in its line,
 else the next; inside, or with its quotes), and `i( a( ib ab`, `i{ a{ iB aB`, `i[ a[`, and
 `i< a<` (the brackets around the cursor, nested, the count's pair out; inside, or with them;
-`vim::object_range`).
+`vim::object_range`). In a visual mode with more than a character selected `iw aw` take the next words
+too, with more than a line `ip ap` the next paragraphs, and `a(` and `at` selected the ones around them
+(`vim::select_object`).
 
 `p` and `P` put a register's text after and at the cursor, or below and above its line for whole
 lines, as many times as the count; in a visual mode `p` replaces the selection, as does `P`, which

@@ -378,6 +378,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Vim's visual modes take `J`, `gJ`, `r`, `X`, `S`, and `R`, which did nothing there. `D`, `C`, and `Y` work
   on the lines selected (of a block, `D` and `C` on what is right of its first column), not from the cursor
   or on the characters, and `P` over a selection keeps the register.
+- In vim mode text objects and inserts take counts (`d2aw`, `c2iw`, `3ix`, `2o`), a text object typed again
+  selects more (`viwiw`, `vapap`), `aw` on a blank takes the word after it too, and `ciw` works on an empty
+  line. `.` with a count, which later ones keep, no longer drops digits that were typed (`i100`, `r3`).
 
 ## [0.16.0] - 2026-12-24
 

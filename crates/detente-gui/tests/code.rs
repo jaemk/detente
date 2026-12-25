@@ -2684,7 +2684,11 @@ fn a_count_on_dot_takes_the_changes_place() {
     assert_eq!(typed(with(&keys("1 2 d d"), 4)), "4 d d");
     assert_eq!(typed(with(&keys("d 0"), 2)), "2 d 0", "0 is a motion");
     assert_eq!(typed(with(&keys("\" a 3 d w"), 5)), "\" a 5 d w");
+    assert_eq!(typed(with(&keys("3 \" a d w"), 5)), "\" a 5 d w");
     assert_eq!(typed(with(&keys("g shift-u 2 w"), 3)), "3 g u w");
+    // Text, not a count.
+    assert_eq!(typed(with(&keys("i 1 0 escape"), 2)), "2 i 1 0 escape");
+    assert_eq!(typed(with(&keys("r 3"), 2)), "2 r 3");
 }
 
 #[gpui::test]
@@ -3756,6 +3760,79 @@ fn vim_visual_modes_take_the_commands_of_lines(cx: &mut TestAppContext) {
     assert_eq!(register(cx), ("b".into(), false));
     assert_eq!(run("v l p", cx), "abdef\n  ghijk\nlmnopq\nrs\n");
     assert_eq!(register(cx), ("bc".into(), false));
+}
+
+#[gpui::test]
+fn vim_types_an_insert_as_many_times_as_its_count(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "a\n  b\n";
+    std::fs::write(dir.path().join("n.txt"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("n.txt", 0, 0));
+    vim(cx);
+    let run = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        (text(&view, cx), cursor(&view, cx))
+    };
+    let undone = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("u");
+        cx.run_until_parked();
+        assert_eq!(text(&view, cx), source, "one change");
+        cx.simulate_keystrokes("g g 0");
+    };
+    for (keys, changed, at) in [
+        ("3 i x escape", "xxxa\n  b\n", (0, 2)),
+        ("2 shift-a x y escape", "axyxy\n  b\n", (0, 4)),
+        ("2 o b enter c escape", "a\nb\nc\nb\nc\n  b\n", (4, 0)),
+        ("j 2 shift-o c escape", "a\n  c\n  c\n  b\n", (2, 2)),
+        // Not once the cursor was moved, as in vim.
+        ("3 i x left y escape", "yxa\n  b\n", (0, 0)),
+    ] {
+        assert_eq!(run(keys, cx), (changed.into(), at), "{keys}");
+        undone(cx);
+    }
+
+    // `.` types it as often, or with a count that many times, which later ones keep.
+    assert_eq!(run("3 i x escape .", cx).0, "xxxxxxa\n  b\n");
+    assert_eq!(run("2 .", cx).0, "xxxxxxxxa\n  b\n");
+    assert_eq!(run(".", cx).0, "xxxxxxxxxxa\n  b\n");
+    // Digits typed are text, not a count.
+    cx.simulate_keystrokes("j 0 shift-d");
+    assert_eq!(run("i 1 0 0 escape 2 .", cx).0, "xxxxxxxxxxa\n101001000\n");
+    assert_eq!(run("0 r 3 2 .", cx).0, "xxxxxxxxxxa\n331001000\n");
+}
+
+#[gpui::test]
+fn vim_text_objects_take_counts_and_extend_a_selection(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "one two three\n\nfour\n\nfive\n";
+    std::fs::write(dir.path().join("o.txt"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("o.txt", 0, 0));
+    vim(cx);
+    for (keys, changed) in [
+        ("d 2 a w", "three\n\nfour\n\nfive\n"),
+        ("2 d a w", "three\n\nfour\n\nfive\n"),
+        ("c 2 i w x escape", "xtwo three\n\nfour\n\nfive\n"),
+        ("d 9 9 i w", source),
+        // On the blank after a word, and on an empty line.
+        ("e l d a w", "one three\n\nfour\n\nfive\n"),
+        ("j c i w x escape", "one two three\nx\nfour\n\nfive\n"),
+        ("j d a w", "one two three\n\nfive\n"),
+        ("v i w i w d", "two three\n\nfour\n\nfive\n"),
+        ("v a w a w d", "three\n\nfour\n\nfive\n"),
+        ("v a p a p d", "five\n"),
+        ("v 2 i p d", "four\n\nfive\n"),
+    ] {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        assert_eq!(text(&view, cx), changed, "{keys}");
+        if changed != source {
+            cx.simulate_keystrokes("u");
+        }
+        cx.run_until_parked();
+        assert_eq!(text(&view, cx), source, "{keys} is one change");
+        cx.simulate_keystrokes("g g 0");
+    }
 }
 
 #[gpui::test]
