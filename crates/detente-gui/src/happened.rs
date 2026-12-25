@@ -55,15 +55,24 @@ pub(crate) fn lead(event: &Event, pull: bool, color: Hsla) -> AnyElement {
 /// What happened in `row`, one of [`github::rows`]: its labels in their colors, else in words.
 pub(crate) fn said(row: &[TimelineItem], cx: &App) -> Div {
     let Some((added, names)) = github::row_labels(row) else {
-        return div().child(crate::chrome::title(&github::row_summary(row), cx));
+        // Who said something is named in full, who did something by their login.
+        let brief = !matches!(row[0].event, Event::Comment { .. } | Event::Review { .. });
+        return div().child(crate::chrome::title(&github::row_summary(row, brief), cx));
     };
-    let who = row[0].actor.as_deref().unwrap_or("ghost");
+    let who = crate::chrome::login(row[0].actor.as_deref().unwrap_or("ghost"));
     let names = names.into_iter();
     h_flex()
         .flex_wrap()
         .gap_1()
         .child(format!("{who} {}", if added { "added" } else { "removed" }))
         .children(names.map(|(name, color)| crate::chrome::label(name.to_owned(), color, cx)))
+}
+
+/// When `row`, one of [`github::rows`], happened: as its last force-push, else as what it starts
+/// with.
+pub(crate) fn at(row: &[TimelineItem]) -> &str {
+    let last = github::row_pushed(row).and_then(|_| row.last());
+    &last.unwrap_or(&row[0]).at
 }
 
 /// `row`, one of [`github::rows`] of an issue's events: what happened and when. One about another
@@ -99,7 +108,7 @@ pub(crate) fn line(row: &[TimelineItem], cx: &App) -> AnyElement {
                 .flex_none()
                 .pt(px(2.))
                 .text_xs()
-                .child(crate::chrome::ago(&item.at)),
+                .child(crate::chrome::ago(at(row))),
         )
         .into_any_element()
 }

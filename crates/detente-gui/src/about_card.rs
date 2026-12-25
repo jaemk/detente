@@ -11,6 +11,7 @@ use gpui::component::{
 };
 use gpui::{AnyElement, Context, Hsla, SharedString, Window, div, prelude::*};
 
+use crate::chrome::field;
 use crate::diff::GitHub;
 
 /// What the card's buttons do.
@@ -223,11 +224,12 @@ impl AboutCard {
                     .child("The repository has no open milestones.")
             })
         });
-        let title = current.map_or("none".into(), |m| m.title.clone());
+        let title = current.map(|m| div().child(m.title.clone()).into_any_element());
+        let title = title.unwrap_or_else(|| crate::chrome::none(cx));
         Some(
             v_flex()
                 .gap_1()
-                .child(field("Milestone", muted).child(title).children(change))
+                .child(field("Milestone", vec![title], cx).children(change))
                 .children(list)
                 .into_any_element(),
         )
@@ -244,14 +246,14 @@ impl AboutCard {
             (Subscription::Ignored, "None", "Never told"),
         ];
         about.can_subscribe.then(|| {
-            field("Notifications", cx.theme().muted_foreground)
-                .children(choices.map(|(to, label, tip)| {
-                    let id = format!("notify-{}", label.to_lowercase());
-                    self.button(id, label, AboutAct::Subscribe(to), cx)
-                        .selected(about.subscription == to)
-                        .tooltip(tip)
-                }))
-                .into_any_element()
+            let choices = choices.map(|(to, label, tip)| {
+                let id = format!("notify-{}", label.to_lowercase());
+                self.button(id, label, AboutAct::Subscribe(to), cx)
+                    .selected(about.subscription == to)
+                    .tooltip(tip)
+                    .into_any_element()
+            });
+            field("Notifications", choices.into(), cx).into_any_element()
         })
     }
 
@@ -259,17 +261,14 @@ impl AboutCard {
         if !about.locked && !about.can_lock {
             return None;
         }
-        let row = field("Comments", cx.theme().muted_foreground);
+        let row = |says: &'static str| field("Comments", vec![says.into_any_element()], cx);
         Some(
             match (about.locked, self.locking) {
-                (true, _) => row
-                    .child("locked: only collaborators can comment")
-                    .children(
-                        about
-                            .can_lock
-                            .then(|| self.button("unlock", "Unlock", AboutAct::Lock(false), cx)),
-                    ),
-                (false, false) => row.child("open").child(
+                (true, _) => row("locked: only collaborators can comment").children(
+                    (about.can_lock)
+                        .then(|| self.button("unlock", "Unlock", AboutAct::Lock(false), cx)),
+                ),
+                (false, false) => row("open").child(
                     Button::new("lock")
                         .ghost()
                         .xsmall()
@@ -281,8 +280,7 @@ impl AboutCard {
                             cx.notify();
                         })),
                 ),
-                (false, true) => row
-                    .child("Let only collaborators comment?")
+                (false, true) => row("Let only collaborators comment?")
                     .child(
                         self.button("confirm-lock", "Lock", AboutAct::Lock(true), cx)
                             .danger(),
@@ -345,14 +343,6 @@ impl AboutCard {
                 .into_any_element()
         })
     }
-}
-
-/// A row of the card, starting with what it says.
-fn field(name: &'static str, muted: Hsla) -> gpui::Div {
-    h_flex()
-        .flex_wrap()
-        .gap_2()
-        .child(div().text_color(muted).child(name))
 }
 
 fn linked_color(state: &str, cx: &gpui::App) -> Hsla {
@@ -434,9 +424,8 @@ impl Render for AboutCard {
             .children(self.links(parts, "sub-issue", &about.sub_issues, cx))
             .children(more)
             .children((about.kind.clone()).map(|kind| {
-                field("Type", theme.muted_foreground)
+                field("Type", vec![div().child(kind).into_any_element()], cx)
                     .debug_selector(|| "issue-type".into())
-                    .child(kind)
             }))
             .children(self.milestone(about, cx))
             .children(self.subscription(about, cx))

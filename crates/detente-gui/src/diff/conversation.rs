@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{AnyElement, App, ClickEvent, Context, Hsla, SharedString, Window, div, prelude::*, px};
 
-use super::{DiffView, Item, Pick};
+use super::{DiffView, Item};
 use crate::comments::Said;
 
 /// The color of check or review state `state`.
@@ -1006,8 +1006,6 @@ impl DiffView {
 
         let editing = self.pr.editing_pull;
         let is_folded = |section: Section| crate::layout::folded(section, cx);
-        // One being added to shows what can be added.
-        let picking = |of: Pick| self.pr.picking.as_ref().is_some_and(|p| p.of == of);
         let description_folded = is_folded(Section::Description) && !editing;
         let description = (editing || !pull.body.trim().is_empty()).then(|| {
             let card = card(v_flex())
@@ -1180,118 +1178,10 @@ impl DiffView {
                         .children(log)
                 }))
         });
-        // A card's title, with the button that adds to it.
-        // Folded, it says how many there are instead.
-        let titled = |section, folded: bool, count: usize, of: Pick, cx: &Context<Self>| {
-            h_flex()
-                .gap_2()
-                .items_center()
-                .child(div().flex_1().child(fold_heading(section, folded, cx)))
-                .map(|d| match folded {
-                    true => d.child(div().text_xs().text_color(muted).child(count.to_string())),
-                    false => d.children(self.add_button(of, cx)),
-                })
-        };
-        let shown = |empty: bool| !empty || pull.may_triage();
-        let reviewers = shown(pull.reviewers.is_empty()).then(|| {
-            let folded = is_folded(Section::Reviewers) && !picking(Pick::Reviewer);
-            let (section, count) = (Section::Reviewers, pull.reviewers.len());
-            let listed = if folded { &[][..] } else { &pull.reviewers[..] };
-            card(v_flex())
-                .gap_1()
-                .child(titled(section, folded, count, Pick::Reviewer, cx))
-                .children(listed.iter().map(|reviewer| {
-                    let state = match reviewer.still_against {
-                        true => "changes_requested".into(),
-                        false => reviewer.state.clone().unwrap_or("requested".into()),
-                    };
-                    let again = reviewer.still_against.then(|| {
-                        let name = reviewer.name.split(" (").next().unwrap_or_default();
-                        let said = SharedString::from(format!("{name} is asked to review again"));
-                        div()
-                            .id(SharedString::from(format!("asked-again-{name}")))
-                            .debug_selector(|| "asked-again".into())
-                            .flex_none()
-                            .child(Icon::from(IconName::Clock).xsmall().text_color(muted))
-                            .tooltip(move |window, cx| {
-                                gpui::component::tooltip::Tooltip::new(said.clone())
-                                    .build(window, cx)
-                            })
-                    });
-                    h_flex()
-                        .gap_2()
-                        .text_sm()
-                        .child(
-                            match reviewer.state.is_some() || reviewer.user_id.is_some() {
-                                true => self.badge(&reviewer.name),
-                                // A team, whose name can be another account's login.
-                                false => crate::avatars::badge(&reviewer.name),
-                            },
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(reviewer.name.clone()),
-                        )
-                        .child(crate::chrome::chip(
-                            state.replace('_', " "),
-                            state_color(&state, cx),
-                        ))
-                        .children(again)
-                        .children(
-                            reviewer
-                                .user_id
-                                .clone()
-                                .filter(|_| reviewer.state.is_some())
-                                .map(|user| {
-                                    Button::new(SharedString::from(format!("re-request-{user}")))
-                                        .ghost()
-                                        .xsmall()
-                                        .icon(IconName::RefreshCw)
-                                        .tooltip("Request their review again")
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            let result = this.request_review(&user, cx);
-                                            this.report(result, cx);
-                                        }))
-                                }),
-                        )
-                }))
-        });
-        let reviewers = reviewers.map(|card| card.children(self.picker_list(Pick::Reviewer, cx)));
-        let assignees = shown(pull.assignees.is_empty()).then(|| {
-            let folded = is_folded(Section::Assignees) && !picking(Pick::Assignee);
-            let (section, count) = (Section::Assignees, pull.assignees.len());
-            card(v_flex())
-                .gap_1()
-                .child(titled(section, folded, count, Pick::Assignee, cx))
-                .children((!folded).then(|| {
-                    h_flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .children(self.assignee_pills(pull, cx))
-                        .children(self.assign_yourself(pull, cx))
-                }))
-                .children(self.picker_list(Pick::Assignee, cx))
-        });
-        let labels = shown(pull.labels.is_empty()).then(|| {
-            let folded = is_folded(Section::Labels) && !picking(Pick::Label);
-            let (section, count) = (Section::Labels, pull.labels.len());
-            let listed = if folded { &[][..] } else { &pull.labels[..] };
-            card(v_flex())
-                .gap_1()
-                .child(titled(section, folded, count, Pick::Label, cx))
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .children(listed.iter().enumerate().map(|(i, label)| {
-                            crate::chrome::label(label.name.clone(), &label.color, cx)
-                                .children(self.remove_label(i, label, cx))
-                        })),
-                )
-                .children(self.picker_list(Pick::Label, cx))
+        let people = self.people_rows(pull, cx);
+        let people = (!people.is_empty()).then(|| {
+            let rows = v_flex().debug_selector(|| "people".into()).gap_1();
+            card(rows.children(people))
         });
         let open = pull.threads.iter().filter(|t| !t.resolved).count();
         let only = self.pr.unresolved_only;
@@ -1382,13 +1272,8 @@ impl DiffView {
                 }),
                 _ => None,
             };
-            let pushed = match &item.event {
-                Event::ForcePushed {
-                    before: Some(before),
-                    after: Some(after),
-                } => Some((before.clone(), after.clone())),
-                _ => None,
-            };
+            let pushed = detente_core::github::row_pushed(row);
+            let pushed = pushed.map(|(before, after)| (before.to_owned(), after.to_owned()));
             let mentioned = item.leads_to().map(str::to_owned);
             let quote = item.body().map(|body| {
                 let body = body.to_owned();
@@ -1498,7 +1383,7 @@ impl DiffView {
                                 .pt(px(2.))
                                 .text_xs()
                                 .text_color(muted)
-                                .child(crate::chrome::ago(&item.at)),
+                                .child(crate::chrome::ago(crate::happened::at(row))),
                         ),
                 )
                 .children(item.body().map(|body| {
@@ -1569,9 +1454,7 @@ impl DiffView {
                         .children(description)
                         .children(stack)
                         .children(checks)
-                        .children(reviewers)
-                        .children(assignees)
-                        .children(labels)
+                        .children(people)
                         .children(self.pr.about.clone())
                         .children(threads)
                         .child(
@@ -1614,9 +1497,6 @@ pub(crate) fn fold_heading(section: Section, folded: bool, cx: &App) -> gpui::St
         Section::Description => "Description",
         Section::Stack => "Stack",
         Section::Checks => "Checks",
-        Section::Reviewers => "Reviewers",
-        Section::Assignees => "Assignees",
-        Section::Labels => "Labels",
         Section::Details => "Details",
         Section::Threads => "Threads",
     };

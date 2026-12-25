@@ -159,8 +159,9 @@ typed meanwhile; text not saved is kept for the issue as a comment is,
 `Workspace::issue_texts`). Its assignees are pills that take them off, and a button lists who to
 add (`Workspace::pick_for_issue`); while it has none, Assign yourself assigns the viewer. Open in Tab moves the issue to a tab of the focused
 pane (`Workspace::open_issue_tab`), with what is written in it; opening it from the list shows that
-tab, and closing the tab keeps what is written (`Workspace::issue_tabs`). A tab at least 960 pixels
-wide has who it is assigned to, its labels, and its details beside the conversation, where they stay in
+tab, and closing the tab keeps what is written (`Workspace::issue_tabs`). Its assignees and its labels
+are a row each of one card, as a pull request's are (REVIEW-2). A tab at least 960 pixels
+wide has them and its details beside the conversation, where they stay in
 view as it scrolls. Each label
 is a pill whose x removes it, and a button lists the repository's other labels as pills under a box
 that narrows them, and stays open to add more than one, as the assignees' does: each picked shows at once,
@@ -291,13 +292,17 @@ a timeline of events oldest first: commits, force-pushes (with a link to the ran
 reviews, top-level comments, review requests, label and state changes. Top-level comments can be
 replied to from the timeline.
 
-When the viewer can edit the pull request, the reviewers, assignees, and labels cards each show,
-with a button that lists what can be added, narrowed by what is typed: the users who can be
-assigned (`Client::assignable_users`), less the author and those already asked for reviewers, and
-the repository's labels. Choosing one adds it (`Client::set_labels`, `Client::set_assignees`,
-`Client::request_review`); an assignee's pill and a label's x remove them, and Assign yourself, while it
-has no assignees, assigns the viewer. It shows at once, the list stays open, and one chosen while another is
-sent is sent after it (`picker::Changes`), then the pull request is read again. Teams are not offered, and a review request cannot be withdrawn here.
+The reviewers, the assignees, and the labels are a row each of one card (`DiffView::people_rows`,
+`chrome::field`), those with none left out unless the viewer may add to them. A reviewer has an icon
+for what their review says, or a clock while it is waited for, which the tooltip says in words. When
+the viewer can edit the pull request, each row has a button that lists what can be added, narrowed
+by what is typed: the users who can be assigned (`Client::assignable_users`), less the author and
+those already asked for reviewers, and the repository's labels. Choosing one adds it
+(`Client::set_labels`, `Client::set_assignees`, `Client::request_review`); an assignee's and a
+label's pill remove them, and Assign yourself, while it has no assignees, assigns the viewer. It
+shows at once, the list stays open, and one chosen while another is sent is sent after it
+(`picker::Changes`), then the pull request is read again. Teams are not offered, and a review
+request cannot be withdrawn here.
 
 Built: the state and branches in the pull request's header (REVIEW-1). The
 labels, reviewers (latest review state, or requested), the head commit's checks, and every page
@@ -508,9 +513,9 @@ down, enter, tab, and escape act on the list only while it shows, and a click ta
 Built: the panel lists the review threads (where, the first author and comment line, its state:
 open, outdated, or resolved, pending when it has a pending comment, its comment count, and the
 count open), and Unresolved only leaves out resolved ones. More than 5 resolved ones not open there
-are left out until Show N resolved is clicked. The description, checks, reviewers,
-labels, threads, and the timeline are cards under bold headings on a tinted panel, so the
-areas tell apart. A click on the heading of any but the timeline folds the section to that line,
+are left out until Show N resolved is clicked. The description, checks, threads, and the timeline
+are cards under bold headings on a tinted panel, so the areas tell apart, as are who reviews it and
+its labels (REVIEW-2). A click on a heading but the timeline's folds the section to that line,
 in every pull request and after a restart (`layout::toggle_fold`). The comments and reviews of the
 timeline, and an issue's comments, are laid out and drawn only while in view once their height is
 known, so a long conversation takes no longer to draw than a short one (`in_view::in_view`). Checks are listed failed first, then unfinished, then the rest, and lead
@@ -518,10 +523,12 @@ with an icon for their
 state; states and thread states are chips; reviewers, thread authors, comments, and reviews
 lead with the author's avatar, and other timeline events with an icon for their kind, and when
 it was on the right. Labels one account added or removed one after the other are in one row, in
-their colors, and so are the reviews it requested and the people it assigned (`github::rows`). A
+their colors, and so are the reviews it requested, the people it assigned, and its force-pushes,
+which open as one range (`github::rows`). A
 click on a mention opens the issue or pull request here (`links::FollowLink`). When is written `3d ago` within a month, else its day, with the minute in the tooltip
 (`chrome::ago`, as on comments, issues, runs, and the commit graph). A user shows as `login (Display
-Name)` wherever GitHub gives a name different from the login (`timeline::handle`). The header's
+Name)` where GitHub gives a name different from the login (`timeline::handle`), but by the login alone
+beside what happened in a timeline. The header's
 Threads button (`DiffView::show_threads`) opens a panel of only the threads, grouped by file under
 its path, then by line, outdated ones last (`DiffView::threads_order`), with the same rows
 and filter, in the conversation's place; the two take turns

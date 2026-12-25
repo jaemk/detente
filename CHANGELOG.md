@@ -120,6 +120,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   has merged it.
 - Approve and merge names the pull requests of the stack that merge with it, and adds the pull request
   to its base's merge queue where there is one.
+- A pull request's reviewers, assignees, and labels, and an issue's, are a row each of one card, not a card
+  each. A reviewer has an icon for what their review says.
+- Force-pushes one after the other are one entry of a pull request's timeline, which opens what they changed
+  together, and what happened names people by their login alone.
 - A pull request is read again once a review is submitted, so that its header says who approved it and
   whether it can be merged.
 - Whether a pull request can be merged shows within seconds of a push. It said that it was being worked out
