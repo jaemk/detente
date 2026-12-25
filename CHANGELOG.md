@@ -403,6 +403,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Going back after a click on a tab of another pane went to the tab that was in front there, not to where you
   were.
 - A file open in two panes is shown in the one with the keys. It was shown in the first.
+- A search of the commit graph ends when more is typed, and says `searching...` over the commits listed until
+  then. In a long history each one typed was read to its end.
 
 ## [0.16.0] - 2026-12-24
 

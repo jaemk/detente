@@ -13,6 +13,7 @@ use detente_core::branches::Branch;
 use detente_core::git::Repo;
 use detente_core::graph::{Commit, Label, Lanes, lanes};
 use detente_core::operation::Operation;
+use detente_core::wait::Wait;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::checkbox::Checkbox;
@@ -59,8 +60,9 @@ pub struct GraphView {
     narrow: bool,
     /// The box to search the commits, which lists those found in place of the graph.
     pub search: Entity<InputState>,
-    /// What was asked for last in it, trimmed.
+    /// What was asked for last in it, trimmed, and what the commits listed were found by.
     searched: String,
+    found: String,
     /// Whether to go to the selected commit once the graph is read.
     reveal: bool,
     typing: Task<()>,
@@ -76,6 +78,8 @@ pub struct GraphView {
     /// What the graph was read from ([`Repo::graph_state`]).
     state: Option<String>,
     reading: bool,
+    /// What ends the git command that reads them.
+    wait: Wait,
     /// Whether to read again once what is being read is.
     again: bool,
     pub error: Option<String>,
@@ -119,6 +123,7 @@ impl GraphView {
             narrow: false,
             search,
             searched: String::new(),
+            found: String::new(),
             reveal: false,
             typing: Task::ready(()),
             planning: None,
@@ -128,6 +133,7 @@ impl GraphView {
             changed: 0,
             state: None,
             reading: false,
+            wait: Wait::default(),
             again: false,
             error: None,
             scroll: UniformListScrollHandle::new(),
@@ -171,16 +177,18 @@ impl GraphView {
             return;
         }
         self.reading = true;
+        self.wait = Wait::default();
+        let wait = self.wait.clone();
         let (repo, all, count) = (self.repo.clone(), self.all, self.count);
         let searched = self.searched.clone();
         let reading = cx.background_spawn(async move {
             // Before the commits: one made meanwhile is found by the next look.
             let state = repo.graph_state().map_err(|e| e.to_string())?;
             // One more than listed says whether there are older ones.
-            let commits = match searched.is_empty() {
+            let commits = wait.during(|| match searched.is_empty() {
                 true => repo.graph(all, count + 1),
                 false => repo.search_commits(&searched, all, count + 1),
-            };
+            });
             let mut commits = commits.map_err(|e| e.to_string())?;
             let more = commits.len() > count;
             commits.truncate(count);
@@ -199,8 +207,10 @@ impl GraphView {
                 match read {
                     // Another search was typed meanwhile, and is read next.
                     Ok((.., searched)) if searched != this.searched => {}
-                    Ok((state, commits, lanes, in_branch, more, _)) => {
+                    Err(_) if this.wait.is_cancelled() => {}
+                    Ok((state, commits, lanes, in_branch, more, found)) => {
                         this.state = Some(state);
+                        this.found = found;
                         this.in_branch = in_branch;
                         (this.commits, this.lanes, this.more) = (commits, lanes, more);
                         this.error = None;
@@ -242,6 +252,8 @@ impl GraphView {
                 this.searched = text;
                 this.count = PAGE;
                 this.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                // What is read for the search before is not waited for.
+                this.wait.cancel();
                 this.read(cx);
             });
         });
@@ -444,7 +456,7 @@ impl GraphView {
         let theme = cx.theme();
         let (muted, hover) = (theme.muted_foreground, theme.list_hover);
         // With commits found in place of the graph, it is above nothing.
-        (self.changed > 0 && self.searched.is_empty()).then(|| {
+        (self.changed > 0 && self.found.is_empty()).then(|| {
             h_flex()
                 .id("graph-changed")
                 .debug_selector(|| "graph-changed".into())
@@ -622,9 +634,14 @@ impl Render for GraphView {
             let theme = cx.theme();
             (theme.muted_foreground, theme.danger, theme.border)
         };
-        let found = !self.searched.is_empty();
+        let found = !self.found.is_empty();
         let shown = match self.commits.len() {
-            0 if self.reading => "reading...".to_owned(),
+            // Those of the search before stay listed until the ones asked for are read.
+            _ if self.reading && self.found != self.searched && !self.searched.is_empty() => {
+                "searching...".to_owned()
+            }
+            _ if self.reading && self.found != self.searched => "reading...".into(),
+            0 if self.reading => "reading...".into(),
             0 if found => "no commit found".into(),
             1 if found => "1 commit found".into(),
             n if found && self.more => format!("the newest {n} found"),

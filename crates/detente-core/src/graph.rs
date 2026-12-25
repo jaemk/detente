@@ -272,7 +272,7 @@ impl Repo {
         }
         args.push("--");
         args.extend(paths);
-        Ok(commits(&self.git(&args)?))
+        Ok(commits(&self.git_long(&args)?))
     }
 
     /// What the graph is drawn from: it is another when a branch or tag moved, or another is

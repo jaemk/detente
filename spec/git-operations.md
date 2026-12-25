@@ -226,7 +226,9 @@ SearchCommits (secondary-f there, or Edit > Find in File) goes to a search box, 
 commits found (`Repo::search_commits`) in place of the graph, with no lanes: words in the message,
 each in it whatever the case, `author:NAME`, and `path:PART` of a file it changed, with double quotes
 around what has spaces. A hash's start alone finds its commit, also one of no branch listed. The
-whole history is searched, 500 listed at first. Escape empties the box, and the graph is back at the
+whole history is searched, 500 listed at first. The commits listed stay until those found are read,
+with `searching...` over them, and typing on ends the git command of the search before
+(`Repo::git_long`). Escape empties the box, and the graph is back at the
 commit selected among those found, read 10000 deep for it at most.
 
 A row over the commits says how many files are changed in the work tree, as the file tree last read
