@@ -3,6 +3,7 @@
 
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use detente_core::history::Blamed;
 use gpui::component::ActiveTheme;
@@ -15,7 +16,10 @@ use gpui::{
 use super::CodeView;
 
 /// How wide the blame column is.
-pub const BLAME_WIDTH: f32 = 210.;
+pub const BLAME_WIDTH: f32 = 230.;
+
+/// How wide the bar is that says how recent a line's commit is.
+const BAR: f32 = 3.;
 
 /// The blame of the shown file, and the text it is of.
 pub struct Blame {
@@ -23,6 +27,7 @@ pub struct Blame {
     /// A hash of the text blamed.
     text: u64,
     pub lines: Vec<Blamed>,
+    marks: Rc<Vec<Mark>>,
 }
 
 /// A hash of `text`, to tell whether it changed.
@@ -32,26 +37,70 @@ fn hashed(text: &str) -> u64 {
     hasher.finish()
 }
 
-/// The blame column's label for each line: its commit's date and author, and whether the line
-/// is the first of a run of lines from that commit.
-pub fn labels(lines: &[Blamed]) -> Vec<(String, bool)> {
-    let label = |(i, line): (usize, &Blamed)| {
-        let first = i == 0 || lines[i - 1].hash != line.hash;
-        let text = match line.committed() {
-            true if line.or_earlier => format!("{} or earlier", date(line.time)),
-            true => format!("{} {}", date(line.time), line.author),
-            false => "not committed".to_owned(),
-        };
-        (text, first)
-    };
-    lines.iter().enumerate().map(label).collect()
+/// What the blame column draws beside a line besides what its commit says.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mark {
+    /// The first of the lines in a row that are from its commit.
+    pub start: usize,
+    /// How recent the commit is among those of the file, from 0 for the oldest to 1; `None` for a
+    /// line not committed.
+    pub recent: Option<f32>,
 }
 
-/// What the column draws beside `row`: the label of the first line of each run, and of the
-/// first row in view, whose run may start above it.
-pub fn label_of(labels: &[(String, bool)], row: usize, first_visible: usize) -> Option<&str> {
-    let (text, first) = labels.get(row)?;
-    (*first || row == first_visible).then_some(text.as_str())
+/// The marks of `lines`.
+pub fn marks(lines: &[Blamed]) -> Vec<Mark> {
+    let mut times: Vec<i64> = (lines.iter().filter(|l| l.committed()))
+        .map(|line| line.time)
+        .collect();
+    times.sort_unstable();
+    times.dedup();
+    let newest = times.len().saturating_sub(1).max(1) as f32;
+    let mut start = 0;
+    let mark = |(i, line): (usize, &Blamed)| {
+        if i > 0 && lines[i - 1].hash != line.hash {
+            start = i;
+        }
+        let rank = times.binary_search(&line.time).ok();
+        let recent = rank
+            .filter(|_| line.committed())
+            .map(|rank| match times.len() {
+                1 => 1.,
+                _ => rank as f32 / newest,
+            });
+        Mark { start, recent }
+    };
+    lines.iter().enumerate().map(mark).collect()
+}
+
+/// What of a line's commit the column says beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Says {
+    /// When it was made, and by whom.
+    Who,
+    /// The first line of its message.
+    What,
+}
+
+/// What the column says beside `row`: who made the commit at the first of its lines in a row, or
+/// the first in view, `top`, and what it is at the next.
+pub fn says(marks: &[Mark], row: usize, top: usize) -> Option<Says> {
+    let start = marks.get(row)?.start;
+    // A line cut by the top is over the first in view.
+    let from = if row < top { start } else { start.max(top) };
+    match row - from {
+        0 => Some(Says::Who),
+        1 => Some(Says::What),
+        _ => None,
+    }
+}
+
+/// A commit's date and author, as the column has them.
+fn who(line: &Blamed) -> String {
+    match line.committed() {
+        true if line.or_earlier => format!("{} or earlier", date(line.time)),
+        true => format!("{} {}", date(line.time), line.author),
+        false => "not committed".to_owned(),
+    }
 }
 
 /// Why a line that a shallow clone blames on `hash` may be from an earlier commit.
@@ -112,6 +161,7 @@ impl CodeView {
                         this.blame = Some(Blame {
                             path,
                             text: hash,
+                            marks: Rc::new(marks(&lines)),
                             lines,
                         });
                     }
@@ -138,64 +188,118 @@ impl CodeView {
             .flatten()
     }
 
-    /// The commit of the line under the mouse in the blame column: its short hash and subject.
-    pub fn blame_tip(&self) -> Option<String> {
+    /// The commit of the line under the mouse in the blame column: its subject, then its short
+    /// hash, author, and date.
+    pub fn blame_tip(&self) -> Option<(String, Option<String>)> {
         let blamed = self.blame_of(self.blame_hover?)?;
         Some(match blamed.committed() {
-            true if blamed.or_earlier => cut_at(&blamed.hash),
-            true => format!("{} {}", crate::short_rev(&blamed.hash), blamed.summary),
-            false => "not committed".to_owned(),
+            true if blamed.or_earlier => (cut_at(&blamed.hash), None),
+            true => {
+                let short = crate::short_rev(&blamed.hash);
+                let (author, date) = (&blamed.author, date(blamed.time));
+                let made = format!("{short} {author}, {date}");
+                (blamed.summary.clone(), Some(made))
+            }
+            false => ("not committed".to_owned(), None),
         })
     }
 
-    /// The blame column, beside the editor's rows: the date and author of each line's commit,
-    /// at the first line of each run of lines from one commit and at the first line in view.
-    /// Hovering a line names its commit; clicking shows what that commit changed in the file.
+    /// The blame column, beside the editor's rows: at the first line of each run of lines from
+    /// one commit, and at the first line in view, the commit's date and author, and its subject
+    /// beside the next. A bar beside each line is the stronger the more recent its commit is.
+    /// Hovering a line fills those of its commit, and names it; clicking shows what that commit
+    /// changed in the file.
     pub(super) fn blame_column(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let blame = self.blame.as_ref()?;
         if blame.path != *self.shown.borrow() {
             return None;
         }
-        let labels = labels(&blame.lines);
-        let view = cx.entity().downgrade();
-        let editor = self.editor.clone();
-        let (font, size, muted, border) = (
-            cx.theme().mono_font_family.clone(),
-            cx.theme().mono_font_size * 0.85,
-            cx.theme().muted_foreground,
-            cx.theme().border,
+        let theme = cx.theme();
+        let (font, size) = (
+            gpui::font(theme.mono_font_family.clone()),
+            theme.mono_font_size * 0.85,
         );
+        let (muted, border) = (theme.muted_foreground, theme.border);
+        let (who_color, hover) = (theme.foreground.opacity(0.75), theme.list_hover);
+        let (committed, uncommitted) = (theme.info, theme.warning);
+        let view = cx.entity().downgrade();
+        let shown = view.clone();
+        let hovered = self.blame_hover;
         let canvas = gpui::canvas(
             |_, _, _| {},
             move |bounds, _, window, cx| {
-                let state = editor.read(cx);
+                let Some(view) = shown.upgrade() else {
+                    return;
+                };
+                let view = view.read(cx);
+                let (Some(blame), state) = (&view.blame, view.editor.read(cx)) else {
+                    return;
+                };
                 let (Some(height), Some(rows)) = (state.line_height(), state.visible_row_range())
                 else {
                     return;
                 };
+                let (marks, lines) = (&blame.marks, &blame.lines);
+                let hovered = hovered.and_then(|row| lines.get(row)).map(|l| &l.hash);
                 let rows: Vec<_> = rows
-                    .filter_map(|row| Some((row, state.row_bounds(row)?)))
+                    .filter_map(|row| Some((row, state.row_bounds(row)?, lines.get(row)?)))
                     .collect();
-                let top = rows.iter().find(|(_, at)| at.origin.y >= bounds.top());
-                let Some(top) = top.map(|(row, _)| *row) else {
+                let top = rows.iter().find(|(_, at, _)| at.origin.y >= bounds.top());
+                let Some(top) = top.map(|(row, ..)| *row) else {
                     return;
                 };
+                // Read before anything is painted, which takes the app.
+                let mut drawn = Vec::new();
+                for (row, at, line) in rows {
+                    let mark = marks[row];
+                    let text = says(marks, row, top).map(|says| match says {
+                        Says::Who => (who(line), who_color),
+                        Says::What => (line.summary.clone(), muted),
+                    });
+                    let bar = match mark.recent {
+                        Some(recent) => committed.opacity(0.15 + 0.85 * recent),
+                        None => uncommitted,
+                    };
+                    let starts = mark.start == row && row > 0;
+                    drawn.push((at, text, bar, starts, hovered == Some(&line.hash)));
+                }
                 window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                    for (row, at) in rows {
-                        let Some(label) = label_of(&labels, row, top) else {
+                    for (at, text, bar, starts, filled) in drawn {
+                        let origin = gpui::point(bounds.left(), at.origin.y);
+                        let part =
+                            |width| gpui::Bounds::new(origin, gpui::size(width, at.size.height));
+                        if filled {
+                            window.paint_quad(gpui::fill(part(bounds.size.width), hover));
+                        }
+                        if starts {
+                            let line = gpui::size(bounds.size.width, px(1.));
+                            window.paint_quad(gpui::fill(gpui::Bounds::new(origin, line), border));
+                        }
+                        window.paint_quad(gpui::fill(part(px(BAR)), bar));
+                        let Some((text, color)) = text else {
                             continue;
                         };
-                        let label: gpui::SharedString = label.to_owned().into();
-                        let run = gpui::TextRun {
-                            len: label.len(),
-                            font: gpui::font(font.clone()),
-                            color: muted,
-                            background_color: None,
-                            underline: None,
-                            strikethrough: None,
+                        let shape = |text: String, window: &Window| {
+                            let run = gpui::TextRun {
+                                len: text.len(),
+                                font: font.clone(),
+                                color,
+                                background_color: None,
+                                underline: None,
+                                strikethrough: None,
+                            };
+                            (window.text_system()).shape_line(text.into(), size, &[run], None)
                         };
-                        let line = window.text_system().shape_line(label, size, &[run], None);
-                        let origin = gpui::point(bounds.left() + px(6.), at.origin.y);
+                        let left = px(BAR + 6.);
+                        let room = bounds.size.width - left - px(4.);
+                        let mut line = shape(text.clone(), window);
+                        if line.width > room {
+                            let each = line.width / text.chars().count() as f32;
+                            let fit = (room / each) as usize;
+                            let cut = text.chars().take(fit.saturating_sub(1));
+                            line = shape(cut.chain(['\u{2026}']).collect(), window);
+                        }
+                        let origin = origin + gpui::point(left, px(0.));
                         let _ = line.paint(origin, height, gpui::TextAlign::Left, None, window, cx);
                     }
                 });
@@ -215,16 +319,23 @@ impl CodeView {
                 .cursor_pointer()
                 .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
                     let row = this.row_at(event.position.y, cx);
-                    if row != this.blame_hover {
-                        this.blame_hover = row;
-                        cx.notify();
+                    this.hover_blame(row, cx);
+                }))
+                .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                    if !over {
+                        this.hover_blame(None, cx);
                     }
                 }))
                 .tooltip(move |window, cx| {
                     let view = view.clone();
                     Tooltip::element(move |_, cx| {
                         let tip = view.upgrade().and_then(|v| v.read(cx).blame_tip());
-                        div().children(tip)
+                        let muted = cx.theme().muted_foreground;
+                        gpui::component::v_flex().children(tip.map(|(subject, made)| {
+                            gpui::component::v_flex()
+                                .child(subject)
+                                .children(made.map(|made| div().text_color(muted).child(made)))
+                        }))
                     })
                     .build(window, cx)
                 })
@@ -240,14 +351,19 @@ impl CodeView {
         )
     }
 
+    fn hover_blame(&mut self, row: Option<usize>, cx: &mut Context<Self>) {
+        if row != self.blame_hover {
+            self.blame_hover = row;
+            cx.notify();
+        }
+    }
+
     /// The editor's row at window position `y`, among those shown.
     fn row_at(&self, y: gpui::Pixels, cx: &App) -> Option<usize> {
         let state = self.editor.read(cx);
-        let height = state.line_height()?;
         state.visible_row_range()?.find(|row| {
-            state
-                .row_bounds(*row)
-                .is_some_and(|at| y >= at.origin.y && y < at.origin.y + height)
+            // With the lines it is wrapped to.
+            (state.row_bounds(*row)).is_some_and(|at| y >= at.top() && y < at.bottom())
         })
     }
 
