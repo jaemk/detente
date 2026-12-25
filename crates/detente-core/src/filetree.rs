@@ -1,6 +1,6 @@
 //! The file tree: a repository's files as the rows of a collapsible tree.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 /// A row of the tree.
@@ -17,41 +17,49 @@ pub struct Row {
     pub open: bool,
 }
 
-#[derive(Default)]
-struct Dir {
+/// The files and directories of a repository, made once for a list of files.
+#[derive(Debug, Default)]
+pub struct Dir {
     dirs: BTreeMap<String, Dir>,
-    files: Vec<String>,
+    /// By name.
+    files: BTreeSet<String>,
 }
 
-/// The rows to show for `files` and the directories `dirs`, which may hold none of them (paths
-/// from the repository root): directories before files, each sorted by name, with the contents
-/// of only the directories in `expanded`.
-pub fn rows(files: &[PathBuf], dirs: &[PathBuf], expanded: &HashSet<PathBuf>) -> Vec<Row> {
-    let mut root = Dir::default();
-    for path in dirs {
-        let mut dir = &mut root;
+impl Dir {
+    /// Of `files`, paths from the repository root.
+    pub fn new(files: &[PathBuf]) -> Self {
+        let mut root = Dir::default();
+        for file in files {
+            let Some(name) = file.file_name() else {
+                continue;
+            };
+            let dir = root.dir(file.parent().unwrap_or(Path::new("")));
+            dir.files.insert(name.to_string_lossy().into_owned());
+        }
+        root
+    }
+
+    /// Adds the directory `path`, which may hold no files.
+    pub fn add(&mut self, path: &Path) {
+        self.dir(path);
+    }
+
+    fn dir(&mut self, path: &Path) -> &mut Dir {
+        let mut dir = self;
         for part in path.components() {
-            let name = part.as_os_str().to_string_lossy().into_owned();
-            dir = dir.dirs.entry(name).or_default();
+            let name = part.as_os_str().to_string_lossy();
+            dir = dir.dirs.entry(name.into_owned()).or_default();
         }
+        dir
     }
-    for file in files {
-        let parts: Vec<String> = file
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-            .collect();
-        let Some((name, parents)) = parts.split_last() else {
-            continue;
-        };
-        let mut dir = &mut root;
-        for part in parents {
-            dir = dir.dirs.entry(part.clone()).or_default();
-        }
-        dir.files.push(name.clone());
+
+    /// The rows to show: directories before files, each sorted by name, with the contents of
+    /// only the directories in `expanded`.
+    pub fn rows(&self, expanded: &HashSet<PathBuf>) -> Vec<Row> {
+        let mut out = Vec::new();
+        walk(self, Path::new(""), 0, expanded, &mut out);
+        out
     }
-    let mut out = Vec::new();
-    walk(&root, Path::new(""), 0, expanded, &mut out);
-    out
 }
 
 fn walk(dir: &Dir, at: &Path, depth: usize, expanded: &HashSet<PathBuf>, out: &mut Vec<Row>) {
@@ -69,9 +77,7 @@ fn walk(dir: &Dir, at: &Path, depth: usize, expanded: &HashSet<PathBuf>, out: &m
             walk(child, &path, depth + 1, expanded, out);
         }
     }
-    let mut files: Vec<&String> = dir.files.iter().collect();
-    files.sort();
-    for name in files {
+    for name in &dir.files {
         out.push(Row {
             path: at.join(name),
             name: name.clone(),
@@ -116,9 +122,10 @@ mod tests {
     #[test]
     fn directories_come_first_and_only_expanded_ones_show_their_contents() {
         let all = files(&["z.md", "src/lib.rs", "src/ui/a.rs", "a.md", "docs/x.md"]);
+        let all = Dir::new(&all);
         let none = HashSet::new();
         assert_eq!(
-            paths(&rows(&all, &[], &none)),
+            paths(&all.rows(&none)),
             [
                 ("docs".to_string(), 0, true, false),
                 ("src".to_string(), 0, true, false),
@@ -129,7 +136,7 @@ mod tests {
 
         let open: HashSet<PathBuf> = ["src", "src/ui"].iter().map(PathBuf::from).collect();
         assert_eq!(
-            paths(&rows(&all, &[], &open)),
+            paths(&all.rows(&open)),
             [
                 ("docs".to_string(), 0, true, false),
                 ("src".to_string(), 0, true, true),
@@ -142,12 +149,14 @@ mod tests {
         );
 
         // An empty directory shows, and one with files once.
-        let shown = rows(&files(&["src/lib.rs"]), &files(&["src", "a/b"]), &none);
+        let mut dir = Dir::new(&files(&["src/lib.rs"]));
+        dir.add(Path::new("src"));
+        dir.add(Path::new("a/b"));
         let expected = [
             ("a".to_string(), 0, true, false),
             ("src".to_string(), 0, true, false),
         ];
-        assert_eq!(paths(&shown), expected);
+        assert_eq!(paths(&dir.rows(&none)), expected);
     }
 
     #[test]

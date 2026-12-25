@@ -7,8 +7,9 @@ use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::spinner::Spinner;
 use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui::{
-    Action, AnyElement, Context, Entity, FocusHandle, KeyBinding, ScrollHandle, SharedString, Task,
-    Window, div, prelude::*, px,
+    Action, AnyElement, Context, Entity, FocusHandle, KeyBinding, ListSizingBehavior,
+    ScrollStrategy, SharedString, Task, UniformListScrollHandle, Window, div, prelude::*, px,
+    uniform_list,
 };
 
 use crate::appearance::SetSetting;
@@ -50,7 +51,7 @@ pub struct Palette {
     made: bool,
     /// Reads what it lists: until it ends there is nothing to choose.
     reading: Option<Task<()>>,
-    scroll: ScrollHandle,
+    scroll: UniformListScrollHandle,
     _typed: gpui::Subscription,
 }
 
@@ -140,7 +141,7 @@ impl Palette {
     /// Highlights the entry shown at `index`, scrolled to.
     pub(crate) fn highlight(&mut self, index: usize) {
         self.chosen = index;
-        self.scroll.scroll_to_item(index);
+        self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
     }
 }
 
@@ -285,7 +286,7 @@ impl Workspace {
             typed_empty: false,
             made: false,
             reading: None,
-            scroll: ScrollHandle::new(),
+            scroll: UniformListScrollHandle::new(),
             _typed: typed,
         });
         cx.notify();
@@ -365,7 +366,7 @@ impl Workspace {
             palette.made = true;
         }
         palette.chosen = 0;
-        palette.scroll.scroll_to_item(0);
+        palette.scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.palette_preview(cx);
         cx.notify();
     }
@@ -415,14 +416,15 @@ impl Workspace {
     }
 
     /// Highlights the entry `by` after the highlighted one, wrapping.
-    fn palette_move(&mut self, by: isize, cx: &mut Context<Self>) {
+    pub(crate) fn palette_move(&mut self, by: isize, cx: &mut Context<Self>) {
         let Some(palette) = self.palette.as_mut() else {
             return;
         };
         let len = palette.shown.len() as isize;
         if len > 0 {
             palette.chosen = (palette.chosen as isize + by).rem_euclid(len) as usize;
-            palette.scroll.scroll_to_item(palette.chosen);
+            let scroll = &palette.scroll;
+            scroll.scroll_to_item(palette.chosen, ScrollStrategy::Nearest);
         }
         self.palette_preview(cx);
         cx.notify();
@@ -473,61 +475,67 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The row of the entry shown at `i`, on two lines when `docs`: each row of a list is as high.
+    fn palette_row(&self, i: usize, docs: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let palette = self.palette.as_ref()?;
+        let entry = &palette.entries[*palette.shown.get(i)?];
+        let theme = cx.theme();
+        let (muted, active, hover) = (theme.muted_foreground, theme.list_active, theme.list_hover);
+        let end = |text: SharedString| div().flex_none().text_xs().text_color(muted).child(text);
+        let chosen = i == palette.chosen;
+        let doc = docs.then(|| entry.doc.clone().unwrap_or_else(|| " ".into()));
+        let menu = match entry.recent {
+            true => Some("recent".into()),
+            false => entry.menu.clone(),
+        };
+        let row = h_flex()
+            .id(("palette-row", i))
+            .w_full()
+            .gap_3()
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .cursor_pointer()
+            .when(chosen, |d| d.bg(active))
+            .hover(|d| d.bg(hover))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            // Only the highlighted one's: each font shown is loaded.
+                            .when_some(entry.font.clone().filter(|_| chosen), |d, font| {
+                                d.font_family(font)
+                            })
+                            .truncate()
+                            // What is listed may have code in its title, as pull requests do.
+                            .child(match entry.title.contains('`') {
+                                true => crate::chrome::title(&entry.title, cx),
+                                false => gpui::StyledText::new(entry.title.clone()),
+                            }),
+                    )
+                    .children(
+                        doc.map(|doc| div().text_xs().text_color(muted).truncate().child(doc)),
+                    ),
+            )
+            .children(menu.map(end))
+            .children(entry.keys.clone().map(|keys| end(keys.into())))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.palette_run(Some(i), window, cx);
+            }));
+        Some(row.into_any_element())
+    }
+
     /// The palette over the window's top, when open.
     pub fn render_palette(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let palette = self.palette.as_ref()?;
         let theme = cx.theme();
-        let (muted, active, hover) = (theme.muted_foreground, theme.list_active, theme.list_hover);
+        let muted = theme.muted_foreground;
         let width = px(560.);
         let size = window.viewport_size();
         let left = ((size.width - width) / 2.).max(px(0.));
         let height = (size.height - px(TOP + 24.)).min(px(520.));
-        let end = |text: SharedString| div().flex_none().text_xs().text_color(muted).child(text);
-        let rows = palette.shown.iter().enumerate().map(|(i, &at)| {
-            let entry = &palette.entries[at];
-            let chosen = i == palette.chosen;
-            // Commands take a line each, and say below the list what the highlighted one does.
-            let doc = entry.doc.clone().filter(|_| !palette.commands);
-            let menu = match entry.recent {
-                true => Some("recent".into()),
-                false => entry.menu.clone(),
-            };
-            h_flex()
-                .id(("palette-row", i))
-                .gap_3()
-                .px_2()
-                .py_1()
-                .rounded_sm()
-                .cursor_pointer()
-                .when(chosen, |d| d.bg(active))
-                .hover(|d| d.bg(hover))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                // Only the highlighted one's: each font shown is loaded.
-                                .when_some(entry.font.clone().filter(|_| chosen), |d, font| {
-                                    d.font_family(font)
-                                })
-                                .truncate()
-                                // What is listed may have code in its title, as pull requests do.
-                                .child(match entry.title.contains('`') {
-                                    true => crate::chrome::title(&entry.title, cx),
-                                    false => gpui::StyledText::new(entry.title.clone()),
-                                }),
-                        )
-                        .children(
-                            doc.map(|doc| div().text_xs().text_color(muted).truncate().child(doc)),
-                        ),
-                )
-                .children(menu.map(end))
-                .children(entry.keys.clone().map(|keys| end(keys.into())))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.palette_run(Some(i), window, cx);
-                }))
-        });
         let highlighted = palette.shown.get(palette.chosen);
         let does = highlighted.filter(|_| palette.commands).map(|&at| {
             div()
@@ -557,6 +565,23 @@ impl Workspace {
             false => (palette.shown.is_empty() && !waits).then(|| div().child(palette.empty)),
         };
         let empty = empty.map(|says| says.px_2().py_1().text_color(muted));
+        // Commands take a line each, and say below the list what the highlighted one does.
+        let mut listed = palette.shown.iter().map(|&at| &palette.entries[at]);
+        let docs = !palette.commands && listed.any(|entry| entry.doc.is_some());
+        // Only the rows in view are laid out: a repository may have thousands of branches.
+        let list = (!palette.shown.is_empty()).then(|| {
+            let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .filter_map(|i| this.palette_row(i, docs, cx))
+                    .collect::<Vec<_>>()
+            });
+            uniform_list("palette-list", palette.shown.len(), rows)
+                .with_sizing_behavior(ListSizingBehavior::Infer)
+                .track_scroll(&palette.scroll)
+                .flex_1()
+                .min_h_0()
+                .p_1()
+        });
         let panel = v_flex()
             .id("palette")
             .debug_selector(|| "palette".into())
@@ -590,17 +615,8 @@ impl Workspace {
                     .border_color(theme.border)
                     .child(Input::new(&palette.input).small()),
             )
-            .child(
-                v_flex()
-                    .id("palette-list")
-                    .flex_1()
-                    .min_h_0()
-                    .p_1()
-                    .overflow_y_scroll()
-                    .track_scroll(&palette.scroll)
-                    .children(rows)
-                    .children(empty),
-            )
+            .children(empty.map(|empty| div().p_1().child(empty)))
+            .children(list)
             .children(does);
         Some(
             gpui::deferred(
