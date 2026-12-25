@@ -287,7 +287,7 @@ after a minute with `running` set (`crates/detente-gui/tests/conflicts.rs`,
 
 The MCP tools `get_status`, `stage`, and `commit` run git in the server itself, so they need no
 window, and ask the user nothing: an agent can run git anyway. `get_status` reads the branch, its
-upstream and counts, the operation in progress, and each changed file with how much of it is
+upstream (`upstream_gone` when it was deleted) and counts, the operation in progress, and each changed file with how much of it is
 staged. `stage` stages files and directories, or with one path and lines the changes touching those
 lines of the work tree's version (each change whole), or unstages them, and answers as `get_status`
 does. `commit` commits what is staged (GITOPS-2), or amends, and then tells the session's window

@@ -72,7 +72,8 @@ front (also of conflicts and of an issue) or the last one's when it is of none. 
 with git's progress and a Cancel in the activity indicator (WORKSP-15). What each did shows in
 the notice bar, a failure until it is dismissed. In the file tree's header, the count of commits the branch is ahead of its
 upstream is a button that pushes, and the count behind one that pulls. An up arrow without a count
-is for a branch with no upstream.
+is for a branch with no upstream, or whose upstream is gone (git shows that once a fetch prunes it),
+which the push makes again.
 
 - A pull is `git pull`, so it merges or rebases as configured. A branch with commits its upstream
   does not have, with neither configured, is left as it is, saying how to choose. One that

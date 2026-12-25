@@ -2421,7 +2421,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "get_status",
         "title": "Read what is changed and staged",
-        "description": "Read the state of a repository's work tree: the branch checked out, its upstream and how many commits it is ahead and behind, the operation in progress (a merge, a rebase), and each changed file with its change (added, modified, deleted, untracked, unmerged) and how much of it is staged (no, part, all, conflict). A renamed file is listed as one deleted and one added.",
+        "description": "Read the state of a repository's work tree: the branch checked out, its upstream and how many commits it is ahead and behind (`upstream_gone` when it was deleted), the operation in progress (a merge, a rebase), and each changed file with its change (added, modified, deleted, untracked, unmerged) and how much of it is staged (no, part, all, conflict). A renamed file is listed as one deleted and one added.",
         "inputSchema": {
             "type": "object",
             "properties": {

@@ -187,6 +187,9 @@ pub struct WorkStatus {
     /// The branch's upstream, and how many commits each has that the other does not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upstream: Option<String>,
+    /// Whether the upstream was deleted.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub upstream_gone: bool,
     pub ahead: usize,
     pub behind: usize,
     /// The operation in progress: `merge`, `rebase`, ...
@@ -233,6 +236,7 @@ impl Repo {
             branch: head.branch,
             detached_at: head.commit,
             upstream: head.upstream,
+            upstream_gone: head.gone,
             ahead: head.ahead,
             behind: head.behind,
             operation: self.operation().map(|op| op.to_string()),
