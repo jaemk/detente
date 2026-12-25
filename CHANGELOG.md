@@ -32,9 +32,16 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `detente config check` exits 1 with what is wrong in the settings file.
 - A click on a severity's count over the findings chooses every finding of it, or none.
 - A patch of several files has All and None over its files.
+- Menus Pull Request and Agent, with what was at the end of a Review menu longer than the window, and
+  View > Appearance, with the theme and the fonts.
+- Menus check what is on: the panels, Side by Side, Wrap Lines, Blame, and the like.
+- With a menu open, the mouse over another's name, or left and right, shows that one (Linux).
 
 ### Changed
 
+- The command palette names commands as the menus do, one a line with its menu, and says below the list
+  what the chosen one does. It finds them by their menu (`git`) and by the names the `[keys]` settings
+  use, and lists those the shown view takes while the file tree has the keys.
 - Rows of the pull request and issue lists show the labels that fit and how many more there are, named
   on hover. They were clipped within a word.
 - Long titles in the commit graph, a stack, and a pull request's header show whole on hover, and titles
@@ -81,6 +88,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   GitHub, in the header, the reviewers, what merging waits on, and `get_pull_request` (`blocks`).
 - A change made in the settings tab replaces the settings file in one step, so a full disk or a crash
   cannot leave half of it. A settings file that is a link stays one.
+- A window opened on kept tabs that are all diffs said "no repository is shown", and did not list the
+  repository's pull requests.
+- Menus showed only the first key of a sequence (`ctrl-k` for `ctrl-k ctrl-i`), and dimmed what the shown
+  view does while the file tree had the keys.
 
 ## [0.16.0] - 2026-12-24
 

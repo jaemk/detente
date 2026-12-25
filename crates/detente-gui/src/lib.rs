@@ -1250,8 +1250,31 @@ pub const SECONDARY: &str = if cfg!(target_os = "macos") {
 };
 
 /// The app's menus (WORKSP-1): the platform shows them where it has a menu bar (macOS), with
-/// each item's key from [`key_bindings`]. The first is the app's own menu.
+/// each item's key from [`key_bindings`]. The first is the app's own menu. Items that turn
+/// something on or off have a check mark while it is on ([`menu_bar::Marks`]).
 pub fn menus(cx: &App) -> Vec<Menu> {
+    fn mark(items: &mut [MenuItem], on: &[&'static str]) {
+        for item in items {
+            match item {
+                MenuItem::Action {
+                    action, checked, ..
+                } => *checked = on.contains(&action.name()),
+                MenuItem::Submenu(menu) => mark(&mut menu.items, on),
+                MenuItem::Separator | MenuItem::SystemMenu(_) => {}
+            }
+        }
+    }
+    let mut menus = unmarked_menus(cx);
+    if let Some(on) = cx.try_global::<menu_bar::Marks>() {
+        for menu in &mut menus {
+            mark(&mut menu.items, &on.0);
+        }
+    }
+    menus
+}
+
+/// [`menus`] without check marks.
+fn unmarked_menus(cx: &App) -> Vec<Menu> {
     let menu = |name: &'static str, items: Vec<MenuItem>| Menu {
         name: name.into(),
         items,
@@ -1337,31 +1360,37 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Command Palette...", CommandPalette),
                 MenuItem::separator(),
                 MenuItem::action("File Tree", ToggleFileTree),
+                MenuItem::action("Focus File Tree", FocusFileTree),
                 MenuItem::action("Reveal in File Tree", RevealInTree),
                 MenuItem::action("Side Panel", ToggleSidePanel),
                 MenuItem::separator(),
                 MenuItem::action("Side by Side", ToggleSplit),
                 MenuItem::action("All Files in One Scroll", ToggleAllFiles),
-                MenuItem::action("Next Image Comparison", NextImageMode),
                 MenuItem::action("Ignore Whitespace", ToggleWhitespace),
-                MenuItem::action("Problems", Problems),
-                MenuItem::action("Restart Language Server", RestartLanguageServer),
+                MenuItem::action("Next Image Comparison", NextImageMode),
+                MenuItem::separator(),
                 MenuItem::action("Outline", Outline),
                 MenuItem::action("Wrap Lines", ToggleWrap),
                 MenuItem::action("Preview Markdown", TogglePreview),
                 MenuItem::action("Blame", ToggleBlame),
                 MenuItem::action("File History...", FileHistory),
+                MenuItem::action("Problems", Problems),
+                MenuItem::action("Restart Language Server", RestartLanguageServer),
                 MenuItem::separator(),
                 MenuItem::action("Zoom In", ZoomIn),
                 MenuItem::action("Zoom Out", ZoomOut),
                 MenuItem::action("Actual Size", ResetZoom),
-                MenuItem::separator(),
-                MenuItem::action("Theme...", ChooseTheme),
-                MenuItem::action("Syntax Colors...", ChooseSyntaxColors),
-                MenuItem::action("Code Font...", ChooseCodeFont),
-                MenuItem::action("Code Font Size...", ChooseCodeFontSize),
-                MenuItem::action("Window Font...", ChooseWindowFont),
-                MenuItem::action("Window Font Size...", ChooseWindowFontSize),
+                MenuItem::submenu(menu(
+                    "Appearance",
+                    vec![
+                        MenuItem::action("Theme...", ChooseTheme),
+                        MenuItem::action("Syntax Colors...", ChooseSyntaxColors),
+                        MenuItem::action("Code Font...", ChooseCodeFont),
+                        MenuItem::action("Code Font Size...", ChooseCodeFontSize),
+                        MenuItem::action("Window Font...", ChooseWindowFont),
+                        MenuItem::action("Window Font Size...", ChooseWindowFontSize),
+                    ],
+                )),
             ],
         ),
         menu(
@@ -1378,16 +1407,11 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Go to Type Definition", GoToTypeDefinition),
                 MenuItem::action("Show Callers", ShowCallers),
                 MenuItem::action("Show Hover", ShowHover),
-                MenuItem::action("Open in Code", OpenInCode),
-                MenuItem::action("Open in GitHub", OpenInGitHub),
-                MenuItem::action("Blame Before Line's Commit", BlameBefore),
-                MenuItem::action("Pull Request of Line", PullOfLine),
-                MenuItem::action("History...", ShowHistory),
                 MenuItem::separator(),
                 MenuItem::action("Next Change", NextChange),
                 MenuItem::action("Previous Change", PreviousChange),
-                MenuItem::action("Changed Declarations...", ChangedDeclarations),
                 MenuItem::action("Other End of Moved Code", FollowMove),
+                MenuItem::action("Changed Declarations...", ChangedDeclarations),
                 MenuItem::action("Next Changed Declaration", NextDeclaration),
                 MenuItem::action("Previous Changed Declaration", PreviousDeclaration),
                 MenuItem::action("Next File", NextFile),
@@ -1398,9 +1422,11 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Next Commit", NextCommit),
                 MenuItem::action("Previous Commit", PreviousCommit),
                 MenuItem::separator(),
-                MenuItem::action("Next Activity", NextActivity),
-                MenuItem::action("Previous Activity", PreviousActivity),
-                MenuItem::action("Go to the Agent's Move", GoToAgent),
+                MenuItem::action("Open in Code", OpenInCode),
+                MenuItem::action("Open in GitHub", OpenInGitHub),
+                MenuItem::action("Pull Request of Line", PullOfLine),
+                MenuItem::action("Blame Before Line's Commit", BlameBefore),
+                MenuItem::action("History...", ShowHistory),
             ],
         ),
         menu(
@@ -1408,51 +1434,71 @@ pub fn menus(cx: &App) -> Vec<Menu> {
             vec![
                 MenuItem::action("Pull Requests", ListPulls),
                 MenuItem::action("Next Review", NextReview),
-                MenuItem::action("Next in the Stack", PullAbove),
-                MenuItem::action("Previous in the Stack", PullBelow),
                 MenuItem::action("Issues", ListIssues),
                 MenuItem::action("Action Runs", ListRuns),
+                MenuItem::separator(),
                 MenuItem::action("New Pull Request...", NewPull),
                 MenuItem::action("New Issue...", NewIssue),
-                MenuItem::action("Sign In to GitHub...", SignIn),
-                MenuItem::action("Sign Out of GitHub...", SignOut),
-                MenuItem::separator(),
-                MenuItem::action("Refresh Pull Request", RefreshPull),
-                MenuItem::action("Mark File Viewed", ToggleViewed),
-                MenuItem::action("Mark File Viewed and Go to Next", MarkViewedAndNext),
-                MenuItem::action("Mark Change Read or Unread", MarkChangeRead),
-                MenuItem::action("Mark Generated Files Viewed", MarkGeneratedViewed),
-                MenuItem::action("Mark Listed Files Viewed", MarkListedViewed),
-                MenuItem::action("Comment on Lines", NewComment),
-                MenuItem::action("Suggest a Change", SuggestChange),
-                MenuItem::action("Reply to Thread", ReplyToThread),
-                MenuItem::action("Resolve or Unresolve Thread", ResolveThread),
-                MenuItem::action("Resolve Outdated Threads", ResolveOutdatedThreads),
-                MenuItem::action("Finish Review...", FinishReview),
-                MenuItem::action("Approve...", ApprovePull),
-                MenuItem::action("Approve and Merge...", ApproveAndMerge),
-                MenuItem::separator(),
-                MenuItem::action("Show Conversation", ShowConversation),
-                MenuItem::action("Show Threads", ShowThreads),
-                MenuItem::action("Check Out Pull Request", CheckOutPull),
-                MenuItem::action("Start or Stop Language Server on It", TogglePullServer),
-                MenuItem::action("Run Tests", RunTests),
-                MenuItem::action("Merge or Close Pull Request...", MergePull),
                 MenuItem::separator(),
                 MenuItem::action("Show Changes", ShowChanges),
                 MenuItem::action("Changes Since Reviewed", ChangesSinceReviewed),
                 MenuItem::action("Compare With...", CompareWith),
                 MenuItem::action("Mark Work Tree Reviewed", MarkReviewed),
+                MenuItem::action("Run Tests", RunTests),
+                MenuItem::separator(),
+                MenuItem::action("Mark File Viewed", ToggleViewed),
+                MenuItem::action("Mark File Viewed and Go to Next", MarkViewedAndNext),
+                MenuItem::action("Mark Change Read or Unread", MarkChangeRead),
+                MenuItem::action("Mark Generated Files Viewed", MarkGeneratedViewed),
+                MenuItem::action("Mark Listed Files Viewed", MarkListedViewed),
+                MenuItem::separator(),
+                MenuItem::action("Sign In to GitHub...", SignIn),
+                MenuItem::action("Sign Out of GitHub...", SignOut),
+            ],
+        ),
+        menu(
+            "Pull Request",
+            vec![
+                MenuItem::action("Show Conversation", ShowConversation),
+                MenuItem::action("Show Threads", ShowThreads),
+                MenuItem::action("Refresh Pull Request", RefreshPull),
+                MenuItem::separator(),
+                MenuItem::action("Comment on Lines", NewComment),
+                MenuItem::action("Suggest a Change", SuggestChange),
+                MenuItem::action("Reply to Thread", ReplyToThread),
+                MenuItem::action("Resolve or Unresolve Thread", ResolveThread),
+                MenuItem::action("Resolve Outdated Threads", ResolveOutdatedThreads),
+                MenuItem::separator(),
+                MenuItem::action("Finish Review...", FinishReview),
+                MenuItem::action("Approve...", ApprovePull),
+                MenuItem::action("Approve and Merge...", ApproveAndMerge),
+                MenuItem::action("Merge or Close Pull Request...", MergePull),
+                MenuItem::separator(),
+                MenuItem::action("Next in the Stack", PullAbove),
+                MenuItem::action("Previous in the Stack", PullBelow),
+                MenuItem::separator(),
+                MenuItem::action("Check Out Pull Request", CheckOutPull),
+                MenuItem::action("Start or Stop Its Language Server", TogglePullServer),
+            ],
+        ),
+        menu(
+            "Agent",
+            vec![
+                MenuItem::action("Start Agent Here", StartAgent),
+                MenuItem::action("Message the Agent", MessageAgent),
+                MenuItem::action("Dismiss Question", DismissQuestion),
                 MenuItem::separator(),
                 MenuItem::action("Next Tour Step", NextStep),
                 MenuItem::action("Previous Tour Step", PreviousStep),
+                MenuItem::separator(),
                 MenuItem::action("Next Finding", NextFinding),
                 MenuItem::action("Previous Finding", PreviousFinding),
                 MenuItem::action("Accept Finding", AcceptFinding),
                 MenuItem::action("Dismiss Finding", DismissFinding),
-                MenuItem::action("Start Agent Here", StartAgent),
-                MenuItem::action("Message the Agent", MessageAgent),
-                MenuItem::action("Dismiss Question", DismissQuestion),
+                MenuItem::separator(),
+                MenuItem::action("Next Activity", NextActivity),
+                MenuItem::action("Previous Activity", PreviousActivity),
+                MenuItem::action("Go to the Agent's Move", GoToAgent),
             ],
         ),
         menu(
@@ -1522,8 +1568,6 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Previous Pane", PreviousPane),
                 MenuItem::action("Move Tab to Next Pane", MoveTabToNextPane),
                 MenuItem::action("Move Tab to Previous Pane", MoveTabToPreviousPane),
-                MenuItem::separator(),
-                MenuItem::action("Focus File Tree", FocusFileTree),
             ],
         ),
         menu(

@@ -346,7 +346,7 @@ Built: the request field `named` and the commands `session_window` and `end_sess
 
 ## AGENT-11 Starting an agent
 
-Built: Review > Start Agent Here (`StartAgent`) runs `[agent] command` (`claude`) in the system's
+Built: Agent > Start Agent Here (`StartAgent`) runs `[agent] command` (`claude`) in the system's
 terminal at the shown repository, with `DETENTE_SESSION` set to a session name: the repository's
 directory name, numbered when another window's session has it. The window is held for that named
 session (AGENT-10) at once, so what the agent shows comes there. Used again, it starts another

@@ -35,14 +35,9 @@ fn entry(title: String, choice: Choice, in_use: bool) -> Entry {
         }
         _ => None,
     };
-    Entry {
-        action: Box::new(SetSetting { choice }),
-        title,
-        doc: None,
-        keys: in_use.then(|| "in use".to_owned()),
-        recent: false,
-        font,
-    }
+    let mut entry = Entry::new(SetSetting { choice }, title, None).in_use(in_use);
+    entry.font = font;
+    entry
 }
 
 impl Workspace {
@@ -84,12 +79,13 @@ impl Workspace {
         };
         let (own, others): (Vec<&Scheme>, Vec<&Scheme>) =
             SCHEMES.iter().partition(|s| s.dark == dark);
-        let others = others.into_iter().map(|s| Entry {
-            doc: Some(match s.dark {
+        let others = others.into_iter().map(|s| {
+            let mut entry = scheme(s.name, s.name);
+            entry.doc = Some(match s.dark {
                 true => "Made for a dark background".into(),
                 false => "Made for a light background".into(),
-            }),
-            ..scheme(s.name, s.name)
+            });
+            entry
         });
         let entries = std::iter::once(scheme("default", "Default (the theme's own)"))
             .chain(own.into_iter().map(|s| scheme(s.name, s.name)))

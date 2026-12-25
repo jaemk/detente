@@ -87,8 +87,7 @@ fn entries(pull: &PullRequest, stack: &Stack) -> Vec<Entry> {
         )
     };
     let stacked = |p: &Stacked| entry(p.number, &p.title, &p.base_ref);
-    let mut shown = entry(pull.number, &pull.title, &pull.base_ref);
-    shown.keys = Some("in use".into());
+    let shown = entry(pull.number, &pull.title, &pull.base_ref).in_use(true);
     (stack.above.iter().rev().map(stacked))
         .chain([shown])
         .chain(stack.below.iter().rev().map(stacked))

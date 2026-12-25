@@ -12,16 +12,23 @@ or the window menu. A window is not tied to a repository: each view carries its 
 Built: workspace windows (`detente_gui::workspace`) with an id unique within the app and a row
 of tabs of code views, each with an id unique within its window, from any repositories
 (`crates/detente-gui/tests/workspace.rs`), titled with their agent session's label (AGENT-1).
-The app's menus (`detente_gui::menus`) are detente, File, Edit, View, Go, Review, Conflicts,
-Window, and Help: detente holds Settings and Quit; File holds New Window (secondary-shift-n anywhere), which opens an empty
-workspace window, Save, and Close Tab; Edit the editor's undo, clipboard, and find; View the
-panels and Side by Side; Go navigation; Review the pull request, tour, finding, and agent
-actions; Conflicts the conflict view's; Window the panes; and Help opens the documentation or
-the issue tracker in the browser. Each action is in one menu (`crates/detente-gui/tests/menu.rs`).
+The app's menus (`detente_gui::menus`) are detente, File, Edit, View, Go, Review, Pull Request,
+Agent, Git, Conflicts, Window, and Help: detente holds Settings and Quit; File holds New Window
+(secondary-shift-n anywhere), which opens an empty workspace window, Save, and Close Tab; Edit the
+editor's undo, clipboard, and find; View the panels, how what is shown is drawn, and Appearance (the
+theme and fonts); Go navigation; Review the lists of pull requests, issues, and runs, the work
+tree's changes, and what is marked viewed; Pull Request what is done to the one shown; Agent the
+tour, finding, and activity actions; Git the branches and the index; Conflicts the conflict view's;
+Window the tabs and panes; and Help opens the documentation or the issue tracker in the browser.
+Each action is in one menu (`crates/detente-gui/tests/menu.rs`).
 macOS shows them in its menu bar; elsewhere each window draws them along its top
 (`crates/detente-gui/src/menu_bar.rs`), leaving out Conflicts unless a conflict view is shown,
-and Review while one is. An item runs where the keyboard focus was when its menu opened, with its
-key shown, and is disabled when nothing there handles it.
+and Review and Pull Request while one is. With one open, the mouse over another's name, or left and
+right, shows that one, and a menu longer than the window scrolls. An item runs where the keyboard
+focus was when its menu opened, else in the shown view (from the file tree, say), else in the
+window. It shows its whole key sequence, and is disabled when nothing takes it. What can be on or off (the panels,
+Side by Side, Wrap Lines, Blame, ...) has a check mark while it is on, on macOS too
+(`Workspace::show_menus`).
 
 A new window opens with the size and place of the window that was last moved or resized, down
 and right by 28 pixels for each window open, and centered when that place is off every display;
@@ -242,7 +249,7 @@ The `follow_agent` setting (on by default; WORKSP-12). With it off, and a key or
 in the window within the last 5 seconds, the moves of `open`, `open_diff`, `open_pr`, `focus`,
 `scroll`, `ask`, `tour`, `tour_findings`, and `propose_patch` are held: views open, reload, and get their highlights, but the focus, each pane's
 shown tab, and where views are stay. A bar at the top says where the agent moved (the last such
-move), with Go there (`GoToAgent`, alt-g, and in the Go menu) and Dismiss; the agent's next move
+move), with Go there (`GoToAgent`, alt-g, and in the Agent menu) and Dismiss; the agent's next move
 that is not held drops it. The outcome of a held command has `held: true`
 (`crates/detente-gui/tests/workspace.rs`). A held question or tour still shows its panel: the
 question's text box does not take the focus, and the tour's first step waits behind the bar
@@ -597,14 +604,14 @@ own), which colors every token kind by a fixed role table; `.syntax` colors lie 
 The fonts are the `[font]` settings (`settings::apply_fonts`): `code_family` (the theme's
 monospace family when empty) at `code_size` for code, and `family` (`code_family` when empty)
 at `size` for the rest, both 13px by default; a family that is not installed is logged.
-View > Theme... and Syntax Colors... (`ChooseTheme`, `ChooseSyntaxColors`;
+View > Appearance > Theme... and Syntax Colors... (`ChooseTheme`, `ChooseSyntaxColors`;
 `crates/detente-gui/src/appearance.rs`) list the themes, and the syntax color schemes for the
 theme shown (`ChooseSyntaxColorsOf`, in the settings tab, for either), those made for its
 background first, in the palette, on the one in use. The
 highlighted theme or scheme shows at once, without the file being written
 (`settings::preview`); closing the list without choosing shows the settings' again, as the
 file then has them.
-View > Code Font..., Code Font Size..., Window Font..., and Window Font Size...
+View > Appearance > Code Font..., Code Font Size..., Window Font..., and Window Font Size...
 (`ChooseCodeFont`, `ChooseCodeFontSize`, `ChooseWindowFont`, `ChooseWindowFontSize`) list the
 installed families, the default first, or the sizes
 8 to 32 the same way, the highlighted family in its own font. A choice is
@@ -660,14 +667,17 @@ being typed. While the file does not parse, the tab shows why and offers no chan
 test checks.
 
 The command palette (`CommandPalette`, secondary-shift-p; `crates/detente-gui/src/palette.rs`,
-`detente_core::palette`) lists the actions available where the keys were (`detente::` actions,
-and `vim::` ones with vim mode on), titled from their names (`MoveTabToNextPane` is "Move Tab to
-Next Pane"), with the first sentence of their documentation and the binding that wins there.
+`detente_core::palette`) lists the actions taken where the keys were, by the shown view, or by the
+window (`detente::` actions, the editor's that are in a menu, and `vim::` ones with vim mode on),
+titled as in the menus, else from their names (`MoveTabToNextPane` is "Move Tab to Next Pane"), a line
+each, with their menu and the binding that wins there. The first sentence of the chosen one's
+documentation is below the list.
 Typing ranks them: the title that is the text or acts on it ("Toggle Blame" for `blame`), then
 titles starting with it, having each of its words, having words that start with them, holding them
 within others, and last with each
-word's characters in order, closest first; the ones used lately lead among equals. Enter or a click gives the keys back and runs the action
-there; escape or a click outside gives them back.
+word's characters in order, closest first; the ones used lately lead among equals. An action's own
+name and its menu's are searched too, after titles that match as well (`rank_also`). Enter or a
+click gives the keys back and runs the action there; escape or a click outside gives them back.
 
 While the keys typed start a sequence, a box at the window's bottom right lists the keys that can
 follow in the focused context and their actions' titles (`Workspace::key_hint`, from the window's

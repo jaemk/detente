@@ -61,44 +61,62 @@ fn object(title: &str) -> &str {
 /// with words starting with them, those holding them within others, then those with each word's characters in order, the closest
 /// first; ties keep their order. Case is ignored. Every title, in order, for an empty query.
 pub fn rank(query: &str, titles: &[String]) -> Vec<usize> {
+    rank_also(query, titles, &[])
+}
+
+/// [`rank`] of `titles` that have other names, by index in `also`: one that only another name
+/// finds comes after the titles found the same way, and one that is the text, or starts with it,
+/// is as good as one with its words.
+pub fn rank_also(query: &str, titles: &[String], also: &[Vec<String>]) -> Vec<usize> {
     let query = query.trim().to_lowercase();
     let words: Vec<&str> = query.split_whitespace().collect();
     if words.is_empty() {
         return (0..titles.len()).collect();
     }
-    let mut ranked: Vec<((u8, usize), usize)> = titles
+    let mut ranked: Vec<((u8, bool, usize), usize)> = titles
         .iter()
         .enumerate()
         .filter_map(|(i, title)| {
             let title = title.to_lowercase();
-            let has = |word: &&str| {
-                title
-                    .split(' ')
-                    .any(|own| own.trim_end_matches(':') == *word)
-            };
-            let begins = |word: &&str| title.split(' ').any(|own| own.starts_with(*word));
-            let tier = if title == query || object(&title) == query {
-                (0, 0)
-            } else if title.starts_with(&query) {
-                (1, 0)
-            } else if words.iter().all(has) {
-                (2, 0)
-            } else if words.iter().all(begins) {
-                (3, 0)
-            } else if words.iter().all(|w| title.contains(w)) {
-                (4, 0)
-            } else {
-                let spread = words
-                    .iter()
-                    .map(|w| crate::navigate::subsequence_spread(&title, w))
-                    .sum::<Option<usize>>()?;
-                (5, spread)
-            };
-            Some((tier, i))
+            let own = by_words(&query, &words, &title).map(|tier| (tier, false, 0));
+            let other = also.get(i).into_iter().flatten();
+            let other = other.filter_map(|name| by_words(&query, &words, &name.to_lowercase()));
+            let other = other.min().map(|tier| (tier.max(HAS_WORDS), true, 0));
+            if let Some(found) = own.into_iter().chain(other).min() {
+                return Some((found, i));
+            }
+            let letters = |word: &&str| crate::navigate::subsequence_spread(&title, word);
+            let spread = words.iter().map(letters).sum::<Option<usize>>()?;
+            Some(((LETTERS, false, spread), i))
         })
         .collect();
     ranked.sort();
     ranked.into_iter().map(|(_, i)| i).collect()
+}
+
+/// What [`by_words`] gives a title with each word.
+const HAS_WORDS: u8 = 2;
+
+/// The rank of a title with only the letters in order, after all [`by_words`] gives.
+const LETTERS: u8 = 5;
+
+/// How `title` has the `words` of `query`, best first from 0, or `None` when it lacks one; all
+/// in lowercase.
+fn by_words(query: &str, words: &[&str], title: &str) -> Option<u8> {
+    let own = || title.split(' ');
+    let has = |word: &&str| own().any(|own| own.trim_end_matches(':') == *word);
+    let begins = |word: &&str| own().any(|own| own.starts_with(*word));
+    if title == query || object(title) == query {
+        Some(0)
+    } else if title.starts_with(query) {
+        Some(1)
+    } else if words.iter().all(has) {
+        Some(HAS_WORDS)
+    } else if words.iter().all(begins) {
+        Some(3)
+    } else {
+        words.iter().all(|w| title.contains(w)).then_some(4)
+    }
 }
 
 /// `doc` without the spec references in parentheses that the code's documentation carries
@@ -215,6 +233,36 @@ mod tests {
         assert_eq!(ranked("history"), ["Show History", "File History"]);
         let titles = ["Reset Zoom", "Show Settings"].map(String::from);
         assert_eq!(rank("set", &titles), [1, 0]);
+    }
+
+    #[test]
+    fn ranks_other_names_after_titles() {
+        let titles = ["Side by Side", "Split Right", "Pull", "Pull Requests"].map(String::from);
+        let also = [
+            vec!["Toggle Split".to_owned(), "View: Side by Side".to_owned()],
+            vec!["Window: Split Right".to_owned()],
+            vec!["Pull Branch".to_owned(), "Git: Pull".to_owned()],
+            vec!["List Pulls".to_owned(), "Review: Pull Requests".to_owned()],
+        ];
+        let ranked = |q: &str| -> Vec<&str> {
+            let ranked = rank_also(q, &titles, &also).into_iter();
+            ranked.map(|i| titles[i].as_str()).collect()
+        };
+        assert_eq!(ranked("split"), ["Split Right", "Side by Side"]);
+        assert_eq!(ranked("git pull"), ["Pull"]);
+        assert_eq!(ranked("rev"), ["Pull Requests"], "the start of its menu");
+        assert_eq!(ranked("pull"), ["Pull", "Pull Requests"]);
+        assert_eq!(ranked("list pulls"), ["Pull Requests"]);
+        // A menu's name before a word of a title that only starts with it.
+        let titles = ["Open in GitHub", "Fetch"].map(String::from);
+        let menus = [
+            vec!["Go: Open in GitHub".to_owned()],
+            vec!["Git: Fetch".to_owned()],
+        ];
+        assert_eq!(rank_also("git", &titles, &menus), [1, 0]);
+        // Letters in order are those of the title.
+        assert_eq!(ranked("sdsd"), ["Side by Side"]);
+        assert_eq!(ranked("tglspl"), Vec::<&str>::new());
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use detente_core::command::{self, Answer, Direction, Layout, Lines, Owner, Style, ViewInfo};
 use detente_core::git::Repo;
-use detente_core::github::{PullRequest, Repository};
+use detente_core::github::{PullRequest, Repository, Viewed};
 use detente_core::navigate::Location;
 use gpui::assets::IconName;
 use gpui::component::Icon;
@@ -27,6 +27,7 @@ use crate::findings::Found;
 use crate::graph::GraphView;
 use crate::guard::Loss;
 use crate::issue::{IssueTab, ShownIssue};
+use crate::menu_bar::{Marks, MenuBar};
 use crate::notify::{Subject, notify};
 use crate::questions::Asked;
 use crate::remotes::Sync;
@@ -447,7 +448,7 @@ pub struct Workspace {
     /// made on the first render.
     pub(crate) focus: Option<gpui::FocusHandle>,
     /// The menus along the window's top, where the platform has no menu bar.
-    menu_bar: crate::menu_bar::MenuBar,
+    pub menu_bar: Option<Entity<MenuBar>>,
     /// When the user last pressed a key or button in the window.
     pub(crate) last_input: Option<std::time::Instant>,
     /// Whether an agent's command is running with its moves held (WORKSP-7).
@@ -567,7 +568,7 @@ impl Workspace {
             taken: None,
             next_proposal: 1,
             focus: None,
-            menu_bar: Default::default(),
+            menu_bar: None,
             last_input: None,
             holding: false,
             refocused: false,
@@ -681,6 +682,7 @@ impl Workspace {
         let hint = window.pending_input_keystrokes().map(|typed| {
             let typed = typed.to_vec();
             let os = cx.platform_info().os;
+            let menus = crate::menu_bar::labels(cx);
             let mut next: Vec<(String, String)> = window
                 .possible_bindings_for_input(&typed)
                 .iter()
@@ -691,7 +693,13 @@ impl Workspace {
                         .map(|k| k.unparse(os))
                         .collect::<Vec<_>>()
                         .join(" ");
-                    (keys, detente_core::palette::title(b.action().name()))
+                    // As the menus and the palette have it.
+                    let name = b.action().name();
+                    let title = match menus.get(name) {
+                        Some((label, _)) => label.clone(),
+                        None => detente_core::palette::title(name),
+                    };
+                    (keys, title)
                 })
                 .collect();
             next.sort();
@@ -709,6 +717,69 @@ impl Workspace {
             self.key_hint = hint;
             cx.notify();
         }
+    }
+
+    /// The window's menu bar. Where the platform shows the menus instead, they are told what
+    /// this window has on while it is in front.
+    fn show_menus(
+        &mut self,
+        focus: gpui::FocusHandle,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<MenuBar>> {
+        let marks = Marks(self.turned_on(cx));
+        if !crate::menu_bar::SHOWN {
+            if window.is_window_active() && cx.try_global() != Some(&marks) {
+                cx.set_global(marks);
+                cx.defer(|cx| cx.set_menus(crate::menus(cx)));
+            }
+            return None;
+        }
+        // The Conflicts menu while conflicts are shown, else those of a review.
+        let skip: &[&str] = match self.active_view() {
+            Some(View::Conflicts(_)) => &["Review", "Pull Request"],
+            _ => &["Conflicts"],
+        };
+        let view = self.active_view().map(|view| view.focus_handle(cx));
+        let places = view.into_iter().chain([focus]).collect();
+        let bar = self
+            .menu_bar
+            .get_or_insert_with(|| cx.new(|cx| MenuBar::new(cx)));
+        let bar = bar.clone();
+        bar.update(cx, |bar, _| bar.show(skip, marks, places));
+        Some(bar)
+    }
+
+    /// The actions that turned on what they turn on and off in the window and its shown view, by
+    /// name.
+    fn turned_on(&self, cx: &gpui::App) -> Vec<&'static str> {
+        let side = !self.side_present.is_empty() && !self.side_folded;
+        let mut all: Vec<(&dyn gpui::Action, bool)> = vec![
+            (&crate::ToggleFileTree, !self.tree.hidden),
+            (&crate::ToggleSidePanel, side),
+        ];
+        match self.active_view() {
+            Some(View::Code(code)) => {
+                let code = code.read(cx);
+                all.push((&crate::ToggleWrap, code.wrapped));
+                all.push((&crate::TogglePreview, code.previewing()));
+                all.push((&crate::ToggleBlame, code.blaming));
+            }
+            Some(View::Diff(diff)) => {
+                let diff = diff.read(cx);
+                let viewed = diff.viewed(diff.path());
+                all.push((&crate::ToggleSplit, diff.split));
+                all.push((&crate::ToggleAllFiles, diff.all_files()));
+                all.push((&crate::ToggleWhitespace, diff.ignore_whitespace));
+                all.push((&crate::ToggleViewed, viewed == Some(Viewed::Viewed)));
+            }
+            Some(View::Conflicts(conflicts)) => {
+                all.push((&crate::ToggleBase, conflicts.read(cx).show_base));
+            }
+            _ => {}
+        }
+        let on = all.into_iter().filter(|(_, on)| *on);
+        on.map(|(action, _)| action.name()).collect()
     }
 
     /// The box listing what can follow the keys typed, over the window's bottom right corner.
@@ -2217,13 +2288,12 @@ impl Workspace {
             let read = reading.await;
             let _ = this.update_in(cx, |this, window, cx| match read {
                 Ok((branches, commits)) => {
-                    let entry = |rev: String, title: String, doc: String| crate::palette::Entry {
-                        action: Box::new(crate::CompareWithRevision { rev }),
-                        title,
-                        doc: Some(doc),
-                        keys: None,
-                        recent: false,
-                        font: None,
+                    let entry = |rev: String, title: String, doc: String| {
+                        crate::palette::Entry::new(
+                            crate::CompareWithRevision { rev },
+                            title,
+                            Some(doc),
+                        )
                     };
                     let branches = branches
                         .into_iter()
@@ -2297,24 +2367,16 @@ impl Workspace {
                 }
                 Ok(commits) => {
                     let entries = (commits.into_iter())
-                        .map(|c| crate::palette::Entry {
-                            title: format!("{} {}", c.hash, c.subject),
-                            doc: Some(format!(
-                                "{} {}{}",
-                                crate::code::history::date(c.time),
-                                c.author,
-                                match c.path == path {
-                                    true => String::new(),
-                                    false => format!(", as {}", c.path.display()),
-                                }
-                            )),
-                            action: Box::new(crate::ShowCommit {
-                                rev: c.hash,
-                                path: c.path,
-                            }),
-                            keys: None,
-                            recent: false,
-                            font: None,
+                        .map(|c| {
+                            let title = format!("{} {}", c.hash, c.subject);
+                            let mut doc =
+                                format!("{} {}", crate::code::history::date(c.time), c.author);
+                            if c.path != path {
+                                doc.push_str(&format!(", as {}", c.path.display()));
+                            }
+                            let (rev, path) = (c.hash, c.path);
+                            let action = crate::ShowCommit { rev, path };
+                            crate::palette::Entry::new(action, title, Some(doc))
                         })
                         .collect();
                     this.palette_show(
@@ -2428,28 +2490,17 @@ impl Workspace {
                 };
                 let older = commits.len() > PAGE;
                 commits.truncate(PAGE);
-                let entry = |title, doc, action: Box<dyn gpui::Action>| crate::palette::Entry {
-                    action,
-                    title,
-                    doc,
-                    keys: None,
-                    recent: false,
-                    font: None,
-                };
                 let mut entries: Vec<_> = (commits.into_iter())
                     .map(|c| {
                         let title = format!("{} {}", c.hash, c.subject);
                         let doc = format!("{} {}", crate::code::history::date(c.time), c.author);
-                        entry(
-                            title,
-                            Some(doc),
-                            Box::new(crate::ShowCommitDiff { rev: c.hash }),
-                        )
+                        let action = crate::ShowCommitDiff { rev: c.hash };
+                        crate::palette::Entry::new(action, title, Some(doc))
                     })
                     .collect();
                 if older {
                     let next = crate::MoreHistory { skip: skip + PAGE };
-                    entries.push(entry("More...".into(), None, Box::new(next)));
+                    entries.push(crate::palette::Entry::new(next, "More...", None));
                 }
                 this.palette_show(
                     entries,
@@ -2846,13 +2897,10 @@ impl Workspace {
     ) {
         let current = diff.read(cx).pull.as_ref().map(|p| p.base_ref.clone());
         let entries = (choose.0.iter())
-            .map(|name| crate::palette::Entry {
-                action: Box::new(crate::diff::SetPullBase { name: name.clone() }),
-                title: name.clone(),
-                doc: None,
-                keys: (Some(name) == current.as_ref()).then(|| "in use".to_owned()),
-                recent: false,
-                font: None,
+            .map(|name| {
+                let action = crate::diff::SetPullBase { name: name.clone() };
+                let entry = crate::palette::Entry::new(action, name.clone(), None);
+                entry.in_use(Some(name) == current.as_ref())
             })
             .collect();
         self.choosing_base = Some(diff.downgrade());
@@ -5077,14 +5125,10 @@ impl Render for Workspace {
         let settings_error = self.settings_bar(cx);
         let missing_server = self.missing_server_bar(cx);
         let pending = self.pending_bar(cx);
-        // The Conflicts menu while conflicts are shown, else the Review menu.
-        let menus = match self.active_view() {
-            Some(View::Conflicts(_)) => self.menu_bar.render(&["Review"], cx),
-            _ => self.menu_bar.render(&["Conflicts"], cx),
-        };
         let body = h_flex().flex_1().min_h_0().w_full();
         let diff_shown = matches!(self.active_view(), Some(View::Diff(_)));
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        let menus = self.show_menus(focus.clone(), window, cx);
         // With nothing else focused (an empty window), the workspace takes the keys, so its
         // bindings and actions work there too.
         if window.focused(cx).is_none() {
