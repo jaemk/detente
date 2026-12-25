@@ -4103,6 +4103,25 @@ impl DiffView {
                 });
                 d.children(said.map(|said| div().text_color(muted).child(said)))
             });
+        // Over the counts, so the name and its directory have the room.
+        let discard = discard.map(|button| {
+            h_flex()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .min_w_full()
+                .bg(theme.sidebar)
+                .opacity(0.)
+                .group_hover(group.clone(), |s| s.opacity(1.))
+                .child(
+                    h_flex()
+                        .size_full()
+                        .justify_end()
+                        .bg(theme.list_hover)
+                        .child(button),
+                )
+        });
         let icon = div()
             .id(("change", i))
             .flex_none()
@@ -4153,14 +4172,7 @@ impl DiffView {
             })
             .children(self.file_problems.chip(&file.path, cx))
             .children(comments)
-            .child(counts)
-            .children(discard.map(|b| {
-                div()
-                    .flex_none()
-                    .opacity(0.)
-                    .group_hover(group.clone(), |s| s.opacity(1.))
-                    .child(b)
-            }))
+            .child(div().relative().flex_none().child(counts).children(discard))
             .children(check.map(|c| {
                 div()
                     .flex_none()

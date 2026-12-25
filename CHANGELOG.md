@@ -115,6 +115,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The buttons that copy the sign in's code and the line that connects an agent say that they did.
 - The marks beside a diff shorter than the window are level with the lines they mark.
 - The list of problems colors their severities, and counts info and hints in its title.
+- The names and folders of a work tree diff's changed files have the room its discard buttons took.
 - The settings tab lists its sections beside them, says what each setting does, and has the theme and font
   sizes as buttons in place of lists.
 - The side panel's tab with the pull requests, issues, and runs is named GitHub.
