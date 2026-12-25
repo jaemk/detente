@@ -332,6 +332,13 @@ impl Workspace {
         let titles: Vec<String> = palette.entries.iter().map(|e| e.title.clone()).collect();
         let also: Vec<Vec<String>> = palette.entries.iter().map(|e| e.also.clone()).collect();
         palette.shown = palette::rank_also(&query, &titles, &also);
+        if palette.commands {
+            let docs: Vec<Option<&str>> =
+                (palette.entries.iter()).map(|e| e.doc.as_deref()).collect();
+            let mut by_doc = palette::rank_docs(&query, &docs);
+            by_doc.retain(|i| !palette.shown.contains(i));
+            palette.shown.extend(by_doc);
+        }
         let text = query.trim();
         let made = (palette
             .typed

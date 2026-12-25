@@ -3822,6 +3822,21 @@ fn the_command_palette_lists_and_runs_actions(cx: &mut TestAppContext) {
         (entry.title.clone(), entry.recent)
     });
     assert_eq!(top, ("Close Tab".to_owned(), true));
+
+    // A word of what a command does finds it, after those with it in their names.
+    vcx.simulate_input("theme");
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| -> Vec<String> {
+            let palette = ws.read(cx).palette.as_ref().unwrap();
+            let titles = palette.shown.iter().map(|i| &palette.entries[*i].title);
+            titles.cloned().collect()
+        })
+    };
+    assert_eq!(shown(vcx)[0], "Theme");
+    vcx.simulate_keystrokes("secondary-a");
+    vcx.simulate_input("dark");
+    assert_eq!(shown(vcx), ["Theme"]);
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
     assert!(vcx.update(|_, cx| ws.read(cx).palette.is_none()));
