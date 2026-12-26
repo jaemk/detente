@@ -582,6 +582,13 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("g d", crate::GoToDefinition, Some(CONFLICTS_CONTEXT)),
         KeyBinding::new("/", crate::FindInConflicts, Some(CONFLICTS_CONTEXT)),
         KeyBinding::new("n", crate::FindNext, Some(CONFLICTS_CONTEXT)),
+        // `N` goes back through the search once there is one, as `n` goes on; before, it goes
+        // on through the conflicts as it does without vim.
+        KeyBinding::new(
+            "shift-n",
+            crate::FindPrevious,
+            Some("VimConflicts && Searching"),
+        ),
         // Diff views move by rows.
         KeyBinding::new("j", crate::LineDown, Some(DIFF_CONTEXT)),
         KeyBinding::new("k", crate::LineUp, Some(DIFF_CONTEXT)),

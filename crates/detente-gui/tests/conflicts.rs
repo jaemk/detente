@@ -316,7 +316,9 @@ fn closing_over_unwritten_resolutions_asks_first(cx: &mut TestAppContext) {
     cx.dispatch_action(AcceptOurs);
     view2.read_with(cx, |v, _| assert!(v.has_unwritten()));
     assert!(!cx.simulate_close(), "held back");
-    assert!(cx.has_pending_prompt());
+    let (title, detail) = cx.pending_prompt().expect("a question");
+    assert_eq!(title, "Discard the settled conflicts?");
+    assert_eq!(detail, "1 settled conflict in one is not written.");
     cx.simulate_prompt_answer("Cancel");
     cx.run_until_parked();
     view2.read_with(cx, |v, _| {
@@ -1437,6 +1439,33 @@ fn text_is_found_across_the_columns(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| {
         assert_eq!(state(v, 0, 0), State::Chosen(Choice::Ours));
     });
+}
+
+#[gpui::test]
+fn vim_s_capital_n_goes_back_through_a_search(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, long_file(), None);
+    cx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    cx.run_until_parked();
+    // With no search, it goes on through the conflicts as it does without vim.
+    cx.simulate_keystrokes("shift-n");
+    view.read_with(cx, |v, _| assert_eq!(v.cursor, at(0, 2)));
+    cx.simulate_keystrokes("shift-p");
+    view.read_with(cx, |v, _| assert_eq!(v.cursor, at(0, 0)));
+
+    cx.simulate_keystrokes("/");
+    cx.simulate_input("needle");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    let place = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.find_place(cx));
+    assert_eq!(place(cx), "1 of 3");
+    cx.simulate_keystrokes("n n");
+    assert_eq!(place(cx), "3 of 3");
+    cx.simulate_keystrokes("shift-n");
+    assert_eq!(place(cx), "2 of 3");
+    view.read_with(cx, |v, _| assert_eq!(v.cursor, at(0, 0)));
 }
 
 #[gpui::test]
