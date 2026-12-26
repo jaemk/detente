@@ -5854,9 +5854,9 @@ fn tour_steps_show_files_of_the_pull_request(cx: &mut TestAppContext) {
             Some(12),
             "b.rs".into(),
             Some(Row::Added { new: 1 }),
-            vec!["b.rs".into()]
+            vec!["b.rs".into(), "b.rs".into()]
         ),
-        "the step shows in the pull request's view, at its line, with its highlights"
+        "the step shows in the pull request's view, at its line, with that and its highlights"
     );
     vcx.simulate_keystrokes("f9");
     assert_eq!(
@@ -5865,7 +5865,7 @@ fn tour_steps_show_files_of_the_pull_request(cx: &mut TestAppContext) {
             Some(12),
             "a.rs".into(),
             Some(Row::Added { new: 1 }),
-            vec!["a.rs".into()]
+            vec!["a.rs".into(), "a.rs".into()]
         )
     );
     assert_eq!(

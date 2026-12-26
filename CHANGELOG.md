@@ -151,6 +151,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   references, definitions, callers, or lines last listed without the list, saying which of how many it is.
 - Git > Undo Last Commit: the changes of the commit stay, staged, and its message goes back into the box. It
   asks first when the commit is pushed. Amend, merge, and rebase say the commit the branch was at.
+- An agent can highlight and annotate lines of any changed file of a diff (`path`), not only of the one it
+  shows, and is told which file it marked. It can move a finding to other lines with `update_finding`.
 - `get_conflicts` says whether you or the agent settled a conflict, and `get_layout` whether a tab
   shows conflicts, an issue, the settings, the commit graph, tests, or a run.
 
@@ -329,6 +331,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Comment button under a pull request's conversation is at the right, as an issue's is, and waits for text.
 - An agent can not settle a conflict that you settled unless it says that it replaces it, which it is told to
   ask you about.
+- An agent's step, option, or finding with a `base` is of a diff without `diff` set, and one with lines its file does
+  not have is refused with how many it has, as is a file opened at a line past its end.
 
 ### Fixed
 
@@ -656,6 +660,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   top, and a box of the side panel keeps the keys. So it does when you choose an option by its key or step a tour.
 - `secondary-enter` that sent a comment or a message also answered an agent's open question, with whatever was
   chosen. In the question's own box it answered and then said that there is no open question.
+- An agent's findings, and highlights and notes in a file or a diff, stay on their lines when the agent or
+  another program edits the file. They stayed on the line numbers.
+- All the lines of a tour's step, an option, or a finding are highlighted in a diff, not the first alone.
 - A conflict that an agent settles comes to the front of its window when a file it opened covers it.
 - A question, a tour, or a patch that waits for you comes before findings in the side panel when the
   section you chose is gone.

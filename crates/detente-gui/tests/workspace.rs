@@ -511,6 +511,7 @@ fn highlights_are_added_and_cleared(cx: &mut TestAppContext) {
         lines: lines(start, end),
         columns: None,
         style,
+        path: None,
     };
     let clear = |view, highlight| Command::Clear {
         view,
@@ -524,7 +525,12 @@ fn highlights_are_added_and_cleared(cx: &mut TestAppContext) {
     run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
     run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
 
-    let added = |id| Ok(Outcome::Highlighted { highlight: id });
+    let added = |id| {
+        Ok(Outcome::Highlighted {
+            highlight: id,
+            path: None,
+        })
+    };
     assert_eq!(
         run(cx, Target::Focused, highlight(1, 1, 1, Style::Warning)),
         added(1)
@@ -539,7 +545,7 @@ fn highlights_are_added_and_cleared(cx: &mut TestAppContext) {
     );
     assert_eq!(
         run(cx, Target::Focused, highlight(2, 5, 6, Style::Info)),
-        Err("lines 5-6 are not in the file".into())
+        Err("line 5 is not in b.rs, which has 1 line".into())
     );
     assert_eq!(
         run(cx, Target::Focused, highlight(9, 1, 1, Style::Info)),
@@ -553,6 +559,7 @@ fn highlights_are_added_and_cleared(cx: &mut TestAppContext) {
         lines: lines(3, 3),
         columns: Some(Columns { start, end }),
         style: Style::Info,
+        path: None,
     };
     assert_eq!(run(cx, Target::Focused, columns(2, 4)), added(4));
     assert_eq!(highlights(cx, 1).1, vec![0..3, 8..13, 9..11]);
@@ -605,9 +612,15 @@ fn annotations_are_listed_below_the_editor_and_cleared(cx: &mut TestAppContext) 
         lines: lines(start, end),
         note: note.into(),
         style,
+        path: None,
     };
     run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
-    let added = |id| Ok(Outcome::Highlighted { highlight: id });
+    let added = |id| {
+        Ok(Outcome::Highlighted {
+            highlight: id,
+            path: None,
+        })
+    };
     assert_eq!(
         run(cx, Target::Focused, annotate(3, 3, "Third", None)),
         added(1)
@@ -675,6 +688,7 @@ fn annotations_are_listed_below_the_editor_and_cleared(cx: &mut TestAppContext) 
         lines: lines(1, 1),
         columns: None,
         style: Style::Error,
+        path: None,
     };
     assert_eq!(run(cx, Target::Focused, highlight), added(3));
     let listed = |highlight, view, path: &str, at, style, note: Option<&str>| Highlighted {
@@ -1266,7 +1280,7 @@ fn views_are_focused_and_scrolled_and_what_is_in_view_read(cx: &mut TestAppConte
     assert_eq!(tabs(cx)[0].1, 0, "the shown view stays");
     assert_eq!(
         run(cx, Target::Focused, scroll(2, lines(9, 9))),
-        Err("lines 9-9 are not in the file".into())
+        Err("line 9 is not in a.rs, which has 4 lines".into())
     );
 
     let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
@@ -2071,6 +2085,7 @@ fn highlights_follow_their_file(cx: &mut TestAppContext) {
             lines: lines(1, 1),
             columns: None,
             style: Style::Focus,
+            path: None,
         },
     )
     .unwrap();
@@ -2126,9 +2141,13 @@ fn the_highlights_panel_shows_each_highlight(cx: &mut TestAppContext) {
                 lines,
                 columns: None,
                 style,
+                path: None,
             },
         ) {
-            Ok(Outcome::Highlighted { highlight }) => highlight,
+            Ok(Outcome::Highlighted {
+                highlight,
+                path: None,
+            }) => highlight,
             other => panic!("{other:?}"),
         }
     };
@@ -2961,8 +2980,13 @@ fn the_activity_list_steps_through_what_commands_did(cx: &mut TestAppContext) {
         lines: lines(1, 1),
         columns: None,
         style: Style::Warning,
+        path: None,
     };
-    let Ok(Outcome::Highlighted { highlight }) = run(cx, Target::Focused, highlight) else {
+    let Ok(Outcome::Highlighted {
+        highlight,
+        path: None,
+    }) = run(cx, Target::Focused, highlight)
+    else {
         panic!("not highlighted");
     };
     let (handle, workspace) = cx.update(|cx| {
@@ -3403,7 +3427,7 @@ fn agent_moves_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppCon
     // Scrolling the view the user is in waits too.
     assert_eq!(
         run(vcx, Target::Focused, scroll(2, lines(4, 4))),
-        Err("lines 4-4 are not in the file".into())
+        Err("line 4 is not in b.rs, which has 1 line".into())
     );
     run(vcx, Target::Focused, scroll(1, lines(4, 4))).unwrap();
     assert_eq!(

@@ -46,7 +46,10 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     held: false,
                 },
                 Cmd::Highlight { view: 9, .. } => return Err("no view 9".into()),
-                Cmd::Highlight { .. } => Outcome::Highlighted { highlight: 8 },
+                Cmd::Highlight { .. } => Outcome::Highlighted {
+                    highlight: 8,
+                    path: None,
+                },
                 _ => return Err("unsupported".into()),
             };
             if let (true, Some(name)) = (request.named, request.session) {

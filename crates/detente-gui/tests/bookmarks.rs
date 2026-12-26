@@ -281,6 +281,7 @@ fn an_agent_clears_kept_highlights_only_by_name(cx: &mut TestAppContext) {
         lines: lines(2, 2),
         columns: None,
         style: Style::Info,
+        path: None,
     };
     run(w.vcx, highlight);
     let clear = |view, highlight, owner| Command::Clear {

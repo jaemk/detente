@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use detente_core::command::{
-    Command, FindingState, OperationStep, Outcome, Place, ProposalStatus, Request, Style, Target,
+    Command, FindingState, Lines, OperationStep, Outcome, Place, ProposalStatus, Request, Style,
+    Target,
 };
 use detente_core::git::Repo;
 use gpui::{AnyWindowHandle, App, AsyncApp, Entity, Global, Window};
@@ -111,8 +112,35 @@ async fn run_once(
             })?;
             Read::OffHead(window, reading.await?)
         }
+        Command::Highlight {
+            view,
+            path: Some(path),
+            lines,
+            ..
+        }
+        | Command::Annotate {
+            view,
+            path: Some(path),
+            lines,
+            ..
+        } => {
+            let checking = cx.update(|cx| {
+                let window = window(request.target, false, cx)?;
+                let workspace = window.workspace.read(cx);
+                workspace.check_lines(*view, path, *lines, cx)
+            })?;
+            checking.await?;
+            Read::Nothing
+        }
         _ => Read::Nothing,
     };
+    if let (Some(_), Command::Open { lines, .. }, Read::File(_, path, Some(text))) =
+        (&request.session, &request.command, &read)
+        && let Some(lines) = lines
+    {
+        // An agent's are from a file that changed since. A user's open it all the same.
+        lines.check_start(text, &path.display().to_string())?;
+    }
     if let Read::Conflicts(repo) = &read {
         let repo = repo.clone();
         let shows = shows.then_some(request.session.is_some());
@@ -128,10 +156,27 @@ async fn run_once(
         request.target = Target::Window(cx.update(|cx| window.workspace.read(cx).id));
         opened = Some(window);
     }
+    // Lines given for findings, and those answered, are of their files as they are now.
+    let of_findings = matches!(
+        request.command,
+        Command::AddFindings { .. }
+            | Command::UpdateFinding { .. }
+            | Command::ListFindings
+            | Command::RemoveFindings { .. }
+            | Command::TourFindings
+            | Command::ReviewFindings
+    );
+    if of_findings {
+        follow_findings(request.target, cx).await;
+    }
+    let adds = matches!(request.command, Command::AddFindings { .. });
     let result = cx.update(|cx| match connection {
         Some(connection) => execute_read_on(connection, request, read, cx),
         None => execute_read(request, read, cx),
     });
+    if let (true, Ok(Outcome::Findings { window, .. })) = (adds, &result) {
+        follow_findings(Target::Window(*window), cx).await;
+    }
     if let (Err(_), Some(window)) = (&result, opened) {
         cx.update(|cx| {
             // Its id goes to the next window, as no outcome named it.
@@ -147,6 +192,17 @@ async fn run_once(
         });
     }
     result
+}
+
+/// Brings the findings of the window `target` names up to date with the edits to their files.
+async fn follow_findings(target: Target, cx: &mut AsyncApp) {
+    let following = cx.update(|cx| {
+        let target = window(target, false, cx).ok()?;
+        Some((target.workspace).update(cx, |ws, cx| ws.follow_findings(cx)))
+    });
+    if let Some(following) = following {
+        following.await;
+    }
 }
 
 /// How often an awaited check runs again while its outcome is pending.
@@ -840,54 +896,33 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         }
         Command::Highlight {
             view,
+            path,
             lines,
             columns,
             style,
         } => {
             let target = window(request.target, false, cx)?;
-            let highlight = target.workspace.update(cx, |ws, cx| {
-                let highlight = ws.highlight(view, lines, columns, style, cx)?;
-                let path = ws
-                    .listed_highlights(cx)
-                    .into_iter()
-                    .find(|h| h.id == highlight)
-                    .map(|h| h.path);
-                let did = Did::Highlighted {
-                    highlight,
-                    lines,
-                    style,
-                    note: None,
-                };
-                ws.record(view, path, did, cx);
-                Ok::<_, String>(highlight)
-            })?;
-            Ok(Outcome::Highlighted { highlight })
+            take_in(&target, view, cx);
+            target.workspace.update(cx, |ws, cx| {
+                let highlight = ws.highlight(view, path.as_deref(), lines, columns, style, cx)?;
+                Ok(marked(ws, view, highlight, lines, style, None, cx))
+            })
         }
         Command::Annotate {
             view,
+            path,
             lines,
             note,
             style,
         } => {
             let target = window(request.target, false, cx)?;
             let style = style.unwrap_or(Style::Info);
-            let highlight = target.workspace.update(cx, |ws, cx| {
-                let highlight = ws.annotate(view, lines, note.clone(), style, cx)?;
-                let path = ws
-                    .listed_highlights(cx)
-                    .into_iter()
-                    .find(|h| h.id == highlight)
-                    .map(|h| h.path);
-                let did = Did::Highlighted {
-                    highlight,
-                    lines,
-                    style,
-                    note: Some(note),
-                };
-                ws.record(view, path, did, cx);
-                Ok::<_, String>(highlight)
-            })?;
-            Ok(Outcome::Highlighted { highlight })
+            take_in(&target, view, cx);
+            target.workspace.update(cx, |ws, cx| {
+                let said = Some(note.clone());
+                let highlight = ws.annotate(view, path.as_deref(), lines, note, style, cx)?;
+                Ok(marked(ws, view, highlight, lines, style, said, cx))
+            })
         }
         Command::Clear {
             view,
@@ -1213,10 +1248,11 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             severity,
             title,
             body,
+            lines,
         } => {
             let target = window(request.target, false, cx)?;
             let finding = target.workspace.update(cx, |ws, cx| {
-                ws.update_finding(finding, severity, title, body, cx)
+                ws.update_finding(finding, severity, title, body, lines, cx)
             })?;
             Ok(Outcome::Findings {
                 window: target.workspace.read(cx).id,
@@ -1317,6 +1353,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         }
         Command::Scroll { view, lines, path } => {
             let target = window(request.target, false, cx)?;
+            take_in(&target, view, cx);
             let workspace = target.workspace.clone();
             target
                 .handle
@@ -1570,32 +1607,101 @@ pub(crate) fn diff_base(
     Ok(base)
 }
 
-/// `place` with its repository's root, its path relative to it, and for a diff its base;
-/// refused when the file is not there (or, for a diff, did not change).
+/// `place` with its repository's root, its path relative to it, and for a diff its base, which one
+/// with a base is; refused when the file is not there (or, for a diff, did not change), or does
+/// not have the lines.
 fn check_place(mut place: Place) -> Result<Place, String> {
     let repo = Repo::discover(&place.repo).map_err(|e| e.to_string())?;
     place.path = within(&repo, &place.path)?;
     if let Some(problem) = place.problem() {
         return Err(problem.into());
     }
+    let shown = place.path.display().to_string();
     if place.pull.is_some() {
         // The window checks it against the pull request it shows.
         place.diff = true;
-    } else if place.diff {
-        let base = diff_base(&repo, place.base.take(), place.rev.as_deref())?;
+    } else if place.diff || place.base.is_some() {
+        place.diff = true;
+        let given = place.base.take();
+        let base = diff_base(&repo, given.clone(), place.rev.as_deref())?;
         let changed = repo
             .changed(&base, place.rev.as_deref(), Some(&place.path))
             .map_err(|e| e.to_string())?;
         if changed.is_empty() {
-            return Err(format!("{} did not change", place.path.display()));
+            let to = place.rev.as_deref().unwrap_or("the work tree");
+            return Err(match given {
+                Some(from) => format!("{shown} did not change from {from} to {to}"),
+                None => format!(
+                    "{shown} did not change from {base} to {to}: give base to compare from another \
+                     revision, e.g. for a branch's changes"
+                ),
+            });
         }
         place.base = Some(base);
+        if let Some(lines) = place.lines {
+            check_new_lines(&repo, place.rev.as_deref(), &place.path, lines)?;
+        }
     } else {
-        repo.read(place.rev.as_deref(), &place.path)
+        let text = repo
+            .read(place.rev.as_deref(), &place.path)
             .map_err(|e| e.to_string())?;
+        if let Some(lines) = place.lines {
+            lines.check(&text, &shown)?;
+        }
     }
     place.repo = repo.root().to_path_buf();
     Ok(place)
+}
+
+/// Refuses `lines` unless they are in the new version of `path`, a file changed up to `rev`.
+pub(crate) fn check_new_lines(
+    repo: &Repo,
+    rev: Option<&str>,
+    path: &Path,
+    lines: Lines,
+) -> Result<(), String> {
+    let shown = path.display();
+    match repo.read(rev, path) {
+        Ok(text) => lines.check(&text, &format!("the new version of {shown}")),
+        // A picture, for one, has none.
+        Err(_) if repo.size(rev, path).is_some() => Err(format!("{shown} is not text")),
+        Err(_) => Err(format!("{shown} was deleted: leave out the lines")),
+    }
+}
+
+/// Has the file view `view` shows take in what changed on disk, so that an agent's lines are of the
+/// text shown.
+fn take_in(target: &WorkspaceWindow, view: u64, cx: &mut App) {
+    if let Some(code) = target.workspace.read(cx).view(view).cloned() {
+        let _ = target.handle.update(cx, |_, window, cx| {
+            code.update(cx, |code, cx| code.check_disk(window, cx));
+        });
+    }
+}
+
+/// Lists highlight `highlight`, just added to `lines` of view `view`, in the activity.
+fn marked(
+    ws: &mut Workspace,
+    view: u64,
+    highlight: u64,
+    lines: Lines,
+    style: Style,
+    note: Option<String>,
+    cx: &mut gpui::Context<Workspace>,
+) -> Outcome {
+    let listed = ws.listed_highlights(cx).into_iter();
+    let path = listed.clone().find(|h| h.id == highlight).map(|h| h.path);
+    let did = Did::Highlighted {
+        highlight,
+        lines,
+        style,
+        note,
+    };
+    ws.record(view, path.clone(), did, cx);
+    Outcome::Highlighted {
+        highlight,
+        path: path.filter(|_| ws.diff(view).is_some()),
+    }
 }
 
 fn tour_outcome(target: &WorkspaceWindow, tour: u64, cx: &App) -> Result<Outcome, String> {
