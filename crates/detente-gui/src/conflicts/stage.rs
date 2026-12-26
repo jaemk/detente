@@ -69,7 +69,7 @@ impl Staging {
             };
         }
         let text = self.file.result_for_work_tree(repo);
-        std::fs::write(&target, &text)?;
+        detente_core::files::write_over(&target, &text)?;
         repo.add(&self.file.path)?;
         let object = repo.staged_object(&self.file.path);
         Ok(Staged::Written(Written { text, object }))

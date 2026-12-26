@@ -7,13 +7,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use detente_core::files;
 use detente_core::lsp::{Client, FileEdit};
 use detente_core::navigate::Location;
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui::{
-    AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Styled, Window,
-    div, px,
+    AppContext, Context, Entity, EntityInputHandler, InteractiveElement, IntoElement,
+    ParentElement, Styled, Window, div, px,
 };
 use lsp_types::TextEdit;
 
@@ -30,10 +31,21 @@ pub(super) struct Offered {
 }
 
 /// A file's text before and after the edits made to it.
-struct Made {
+#[derive(Clone)]
+pub(super) struct Made {
     path: PathBuf,
     before: String,
     after: String,
+}
+
+/// The last edit made in several files at once.
+pub(super) struct Together {
+    /// Every file it was made in.
+    made: Vec<Made>,
+    /// The one that was shown.
+    here: PathBuf,
+    /// Whether it was undone there, and so taken back in the others.
+    undone: bool,
 }
 
 /// Gives `client` the texts `edited`, of files that a view left with unsaved edits. Blocks.
@@ -196,7 +208,13 @@ impl CodeView {
                     Ok(edits) => match this.apply_file_edits(&client, &edits, window, cx) {
                         Ok((0, _)) => "nothing to rename".into(),
                         Ok((n, 1)) => format!("renamed {}", crate::activity::counted(n, "place")),
-                        Ok((n, files)) => format!("renamed {n} places in {files} files"),
+                        Ok((n, files)) => {
+                            let saved = match this.others_written() {
+                                0 => String::new(),
+                                saved => format!(", {saved} of them saved"),
+                            };
+                            format!("renamed {n} places in {files} files{saved}")
+                        }
                         Err(error) => error,
                     },
                     Err(error) => error,
@@ -395,12 +413,8 @@ impl CodeView {
         let on_disk = |path: &Path| *path != *shown && !self.unsaved.contains_key(path);
         let written: Vec<&Made> = made.iter().filter(|m| on_disk(&m.path)).collect();
         write_files(self.repo.root(), &written)?;
-        for Made {
-            path,
-            before,
-            after,
-        } in &made
-        {
+        for file in &made {
+            let (path, before, after) = (&file.path, &file.before, &file.after);
             if *path == shown {
                 let edits = files.iter().find(|f| f.path == *path);
                 let moves = edits
@@ -419,8 +433,90 @@ impl CodeView {
                 crate::lsp::give(client.clone(), path.clone(), after.clone(), cx);
             }
         }
+        let here = made.iter().any(|file| file.path == shown);
+        self.together = (here && made.len() > 1).then(|| Together {
+            made: made.clone(),
+            here: shown,
+            undone: false,
+        });
         let edits = files.iter().map(|f| f.edits.len()).sum();
         Ok((edits, made.len()))
+    }
+
+    /// How many files the last edit made in several wrote.
+    fn others_written(&self) -> usize {
+        self.together.as_ref().map_or(0, |together| {
+            let others = together.made.iter().filter(|f| f.path != together.here);
+            let kept = |file: &&Made| self.unsaved.contains_key(&file.path);
+            others.filter(|file| !kept(file)).count()
+        })
+    }
+
+    /// Once the last edit made in several files is undone in the shown one, takes it back in the
+    /// others, and makes it there again once it is redone. A file changed since stays as it is.
+    pub(super) fn follow_together(&mut self, cx: &mut Context<Self>) {
+        let Some(together) = &mut self.together else {
+            return;
+        };
+        let to = |file: &Made, undone: bool| match undone {
+            true => file.before.clone(),
+            false => file.after.clone(),
+        };
+        let undone = !together.undone;
+        let (here, text) = (&together.here, self.editor.read(cx).text());
+        let shown = together.made.iter().find(|file| file.path == *here);
+        if *self.shown.borrow() != *here || shown.is_none_or(|file| *text != *to(file, undone)) {
+            return;
+        }
+        together.undone = undone;
+        let others: Vec<Made> = (together.made.iter())
+            .filter(|file| file.path != *here)
+            .map(|file| Made {
+                path: file.path.clone(),
+                before: to(file, !undone),
+                after: to(file, undone),
+            })
+            .collect();
+        let mut left = Vec::new();
+        for file in &others {
+            let made = match self.unsaved.get_mut(&file.path) {
+                Some((_, edited)) if *edited == file.before => {
+                    edited.clone_from(&file.after);
+                    true
+                }
+                Some(_) => false,
+                None => self.write_unchanged(file, cx),
+            };
+            if !made {
+                left.push(file.path.display().to_string());
+                continue;
+            }
+            if let Some(client) = crate::lsp::running(self.repo.root(), &file.path, cx)
+                && client.is_open(&file.path)
+            {
+                crate::lsp::give(client, file.path.clone(), file.after.clone(), cx);
+            }
+        }
+        let done = match undone {
+            true => "undone",
+            false => "redone",
+        };
+        let others = crate::activity::counted(others.len(), "other file");
+        self.status = match left.is_empty() {
+            true => format!("{done} in {others} too"),
+            false => format!("not {done} in {}, changed since", left.join(", ")),
+        };
+        cx.notify();
+    }
+
+    /// Writes `file` in the work tree, when it is there as it was before and no view has unsaved
+    /// edits of it.
+    fn write_unchanged(&self, file: &Made, cx: &Context<Self>) -> bool {
+        let at = self.repo.root().join(&file.path);
+        let there = std::fs::read_to_string(at).is_ok_and(|text| text == file.before);
+        there
+            && !self.unsaved_elsewhere(&file.path, cx)
+            && write_files(self.repo.root(), &[file]).is_ok()
     }
 
     /// The text of `path` that the edits `client` answered with are made to. An error when they
@@ -459,23 +555,31 @@ impl CodeView {
     ) {
         let (range, with) = changed_span(before, after);
         let cursor = moved(self.editor.read(cx).cursor(), moves);
-        let with = with.to_owned();
         self.editor.update(cx, |state, cx| {
-            state.set_selected_range_with_direction(range, false, cx);
-            state.replace(&with, window, cx);
+            // Undoing it selects what was selected before it: not what it replaced, which typing
+            // would then replace. One in vim's normal mode is undone by that.
+            if range.is_empty() || !state.is_editable() {
+                state.set_selected_range_with_direction(range, false, cx);
+                state.replace(with.to_owned(), window, cx);
+            } else {
+                let units = |text: &str| text.encode_utf16().count();
+                let start = units(&before[..range.start]);
+                let range = start..start + units(&before[range]);
+                state.replace_text_in_range(Some(range), with, window, cx);
+            }
             let cursor = cursor.min(after.len());
             state.set_selected_range_with_direction(cursor..cursor, false, cx);
         });
     }
 }
 
-/// Writes `files` in the work tree at `root`. When one cannot be written, those before it are put
+/// Writes the files `made` in the work tree at `root`. When one cannot be written, those before it are put
 /// back as they were.
-fn write_files(root: &Path, files: &[&Made]) -> Result<(), String> {
-    for (i, file) in files.iter().enumerate() {
-        if let Err(error) = std::fs::write(root.join(&file.path), &file.after) {
-            for file in &files[..=i] {
-                if let Err(error) = std::fs::write(root.join(&file.path), &file.before) {
+fn write_files(root: &Path, made: &[&Made]) -> Result<(), String> {
+    for (i, file) in made.iter().enumerate() {
+        if let Err(error) = files::write_over(&root.join(&file.path), &file.after) {
+            for file in &made[..=i] {
+                if let Err(error) = files::write_over(&root.join(&file.path), &file.before) {
                     log::warn!("could not put {} back: {error}", file.path.display());
                 }
             }

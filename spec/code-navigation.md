@@ -349,7 +349,9 @@ keeps its line.
 
 The edits are made in the shown text as one edit (undone at once, the cursor kept among them),
 in the unsaved text of a file the view navigated away from, else in the work tree's file,
-written. The server keeps a file left with unsaved edits open with them until they are saved, as
+written; the status says how many files were. Undoing one in the shown file takes it back in the others too,
+and redoing it makes it there again, but for a file changed since, which is named
+(`CodeView::follow_together`). The server keeps a file left with unsaved edits open with them until they are saved, as
 its positions are of the text it has (`CodeView::leave_in_server`). Nothing is changed when one
 cannot be made: edits that overlap, a file outside the work tree, one to create, rename, or
 delete, one with unsaved edits in another view, one the server has another text of, or one that

@@ -679,8 +679,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   section you chose is gone.
 - A file with unsaved edits in one tab could be opened in another without them, where saving lost them. What
   goes to it shows the tab that has them.
+- Undoing a rename, or another edit made in several files, takes it back in all of them. It did in the shown
+  file alone. Undoing one no longer selects what it changed.
 - A file shown again with unsaved edits had no colors and no folds.
 - Choosing an open file in the file tree or the finder keeps the place it was left at. It went to the first line.
+- A file being saved could be read empty or cut short by another program, as a language server.
 
 ## [0.16.0] - 2026-12-24
 
