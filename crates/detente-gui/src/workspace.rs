@@ -2329,13 +2329,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let repo = diff.read(cx).repo().clone();
-        let lines = Lines {
-            start: event.line,
-            end: event.line,
+        let to = Location {
+            path: event.path.clone(),
+            line: event.line - 1,
+            column: 0,
         };
-        let (rev, path) = (event.rev.clone(), event.path.clone());
         let search = self.search_on_open.take();
-        match self.open(repo, rev, path, Some(lines), None, window, cx) {
+        match self.show(repo, event.rev.clone(), to, None, window, cx) {
             Ok(_) => {
                 if let Some(search) = search
                     && let Some(View::Code(code)) = self.active_view().cloned()
