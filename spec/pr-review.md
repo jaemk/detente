@@ -301,8 +301,9 @@ those already asked for reviewers, and the repository's labels. Choosing one add
 (`Client::set_labels`, `Client::set_assignees`, `Client::request_review`); an assignee's and a
 label's pill remove them, and Assign yourself, while it has no assignees, assigns the viewer. It
 shows at once, the list stays open, and one chosen while another is sent is sent after it
-(`picker::Changes`), then the pull request is read again. Teams are not offered, and a review
-request cannot be withdrawn here.
+(`picker::Changes`), then the pull request is read again. In the box that narrows the list, enter
+chooses the first match and escape closes the list. A reviewer who is waited for has a button that takes
+the request back (`Client::unrequest_review`). Teams are not offered.
 
 Built: the state and branches in the pull request's header (REVIEW-1). The
 labels, reviewers (latest review state, or requested), the head commit's checks, and every page
@@ -525,8 +526,10 @@ in every pull request and after a restart (`layout::toggle_fold`). The comments 
 timeline, and an issue's comments, are laid out and drawn only while in view once their height is
 known, so a long conversation takes no longer to draw than a short one (`in_view::in_view`). Checks are
 listed failed first, then those cancelled or unfinished, then the rest, and lead with an icon for their
-state. Those skipped are last, left out until Show N skipped is clicked when there are more than 2, and the
-heading counts them all by state, folded too. The checks are cancelled where GitHub counts them as failed though none did. States and thread states are chips; reviewers, thread authors, comments, and reviews
+state. Those skipped are last. More than 2 that were skipped, and more than 8 that passed, are left out
+until Show 57 passed, 3 skipped is clicked, and the heading counts them all by state, folded too. The
+checks are cancelled where GitHub counts them as failed though none did. States and thread states are
+chips; reviewers, thread authors, comments, and reviews
 lead with the author's avatar, and other timeline events with an icon for their kind, and when
 it was on the right. Labels one account added or removed one after the other are in one row, in
 their colors, and so are the reviews it requested, the people it assigned, and its force-pushes,

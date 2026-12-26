@@ -1549,14 +1549,16 @@ impl Workspace {
     }
 
     /// Escape in the list: back from an issue, or a new one or pull request, to the list, else
-    /// to the focused pane.
+    /// to the focused pane. A list of what to add to the issue goes first.
     pub fn list_cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pull_list.as_ref().is_some_and(|l| l.writing_issue) {
             self.leave_new_issue(window, cx);
         } else if self.pull_list.as_ref().is_some_and(|l| l.creating) {
             self.leave_new_pull(window, cx);
         } else if self.pull_list.as_ref().is_some_and(|l| l.issue.is_some()) {
-            self.close_issue(window, cx);
+            if !self.hide_issue_picker(cx) {
+                self.close_issue(window, cx);
+            }
         } else {
             self.focus_pane(0, window, cx);
         }

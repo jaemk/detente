@@ -2100,15 +2100,19 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
     vcx.simulate_input("x");
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("pick-L2").is_none());
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(state(vcx).1, ["bug"], "none matches");
     vcx.simulate_keystrokes("backspace");
+    vcx.simulate_input("U");
+    vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
-    click(vcx, "pick-L2");
-    assert_eq!(state(vcx).1, ["bug", "ui"], "added");
+    assert_eq!(state(vcx).1, ["bug", "ui"], "enter adds the first left");
     click(vcx, "remove-label-L1");
     assert_eq!(state(vcx).1, ["ui"], "removed");
     assert!(vcx.debug_bounds("pick-L1").is_some(), "the list stays open");
-    click(vcx, "add-label");
-    assert!(vcx.debug_bounds("pick-L1").is_none());
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("pick-L1").is_none(), "until escape");
 
     // The description is reacted to and quoted as a comment is.
     let quoted = vcx.update(|window, cx| {

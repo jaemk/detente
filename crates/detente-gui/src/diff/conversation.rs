@@ -57,12 +57,8 @@ fn combined<'a>(state: &'a str, checks: &[Check]) -> &'a str {
 /// finish, then the rest, those skipped last, each in the order they were in.
 fn failed_first(checks: &[Check]) -> Vec<(usize, &Check)> {
     let mut ordered: Vec<_> = checks.iter().enumerate().collect();
-    ordered.sort_by_key(|(_, check)| (is_skipped(check), check_rank(&check.state)));
+    ordered.sort_by_key(|(_, check)| (check.state == "skipped", check_rank(&check.state)));
     ordered
-}
-
-fn is_skipped(check: &Check) -> bool {
-    check.state == "skipped"
 }
 
 /// How many of `checks`, in the order of [`failed_first`], stand how: `1 failed, 12 passed`.
@@ -107,6 +103,9 @@ const RESOLVED_LISTED: usize = 5;
 
 /// The most skipped checks the conversation lists without being asked to.
 const SKIPPED_LISTED: usize = 2;
+
+/// The most passed checks the conversation lists without being asked to.
+const PASSED_LISTED: usize = 8;
 
 /// A place in a pull request to go to once it is read.
 #[derive(Debug, Clone)]
@@ -1096,26 +1095,37 @@ impl DiffView {
             let folded = is_folded(Section::Checks);
             let mut listed = failed_first(&pull.checks);
             let counts = counted(&listed);
-            // They say nothing of the pull request, and are often most of the checks.
-            let skipped = pull.checks.iter().filter(|check| is_skipped(check)).count();
-            let fold_skipped = skipped > SKIPPED_LISTED && !folded;
-            let shown = self.pr.skipped_shown;
+            // Nothing is to be done about those, and they are often most of the checks.
+            let kinds = [
+                ("success", PASSED_LISTED, "passed"),
+                ("skipped", SKIPPED_LISTED, "skipped"),
+            ];
+            let many = kinds.into_iter().filter_map(|(state, most, word)| {
+                let count = pull.checks.iter().filter(|c| c.state == state).count();
+                (count > most).then_some((state, count, word))
+            });
+            let many: Vec<_> = many.collect();
+            let shown = self.pr.done_checks_shown;
             if folded {
                 listed.clear();
-            } else if fold_skipped && !shown {
-                listed.truncate(listed.len() - skipped);
+            } else if !shown {
+                listed.retain(|(_, check)| !many.iter().any(|(state, ..)| check.state == *state));
             }
-            let skipped = fold_skipped.then(|| {
-                Button::new("skipped-checks")
-                    .debug_selector(|| "skipped-checks".into())
+            let done = (!folded && !many.is_empty()).then(|| {
+                let words = |said: &dyn Fn(usize, &str) -> String, and: &str| {
+                    let said = many.iter().map(|(_, count, word)| said(*count, word));
+                    said.collect::<Vec<_>>().join(and)
+                };
+                Button::new("done-checks")
+                    .debug_selector(|| "done-checks".into())
                     .ghost()
                     .xsmall()
                     .label(match shown {
-                        true => "Hide the skipped ones".to_owned(),
-                        false => format!("Show {skipped} skipped"),
+                        true => format!("Hide the {} ones", words(&|_, word| word.into(), " and ")),
+                        false => format!("Show {}", words(&|n, word| format!("{n} {word}"), ", ")),
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.pr.skipped_shown = !shown;
+                        this.pr.done_checks_shown = !shown;
                         cx.notify();
                     }))
             });
@@ -1244,7 +1254,7 @@ impl DiffView {
                         )
                         .children(log)
                 }))
-                .children(skipped.map(|button| h_flex().child(button)))
+                .children(done.map(|button| h_flex().child(button)))
         });
         let people = self.people_rows(pull, cx);
         let people = (!people.is_empty()).then(|| {

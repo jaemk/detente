@@ -1035,6 +1035,16 @@ impl Workspace {
         self.read_issue_picker(cx);
     }
 
+    /// Hides the list of what to add to the issue in the panel. Returns whether there was one.
+    pub(crate) fn hide_issue_picker(&mut self, cx: &mut Context<Self>) -> bool {
+        let shown = self.pull_list.as_mut().and_then(|l| l.issue.as_mut());
+        let hidden = shown.is_some_and(|issue| issue.picking.take().is_some());
+        if hidden {
+            cx.notify();
+        }
+        hidden
+    }
+
     /// Reads what the open list offers, off the UI thread.
     fn read_issue_picker(&mut self, cx: &mut Context<Self>) {
         let Some(shown) = self.acted_issue_mut() else {
@@ -2153,8 +2163,11 @@ impl Workspace {
         }
         let list = picking.map(|picking| {
             let applied = |id: &str, _: &str| issue.assignee_ids.iter().any(|a| a == id);
-            picking.list(applied, cx, |this: &mut Self, user, _, cx| {
+            let pick = |this: &mut Self, user, _: &mut Window, cx: &mut Context<Self>| {
                 this.change_issue_people(PeopleChange::adding(Pick::Assignee, user), cx)
+            };
+            picking.list(applied, cx, pick, |this, window, cx| {
+                this.pick_for_issue(Pick::Assignee, window, cx)
             })
         });
         let row = crate::chrome::field("Assignees", assigned, cx).children(add);
@@ -2212,8 +2225,11 @@ impl Workspace {
         });
         let list = picking.map(|picking| {
             let applied = |id: &str, _: &str| issue.label_ids.iter().any(|label| label == id);
-            picking.list(applied, cx, |this: &mut Self, label, _, cx| {
+            let pick = |this: &mut Self, label, _: &mut Window, cx: &mut Context<Self>| {
                 this.change_issue_people(PeopleChange::adding(Pick::Label, label), cx)
+            };
+            picking.list(applied, cx, pick, |this, window, cx| {
+                this.pick_for_issue(Pick::Label, window, cx)
             })
         });
         let row = crate::chrome::field("Labels", labels, cx).children(add);

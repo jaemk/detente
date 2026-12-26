@@ -210,6 +210,33 @@ impl DiffView {
                         this.report(result, cx);
                     }))
             });
+            let asked = reviewer.state.is_none() || reviewer.still_against;
+            let back = reviewer
+                .user_id
+                .clone()
+                .filter(|_| asked && pull.may_triage());
+            let back = back.map(|id| {
+                let selector = format!("unrequest-{id}");
+                let change = PeopleChange::Unrequested {
+                    user: Choice {
+                        id,
+                        name: reviewer.name.clone(),
+                        color: None,
+                    },
+                    repository: pull.repository.clone(),
+                    number: pull.number,
+                };
+                Button::new(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::X)
+                    .tooltip("Take the request back")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let result = this.change_people(change.clone(), window, cx);
+                        this.report(result, cx);
+                    }))
+            });
             let waits = div().debug_selector(|| "asked-again".into());
             let waits = waits.child(Icon::from(IconName::Clock).xsmall().text_color(muted));
             let selector = format!("reviewer-{login}-{state}");
@@ -223,6 +250,7 @@ impl DiffView {
                 .child((Icon::from(icon).xsmall()).text_color(super::state_color(state, cx)))
                 .children(reviewer.still_against.then_some(waits))
                 .children(again)
+                .children(back)
                 .tooltip(move |window, cx| Tooltip::new(said.clone()).build(window, cx))
                 .into_any_element()
         });
@@ -255,8 +283,12 @@ impl DiffView {
         let picking = self.pr.picking.as_ref().filter(|p| p.of == of)?;
         let pull = self.pull.as_ref()?;
         let applied = |id: &str, name: &str| applied(pull, of, id, name);
-        Some(picking.list(applied, cx, move |this, choice, window, cx| {
+        let pick = move |this: &mut Self, choice, window: &mut Window, cx: &mut Context<Self>| {
             let result = this.change_people(PeopleChange::adding(of, choice), window, cx);
+            this.report(result, cx);
+        };
+        Some(picking.list(applied, cx, pick, |this, window, cx| {
+            let result = this.pick(None, window, cx);
             this.report(result, cx);
         }))
     }

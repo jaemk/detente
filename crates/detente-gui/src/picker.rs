@@ -9,7 +9,7 @@ use std::rc::Rc;
 use detente_core::github::{Client, Issue, Label, Person, PullRequest, Repository, Reviewer};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Input, InputEvent, InputState};
+use gpui::component::input::{Enter, Escape, Input, InputEvent, InputState};
 use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui::{
     AnyElement, App, AppContext, AsyncApp, Context, Div, ElementId, Entity, InteractiveElement,
@@ -122,6 +122,12 @@ pub enum PeopleChange {
     Assignee { user: Choice, add: bool },
     /// Requests the user's review.
     Reviewer { user: Choice },
+    /// Takes that back for pull request `number` of `repository`.
+    Unrequested {
+        user: Choice,
+        repository: Repository,
+        number: u64,
+    },
 }
 
 impl PeopleChange {
@@ -145,7 +151,7 @@ impl PeopleChange {
         match self {
             PeopleChange::Label { .. } => "the labels",
             PeopleChange::Assignee { .. } => "the assignees",
-            PeopleChange::Reviewer { .. } => "the reviewers",
+            PeopleChange::Reviewer { .. } | PeopleChange::Unrequested { .. } => "the reviewers",
         }
     }
 
@@ -182,6 +188,10 @@ impl PeopleChange {
                     still_against: against,
                 });
             }
+            // What they said before, if they did, is there once GitHub is read again.
+            PeopleChange::Unrequested { user, .. } => {
+                (pull.reviewers).retain(|r| r.user_id.as_ref() != Some(&user.id));
+            }
         }
     }
 
@@ -199,7 +209,7 @@ impl PeopleChange {
                 let lists = [&mut issue.assignees];
                 change_lists(&mut issue.assignee_ids, lists, of, *add);
             }
-            PeopleChange::Reviewer { .. } => {}
+            PeopleChange::Reviewer { .. } | PeopleChange::Unrequested { .. } => {}
         }
     }
 
@@ -209,6 +219,11 @@ impl PeopleChange {
             PeopleChange::Label { label, add } => client.set_labels(to, &[label.id], add),
             PeopleChange::Assignee { user, add } => client.set_assignees(to, &[user.id], add),
             PeopleChange::Reviewer { user } => client.request_review(to, &user.id),
+            PeopleChange::Unrequested {
+                user,
+                repository,
+                number,
+            } => client.unrequest_review(&repository, number, &user.name),
         }
     }
 }
@@ -355,8 +370,11 @@ pub(crate) fn chosen_row<V: 'static>(
     let list = open.map(|picking| {
         let own = |id: &str| of == Pick::Reviewer && viewer.is_some_and(|v| v.id == id);
         let applied = |id: &str, _: &str| own(id) || chosen.iter().any(|c| c.id == id);
-        picking.list(applied, cx, move |this, choice, _, cx| {
+        let pick = move |this: &mut V, choice, _: &mut Window, cx: &mut Context<V>| {
             choose(this, of, choice, true, cx)
+        };
+        picking.list(applied, cx, pick, move |this, window, cx| {
+            toggle(this, of, window, cx)
         })
     });
     let muted = cx.theme().muted_foreground;
@@ -401,6 +419,11 @@ pub struct Choice {
 }
 
 impl Choice {
+    /// Whether its name has `typed`, which is in lowercase.
+    fn matches(&self, typed: &str) -> bool {
+        self.name.to_lowercase().contains(typed)
+    }
+
     /// It as a pill: a label's in its color.
     fn pill(
         &self,
@@ -503,27 +526,31 @@ impl Picking {
     }
 
     /// The filter box, and those found that are not `applied` (by id and name), each a pill
-    /// that `pick`s it.
+    /// that `pick`s it. In the box, enter picks the first match of what is typed, and escape is
+    /// `close`.
     pub(crate) fn list<V: 'static>(
         &self,
         applied: impl Fn(&str, &str) -> bool,
         cx: &Context<V>,
         pick: impl Fn(&mut V, Choice, &mut Window, &mut Context<V>) + Clone + 'static,
+        close: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let typed = self.filter.read(cx).value().trim().to_lowercase();
-        let choices: Vec<&Choice> = (self.found.iter())
+        let asked = self.filter.read(cx).value().trim().to_lowercase();
+        let left: Vec<Choice> = (self.found.iter())
             .filter(|c| !applied(&c.id, &c.name))
-            .filter(|c| self.of != Pick::Label || c.name.to_lowercase().contains(&typed))
+            .cloned()
             .collect();
-        let none = choices.is_empty().then(|| {
-            let why = match (&self.error, self.loading) {
-                (Some(error), _) => error.clone(),
-                (None, true) => "Reading...".into(),
-                (None, false) => format!("no other {}", self.of.word()),
-            };
-            div().text_xs().text_color(muted).child(why)
-        });
+        let choices: Vec<&Choice> = (left.iter())
+            .filter(|c| self.of != Pick::Label || c.matches(&asked))
+            .collect();
+        let none = match (&self.error, self.loading) {
+            (Some(error), _) => Some(error.clone()),
+            (None, true) if choices.is_empty() => Some("Reading...".into()),
+            (None, false) if choices.is_empty() => Some(format!("no other {}", self.of.word())),
+            _ => None,
+        };
+        let none = none.map(|why| div().text_xs().text_color(muted).child(why));
         let choices = choices.into_iter().enumerate().map(|(i, choice)| {
             let (choice, pick) = (choice.clone(), pick.clone());
             let selector = format!("pick-{}", choice.id);
@@ -534,16 +561,32 @@ impl Picking {
                     pick(this, choice.clone(), window, cx);
                 }))
         });
+        let pills = h_flex().flex_wrap().gap_1().children(choices);
+        // Users found by their names are of what was asked: until its answer is here, a login has
+        // to have what is typed.
+        let answered = self.of != Pick::Label && !self.loading && self.error.is_none();
+        let filter = self.filter.clone();
+        let enter = cx.listener(move |this, _: &Enter, window, cx| {
+            let typed = filter.read(cx).value().trim().to_lowercase();
+            if typed.is_empty() {
+                return;
+            }
+            let answers = answered && typed == asked;
+            let first = left.iter().find(|c| answers || c.matches(&typed));
+            if let Some(first) = first.cloned() {
+                pick(this, first, window, cx);
+                // The next can be typed over it.
+                filter.update(cx, |filter, cx| filter.select_all(window, cx));
+            }
+        });
+        let escape = cx.listener(move |this, _: &Escape, window, cx| close(this, window, cx));
         v_flex()
             .gap_1()
+            .on_action(enter)
+            .on_action(escape)
             .child(Input::new(&self.filter).small())
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .children(choices)
-                    .children(none),
-            )
+            .child(pills)
+            .children(none)
             .into_any_element()
     }
 }
