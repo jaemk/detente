@@ -1,6 +1,5 @@
 //! A diff view of a pull request (REVIEW-1): the state it keeps for it, reading it again when
-//! it changes on GitHub, its review threads and their replies, files marked viewed, and
-//! suggestions committed (REVIEW-4).
+//! it changes on GitHub, its review threads and their replies, and files marked viewed.
 
 use detente_core::github::MergeState;
 use detente_core::outbox::Write;
@@ -117,6 +116,8 @@ pub struct PullViewState {
     /// The comments whose suggestions were committed here (REVIEW-4), by node id, with the
     /// commit; `None` while it is being sent.
     pub committed: HashMap<String, Option<String>>,
+    /// The comments whose suggestions were chosen to be committed together, by node id.
+    pub chosen: Vec<String>,
     /// Whether the pull request's conversation shows in the workspace's side panel.
     pub conversation: bool,
     /// Whether the pull request's list of threads shows in the workspace's side panel
@@ -278,6 +279,7 @@ impl PullViewState {
                     .placeholder("Summary (optional)")
             }),
             committed: HashMap::new(),
+            chosen: Vec::new(),
             conversation: false,
             threads_open: false,
             comment: cx.new(|cx| {
@@ -1273,131 +1275,6 @@ impl DiffView {
         }))
     }
 
-    /// The suggested change in comment `comment` of thread `index`, when it can be committed:
-    /// the thread is on the new lines only (not starting on removed ones), current, and not
-    /// resolved.
-    pub fn suggestion(&self, index: usize, comment: usize) -> Option<String> {
-        let pull = self.pull.as_ref()?;
-        let thread = pull.threads.get(index)?;
-        let waits = detente_core::outbox::waiting_id(&thread.comments.get(comment)?.id);
-        if waits.is_some() || !review::takes_suggestion(pull.state, thread) {
-            return None;
-        }
-        github::suggestion(&thread.comments.get(comment)?.body)
-    }
-
-    /// Commits the suggested change in comment `comment` of thread `index` to the pull
-    /// request's head branch on GitHub (REVIEW-4). The file is read at the head shown here and
-    /// the commit expects that head, so it fails if the branch has moved since. Once GitHub has
-    /// it, the pull request is read again (or, while something holds that, once it ends) and the
-    /// notice names the commit; when GitHub refuses, the error is shown. Refused while another
-    /// is being sent or has not been read.
-    pub fn commit_suggestion(
-        &mut self,
-        index: usize,
-        comment: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        let pull = self.pull.as_ref().ok_or("not a pull request")?;
-        // A commit to a merged or closed one's branch would not reach its base.
-        match pull.state {
-            PullState::Open => {}
-            PullState::Merged => return Err("the pull request is merged".into()),
-            PullState::Closed => return Err("the pull request is closed".into()),
-        }
-        let thread = pull
-            .threads
-            .get(index)
-            .ok_or_else(|| format!("no review thread {index}"))?;
-        let id = thread
-            .comments
-            .get(comment)
-            .ok_or_else(|| format!("no comment {comment} in the thread"))?
-            .id
-            .clone();
-        let suggested = self
-            .suggestion(index, comment)
-            .ok_or("the comment has no suggestion that can be committed")?;
-        // The next is made on the head this one leaves, which has to be read first.
-        if self.pr.committed.values().any(Option::is_none) {
-            return Err("a suggestion is being committed".into());
-        }
-        if !self.pr.committed.is_empty() && self.pr.refreshing {
-            return Err("the pull request is being read".into());
-        }
-        if !self.pr.committed.is_empty() && self.pr.held {
-            return Err("the last commit has not been read: Refresh reads it".into());
-        }
-        if self.pr.committed.contains_key(&id) {
-            return Err("the suggestion was committed".into());
-        }
-        let repository = pull
-            .head_repository
-            .clone()
-            .ok_or("the pull request's head repository is gone")?;
-        let end = thread.line.unwrap_or_default();
-        let start = thread.start_on_side().unwrap_or(end);
-        let path = thread.path.clone();
-        let repo = self.repo.clone();
-        let (branch, head) = (pull.head_ref.clone(), pull.head_oid.clone());
-        self.pr.committed.insert(id.clone(), None);
-        self.pr.sync_error = None;
-        self.notice = None;
-        cx.notify();
-        let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
-        let sent = crate::busy::spawn("Committing suggestion...", cx, async move {
-            let text = repo
-                .read(Some(&head), Path::new(&path))
-                .map_err(|e| e.to_string())?;
-            let changed = github::apply_suggestion(&text, start, end, &suggested)?;
-            if changed == text {
-                return Err("the file already has the suggestion".to_owned());
-            }
-            connect
-                .client()
-                .and_then(|mut github| {
-                    github.commit_file(
-                        &repository,
-                        &branch,
-                        &head,
-                        &path,
-                        changed.as_bytes(),
-                        "Apply suggestion from code review",
-                    )
-                })
-                .map_err(|e| format!("could not commit the suggestion: {e}"))
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = sent.await;
-            // The write is done: a refresh held for it can run (see `DiffView::writes`).
-            drop(writing);
-            let _ = this.update_in(cx, |this, window, cx| {
-                match result {
-                    Ok(oid) => {
-                        let short = oid.get(..7).unwrap_or(&oid).to_owned();
-                        this.pr.committed.insert(id, Some(oid));
-                        // The branch moved: what is shown is of the old head.
-                        match this.holds_refresh() {
-                            true => this.pr.held = true,
-                            false => {
-                                let _ = this.refresh_pull(window, cx);
-                            }
-                        }
-                        this.say_done(format!("committed the suggestion as {short}"), cx);
-                    }
-                    Err(error) => {
-                        this.pr.committed.remove(&id);
-                        this.pr.sync_error = Some(error);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        Ok(())
-    }
-
     /// Opens the reply box on thread `index` of the pull request, under its lines, or closes it
     /// with `None`.
     pub fn open_reply(
@@ -1750,6 +1627,7 @@ impl DiffView {
         });
         (acting.into_iter().chain(error).chain(notice))
             .chain(waiting)
+            .chain(self.chosen_message(cx))
             .chain(next)
             .map(IntoElement::into_any_element)
             .collect()
@@ -2319,35 +2197,6 @@ impl DiffView {
                 })
                 .into_any_element()
         }
-    }
-
-    /// The button committing the suggestion in comment `j` of thread `i`, or what became of it.
-    pub(super) fn commit_button(
-        &self,
-        i: usize,
-        j: usize,
-        id: &str,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let (label, done) = match self.pr.committed.get(id) {
-            Some(Some(_)) => ("Committed", true),
-            Some(None) => ("Committing...", true),
-            None => ("Commit suggestion", false),
-        };
-        h_flex()
-            .child(
-                Button::new(("commit-suggestion", i * 1000 + j))
-                    .ghost()
-                    .small()
-                    .label(label)
-                    .loading(matches!(self.pr.committed.get(id), Some(None)))
-                    .disabled(done)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let result = this.commit_suggestion(i, j, window, cx);
-                        this.report(result, cx);
-                    })),
-            )
-            .into_any_element()
     }
 
     /// Thread `i`'s reply box when it is open here (in the conversation panel when `panel`,

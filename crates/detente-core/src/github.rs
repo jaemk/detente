@@ -22,6 +22,7 @@ mod references;
 mod resolve;
 mod rules;
 mod stack;
+mod suggestions;
 mod tasks;
 mod timeline;
 
@@ -37,6 +38,7 @@ pub use news::{News, Told, Verdict, What};
 pub use references::{link_references, plain_links, with_dark_pictures, with_emoji};
 pub use rules::Rules;
 pub use stack::{Branches, Joining, Merging, Stack, StackPlace, Stacked, stack_order};
+pub use suggestions::{NewCommit, Replaced, apply_suggestions};
 pub use tasks::{Described, Task, task_at};
 pub use timeline::{
     Check, Event, Label, Person, Reviewer, TimelineItem, row_labels, row_pushed, row_summary, rows,
@@ -4266,33 +4268,6 @@ impl Client {
         self.graphql(query, json!({ "pull": pull, "user": user }))
             .map(drop)
     }
-
-    /// Commits `contents` as file `path` to branch `branch` of repository `repository`
-    /// (`OWNER/NAME`) with message `headline`, when the branch's head is still
-    /// `expected_head`. Returns the new commit's oid.
-    pub fn commit_file(
-        &mut self,
-        repository: &str,
-        branch: &str,
-        expected_head: &str,
-        path: &str,
-        contents: &[u8],
-        headline: &str,
-    ) -> Result<String, String> {
-        let query = "mutation($input: CreateCommitOnBranchInput!) { \
-             createCommitOnBranch(input: $input) { commit { oid } } }";
-        let input = json!({
-            "branch": { "repositoryNameWithOwner": repository, "branchName": branch },
-            "expectedHeadOid": expected_head,
-            "message": { "headline": headline },
-            "fileChanges": { "additions": [{ "path": path, "contents": base64(contents) }] },
-        });
-        let data = self.graphql(query, json!({ "input": input }))?;
-        data["createCommitOnBranch"]["commit"]["oid"]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(|| "GitHub sent no commit".to_owned())
-    }
 }
 
 /// `bytes` in standard base64, padded.
@@ -7230,35 +7205,6 @@ mod tests {
         assert_eq!(
             apply_suggestion("a\r\nb\r\nc", 3, 3, &crlf).unwrap(),
             "a\r\nb\r\nx\r\ny"
-        );
-    }
-
-    #[test]
-    fn files_are_committed_to_the_head_branch() {
-        let sent = Arc::new(Mutex::new(Vec::new()));
-        let pages = vec![
-            json!({"data": {"createCommitOnBranch": {"commit": {"oid": "c1"}}}}),
-            json!({"errors": [{"message": "Expected branch to point to \"h0\""}]}),
-        ];
-        let mut client = Client::new(transport(pages, sent.clone()));
-        let oid = client
-            .commit_file("o/n", "fix", "h0", "src/a.rs", b"foo", "Apply suggestion")
-            .unwrap();
-        assert_eq!(oid, "c1");
-        assert!(
-            client
-                .commit_file("o/n", "fix", "h0", "src/a.rs", b"foo", "Apply suggestion")
-                .unwrap_err()
-                .contains("Expected branch")
-        );
-        assert_eq!(
-            sent.lock().unwrap()[0]["variables"]["input"],
-            json!({
-                "branch": {"repositoryNameWithOwner": "o/n", "branchName": "fix"},
-                "expectedHeadOid": "h0",
-                "message": {"headline": "Apply suggestion"},
-                "fileChanges": {"additions": [{"path": "src/a.rs", "contents": "Zm9v"}]},
-            })
         );
     }
 

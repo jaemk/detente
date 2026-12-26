@@ -69,6 +69,7 @@ mod read_hunks;
 mod review;
 mod stack;
 mod staging;
+mod suggestions;
 mod tree;
 mod unsent;
 mod waiting_runs;

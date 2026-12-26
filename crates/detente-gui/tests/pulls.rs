@@ -3653,6 +3653,138 @@ fn suggestions_are_committed_to_the_head_branch(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn suggestions_are_committed_together(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, _, base_tip) = forked(d);
+    git(d, &["checkout", "-q", "fix"]);
+    std::fs::write(d.join("a.rs"), "one\ntwo\nthree\n").unwrap();
+    git(d, &["commit", "-qam", "more"]);
+    let head = git(d, &["rev-parse", "HEAD"]);
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap();
+                if query.contains("user(login: $login)") {
+                    let login = &body["variables"]["login"];
+                    return Ok(json!({"data": {"user": {
+                        "databaseId": 7, "login": login, "name": null}}}));
+                }
+                if !query.contains("createCommitOnBranch") {
+                    return Err("offline".into());
+                }
+                record.lock().unwrap().push(body);
+                Ok(json!({"data": {"createCommitOnBranch": {"commit": {"oid": "feedbee"}}}}))
+            })))
+        })))
+    });
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.viewer = Some(detente_core::github::Person {
+        id: "U_me".into(),
+        login: "me".into(),
+    });
+    let suggest = |path: &str, line: u64, with: &str, author: &str| {
+        let body = format!("```suggestion\n{with}\n```\n");
+        let mut thread = thread(path, Side::Right, Some(line), &body);
+        thread.comments[0].author = Some(author.into());
+        thread
+    };
+    pull.threads = vec![
+        suggest("a.rs", 1, "ONE\nand more", "ann (Ann Lee)"),
+        suggest("a.rs", 3, "THREE", "me"),
+        suggest("b.rs", 1, "B", "ann (Ann Lee)"),
+        suggest("a.rs", 3, "3", "bo"),
+    ];
+    let open = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: fork,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let choose = |vcx: &mut VisualTestContext, thread: usize| {
+        vcx.update(|_, cx| diff.update(cx, |d, cx| d.choose_suggestion(thread, 0, cx)))
+            .unwrap();
+        vcx.run_until_parked();
+    };
+    let chosen = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| diff.read(cx).chosen_suggestions())
+            .into_iter()
+            .map(|(thread, _)| thread)
+            .collect::<Vec<_>>()
+    };
+    let click = |vcx: &mut VisualTestContext, name: &'static str| {
+        let bounds = vcx.debug_bounds(name).expect(name);
+        vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let committed = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.commit_chosen(window, cx)))
+    };
+    assert_eq!(committed(vcx), Err("no suggestion is chosen".into()));
+
+    // Added under the lines it is on, taken out again, and all of them dropped in the header.
+    assert_eq!(vcx.debug_bounds("commit-chosen"), None);
+    click(vcx, "choose-suggestion-0-0");
+    assert_eq!(chosen(vcx), [0]);
+    click(vcx, "choose-suggestion-0-0");
+    assert_eq!(chosen(vcx), [0; 0]);
+    choose(vcx, 1);
+    choose(vcx, 3);
+    click(vcx, "drop-chosen");
+    assert_eq!(chosen(vcx), [0; 0]);
+
+    // Two for the same line are not committed, nor is any of them.
+    for thread in [0, 1, 2, 3] {
+        choose(vcx, thread);
+    }
+    click(vcx, "commit-chosen");
+    let error = vcx.update(|_, cx| diff.read(cx).pr.sync_error.clone());
+    let why = "could not commit 4 suggestions: two suggestions change line 3 of a.rs";
+    assert_eq!(error.as_deref(), Some(why));
+    assert_eq!(chosen(vcx), [0, 1, 2, 3], "still chosen");
+
+    choose(vcx, 3);
+    click(vcx, "commit-chosen");
+    let (notice, left) = vcx.update(|_, cx| {
+        let d = diff.read(cx);
+        (d.notice.clone(), d.pr.chosen.clone())
+    });
+    assert_eq!(
+        notice.as_deref(),
+        Some("committed 3 suggestions as feedbee")
+    );
+    assert_eq!(left, Vec::<String>::new());
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    // Ann is credited once, and the user not at all.
+    assert_eq!(
+        sent[0]["variables"]["input"],
+        json!({
+            "branch": {"repositoryNameWithOwner": "o/n", "branchName": "fix"},
+            "expectedHeadOid": head,
+            "message": {
+                "headline": "Apply suggestions from code review",
+                "body": "Co-authored-by: ann <7+ann@users.noreply.github.com>",
+            },
+            "fileChanges": {"additions": [
+                // ONE, and more, two, THREE
+                {"path": "a.rs", "contents": "T05FCmFuZCBtb3JlCnR3bwpUSFJFRQo="},
+                {"path": "b.rs", "contents": "Qgo="},
+            ]},
+        })
+    );
+}
+
 #[test]
 fn new_comments_are_on_the_side_of_their_last_line() {
     let rows = [
