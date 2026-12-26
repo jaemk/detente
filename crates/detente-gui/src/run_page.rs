@@ -86,8 +86,10 @@ pub struct RunTab {
     pub reading: bool,
     /// Why it could not be read, or what was asked of it was refused.
     pub error: Option<String>,
-    /// What was done to it last.
+    /// What was done to it last, until it has ended since.
     pub done: Option<&'static str>,
+    /// The attempt that was done to, and whether that one had ended then.
+    done_to: (u64, bool),
     /// What is asked about before it is done.
     pub asking: Option<RunAct>,
     /// Whether something is being asked of GitHub.
@@ -124,6 +126,7 @@ impl RunTab {
             reading: false,
             error: None,
             done: None,
+            done_to: (0, false),
             asking: None,
             acting: false,
             comment: cx.new(|cx| InputState::new(window, cx).placeholder("Comment (optional)")),
@@ -203,6 +206,11 @@ impl RunTab {
                         // As a pull request's checks are listed: what failed is why one looks.
                         (page.jobs)
                             .sort_by_key(|job| (job.state == "skipped", check_rank(&job.state)));
+                        let (run, (attempt, ended)) = (&page.run, this.done_to);
+                        let over = !run.going() && !run.waits();
+                        if over && (run.attempt > attempt || !ended) {
+                            this.done = None;
+                        }
                         // What went wrong before it was here is over.
                         let first = this.page.replace(page).is_none();
                         this.writes = Some(writes);
@@ -235,6 +243,9 @@ impl RunTab {
             return;
         }
         (self.acting, self.asking, self.error, self.done) = (true, None, None, None);
+        if let Some(run) = self.page.as_ref().map(|page| &page.run) {
+            self.done_to = (run.attempt, !run.going() && !run.waits());
+        }
         cx.notify();
         let connect = cx.default_global::<GitHub>().clone();
         let (repository, id) = (self.repository.clone(), self.id);

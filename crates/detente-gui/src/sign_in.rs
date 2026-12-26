@@ -206,6 +206,23 @@ pub fn error_line(id: &'static str, error: &str, page: Option<String>, cx: &App)
         .into_any_element()
 }
 
+/// Has every window read again what it could not for want of a token, once this update is over:
+/// one of them is being updated.
+pub(crate) fn everywhere(cx: &mut App) {
+    cx.defer(|cx| {
+        let windows = cx.try_global::<crate::instance::Instance>();
+        let windows = windows.map_or_else(Vec::new, |open| {
+            let open = open.windows.iter();
+            open.map(|w| (w.handle, w.workspace.clone())).collect()
+        });
+        for (handle, workspace) in windows {
+            let _ = handle.update(cx, |_, window, cx| {
+                workspace.update(cx, |ws, cx| ws.signed_in(window, cx))
+            });
+        }
+    });
+}
+
 impl Workspace {
     /// Opens the panel signing in to github.com and asks for a code. Open already, it stays.
     pub fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -271,10 +288,10 @@ impl Workspace {
                 }
             };
             // What could not be read without a token is read now.
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update(cx, |_, cx| {
                 service.used(cx);
                 crate::account::changed(cx);
-                this.signed_in(window, cx)
+                everywhere(cx)
             });
             let asked = !installed;
             for _ in 0..INSTALL_ASKS {
@@ -290,7 +307,7 @@ impl Workspace {
                 installed = (cx.background_spawn(async move { service.installed(&token) })).await;
             }
             if asked && installed {
-                let _ = this.update_in(cx, |this, window, cx| this.signed_in(window, cx));
+                let _ = this.update(cx, |_, cx| everywhere(cx));
             }
             to(Step::Done { login }, cx).await;
         });

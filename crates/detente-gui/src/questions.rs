@@ -111,14 +111,28 @@ impl Workspace {
     }
 
     /// Moves the focus on from a question closed: to the next question's text box, else the
-    /// focused pane's view, else the window, so its keys keep working.
+    /// focused pane's view, else the window, so its keys keep working. It stays in another box
+    /// that has it, as that of a comment: the next letters go on there.
     pub(crate) fn focus_after_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let of_question = (self.questions.iter())
+            .filter_map(|q| q.text.as_ref())
+            .any(|text| text.focus_handle(cx).is_focused(window));
+        let of_view =
+            (self.active_view()).is_some_and(|view| view.focus_handle(cx).is_focused(window));
+        let written_in = crate::chrome::in_text(window) && !of_question && !of_view;
         self.close_option_views(window, cx);
-        if let Some(text) = self.open_question().and_then(|q| q.text.clone()) {
-            window.focus(&text.focus_handle(cx), cx);
-            return;
+        match written_in {
+            true => cx.notify(),
+            false => self.focus_question(window, cx),
         }
-        self.focus_shown(window, cx);
+    }
+
+    /// Gives the keys to the text box of the question shown, else to the focused pane's view.
+    fn focus_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.open_question().and_then(|q| q.text.clone()) {
+            Some(text) => window.focus(&text.focus_handle(cx), cx),
+            None => self.focus_shown(window, cx),
+        }
     }
 
     /// Focuses the focused pane's view, else the window, so its keys keep working once a box
@@ -307,7 +321,7 @@ impl Workspace {
     /// Shows question `id` while it is open, and gives its box the focus.
     pub(crate) fn show_question(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.question_shown = Some(id);
-        self.focus_after_question(window, cx);
+        self.focus_question(window, cx);
         cx.notify();
     }
 

@@ -416,6 +416,11 @@ fn a_run_that_waits_to_deploy_is_approved_once_asked(cx: &mut TestAppContext) {
         assert_eq!(run.comment.read(cx).value().as_ref(), "");
     });
     assert!(vcx.debug_bounds("run-gates").is_none());
+    assert!(vcx.debug_bounds("run-done").is_some());
+    // It does not go on once it has ended.
+    hub.stand("completed", Some("success"));
+    click(vcx, "run-refresh");
+    assert!(vcx.debug_bounds("run-done").is_none());
 }
 
 #[gpui::test]
