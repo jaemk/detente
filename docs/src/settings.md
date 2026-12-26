@@ -20,6 +20,7 @@ vim = false          # true: code views are modal, with vim's keys
 relative_line_numbers = false  # true: lines are numbered from the cursor's
 wrap_lines = true    # false: long lines of code scroll sideways
 tab_width = 4        # columns between the tab stops of code, 1 to 16
+editor = ""          # Open in Your Editor, e.g. "code"; "": $VISUAL or $EDITOR; see "Your editor"
 restore_tabs = true  # false: a repository opens on its changes, not the tabs it had
 display = "auto"     # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
 socket = ""          # the app's socket, e.g. "~/.detente/detente.sock"; "": the default place
@@ -185,6 +186,16 @@ While checks run, a window in the background asks GitHub about them every 5 minu
 ## Line numbers
 
 `relative_line_numbers = true` numbers the lines of code views by their distance from the cursor's line, which shows its own number, as vim's `number` with `relativenumber`. It works with or without `vim`, and counts such as `5j` read straight off it.
+
+## Your editor
+
+Open in Your Editor (`ctrl-k e`, `cmd-k e` on macOS, and in right-click menus) opens the shown file in another editor, at the cursor's line. `editor` names it, with any arguments; without one it is `$VISUAL` or `$EDITOR`. The line is given to VS Code and its relatives, Zed, Sublime Text, the JetBrains IDEs, vim, Emacs, nano, Helix, and others. Another editor gets the file alone, unless the setting says where both go:
+
+```toml
+editor = "kitty nvim +{line} {file}"
+```
+
+vim, nano, Helix, and other editors without a window run in the terminal of `[agent] terminal`, as does the shell of Open Terminal Here (`ctrl-k t`, `cmd-k t`).
 
 ## Socket
 

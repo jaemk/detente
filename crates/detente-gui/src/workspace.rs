@@ -5475,6 +5475,19 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &crate::OpenFile, window, cx| {
                 this.choose_and_open(false, window, cx)
             }))
+            .on_action(cx.listener(|this, _: &crate::OpenInEditor, _, cx| this.edit_elsewhere(cx)))
+            .on_action(cx.listener(|this, edit: &crate::EditPath, _, cx| {
+                this.edit_path(&edit.path, 1, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::OpenTerminal, _, cx| {
+                match this.tree_repository(cx) {
+                    Some(root) => this.open_terminal(&root, cx),
+                    None => this.tell("no repository is shown", cx),
+                }
+            }))
+            .on_action(cx.listener(|this, at: &crate::TerminalAt, _, cx| {
+                this.open_terminal(&at.path, cx);
+            }))
             .on_action(cx.listener(|this, open: &crate::OpenPath, window, cx| {
                 this.open_path(&open.path, window, cx)
             }))

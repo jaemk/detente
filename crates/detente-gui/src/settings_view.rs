@@ -225,6 +225,12 @@ impl SettingsView {
                 cx,
             ),
             tab_width(settings, cx),
+            self.text(
+                Text::Editor,
+                "Your editor",
+                "What Open in Your Editor runs, e.g. code. Empty: $VISUAL or $EDITOR.",
+                cx,
+            ),
         ]
     }
 

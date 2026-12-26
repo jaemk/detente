@@ -404,6 +404,9 @@ pub struct Settings {
     pub wrap_lines: bool,
     /// How many columns apart tab stops are in code (WORKSP-3), from 1 to 16.
     pub tab_width: u8,
+    /// The user's own editor (WORKSP-19), a program with its arguments
+    /// ([`crate::editor::opening`]); empty: `$VISUAL` or `$EDITOR`.
+    pub editor: String,
     /// Whether opening a repository shows again the tabs its window had (WORKSP-1).
     pub restore_tabs: bool,
     /// The display server to connect to on Linux, read when the app starts.
@@ -455,6 +458,7 @@ impl Default for Settings {
             relative_line_numbers: false,
             wrap_lines: true,
             tab_width: TAB_WIDTH,
+            editor: String::new(),
             restore_tabs: true,
             display: DisplayChoice::Auto,
             socket: String::new(),
@@ -919,6 +923,8 @@ fn dotted((table, key): (&[&str], &str)) -> String {
 pub enum Text {
     /// [`Settings::leader`].
     Leader,
+    /// [`Settings::editor`].
+    Editor,
     /// [`Settings::socket`].
     Socket,
     /// [`Web::url`].
@@ -940,6 +946,7 @@ impl Text {
     fn place(self) -> (&'static [&'static str], &'static str) {
         match self {
             Text::Leader => (&[], "leader"),
+            Text::Editor => (&[], "editor"),
             Text::Socket => (&[], "socket"),
             Text::WebUrl => (&["web"], "url"),
             Text::CloneDir => (&["clone"], "dir"),
@@ -959,6 +966,7 @@ impl Text {
     pub fn get(self, settings: &Settings) -> &str {
         match self {
             Text::Leader => &settings.leader,
+            Text::Editor => &settings.editor,
             Text::Socket => &settings.socket,
             Text::WebUrl => &settings.web.url,
             Text::CloneDir => &settings.clone.dir,
@@ -1535,6 +1543,7 @@ mod tests {
         let path = dir.path().join("config.toml");
         let texts = [
             (Text::Leader, "space"),
+            (Text::Editor, "code -r"),
             (Text::Socket, "~/.detente/s.sock"),
             (Text::WebUrl, "https://example.com"),
             (Text::CloneDir, "/srv/src"),

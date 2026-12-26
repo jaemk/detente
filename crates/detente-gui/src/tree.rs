@@ -1514,6 +1514,11 @@ pub fn tree_menu(
         menu = menu
             .separator()
             .menu("Reveal in File Manager", Box::new(reveal));
+        let path = absolute.to_path_buf();
+        menu = match dir {
+            true => menu.menu("Open Terminal Here", Box::new(crate::TerminalAt { path })),
+            false => menu.menu("Open in Your Editor", Box::new(crate::EditPath { path })),
+        };
     }
     if editable {
         menu = menu

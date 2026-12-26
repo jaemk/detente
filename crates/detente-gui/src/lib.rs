@@ -81,6 +81,7 @@ pub mod vim;
 pub mod web_pictures;
 mod welcome;
 pub mod workspace;
+pub mod your_editor;
 
 use gpui::component::input::{GoToDefinition, ShowHover};
 
@@ -235,6 +236,11 @@ actions!(
         Save,
         /// Write every file with unsaved edits to the work tree (NAVIGA-9).
         SaveAll,
+        /// Open the shown work tree file in the editor of the settings (`$VISUAL` or `$EDITOR`), at
+        /// the cursor's line (WORKSP-19).
+        OpenInEditor,
+        /// Open a terminal at the shown repository (WORKSP-19).
+        OpenTerminal,
         /// Highlight the previous item of a picker or list.
         SelectPrevious,
         /// Highlight the next item of a picker or list.
@@ -782,6 +788,20 @@ pub struct ShowFileChanges {
     pub path: std::path::PathBuf,
 }
 
+/// Open `path` of the work tree in the user's own editor: the file tree's right-click menu.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct EditPath {
+    pub path: std::path::PathBuf,
+}
+
+/// Open a terminal in the directory `path`: the file tree's right-click menu.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct TerminalAt {
+    pub path: std::path::PathBuf,
+}
+
 /// Show `path` in the system's file manager.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
@@ -1248,6 +1268,8 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-shift-t", "ctrl-shift-t"), ReopenTab, w),
         KeyBinding::new(secondary("cmd-e", "ctrl-e"), GoToRecent, w),
         KeyBinding::new(secondary("cmd-k s", "ctrl-k s"), SaveAll, w),
+        KeyBinding::new(secondary("cmd-k e", "ctrl-k e"), OpenInEditor, w),
+        KeyBinding::new(secondary("cmd-k t", "ctrl-k t"), OpenTerminal, w),
         KeyBinding::new("ctrl-tab", NextTab, w),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, w),
         KeyBinding::new(secondary("cmd-}", "ctrl-pagedown"), NextTab, w),
@@ -1472,6 +1494,10 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Save", Save),
                 MenuItem::action("Save All", SaveAll),
+                MenuItem::separator(),
+                MenuItem::action("Open in Your Editor", OpenInEditor),
+                MenuItem::action("Open Terminal Here", OpenTerminal),
+                MenuItem::separator(),
                 MenuItem::action("Close Tab", CloseTab),
                 MenuItem::action("Reopen Closed Tab", ReopenTab),
             ])

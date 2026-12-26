@@ -22,6 +22,7 @@ pub mod conflict;
 pub mod crash;
 pub mod declarations;
 pub mod diff;
+pub mod editor;
 pub mod files;
 pub mod filetree;
 pub mod git;

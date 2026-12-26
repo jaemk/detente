@@ -2837,6 +2837,7 @@ fn a_right_click_is_for_the_selection_or_the_row_under_it(cx: &mut TestAppContex
         "Run Test Here",
         "Open in Code View",
         "Pull Request of Line",
+        "Open in Your Editor",
         "Open in GitHub",
         "Copy GitHub Link",
     ];

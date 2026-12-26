@@ -21,12 +21,14 @@ use gpui::{
 use serde_json::json;
 
 /// Leaves the app, would only fail for want of a network, or is not in the test platform.
-const LEFT_OUT: [&str; 5] = [
+const LEFT_OUT: [&str; 7] = [
     "input::ShowCharacterPalette",
     "detente::Quit",
     "detente::SignIn",
     "detente::CheckForUpdates",
     "detente::StartAgent",
+    "detente::OpenInEditor",
+    "detente::OpenTerminal",
 ];
 
 const KEYS: [&str; 44] = [
