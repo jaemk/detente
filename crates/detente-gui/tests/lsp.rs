@@ -239,7 +239,10 @@ fn go_to_symbol_asks_the_server_then_searches_names(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("backspace");
     settle(cx);
     view.read_with(cx, |v, _| {
-        assert_eq!(v.choices_title, "Symbols: 1 by name");
+        assert_eq!(
+            v.choices_title,
+            "Symbols: 1 by name (the language server found none)"
+        );
         assert_eq!(v.previews, ["fn helper"]);
         assert_eq!(v.choices, [at("lib.rs", 0, 7)]);
     });
@@ -664,17 +667,54 @@ fn a_server_without_a_formatter_says_so(cx: &mut TestAppContext) {
 fn without_an_answer_or_in_other_revisions_names_are_searched(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let root: PathBuf = repo.root().to_owned();
-    let (servers, started) = fakes(|_, _| Value::Null);
+    let begins = |title: &str| {
+        let begins = json!({"kind": "begin", "title": title});
+        json!({"method": "$/progress", "params": {"token": title, "value": begins}})
+    };
+    let (servers, started) = fakes(move |_, method| match method {
+        // Not what the question is answered with.
+        "textDocument/references" => json!(1),
+        "a/check" => begins("cargo check"),
+        "a/index" => begins("Indexing"),
+        _ => Value::Null,
+    });
     let (view, cx) = open(cx, &servers, repo.clone(), None, at("main.rs", 1, 6));
     wait_running(&servers, &root, "main.rs");
     cx.dispatch_action(GoToDefinition);
     cx.run_until_parked();
-    view.read_with(cx, |v, _| assert_eq!(v.location, at("lib.rs", 0, 7)));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.location, at("lib.rs", 0, 7));
+        let why = "the language server found none";
+        assert_eq!(v.status, format!("definition of helper by name ({why})"));
+    });
+    // The status and the list say why a search stands in.
+    view.update_in(cx, |v, window, cx| v.find_references(window, cx));
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        let why = "the language server did not answer";
+        assert_eq!(v.status, format!("2 references to helper by name ({why})"));
+        assert_eq!(v.choices_title, v.status);
+    });
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    let peeked = |why: &str, cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| v.peek_definition(window, cx));
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.status, format!("definition of helper by name ({why})"));
+        });
+    };
+    // It knows its symbols during a check of the code.
+    client.notify("a/check", Value::Null).unwrap();
+    wait_until("it is busy", || client.busy().is_some());
+    peeked("the language server found none", cx);
+    client.notify("a/index", Value::Null).unwrap();
+    wait_until("it is indexing", || client.indexing().is_some());
+    peeked("the language server found none yet", cx);
     assert_eq!(
         started.lock().unwrap()[0]
             .method("textDocument/definition")
             .len(),
-        1,
+        3,
         "asked first"
     );
 
@@ -683,7 +723,10 @@ fn without_an_answer_or_in_other_revisions_names_are_searched(cx: &mut TestAppCo
     let (view, cx) = open(cx, &servers, repo, Some("HEAD"), at("main.rs", 1, 6));
     cx.dispatch_action(GoToDefinition);
     cx.run_until_parked();
-    view.read_with(cx, |v, _| assert_eq!(v.location, at("lib.rs", 0, 7)));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.location, at("lib.rs", 0, 7));
+        assert_eq!(v.status, "definition of helper by name");
+    });
     std::thread::sleep(Duration::from_millis(50));
     assert!(started.lock().unwrap().is_empty());
 

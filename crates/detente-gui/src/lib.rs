@@ -183,6 +183,11 @@ actions!(
         NextProblem,
         /// Go to the previous error or warning.
         PreviousProblem,
+        /// Go to the next of the places last listed, once the list is closed: definitions,
+        /// references, implementations, or callers, or the lines Find Everywhere found (NAVIGA-2).
+        NextResult,
+        /// Go to the previous of the places last listed.
+        PreviousResult,
         /// End the shown file's language server and start another (NAVIGA-8).
         RestartLanguageServer,
         /// Search the files and lines of the repository as one types, listing the results in a picker.
@@ -1234,6 +1239,9 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("shift-f3", FindPrevious, Some(diff::FIND_CONTEXT)),
         // Over the box's own enter.
         KeyBinding::new("shift-enter", FindPrevious, Some(DIFF_FIND_INPUT_CONTEXT)),
+        // In a diff f4 goes to the next commit.
+        KeyBinding::new("f4", NextResult, w),
+        KeyBinding::new("shift-f4", PreviousResult, w),
         KeyBinding::new("f9", NextStep, w),
         KeyBinding::new("shift-f9", PreviousStep, w),
         KeyBinding::new("f10", NextFinding, w),
@@ -1619,6 +1627,8 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Previous Change", PreviousChange),
                 MenuItem::action("Next Problem", NextProblem),
                 MenuItem::action("Previous Problem", PreviousProblem),
+                MenuItem::action("Next Result", NextResult),
+                MenuItem::action("Previous Result", PreviousResult),
                 MenuItem::action("Other End of Moved Code", FollowMove),
                 MenuItem::action("Changed Declarations...", ChangedDeclarations),
                 MenuItem::action("Next Changed Declaration", NextDeclaration),

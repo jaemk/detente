@@ -63,6 +63,9 @@ pub(super) struct Listed {
     pub(super) severities: Vec<Option<lsp_types::DiagnosticSeverity>>,
     /// Files whose path matched that are not listed.
     left: Vec<PathBuf>,
+    /// What the choices are, `references to x`, when they are to be gone through once the list is
+    /// closed (`NextResult`).
+    pub(super) what: Option<String>,
 }
 
 /// What a search everywhere found, and the texts of the files it lists.
@@ -300,6 +303,7 @@ impl CodeView {
         self.listed.names_at.clear();
         self.listed.severities.clear();
         self.listed.left.clear();
+        self.listed.what = None;
     }
 
     /// Lists `choices` in the picker, highlighting the first, each with its label in `labels`,
@@ -370,6 +374,7 @@ impl CodeView {
         self.previews = texts.previews;
         self.listed.texts = texts.texts;
         self.listed.left = left;
+        self.listed.what = (!self.replacing).then(|| format!("lines with {query}"));
         self.lay_choices(cx);
     }
 

@@ -68,8 +68,8 @@ impl CodeView {
                 cx.notify();
                 return;
             }
-            Some(client) => client,
-            None => {
+            Ok(client) => client,
+            Err(_) => {
                 self.status = "formatting needs the file's language server running".into();
                 cx.notify();
                 return;
@@ -140,7 +140,7 @@ impl CodeView {
     fn can_ask_server(&mut self, what: &str, cx: &mut Context<Self>) -> Option<String> {
         if self.read_only().is_some() {
             self.status = format!("{what} is for the work tree");
-        } else if self.at_cursor(cx).0.is_none() {
+        } else if self.at_cursor(cx).0.is_err() {
             self.status = format!("{what} needs the file's language server running");
         } else {
             return self.word_at_cursor(cx).or_else(|| {
@@ -169,7 +169,7 @@ impl CodeView {
             return;
         }
         let name = self.rename_box.read(cx).value().trim().to_owned();
-        let (Some(client), path, text, offset) = self.at_cursor(cx) else {
+        let (Ok(client), path, text, offset) = self.at_cursor(cx) else {
             return;
         };
         if name.is_empty() || self.word_at_cursor(cx).as_ref() == Some(&name) {
@@ -272,11 +272,11 @@ impl CodeView {
     /// picker (`CodeActions`); picking one makes its edits.
     pub fn code_actions_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (client, path, text, _) = self.at_cursor(cx);
-        if self.read_only().is_some() || client.is_none() {
+        if self.read_only().is_some() || client.is_err() {
             self.can_ask_server("code actions", cx);
             return;
         }
-        let Some(client) = client else {
+        let Ok(client) = client else {
             return;
         };
         let range = self.editor.read(cx).selected_range();

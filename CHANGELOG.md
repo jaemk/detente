@@ -141,6 +141,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `detente auth logout` is in the help.
 - `@name` in the box over a diff's files lists those of a code owner, as `CODEOWNERS` at the diff's base
   says, and `!@` those without one. A file's tooltip names its owners.
+- `f4` and `shift-f4` (Go > Next Result, Previous Result; `] q` and `[ q` in vim mode) go through the
+  references, definitions, callers, or lines last listed without the list, saying which of how many it is.
 
 ### Changed
 
@@ -545,6 +547,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in view lands a third down it, not near its bottom edge, and one in view is gone to without scrolling.
 - A language server that hangs, or is slow to read, does not hold up the window while a file is typed in,
   shown, or closed. One that does not shut down when asked is killed.
+- Definitions, references, and symbols found by searching for the name say so, and why: no language server, one
+  that is starting, or one that did not answer or found none. They looked like the language server's.
+- Go to Symbol lists functions, constants, and the like with rust-analyzer. It listed types only when one
+  matched. Exact names come first, also with a language server, and several servers are asked at once.
 - A language server that stopped said nothing, and was started again without end, or not at all. The status
   bar says that it stopped and why, by the last line it logged, and it is started again at most 3 times in 5
   minutes.

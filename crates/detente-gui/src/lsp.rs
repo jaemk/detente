@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use detente_core::command::{Command, Diagnostic, Outcome, SourcePlace, SymbolAsk};
 use detente_core::git::Repo;
 use detente_core::lsp::{Client, DiskState, Problem, Servers, State, changes_since, language_of};
-use detente_core::navigate::Location;
+use detente_core::navigate::{Declared, Location};
 use gpui::assets::IconName;
 use gpui::component::input::{HoverProvider, Rope};
 use gpui::component::tooltip::Tooltip;
@@ -788,27 +788,97 @@ fn places(
     }
 }
 
+/// Why a name is searched for, in place of what a server says of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ByName {
+    /// No server reads the revision.
+    Revision,
+    NoServer,
+    Starting,
+    NoAnswer,
+    /// The server found none, and is still indexing: it may not have read every file.
+    NoneYet,
+    FoundNone,
+}
+
+impl ByName {
+    /// What follows what a search found: ` by name (no language server)`.
+    pub fn said(self) -> &'static str {
+        match self {
+            ByName::Revision => " by name",
+            ByName::NoServer => " by name (no language server)",
+            ByName::Starting => " by name (the language server is starting)",
+            ByName::NoAnswer => " by name (the language server did not answer)",
+            ByName::NoneYet => " by name (the language server found none yet)",
+            ByName::FoundNone => " by name (the language server found none)",
+        }
+    }
+}
+
+/// What follows what was found, by a search when `by_name`.
+pub(crate) fn found_by(by_name: Option<ByName>) -> &'static str {
+    by_name.map_or("", ByName::said)
+}
+
+/// The running server for `path` in the work tree at `root`, where one reads the revision, else why
+/// a search stands in.
+pub(crate) fn reading(root: Option<&Path>, path: &Path, cx: &App) -> Result<Arc<Client>, ByName> {
+    let root = root.ok_or(ByName::Revision)?;
+    running(root, path, cx).ok_or_else(|| match state(root, path, cx) {
+        Some((_, State::Starting)) => ByName::Starting,
+        _ => ByName::NoServer,
+    })
+}
+
 /// What `client` answers to `ask` about the symbol at byte `offset` of `path` (holding
-/// `text`), when it finds some; none when it finds none, fails, or takes longer than [`WAIT`],
-/// to search instead. Definitions only outside the work tree (a library's) are given by
+/// `text`), when it finds some; when it finds none, fails, or takes longer than [`WAIT`], why to
+/// search instead. Definitions only outside the work tree (a library's) are given by
 /// absolute path, and are an empty answer when none of them is a file: a search would find
 /// another symbol of the name. Blocks.
 pub fn ask(
-    client: Option<Arc<Client>>,
+    client: &Client,
     ask: Ask,
     path: &Path,
     text: &str,
     offset: usize,
-) -> Option<Vec<Location>> {
-    let client = client?;
-    match places(&client, ask, path, text, offset) {
-        Ok((found, _)) if !found.is_empty() => Some(found),
-        Ok((_, outside)) => outside,
+) -> Result<Vec<Location>, ByName> {
+    match places(client, ask, path, text, offset) {
+        Ok((found, _)) if !found.is_empty() => Ok(found),
+        Ok((_, outside)) => outside.ok_or_else(|| found_none(client)),
         Err(error) => {
             log::debug!("language server: {error}");
-            None
+            Err(ByName::NoAnswer)
         }
     }
+}
+
+/// Why to search for what `client` did not find.
+fn found_none(client: &Client) -> ByName {
+    match client.indexing() {
+        Some(_) => ByName::NoneYet,
+        None => ByName::FoundNone,
+    }
+}
+
+/// The symbols of the work tree matching `query` that `clients` know, best first, or why to search
+/// for the name instead; `none` is why when there are no clients. Blocks.
+pub(crate) fn symbols(
+    clients: &[Arc<Client>],
+    none: ByName,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<Declared>, ByName> {
+    if clients.is_empty() {
+        return Err(none);
+    }
+    let found = detente_core::lsp::workspace_symbols(clients, query, limit, WAIT);
+    let found = found.ok_or(ByName::NoAnswer)?;
+    if !found.is_empty() {
+        return Ok(found);
+    }
+    let mut whys = clients.iter().map(|client| found_none(client));
+    let yet = whys.find(|why| *why == ByName::NoneYet);
+    Err(yet.unwrap_or(ByName::FoundNone))
 }
 
 /// [`ask`] for what no search finds: with no server, or one that cannot answer, why. Blocks.
@@ -831,6 +901,8 @@ pub struct Found {
     /// Whether the server says the name is defined only outside the work tree, in no file.
     pub outside: bool,
     pub places: Vec<Location>,
+    /// Why they are what a search found, unless a server gave them.
+    pub by_name: Option<ByName>,
     /// The first's path and text when it is outside the work tree.
     pub read: Option<(PathBuf, String)>,
 }
@@ -846,39 +918,41 @@ pub fn look_up(
     at: Option<ServerPlace>,
     cx: &mut App,
 ) -> Task<Result<Found, String>> {
-    let asked = at.and_then(|at| {
+    let asked = at.ok_or(ByName::Revision).and_then(|at| {
         start(&at.root, &at.path, cx);
-        Some((running(&at.root, &at.path, cx)?, at))
+        Ok((reading(Some(&at.root), &at.path, cx)?, at))
     });
     cx.background_spawn(async move {
-        let at = asked.and_then(|(client, at)| {
-            let (text, byte) = at.read()?;
-            Some((client, at.path, text, byte))
+        let asked = asked.and_then(|(client, at)| {
+            let (text, byte) = at.read().ok_or(ByName::NoAnswer)?;
+            Ok((client, at.path, text, byte))
         });
-        let found = |outside, places: Vec<Location>| Found {
+        let found = |outside, places: Vec<Location>, by_name| Found {
             outside,
             read: crate::code::read_outside(&places),
             places,
+            by_name,
         };
         if !ask.searched() {
-            let (client, path, text, byte) = match at {
-                Some((client, path, text, byte)) => (Some(client), path, text, byte),
-                None => (None, PathBuf::new(), String::new(), 0),
+            let (client, path, text, byte) = match asked {
+                Ok((client, path, text, byte)) => (Some(client), path, text, byte),
+                Err(_) => (None, PathBuf::new(), String::new(), 0),
             };
             let places = ask_server(client, ask, &path, &text, byte)?;
-            return Ok(found(false, places));
+            return Ok(found(false, places, None));
         }
-        if let Some((client, path, text, byte)) = at
-            && let Some(places) = self::ask(Some(client), ask, &path, &text, byte)
-        {
+        let answer = asked
+            .and_then(|(client, path, text, byte)| self::ask(&client, ask, &path, &text, byte));
+        let why = match answer {
             // An empty answer from the server: defined outside the work tree only.
-            return Ok(found(places.is_empty(), places));
-        }
+            Ok(places) => return Ok(found(places.is_empty(), places, None)),
+            Err(why) => why,
+        };
         let places = match ask {
             Ask::References => repo.references(rev.as_deref(), &name),
             _ => repo.definitions(rev.as_deref(), &name),
         };
-        Ok(found(false, places.map_err(|e| e.to_string())?))
+        Ok(found(false, places.map_err(|e| e.to_string())?, Some(why)))
     })
 }
 

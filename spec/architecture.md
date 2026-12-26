@@ -134,7 +134,7 @@ another host. Data residency hosts (`*.ghe.com`), whose API is on `api.HOST`, ar
 - `lsp.settings.NAME` is the configuration of a language's server: sent as
   `initializationOptions` and in `workspace/didChangeConfiguration`, and answered to
   `workspace/configuration` with the value at each item's dotted `section`, `null` where there
-  is none (`crates/detente-core/src/lsp/tests.rs`).
+  is none (`crates/detente-core/src/lsp/tests.rs`). rust-analyzer's has a default (NAVIGA-6).
 - The code view's status bar names the shown work tree file's server and its state
   (`Servers::state`): starting, busy with the oldest `$/progress` work it has not ended
   (`Client::busy`), ready, or failed or stopped with why. Clicking it opens Restart

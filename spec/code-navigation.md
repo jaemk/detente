@@ -68,6 +68,15 @@ server`, and a server that does not offer one says `the language server does not
 (`crates/detente-core/src/lsp/tests.rs`, `crates/detente-gui/tests/lsp.rs`). In a diff they
 answer for the work tree's rows.
 
+The places last listed, in any window, are kept once the list closes (`crates/detente-gui/src/code/results.rs`):
+definitions, references, implementations, types, and callers when they are listed, and the lines of Find
+Everywhere when one is gone to. F4 and shift-F4 (`NextResult`, `PreviousResult`, also in the Go menu; `] q` and
+`[ q` in vim mode) go through them, around at the ends, from the one the cursor was on or was gone to, and the
+status says `3 of 17 references to helper`, also of one whose file is gone, which the next step goes past. A code
+view of the same revision goes there itself, closing its list; from any other view the workspace shows the place in
+a code view (`crates/detente-gui/tests/code.rs`, `crates/detente-gui/tests/diff.rs`). In a diff f4 is the next
+commit's.
+
 ## NAVIGA-3 History
 
 Back and forward (secondary-[ and secondary-], or secondary-alt-left/right; mouse buttons 4/5)
@@ -171,10 +180,12 @@ it (`crates/detente-gui/tests/code.rs`).
 
 Secondary-t (`GoToSymbol`, and Go > Go to Symbol...) opens the picker on the repository's
 declarations, starting with the selected text or the word at the cursor. In the work tree it
-asks the running language servers (`workspace/symbol`), keeping those in the work tree; with
+asks the running language servers at the same time (`workspace/symbol`, `lsp::workspace_symbols`),
+keeping those in the work tree. rust-analyzer is told to answer with every kind of symbol (its own default
+leaves functions out when a type matches), under the user's own settings (`lsp::with_defaults`). With
 none running or none found, and in other revisions, it takes `Repo::symbols`: the files
-`git grep` finds holding the text, and the declarations of NAVIGA-6's outline whose name holds it
-(exact names, then those starting with it, then the rest, shorter names first; at most 100).
+`git grep` finds holding the text, and the declarations of NAVIGA-6's outline whose name holds it.
+Exact names come first, then those starting with it, then the rest, shorter names first; at most 500.
 Each is a row in that order: its kind and name, with its file and line at the right
 (`crates/detente-gui/tests/code.rs`, `crates/detente-gui/tests/lsp.rs`).
 
@@ -221,7 +232,10 @@ Language Server starts it in any case. Definitions (NAVIGA-1, NAVIGA-4)
 and references (NAVIGA-2) ask the running server first (in a diff of the work tree too, REVIEW-8), sending the shown text (unsaved edits
 included) when it changed; an empty answer, an error, or none within 5 seconds falls back to the
 search, as does a server still starting. References outside the work tree (a dependency's, the
-standard library's) are left out; definitions there open as NAVIGA-1 says. Positions are converted between the editor's characters and
+standard library's) are left out; definitions there open as NAVIGA-1 says. What a search found says
+so in the status and in the title of the list, in files and in diffs, with why no server answered (`lsp::ByName`):
+`3 references to helper by name (the language server is starting)`. In another revision, which no server
+reads, it says `by name` alone. Positions are converted between the editor's characters and
 the server's UTF-8 or UTF-16 units (`detente_core::lsp::Client`, tests in
 `crates/detente-core/src/lsp/tests.rs` and `crates/detente-gui/tests/lsp.rs`). The servers
 and their commands are WORKSP-12's `[lsp]` settings.

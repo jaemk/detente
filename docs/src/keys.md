@@ -262,6 +262,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 
 | Keys | Action | Does |
 |------|--------|------|
+| `f4` | `NextResult` | Go to the next of the places last listed, once the list is closed: definitions, references, implementations, or callers, or the lines Find Everywhere found. |
+| `shift-f4` | `PreviousResult` | Go to the previous of the places last listed. |
 | `f9` | `NextStep` | Go to the next step of the tour under way. |
 | `shift-f9` | `PreviousStep` | Go to the previous step of the tour under way. |
 | `f10` | `NextFinding` | Select the next finding, in the list's order. |
@@ -433,6 +435,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | ``` | `vim::GoToMark` | Go to the mark of the letter typed next (`` ` ``). |
 | `] d` | `NextProblem` | Go to the next error or warning the language servers reported, across the work tree's files, or in a diff, on the shown file's rows. |
 | `[ d` | `PreviousProblem` | Go to the previous error or warning. |
+| `] q` | `NextResult` | Go to the next of the places last listed, once the list is closed: definitions, references, implementations, or callers, or the lines Find Everywhere found. |
+| `[ q` | `PreviousResult` | Go to the previous of the places last listed. |
 | `] a` | `NextActivity` | Go to the next entry of the activity list. |
 | `[ a` | `PreviousActivity` | Go to the previous entry of the activity list. |
 | `v` | `vim::Visual` | Select from the cursor as it moves, or stop selecting (`v`). |
@@ -522,6 +526,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `[ t` | `PreviousComment` | Go to a pull request's previous unresolved thread, across files. |
 | `] d` | `NextProblem` | Go to the next error or warning the language servers reported, across the work tree's files, or in a diff, on the shown file's rows. |
 | `[ d` | `PreviousProblem` | Go to the previous error or warning. |
+| `] q` | `NextResult` | Go to the next of the places last listed, once the list is closed: definitions, references, implementations, or callers, or the lines Find Everywhere found. |
+| `[ q` | `PreviousResult` | Go to the previous of the places last listed. |
 | `] a` | `NextActivity` | Go to the next entry of the activity list. |
 | `[ a` | `PreviousActivity` | Go to the previous entry of the activity list. |
 | `g d` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision. |
