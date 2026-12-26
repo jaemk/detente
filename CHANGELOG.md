@@ -413,6 +413,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   session without a window gets one to be written to. `detente wait` no longer says that you closed a window
   that may never have been.
 - `await_patch` and `cancel_patch` take the id as `patch` too, and `annotate` the note as `text`.
+- What the tools say of themselves, which an agent reads at its start, is shorter.
 - A failure stays in the notice only until other git work begins.
 - Closing a pane gives the keys to the one that had them before, not to the one beside it.
 - A closing bracket typed on a line of its own goes where the line that opens it starts.
