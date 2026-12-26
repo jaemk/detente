@@ -768,6 +768,19 @@ fn refused(vcx: &mut gpui::VisualTestContext) -> bool {
 }
 
 #[gpui::test]
+fn a_search_kept_in_for_you_is_removed_in_the_settings_tab(cx: &mut TestAppContext) {
+    let text = "[github]\nsearches = [\"org:acme\", \"is:merged\"]\n";
+    let (_dir, path, vcx) = settings_tab(text, cx);
+    click(vcx, "settings-drop-search-0");
+    let kept = vcx.update(|_, cx| settings::settings(cx).github.searches);
+    assert_eq!(kept, ["is:merged"]);
+    let written = "[github]\nsearches = [\"is:merged\"]\n";
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
+    click(vcx, "settings-drop-search-0");
+    assert!(vcx.debug_bounds("settings-drop-search-0").is_none());
+}
+
+#[gpui::test]
 fn a_language_servers_command_and_settings_are_edited_in_the_settings_tab(cx: &mut TestAppContext) {
     let text = "[lsp]\ndont_ask = [\"gopls\"]\n\n# mine\n[lsp.settings.rust]\n# why\na.b = 1\n";
     let (_dir, path, vcx) = settings_tab(text, cx);

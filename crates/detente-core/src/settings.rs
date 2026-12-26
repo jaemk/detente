@@ -64,6 +64,8 @@ pub struct GitHub {
     pub read_ahead: bool,
     /// Whether the pictures of github.com's accounts show beside their names (REVIEW-1).
     pub avatars: bool,
+    /// The searches of pull requests that For You offers beside its own choices (REVIEW-1).
+    pub searches: Vec<String>,
     /// The GitHub Enterprise hosts, by name. No token is found for a host not here.
     pub hosts: BTreeMap<String, Host>,
 }
@@ -79,7 +81,16 @@ pub struct Host {
 }
 
 impl GitHub {
+    /// Whether `other` finds the same tokens.
+    pub fn same_tokens(&self, other: &GitHub) -> bool {
+        let of = |github: &GitHub| (github.token, github.token_env.clone(), github.hosts.clone());
+        of(self) == of(other)
+    }
+
     fn check(&self) -> Result<(), String> {
+        if self.searches.iter().any(|search| search.trim().is_empty()) {
+            return Err("github.searches: a search is empty".into());
+        }
         for (name, host) in &self.hosts {
             let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-');
             if name.starts_with(['.', '-']) || !name.chars().all(plain) || !name.contains('.') {
@@ -108,6 +119,7 @@ impl Default for GitHub {
             token_env: "GITHUB_TOKEN".into(),
             read_ahead: true,
             avatars: true,
+            searches: Vec::new(),
             hosts: BTreeMap::new(),
         }
     }
@@ -1046,6 +1058,10 @@ pub enum Choice {
     DontAsk(String),
     /// A program taken out of [`Lsp::dont_ask`].
     AskAgain(String),
+    /// A search added to [`GitHub::searches`].
+    KeepSearch(String),
+    /// A search taken out of [`GitHub::searches`].
+    DropSearch(String),
     /// [`Lsp::servers`]: a language's name and its server's command, empty to start none,
     /// `None` for the default.
     Server(String, Option<Vec<String>>),
@@ -1143,6 +1159,16 @@ fn table_at<'a>(
         .ok_or_else(|| format!("{} is not a table", path.join(".")))
 }
 
+/// The list `all` with `one` at its end, unless it is there, or without it.
+fn listing(mut all: Vec<String>, one: &str, add: bool) -> toml_edit::Item {
+    if !add {
+        all.retain(|known| known != one);
+    } else if !all.iter().any(|known| known == one) {
+        all.push(one.to_owned());
+    }
+    toml_edit::value(toml_edit::Array::from_iter(all))
+}
+
 /// Writes `choice` to the settings file at `path`, starting one when there is none
 /// ([`start_file`]). The rest of the file stays as it is, comments included. A file whose
 /// settings cannot be read is left alone.
@@ -1186,14 +1212,15 @@ pub fn write_choice(path: &Path, choice: &Choice) -> Result<(), String> {
         Choice::CodeSize(size) => (font, "code_size", Some(toml_edit::value(i64::from(*size)))),
         Choice::TabWidth(width) => (&[], "tab_width", Some(toml_edit::value(i64::from(*width)))),
         Choice::DontAsk(program) | Choice::AskAgain(program) => {
-            let mut programs = Settings::parse(&text).map_err(unread)?.lsp.dont_ask;
-            if matches!(choice, Choice::AskAgain(_)) {
-                programs.retain(|known| known != program);
-            } else if !programs.contains(program) {
-                programs.push(program.clone());
-            }
-            let programs = toml_edit::Array::from_iter(programs);
-            (&["lsp"], "dont_ask", Some(toml_edit::value(programs)))
+            let programs = Settings::parse(&text).map_err(unread)?.lsp.dont_ask;
+            let add = matches!(choice, Choice::DontAsk(_));
+            (&["lsp"], "dont_ask", Some(listing(programs, program, add)))
+        }
+        Choice::KeepSearch(search) | Choice::DropSearch(search) => {
+            let searches = Settings::parse(&text).map_err(unread)?.github.searches;
+            let add = matches!(choice, Choice::KeepSearch(_));
+            let searches = listing(searches, search, add);
+            (&["github"], "searches", Some(searches))
         }
         Choice::Server(language, command) => {
             let command = (command.as_ref())
@@ -2002,6 +2029,29 @@ mod tests {
     }
 
     #[test]
+    fn searches_are_kept_and_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let search = |text: &str| text.to_owned();
+        let kept = || Settings::load(&path).unwrap().github.searches;
+        // A file started from the sample takes one, in its place there.
+        for text in ["org:acme label:\"help me\"", "is:merged", "is:merged"] {
+            write_choice(&path, &Choice::KeepSearch(search(text))).unwrap();
+        }
+        assert_eq!(kept(), ["org:acme label:\"help me\"", "is:merged"]);
+        write_choice(&path, &Choice::DropSearch(search("is:merged"))).unwrap();
+        assert_eq!(kept(), ["org:acme label:\"help me\""]);
+        let error = Settings::parse("[github]\nsearches = [\" \"]").unwrap_err();
+        assert_eq!(error, "github.searches: a search is empty");
+
+        // They are of no token.
+        let github = Settings::load(&path).unwrap().github;
+        assert!(github.same_tokens(&GitHub::default()));
+        let of_env = Settings::parse("[github]\ntoken = \"env\"").unwrap().github;
+        assert!(!of_env.same_tokens(&github));
+    }
+
+    #[test]
     fn key_bindings_are_written_by_context() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
@@ -2212,6 +2262,7 @@ mod tests {
                 token_env: "GH_PAT".into(),
                 read_ahead: false,
                 avatars: false,
+                searches: Vec::new(),
                 hosts: BTreeMap::new(),
             }
         );

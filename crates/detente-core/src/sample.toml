@@ -64,6 +64,7 @@
 # read_ahead = true    # false: pull requests asking for your review, and your own you opened
                        # before, are read only when opened
 # avatars = true       # false: a letter in place of the pictures of github.com's accounts
+# searches = []        # kept beside For You's choices: ["org:acme label:bug"]
 
 ## A GitHub Enterprise host, with a token of its own: github.com's is never sent to it.
 # [github.hosts."ghe.example.com"]

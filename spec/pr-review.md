@@ -74,7 +74,14 @@ since that review first, with the chip "pushed since your review" (`Item::pushed
 Mentioned those assigned to the viewer or mentioning them, or with Created the viewer's own
 (NextReview then goes by the listed repository's requests),
 each row naming its repository. To review and Reviewed are read in one request, whichever shows, as NextReview goes
-through both. Its Inbox lists the viewer's unread notifications, the 50 updated
+through both. A box over these searches the pull requests of every repository the viewer can see, 300 ms
+after typing stops, in place of the one chosen (`Client::pulls_matching`,
+`crates/detente-gui/src/pulls/everywhere.rs`): what it says goes to GitHub as it is, `org:`, `repo:`, and
+`label:` included, with `is:open`, `archived:false`, and the newest updated first unless it says otherwise,
+and the first 50 are listed. Up from the first row goes to it. A choice, the Inbox, or an empty box ends the
+search. The star in the box, or KeepSearch, keeps what it says in `[github] searches` (WORKSP-12), or takes it
+out, and each kept has a button beside the choices. NextReview goes by the listed repository's requests
+while a search shows. Its Inbox lists the viewer's unread notifications, the 50 updated
 last (`Client::notices`, `crates/detente-gui/src/pulls/inbox.rs`): a click opens what one is about, at its latest comment unless a review is asked for,
 in the browser when the app has no tab for it, and marks it read on GitHub, and its Done button
 takes it out (back, with why, when GitHub refuses). GitHub gives them to a classic token only (the

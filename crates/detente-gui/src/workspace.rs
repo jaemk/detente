@@ -5811,6 +5811,14 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &crate::NextReview, window, cx| this.next_review(window, cx)),
             )
+            .when(
+                (self.pull_list.as_ref()).is_some_and(|list| list.across().is_some()),
+                |root| {
+                    root.on_action(
+                        cx.listener(|this, _: &crate::KeepSearch, _, cx| this.keep_search(cx)),
+                    )
+                },
+            )
             .on_action(cx.listener(|this, _: &crate::ListPulls, window, cx| {
                 match this.pull_list.is_some() {
                     true if this.list_in_front() => this.close_pull_list(window, cx),
