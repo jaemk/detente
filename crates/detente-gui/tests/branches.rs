@@ -164,6 +164,63 @@ fn branches_are_switched_made_renamed_and_deleted(cx: &mut TestAppContext) {
     assert_eq!(branches(), "main");
 }
 
+/// What the palette lists once `text` is typed over what is there.
+fn typed(vcx: &mut VisualTestContext, ws: &Entity<Workspace>, text: &str) -> Vec<String> {
+    vcx.simulate_keystrokes("secondary-a backspace");
+    vcx.simulate_input(text);
+    vcx.run_until_parked();
+    listed(vcx, ws)
+}
+
+#[gpui::test]
+fn a_name_that_cannot_be_is_told_where_it_is_typed(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["branch", "fix/a"]);
+    git(d, &["update-ref", "refs/remotes/up/theirs", "main"]);
+    git(d, &["config", "remote.up.url", "up"]);
+    let (ws, vcx) = open(cx, d);
+
+    list(vcx, detente_gui::NewBranch);
+    assert!(listed(vcx, &ws).is_empty());
+    for (text, offered) in [
+        ("main", "main is there already"),
+        ("fix", "git cannot have fix beside fix/a"),
+        ("a..b", "a name has no .."),
+        ("fix/b", "New branch fix/b"),
+        // A remote's name is free here.
+        ("theirs", "New branch theirs"),
+        ("mend the  tests", "New branch mend-the-tests"),
+    ] {
+        assert_eq!(typed(vcx, &ws, text), [offered], "{text}");
+    }
+    assert!(typed(vcx, &ws, "fix/").is_empty(), "the rest is to come");
+    typed(vcx, &ws, "main");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(head(d), "main");
+    vcx.simulate_input(" 2");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(head(d), "main-2");
+
+    // In the list to switch in, one there is only listed.
+    list(vcx, detente_gui::SwitchBranch);
+    assert_eq!(typed(vcx, &ws, "main 2"), ["main-2"]);
+    assert_eq!(typed(vcx, &ws, "up/theirs"), ["up/theirs"]);
+    assert_eq!(typed(vcx, &ws, "a:b"), ["a name has no :"]);
+    vcx.simulate_keystrokes("escape");
+
+    list(vcx, detente_gui::RenameBranch);
+    choose(vcx, &ws, "main-2");
+    assert!(listed(vcx, &ws).is_empty(), "its own name");
+    assert_eq!(typed(vcx, &ws, "main"), ["main is there already"]);
+    // Its own name is not in the way.
+    assert_eq!(typed(vcx, &ws, "main-2/b"), ["Rename main-2 to main-2/b"]);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(head(d), "main-2/b");
+}
+
 #[gpui::test]
 fn a_branch_in_a_folder_of_its_own_is_shown_there_and_deleted_with_it(cx: &mut TestAppContext) {
     let (dir, beside) = (repo(), tempfile::tempdir().unwrap());

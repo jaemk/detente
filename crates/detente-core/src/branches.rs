@@ -102,6 +102,51 @@ fn plain(error: Error) -> String {
     error.message.trim().to_owned()
 }
 
+/// Why git takes no branch or tag named `name`: its rules (`git check-ref-format`), told without
+/// running it. [`Repo::create_branch`] and [`Repo::create_tag`] ask git itself.
+pub fn refuse_name(name: &str) -> Result<(), String> {
+    let refused = |c: char| c.is_ascii_control() || " ~^:?*[\\".contains(c);
+    let why = if name.is_empty() {
+        "no name was given".into()
+    } else if let Some(c) = name.chars().find(|&c| refused(c)) {
+        match c {
+            ' ' => "a name has no spaces".into(),
+            c if c.is_ascii_control() => "a name has no control characters".into(),
+            c => format!("a name has no {c}"),
+        }
+    } else if let Some(part) = ["..", "@{", "//"].into_iter().find(|p| name.contains(p)) {
+        format!("a name has no {part}")
+    } else if name.starts_with(['-', '/']) {
+        format!("a name does not start with {}", &name[..1])
+    } else if name.ends_with(['.', '/']) {
+        format!("a name does not end with {}", &name[name.len() - 1..])
+    } else if name.split('/').any(|part| part.starts_with('.')) {
+        "no part of a name starts with a dot".into()
+    } else if name.split('/').any(|part| part.ends_with(".lock")) {
+        "no part of a name ends with .lock".into()
+    } else if ["@", "HEAD"].contains(&name) {
+        format!("{name} is git's own name for what is checked out")
+    } else {
+        return Ok(());
+    };
+    Err(why)
+}
+
+/// Why there can be no branch or tag `name` beside those named `names`: git keeps `a/b` in a
+/// folder `a`, so there is no `a` with it.
+pub fn refuse_taken(names: &[String], name: &str) -> Result<(), String> {
+    let within = |inner: &str, outer: &str| {
+        (inner.strip_prefix(outer)).is_some_and(|rest| rest.starts_with('/'))
+    };
+    if names.iter().any(|n| n == name) {
+        return Err(format!("{name} is there already"));
+    }
+    match names.iter().find(|n| within(n, name) || within(name, n)) {
+        Some(other) => Err(format!("git cannot have {name} beside {other}")),
+        None => Ok(()),
+    }
+}
+
 impl Repo {
     /// The branches, the one checked out first and then by last commit, newest first. A
     /// remote's branch is after the local one of its name, and left out when it is at the same
@@ -367,6 +412,14 @@ impl Repo {
         }
         let said = format!("undid the last commit, which was {short}: its changes are staged");
         Ok((said, message))
+    }
+
+    /// The names of the tags.
+    pub fn tag_names(&self) -> Result<Vec<String>, Error> {
+        let out = self.git(&["for-each-ref", "--format=%(refname)", "refs/tags"])?;
+        let tags = text(out);
+        let names = (tags.lines()).filter_map(|full| full.strip_prefix("refs/tags/"));
+        Ok(names.map(str::to_owned).collect())
     }
 
     /// Makes tag `name` at commit `rev`.
@@ -658,6 +711,76 @@ mod tests {
         // Its age may have moved on.
         let kept = repo.stashes().unwrap();
         assert_eq!((kept.len(), &kept[0].oid), (1, &stashes[0].oid), "kept");
+    }
+
+    #[test]
+    fn a_name_is_refused_as_git_does() {
+        let (_dir, repo) = repo();
+        for name in [
+            "fix",
+            "f/2",
+            "v1.2",
+            "a-b",
+            "a@b",
+            "a{b",
+            "caf\u{e9}",
+            "x.locks",
+            "HEAD/x",
+            "a/@",
+        ] {
+            assert_eq!(refuse_name(name), Ok(()), "{name:?}");
+            assert!(repo.is_branch_name(name), "{name:?}");
+        }
+        for (name, why) in [
+            ("", "no name was given"),
+            ("a b", "a name has no spaces"),
+            ("a\tb", "a name has no control characters"),
+            ("a\u{7f}", "a name has no control characters"),
+            ("a~1", "a name has no ~"),
+            ("a^", "a name has no ^"),
+            ("a:b", "a name has no :"),
+            ("a?", "a name has no ?"),
+            ("a*", "a name has no *"),
+            ("a[1]", "a name has no ["),
+            ("a\\b", "a name has no \\"),
+            ("a..b", "a name has no .."),
+            ("a@{1}", "a name has no @{"),
+            ("a//b", "a name has no //"),
+            ("-x", "a name does not start with -"),
+            ("/x", "a name does not start with /"),
+            ("x/", "a name does not end with /"),
+            ("x.", "a name does not end with ."),
+            ("a/.b", "no part of a name starts with a dot"),
+            ("a.lock/b", "no part of a name ends with .lock"),
+            ("HEAD", "HEAD is git's own name for what is checked out"),
+        ] {
+            assert_eq!(refuse_name(name), Err(why.into()), "{name:?}");
+            assert!(!repo.is_branch_name(name), "{name:?}");
+        }
+        assert!(refuse_name("@").is_err());
+    }
+
+    #[test]
+    fn a_name_is_refused_beside_those_there() {
+        let names = ["main", "fix/a"].map(String::from);
+        let refused = |name| refuse_taken(&names, name);
+        assert_eq!(refused("mai"), Ok(()));
+        assert_eq!(refused("fix/b"), Ok(()));
+        assert_eq!(refused("fixes"), Ok(()));
+        assert_eq!(refused("main"), Err("main is there already".into()));
+        assert_eq!(
+            refused("fix"),
+            Err("git cannot have fix beside fix/a".into())
+        );
+        assert_eq!(
+            refused("main/b"),
+            Err("git cannot have main/b beside main".into())
+        );
+        let (_dir, repo) = repo();
+        assert!(repo.create_branch("main/b", None).is_err(), "as git says");
+        repo.create_tag("v1", "HEAD").unwrap();
+        repo.create_tag("rc/v2", "HEAD").unwrap();
+        assert_eq!(repo.tag_names().unwrap(), ["rc/v2", "v1"]);
     }
 
     #[test]
