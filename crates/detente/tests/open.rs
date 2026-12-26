@@ -317,7 +317,8 @@ fn review_refuses_what_is_not_a_pull_request_of_a_github_repository() {
             .assert()
             .code(2)
     };
-    review("nope").stderr("error: nope: not a pull request (N, #N, OWNER/NAME#N, or a URL)\n");
+    let forms = "N, #N, OWNER/NAME#N, HOST/OWNER/NAME#N, or a URL";
+    review("nope").stderr(format!("error: nope: not a pull request ({forms})\n"));
     let out = review("12").get_output().stderr.clone();
     let out = String::from_utf8(out).unwrap();
     assert!(

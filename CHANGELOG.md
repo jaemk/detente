@@ -29,7 +29,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   open with every file in one scroll).
 - The other places of the name at the cursor are filled, in files and in diffs.
 - Setting `tab_width` (4): the columns between the tab stops of code, in files, diffs, and conflicts.
-- `f4` and `shift-f4` (Go > Next Commit, Previous Commit), a click on the revisions over a pull request's
+- `f4` and `shift-f4` (Go > In a Diff > Next Commit, Previous Commit), a click on the revisions over a pull request's
   diff, or the arrows beside the commit shown go through a pull request one commit at a time.
 - The file tree's right-click menu lists the commits that changed a file or, in the commit graph, a
   folder.
@@ -161,8 +161,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   diff or the pull request says, and `!@` those without one. A file's tooltip names its owners.
 - `f4` and `shift-f4` (Go > Next Result, Previous Result; `] q` and `[ q` in vim mode) go through the
   references, definitions, callers, or lines last listed without the list, saying which of how many it is.
-- Git > Undo Last Commit: the changes of the commit stay, staged, and its message goes back into the box. It
-  asks first when the commit is pushed. Amend, merge, and rebase say the commit the branch was at,
+- Git > Undo Last Commit: the changes of the commit stay, staged, and its message goes back into the box.
+  Undoing several one after the other keeps all their messages. It asks first when the commit is pushed. Amend, merge, and rebase say the commit the branch was at,
   also when they stopped for conflicts.
 - Characters that are not drawn or that reorder the code around them ("Trojan Source") show as a filled box in
   diffs and conflicts, and a file that has some says so in a bar that leads to them.
@@ -421,8 +421,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - What the window and a diff have to say is over the foot of the panes, which no longer move as it comes and
   goes.
 - A commit being made says so in its box, with Cancel there.
-- Undoing several commits one after the other keeps all their messages. The box for the message is up to 10
-  lines high.
+- The box for the commit message is up to 10 lines high.
 - Deleting a branch that is checked out in another folder asks once, saying how many commits are lost.
 - The counts that push and pull are beside Changes and Files too, when the file tree lists what changed.
 - Right-click menus show all the keys of an action that has two after each other.
@@ -449,8 +448,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Merge, Rebase, Cherry-Pick, and Revert in the commit graph's menu, an interactive rebase, and Undo Last Commit are
-  refused once another branch is checked out than when you chose them. They were done to that one.
+- Merge, Rebase, Cherry-Pick, and Revert in the commit graph's menu, and an interactive rebase, are refused
+  once another branch is checked out than when you chose them. They were done to that one.
 - Deleting a branch asks again when it got more commits than the question told of.
 - The file tree went on showing a rebase and its changed files after Continue, Skip, or Abort ended it in the
   conflict view, and changed files after a commit, until something else drew the window.
@@ -646,8 +645,6 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   git shows it. All of it was one conflict, and all of it was filled as changed.
 - A conflict or a change of thousands of lines no longer slows the conflict view: only its lines near the
   view are laid out.
-- Run failed after Run Test Here on a module or a file with `cargo nextest` ran no test, as the failed ones
-  were named after `--`. Pressed a second time it ran the tests of the first time too.
 - An agent's question with a text box no longer takes the focus while you type in a file or another box: the
   rest of what you typed went into the answer.
 - A failed check of a pull request was left out when a later run of another workflow with the same name had a
@@ -694,8 +691,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In vim mode text objects and inserts take counts (`d2aw`, `c2iw`, `3ix`, `2o`), a text object typed again
   selects more (`viwiw`, `vapap`), `aw` on a blank takes the word after it too, and `ciw` works on an empty
   line. `.` with a count, which later ones keep, no longer drops digits that were typed (`i100`, `r3`).
-- Files with unsaved edits are saved before the tests of the work tree run, all of them. Run Test Here saved
-  only the one in front, and Run Tests ran without the edits and did not say so. With a file changed on disk
+- Files with unsaved edits are saved before the tests of the work tree run, all of them. Run Tests
+  ran without the edits and did not say so. With a file changed on disk
   since, nothing runs. A test asked for while others run is not started, and the window says what still runs.
 - The text of a file deleted on disk is kept as unsaved edits are: going to another file in its tab, or
   closing the tab or the window, dropped it without asking.
@@ -792,8 +789,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   It found none, as sending them unticks them.
 - An agent waiting for you to decide on a patch is told when it could not be applied, and why. It went on
   waiting while only the window showed the error.
-- In a file tab restored from the last run, Preview of Replace Everywhere and a click on a test's mark did
-  nothing.
+- In a file tab restored from the last run, Preview of Replace Everywhere did nothing.
 - Enter in the box for a new file's path, before its name or with one that is taken, closed the box, and what
   was typed next went into the file in front. The box stays and says why, as do those for a folder, a copy, and
   another name, and every list stays open while nothing in it can be chosen.
@@ -812,12 +808,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Back and Forward show the text scrolled as it was. A definition, a reference, or a line found that is not
   in view lands a third down it, not near its bottom edge, and one in view is gone to without scrolling.
 - Back and Forward go to the lines you were on, wherever edits have moved them since, and so do vim's
-  `ctrl-o`, `''`, `g;`, and `gi`. `gv` and `'<,'>` take the lines last selected after an edit, too. They
+  `ctrl-o`, `g;`, and `gi`. `gv` and `'<,'>` take the lines last selected after an edit, too. They
   kept to the old places in the text.
 - A file renamed or moved in the file tree is found by Back and Forward in every tab that showed it before,
   and vim's marks and `u` go along. Only a tab that was showing it followed, and `u` had nothing to undo.
-- After vim's `*` or `#`, `:%s//new/g` and `:g//d` take the word whole. They changed words that only have it
-  in them too, as did `&` and `g&`.
+- After vim's `*` or `#`, `:%s//new/g` takes the word whole. It changed words that only have it in them
+  too, as did `&` and `g&`.
 - Vim's `ctrl-d`, `ctrl-u`, `ctrl-f`, and `ctrl-b` scroll the text, with the cursor where vim leaves it. They
   moved the cursor, so the text stood still until it reached an edge of the view.
 - In vim mode the first keys of a command (`di`, `g`, `z`) wait for the rest however long it takes. They were
@@ -853,7 +849,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   comment was written.
 - An agent that opened a file or moved the view while you wrote took the keys: the next letters went into
   the file it showed. While you type in a file or in a diff's comment box its moves wait behind the bar at the
-  top, and a box of the side panel keeps the keys. So it does when you choose an option by its key or step a tour.
+  bottom, and a box of the side panel keeps the keys. So it does when you choose an option by its key or step a tour.
 - `secondary-enter` that sent a comment or a message also answered an agent's open question, with whatever was
   chosen. In the question's own box it answered and then said that there is no open question.
 - An agent's findings, and highlights and notes in a file or a diff, stay on their lines when the agent or

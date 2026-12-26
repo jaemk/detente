@@ -160,7 +160,7 @@ move; it shows a bar the user can follow. Do not repeat the call.
   unresolved review threads, without opening it. `"include": ["conversation"]` adds the comments,
   reviews, and commits.
 - `draft_pull_request` (`title`, `body`, `base`, `draft`): fill the New Pull Request form from
-  the branch checked out. The user edits it and presses Open; nothing is pushed or opened before
+  the branch checked out. The user edits it and presses Open, or Push and open; nothing is pushed or opened before
   that, and `get_pull_request` reads it after. It fails when the user has typed in the form.
 
 ## Ask, tour, and propose

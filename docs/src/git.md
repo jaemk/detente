@@ -58,7 +58,7 @@ Right-click a commit to:
 - merge it, rebase onto it, cherry-pick it, or revert it
 - open its pull request
 - start an [interactive rebase](#interactive-rebase) from it
-- move the checked out branch to it (Reset to Here...). It says how many commits the branch leaves behind, and how many are on no other branch. Keep Changes leaves what they changed staged, and Drop Changes does not. A reset that would lose uncommitted changes is refused.
+- move the checked out branch to it (Reset BRANCH to Here...). It says how many commits the branch leaves behind, and how many are on no other branch. Keep Changes leaves what they changed staged, and Drop Changes does not. A reset that would lose uncommitted changes is refused.
 
 ## Who changed a line
 

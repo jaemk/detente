@@ -99,7 +99,7 @@ Findings are what an agent found in a review: each has a severity, a place, a ti
 | Ask the agent to fix N | sends it the ticked findings with your notes, and marks them "sent". Your notes on those that are not issues go along |
 | Add N chosen to the review | with a pull request shown, puts those on its files into your pending review as comments, with your notes. You submit it |
 | Tour the open findings | walks through those neither ticked nor sent |
-| Remove, Remove all dismissed | drops one, or those that are not issues and those fixed |
+| Remove, Remove all dismissed (Remove all fixed and dismissed once one is fixed) | drops one, or those that are not issues and those fixed |
 
 A finding the agent marks as fixed stays in the list, struck through, with what it says of the fix when you select it. Tick it again to have it fixed anew.
 
@@ -133,7 +133,7 @@ detente agent highlight '{"view": 1, "start_line": 44, "style": "warning"}'
 detente agent end
 ```
 
-Calls with the same session name share a window, also from another repository. The name is `--session NAME`, else `DETENTE_SESSION`, else the repository's directory name, so agents working in the same repository at once should each set their own. A call whose session has no window fails, and names the sessions that have one in the same repository. `detente mcp` takes `DETENTE_SESSION` too, and then uses the window that session holds. `detente agent end` marks the window disconnected; the session's next call takes it back. `detente agent tools` lists the tools and `detente agent tools TOOL` prints one's arguments. A call exits 1 when the tool fails, with the error on standard error.
+Calls with the same session name share a window, also from another repository. The name is `--session NAME`, else `DETENTE_SESSION`, else the repository's directory name, so agents working in the same repository at once should each set their own. A call that needs the window of a session without one (e.g. `highlight`) fails, and names the sessions that have one in the same repository; one that shows something (e.g. `open`) opens a window. `detente mcp` takes `DETENTE_SESSION` too, and then uses the window that session holds. `detente agent end` marks the window disconnected; the session's next call takes it back. `detente agent tools` lists the tools and `detente agent tools TOOL` prints one's arguments. A call exits 1 when the tool fails, with the error on standard error.
 
 ## Links to GitHub
 

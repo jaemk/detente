@@ -42,6 +42,8 @@ Replace `github.com` by `detente.kominick.com` in an address to open the page th
 | Issue | `/issue/OWNER/NAME/N` |
 | Actions run | `/run/OWNER/NAME/ID` |
 | Repository and its files | `/code/OWNER/NAME`, `/code/OWNER/NAME?ref=BRANCH&path=PATH#L12` |
+| Commit | `/commit/OWNER/NAME/SHA` |
+| Comparison | `/compare/OWNER/NAME/A...B` |
 | Its issues, runs, releases, commits, branches | `/issues/OWNER/NAME`, `/runs/...`, `/releases/...`, `/commits/...`, `/branches/...` |
 
 From the desktop app, "Copy Web App Link" in the menu of a pull request's tab copies its address. `detente link --to web URL...` prints the one for a GitHub link, and `links = "web"` under `[agent]` in the [settings](settings.md) has agents give these in place of GitHub's. `[web] url` names another address, or none.

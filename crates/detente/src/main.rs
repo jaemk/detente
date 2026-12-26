@@ -42,7 +42,7 @@ Docs: https://jaemk.github.io/detente/";
 ///
 /// With no command, opens the app on the repository containing PATH (the current directory by
 /// default): its merge conflicts if it has any, else the tabs it had when it was open last, else
-/// its uncommitted changes, else its README. Outside a repository, shows a welcome page.
+/// its uncommitted changes, else its README or first file. Outside a repository, shows a welcome page.
 #[derive(Debug, Parser)]
 #[command(
     name = "detente",
@@ -71,7 +71,7 @@ enum Command {
     /// Exits 2 when it can't be read or shown.
     Review {
         /// `N` or `#N` (of the repository's GitHub remote, upstream first),
-        /// `OWNER/NAME#N`, or a URL.
+        /// `OWNER/NAME#N`, `HOST/OWNER/NAME#N`, or a URL.
         pull: Option<String>,
         /// Open in the window with this id.
         #[arg(long, conflicts_with = "new_window", requires = "pull")]
@@ -175,7 +175,7 @@ enum Command {
         #[arg(long)]
         force: bool,
         /// Keep one side of files that are not text merges (deleted on a side, binary, a link,
-        /// or a submodule): its version, or no file when that side deleted it.
+        /// or a submodule): its version, or no file when that side deleted it. Needs the files named.
         #[arg(long, value_enum, requires = "files")]
         keep: Option<KeepSide>,
     },
@@ -1670,7 +1670,9 @@ fn review(arg: &str, target: Target) -> ExitCode {
 
     let cwd = std::env::current_dir().unwrap_or_default();
     if github::parse_pull(arg).is_none() {
-        eprintln!("error: {arg}: not a pull request (N, #N, OWNER/NAME#N, or a URL)");
+        eprintln!(
+            "error: {arg}: not a pull request (N, #N, OWNER/NAME#N, HOST/OWNER/NAME#N, or a URL)"
+        );
         return ExitCode::from(2);
     }
     let loaded = github::pull_host(&cwd, arg)

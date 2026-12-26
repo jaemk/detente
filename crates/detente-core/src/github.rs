@@ -1545,7 +1545,7 @@ fn named_pull(
     arg: &str,
 ) -> Result<Named, String> {
     let named = parse_pull(arg).ok_or(format!(
-        "{arg}: not a pull request (N, #N, OWNER/NAME#N, or a URL)"
+        "{arg}: not a pull request (N, #N, OWNER/NAME#N, HOST/OWNER/NAME#N, or a URL)"
     ))?;
     let here = Repo::discover(dir).map_err(|e| e.to_string());
     let Some(repository) = named.repository else {
@@ -8454,7 +8454,7 @@ mod tests {
         );
         assert_eq!(
             load(d, "nope", &mut client).unwrap_err(),
-            "nope: not a pull request (N, #N, OWNER/NAME#N, or a URL)"
+            "nope: not a pull request (N, #N, OWNER/NAME#N, HOST/OWNER/NAME#N, or a URL)"
         );
         git(
             d,

@@ -9,7 +9,7 @@ cd src/my-project
 detente
 ```
 
-The window has the files on the left, the code or a diff in the middle, and a side panel on the right with your pull requests and what an agent asks. Opened for the first time, a repository shows its merge conflicts, else its uncommitted changes, else its README. Opened again it shows the tabs it had.
+The window has the files on the left, the code or a diff in the middle, and a side panel on the right with your pull requests and what an agent asks. Opened for the first time, a repository shows its merge conflicts, else its uncommitted changes, else its README or first file. Opened again it shows the tabs it had.
 
 Outside a repository `detente` shows a welcome page, which also signs you in to GitHub and has the line that connects an agent.
 

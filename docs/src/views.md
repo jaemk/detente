@@ -19,7 +19,7 @@ In keys, `secondary` is cmd on macOS and ctrl elsewhere. The [command palette](#
 
 A repository opened for the first time shows its merge conflicts, else its uncommitted changes, else its README or first file. Opened again it shows the tabs it had (see [Panes and tabs](#panes-and-tabs)).
 
-Outside a repository, or with every tab closed, the window shows a welcome page: the pull requests on github.com that wait for your review, the repositories shown lately, and what to do in the one shown. Until a repository was opened it also signs you in to GitHub and has the line that connects an agent.
+Outside a repository, or with every tab closed, the window shows a welcome page: the pull requests on github.com that wait for your review, the repositories shown lately, and what to do in the one shown. Open Pull Request, Issue, or Link... on it takes a link or `OWNER/NAME#N`. Until a repository was opened it also signs you in to GitHub and has the line that connects an agent.
 
 Compare With..., or a click on the revisions over a work tree diff, lists the last commit, the last review, the branches, and the last 50 commits. The diff goes from where the chosen one and `HEAD` meet (their merge base) to the work tree, so a branch shows what you changed since you left it.
 
@@ -164,7 +164,7 @@ Files of the work tree can be edited. Other revisions are read-only.
 | `alt-up`, `alt-down` | move them |
 | `ctrl-alt-shift-up`, `ctrl-alt-shift-down` (`alt-shift-up`, `alt-shift-down` on macOS) | copy them above or below |
 | `secondary-shift-k` | delete them |
-| `shift-alt-up`, `shift-alt-down`, or alt-click | add a cursor on the line above or below, or where you click; `escape` leaves one |
+| `shift-alt-up`, `shift-alt-down` (`cmd-alt-up`, `cmd-alt-down` on macOS), or alt-click | add a cursor on the line above or below, or where you click; `escape` leaves one |
 
 Rename, code actions, and formatting come from the [language server](#language-servers). Rename changes the shown file and writes the others. Undoing it in the shown file takes it back in all of them. It is refused while one of them has unsaved edits in another tab or window. Code actions that run a command in the server are not listed. Formatting is one edit, and is not saved.
 
@@ -296,4 +296,4 @@ A link opens from a folder that has its repository: one opened lately, or a clon
 
 `secondary-shift-p` (View > Command Palette...) lists every command that can be run in the view, with its menu and its key, and says below the list what the chosen one does. The last five run come first. Type to filter by name (`clos tab`), by menu (`git`), or by a word of what it does (`dark`). The settings are found from here too. In a diff, `?` opens it.
 
-After the start of a key sequence (`secondary-k`, or in vim mode `g`, `ctrl-w`, `]`), a box at the bottom right shows what can follow. [Key bindings](keys.md) lists every default, and the [settings](settings.md#key-bindings) change them.
+After the start of a key sequence (`secondary-k`, or in vim mode `g`, `ctrl-w`, `]`), a box at the bottom right shows what can follow. [Key bindings](keys.md) (Help > Key Bindings) lists every default, and the [settings](settings.md#key-bindings) change them.
