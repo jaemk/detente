@@ -12,7 +12,7 @@ use gpui::component::input::{
     Backspace, DeleteToBeginningOfLine, DeleteToPreviousWordStart, EditorState, Escape,
     GoToDefinition, Input, InputEvent, InputState, Position, Rope, ShowHover,
 };
-use gpui::{App, Context, Entity, KeyBinding, Window, actions, prelude::*};
+use gpui::{Action, App, Context, Entity, KeyBinding, Window, actions, prelude::*};
 use std::path::{Component, Path, PathBuf};
 
 use crate::code::CodeView;
@@ -130,6 +130,19 @@ actions!(
         ParagraphBack,
         /// Move to the matching bracket (`%`).
         MatchingBracket,
+        /// Move to the next sentence's start (`)`).
+        SentenceForward,
+        /// Move to the sentence's start, or the one before's (`(`).
+        SentenceBack,
+        /// Move to the first character that is not blank of the line below (`+`).
+        LineBelow,
+        /// Move to the first character that is not blank of the line above (`-`).
+        LineAbove,
+        /// Move to the line's first character that is not blank, the count less one lines down
+        /// (`_`).
+        LineOn,
+        /// Move to the line's first character, or the count's (`|`).
+        Column,
         /// Scroll down half the lines in view, or the count, the cursor with them (`ctrl-d`).
         HalfPageDown,
         /// Scroll up half the lines in view, or the count, the cursor with them (`ctrl-u`).
@@ -162,6 +175,11 @@ actions!(
         SearchText,
         /// Search backward for the word at the cursor, also inside other words (`g#`).
         SearchTextBackward,
+        /// Select the last search's match at or after the cursor, for the operator waiting if one
+        /// is; in a visual mode, select to the end of the next one (`gn`).
+        SelectMatch,
+        /// Select the last search's match at or before the cursor, as `gn` does (`gN`).
+        SelectMatchBack,
         /// Go to the place of an older change, or the count's older (`g;`).
         OlderChange,
         /// Go to the place of a newer change, after `g;` (`g,`).
@@ -254,6 +272,11 @@ actions!(
         InnerWord,
         /// The word with the blanks after it, else before it (`aw`).
         AroundWord,
+        /// The run of characters that are not blank, or blanks, at the cursor (`iW`).
+        InnerBigWord,
+        /// The run of characters that are not blank with the blanks after it, else before it
+        /// (`aW`).
+        AroundBigWord,
         /// Inside the double-quoted string around the cursor, or the next in its line (`i"`).
         InnerDoubleQuote,
         /// The double-quoted string with its quotes (`a"`).
@@ -378,6 +401,10 @@ actions!(
         NormalOnce,
         /// Type the text of the register named next (`ctrl-r` in insert mode).
         InsertRegister,
+        /// Indent the cursor's line by one level (`ctrl-t` in insert mode).
+        IndentLine,
+        /// Take one level of indentation from the cursor's line (`ctrl-d` in insert mode).
+        OutdentLine,
         /// Enter insert mode at the cursor (`i`).
         Insert,
         /// Enter insert mode after the cursor (`a`).
@@ -454,6 +481,12 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("}", ParagraphForward, normal),
         KeyBinding::new("{", ParagraphBack, normal),
         KeyBinding::new("%", MatchingBracket, normal),
+        KeyBinding::new(")", SentenceForward, normal),
+        KeyBinding::new("(", SentenceBack, normal),
+        KeyBinding::new("+", LineBelow, normal),
+        KeyBinding::new("-", LineAbove, normal),
+        KeyBinding::new("_", LineOn, normal),
+        KeyBinding::new("|", Column, normal),
         KeyBinding::new("ctrl-d", HalfPageDown, normal),
         KeyBinding::new("ctrl-u", HalfPageUp, normal),
         // At the editor's depth: its own `ctrl-e` (macOS) and `ctrl-y` (redo elsewhere) would
@@ -500,6 +533,8 @@ pub fn bindings() -> Vec<KeyBinding> {
             Some(INSERT_EDITOR_CONTEXT),
         ),
         KeyBinding::new("ctrl-h", Backspace, Some(INSERT_EDITOR_CONTEXT)),
+        KeyBinding::new("ctrl-t", IndentLine, Some(INSERT_EDITOR_CONTEXT)),
+        KeyBinding::new("ctrl-d", OutdentLine, Some(INSERT_EDITOR_CONTEXT)),
         // After insert mode's, so these win in replace mode.
         KeyBinding::new("backspace", ReplaceBackspace, Some(REPLACE_EDITOR_CONTEXT)),
         KeyBinding::new("ctrl-h", ReplaceBackspace, Some(REPLACE_EDITOR_CONTEXT)),
@@ -519,6 +554,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("#", SearchWordBackward, normal),
         KeyBinding::new("g *", SearchText, normal),
         KeyBinding::new("g #", SearchTextBackward, normal),
+        KeyBinding::new("g n", SelectMatch, normal),
+        KeyBinding::new("g shift-n", SelectMatchBack, normal),
         KeyBinding::new("g ;", OlderChange, normal),
         KeyBinding::new("g ,", NewerChange, normal),
         KeyBinding::new("g i", InsertAgain, Some(PLAIN_NORMAL)),
@@ -652,6 +689,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("a t", AroundTag, objects),
         KeyBinding::new("i w", InnerWord, objects),
         KeyBinding::new("a w", AroundWord, objects),
+        KeyBinding::new("i shift-w", InnerBigWord, objects),
+        KeyBinding::new("a shift-w", AroundBigWord, objects),
         KeyBinding::new("i \"", InnerDoubleQuote, objects),
         KeyBinding::new("a \"", AroundDoubleQuote, objects),
         KeyBinding::new("i '", InnerSingleQuote, objects),
@@ -720,6 +759,117 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("8", Count8, normal),
         KeyBinding::new("9", Count9, normal),
     ]
+}
+
+/// Whether `action` goes on with the command of an operator that waits: a motion, a text object,
+/// an operator, or a count.
+fn after_operator(action: &dyn Action) -> bool {
+    macro_rules! any {
+        ($($action:ty),* $(,)?) => { $(action.as_any().is::<$action>())||* };
+    }
+    let motion = any!(
+        Left,
+        Down,
+        Up,
+        Right,
+        NextWord,
+        PreviousWord,
+        WordEnd,
+        NextBigWord,
+        PreviousBigWord,
+        BigWordEnd,
+        WordEndBack,
+        BigWordEndBack,
+        LineStart,
+        FirstNonBlank,
+        LineEnd,
+        FileStart,
+        FileEnd,
+        ParagraphForward,
+        ParagraphBack,
+        MatchingBracket,
+        SentenceForward,
+        SentenceBack,
+        LineBelow,
+        LineAbove,
+        LineOn,
+        Column,
+        FindForward,
+        FindBackward,
+        TillForward,
+        TillBackward,
+        RepeatFind,
+        RepeatFindBack,
+        ScreenTop,
+        ScreenMiddle,
+        ScreenBottom,
+        SearchForward,
+        SearchBackward,
+        SearchNext,
+        SearchPrevious,
+        SearchWord,
+        SearchWordBackward,
+        SearchText,
+        SearchTextBackward,
+        SelectMatch,
+        SelectMatchBack,
+        GoToMark,
+        GoToMarkLine,
+    );
+    let object = any!(
+        InnerWord,
+        AroundWord,
+        InnerBigWord,
+        AroundBigWord,
+        InnerDoubleQuote,
+        AroundDoubleQuote,
+        InnerSingleQuote,
+        AroundSingleQuote,
+        InnerBacktick,
+        AroundBacktick,
+        InnerParen,
+        AroundParen,
+        InnerBrace,
+        AroundBrace,
+        InnerBracket,
+        AroundBracket,
+        InnerAngle,
+        AroundAngle,
+        InnerParagraph,
+        AroundParagraph,
+        InnerTag,
+        AroundTag,
+    );
+    let operator = any!(
+        Delete,
+        Change,
+        YankOperator,
+        Indent,
+        Outdent,
+        Lowercase,
+        Uppercase,
+        ToggleCase,
+        Comment,
+        Reindent,
+    );
+    let count = any!(
+        Count1, Count2, Count3, Count4, Count5, Count6, Count7, Count8, Count9,
+    );
+    motion || object || operator || count || any!(Normal)
+}
+
+/// Whether `keystroke` is escape, or `ctrl-[`, which is escape in vim.
+fn is_escape(keystroke: &gpui::Keystroke) -> bool {
+    keystroke.key == "escape" || (keystroke.key == "[" && keystroke.modifiers.control)
+}
+
+/// The count of a command with `before` typed before its operator and `after` after it: `2d3w`
+/// is `d6w`.
+fn both_counts(before: Option<usize>, after: Option<usize>) -> Option<usize> {
+    match (before, after) {
+        (Some(a), Some(b)) => Some(a.saturating_mul(b)),
+        (a, b) => a.or(b),
+    }
 }
 
 /// What replace mode typed at byte `at`: a character in place of `was` (`None` past a
@@ -1586,11 +1736,7 @@ impl CodeView {
         let count = self.vim.count.take();
         let (text, at) = self.vim_at(cx);
         if let Some((operator, before)) = self.vim.operator.take() {
-            // `2d3w` is `d6w`.
-            let count = match (before, count) {
-                (Some(a), Some(b)) => Some(a.saturating_mul(b)),
-                (a, b) => a.or(b),
-            };
+            let count = both_counts(before, count);
             // As in vim, an operator whose motion fails (`dfz` with no `z`) does nothing.
             if vim::motion_fails(&text, at, motion, count) {
                 self.vim_beep(cx);
@@ -1612,6 +1758,10 @@ impl CodeView {
                 | Motion::FileEnd
                 | Motion::ParagraphForward
                 | Motion::ParagraphBack
+                | Motion::SentenceForward
+                | Motion::SentenceBack
+                | Motion::LineOn
+                | Motion::Column
         );
         if to == at && !there {
             self.vim_beep(cx);
@@ -1651,6 +1801,59 @@ impl CodeView {
         let height = f64::from(f32::from(editor.line_height()?));
         let view = f64::from(f32::from(editor.input_bounds().size.height));
         (height > 0.).then(|| (((view / height) as usize).max(1), height))
+    }
+
+    /// Whether `keystroke`, typed in the editor in `contexts`, is not to do anything, as it is no
+    /// command with the keys typed before it, which it ends: the first keys of a sequence, or an
+    /// operator that does not go with it. Else gpui would type each of a sequence's keys on its own.
+    pub(crate) fn vim_refuses(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        contexts: &[gpui::KeyContext],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let typed = window.pending_input_keystrokes().unwrap_or_default();
+        let waits = self.vim.operator.is_some();
+        if !self.vim_normal(cx)
+            || self.vim.pending.is_some()
+            || keystroke.is_modifier_key()
+            || is_escape(keystroke)
+            || (typed.is_empty() && !waits)
+        {
+            return false;
+        }
+        let mut keys = typed.to_vec();
+        keys.push(keystroke.clone());
+        let keymap = cx.key_bindings();
+        let keymap = keymap.borrow();
+        let first = |keys: &[gpui::Keystroke]| {
+            let (bindings, more) = keymap.bindings_for_input(keys, contexts);
+            (bindings.into_iter().next(), more)
+        };
+        let refused = match first(&keys) {
+            (_, true) => return false,
+            // Keys that are a command on their own are done first.
+            (None, _) => !(1..keys.len()).any(|n| {
+                let command = first(&keys[..n]).0;
+                command.is_some_and(|command| !command.action().as_any().is::<WindowCommand>())
+            }),
+            (Some(binding), _) if !waits || after_operator(binding.action()) => return false,
+            // A window's or the editor's own key does what it does, without the operator.
+            (Some(binding), _) => binding
+                .predicate()
+                .is_some_and(|context| context.to_string().contains("Vim")),
+        };
+        (self.vim.count, self.vim.operator, self.vim.register) = (None, None, None);
+        self.vim_beep(cx);
+        if refused {
+            // Leaving the editor drops the keys that wait for more.
+            let editor = gpui::Focusable::focus_handle(self.editor.read(cx), cx);
+            window.blur(cx);
+            window.focus(&editor, cx);
+            self.vim_key_done(cx);
+        }
+        refused
     }
 
     /// Whether an operator waits, which a command that scrolls ends, doing nothing, as in vim.
@@ -2041,30 +2244,45 @@ impl CodeView {
     /// `reverse`. A search is a jump.
     pub fn vim_search_again(&mut self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.vim_sync(cx);
-        let count = self.vim.count.take().unwrap_or(1).max(1);
-        let Some(search) = self.vim.search.clone() else {
-            self.vim.operator = None;
-            self.vim_fail("no search to repeat");
-            cx.notify();
-            return;
+        let from = self.vim_at(cx).1;
+        self.vim_search_from(from, reverse, window, cx);
+    }
+
+    /// The last search and its pattern, which [`CodeView::vim_search_again`] and `gn` look for.
+    /// When there is none, says why and ends the operator waiting.
+    fn vim_last_search(&mut self, cx: &mut Context<Self>) -> Option<(Search, vim::Pattern)> {
+        let compiled = match &self.vim.search {
+            None => Err("no search to repeat".to_owned()),
+            Some(search) => vim::search_pattern(&search.pattern, search.word)
+                .map(|pattern| pattern.map(|pattern| (search.clone(), pattern)))
+                .map_err(|why| format!("bad pattern {}: {why}", search.pattern)),
         };
-        self.vim.highlight = true;
-        let pattern = match vim::search_pattern(&search.pattern, search.word) {
-            Ok(Some(pattern)) => pattern,
-            Ok(None) => {
-                self.vim.operator = None;
-                return;
-            }
-            Err(why) => {
-                self.vim.operator = None;
-                self.vim_fail(format!("bad pattern {}: {why}", search.pattern));
-                cx.notify();
-                return;
-            }
+        self.vim.highlight |= self.vim.search.is_some();
+        match compiled {
+            Ok(Some(search)) => return Some(search),
+            Ok(None) => {}
+            Err(why) => self.vim_fail(why),
+        }
+        self.vim.operator = None;
+        cx.notify();
+        None
+    }
+
+    /// [`CodeView::vim_search_again`], looking from byte `from`.
+    fn vim_search_from(
+        &mut self,
+        from: usize,
+        reverse: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let count = self.vim.count.take().unwrap_or(1).max(1);
+        let Some((search, pattern)) = self.vim_last_search(cx) else {
+            return;
         };
         let (text, at) = self.vim_at(cx);
         let forward = search.forward != reverse;
-        let found = vim::search_count(&text, at, &pattern, forward, count);
+        let found = vim::search_count(&text, from, &pattern, forward, count);
         let Some(to) = found else {
             self.vim.operator = None;
             self.vim_fail(format!("not found: {}", search.pattern));
@@ -2072,7 +2290,7 @@ impl CodeView {
             return;
         };
         let (place, all) = vim::match_place(&text, to, &pattern);
-        let around = match (forward, to <= at) {
+        let around = match (forward, to <= from) {
             (true, true) => ", around the end",
             (false, false) => ", around the start",
             _ => "",
@@ -2090,11 +2308,10 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.vim.operator = None;
         self.vim_sync(cx);
         let (text, at) = self.vim_at(cx);
         let Some((start, word)) = vim::word_at(&text, at) else {
-            self.vim.count = None;
+            (self.vim.count, self.vim.operator) = (None, None);
             self.vim_fail("no word at the cursor");
             cx.notify();
             return;
@@ -2105,10 +2322,53 @@ impl CodeView {
             word: whole,
         });
         // From the word's start, so searching backward does not find the word itself.
-        if start != at {
-            self.vim_go(&text, start, window, cx);
+        self.vim_search_from(start, false, window, cx);
+    }
+
+    /// Selects the match of the last search at or after the cursor, or not `forward` at or before
+    /// it, or the count's from there; with an operator waiting, operates on it instead. In a visual
+    /// mode, moves the selection's end over the next match (`gn`, `gN`).
+    pub fn vim_select_match(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim_sync(cx);
+        let count = self.vim.count.take();
+        let Some((search, pattern)) = self.vim_last_search(cx) else {
+            return;
+        };
+        let waiting = self.vim.operator.take();
+        let count = both_counts(waiting.and_then(|(_, before)| before), count).unwrap_or(1);
+        let (text, at) = self.vim_at(cx);
+        if let Some(visual) = self.vim.visual.as_mut() {
+            match vim::match_beyond(&text, visual.head, &pattern, forward, count) {
+                Some(head) => {
+                    (visual.line, visual.block) = (false, false);
+                    self.vim_go(&text, head, window, cx);
+                }
+                None => self.vim_beep(cx),
+            }
+            return;
         }
-        self.vim_search_again(false, window, cx);
+        let Some(found) = vim::match_near(&text, at, &pattern, forward, count) else {
+            self.vim_fail(format!("not found: {}", search.pattern));
+            cx.notify();
+            return;
+        };
+        if let Some((operator, _)) = waiting {
+            return self.vim_operate(operator, &text, found, false, window, cx);
+        }
+        let last = text[found.clone()].char_indices().next_back();
+        let last = found.start + last.map_or(0, |(i, _)| i);
+        let (anchor, head) = match forward {
+            true => (found.start, last),
+            false => (last, found.start),
+        };
+        self.vim.visual = Some(Selecting {
+            anchor,
+            head,
+            line: false,
+            block: false,
+            to_end: false,
+        });
+        self.vim_go(&text, head, window, cx);
     }
 
     /// The search box with its `/` or `?`, while a search is being typed.
@@ -2560,10 +2820,7 @@ impl CodeView {
         let count = self.vim.count.take();
         let (text, at) = self.vim_at(cx);
         let waiting = self.vim.operator.take();
-        let count = match (waiting.and_then(|(_, before)| before), count) {
-            (Some(a), Some(b)) => Some(a.saturating_mul(b)),
-            (a, b) => a.or(b),
-        };
+        let count = both_counts(waiting.and_then(|(_, before)| before), count);
         if let Some(visual) = self.vim.visual.as_mut() {
             let selected = (visual.anchor, visual.head);
             match vim::select_object(&text, selected, object, around, count) {
@@ -2586,7 +2843,9 @@ impl CodeView {
         // An inner block of whole lines is taken as lines, as vim's exclusive rule makes it.
         let line = match object {
             vim::Object::Pair(..) => !around && vim::whole_lines_in(&text, &range),
-            vim::Object::Word => operator == Operator::Delete && vim::takes_lines(&text, &range),
+            vim::Object::Word | vim::Object::BigWord => {
+                operator == Operator::Delete && vim::takes_lines(&text, &range)
+            }
             _ => object.linewise(),
         };
         let range = match line {
@@ -2597,6 +2856,19 @@ impl CodeView {
             false => range,
         };
         self.vim_operate(operator, &text, range, line, window, cx);
+    }
+
+    /// In insert mode, indents the cursor's line by a level, or takes one away, with the cursor on
+    /// the character it was on (`ctrl-t`, `ctrl-d`).
+    pub fn vim_indent_line(&mut self, more: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, at) = self.vim_at(cx);
+        let unit = match self.tabs.hard_tabs {
+            true => "\t".to_owned(),
+            false => " ".repeat(self.tabs.tab_size),
+        };
+        if let Some(edit) = vim::shift_line(&text, at, &unit, more) {
+            self.vim_edit(edit, true, window, cx);
+        }
     }
 
     /// Swaps the case of the cursor's character and the count's after it in the line, moving
@@ -3856,8 +4128,7 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         self.follow_lines(cx);
-        let control_bracket = keystroke.key == "[" && keystroke.modifiers.control;
-        if keystroke.key != "escape" && !control_bracket {
+        if !is_escape(keystroke) {
             self.vim.indented = match keystroke.key.as_str() {
                 // The name of a register, say.
                 _ if self.vim.pending.is_some() => false,
@@ -4482,6 +4753,12 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         ParagraphForward => Motion::ParagraphForward,
         ParagraphBack => Motion::ParagraphBack,
         MatchingBracket => Motion::MatchingBracket,
+        SentenceForward => Motion::SentenceForward,
+        SentenceBack => Motion::SentenceBack,
+        LineBelow => Motion::LineBelow,
+        LineAbove => Motion::LineAbove,
+        LineOn => Motion::LineOn,
+        Column => Motion::Column,
         NextBigWord => Motion::NextBigWord,
         PreviousBigWord => Motion::PreviousBigWord,
         BigWordEnd => Motion::BigWordEnd,
@@ -4500,7 +4777,7 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
             })))*
         };
     }
-    use vim::Object::{Pair, Paragraph, Quote, Tag, Word};
+    use vim::Object::{BigWord, Pair, Paragraph, Quote, Tag, Word};
     let element = objects!(
         element,
         InnerParagraph => Paragraph, false;
@@ -4509,6 +4786,8 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         AroundTag => Tag, true;
         InnerWord => Word, false;
         AroundWord => Word, true;
+        InnerBigWord => BigWord, false;
+        AroundBigWord => BigWord, true;
         InnerDoubleQuote => Quote('"'), false;
         AroundDoubleQuote => Quote('"'), true;
         InnerSingleQuote => Quote('\''), false;
@@ -4579,6 +4858,12 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         .on_action(cx.listener(|this, _: &SearchTextBackward, window, cx| {
             this.vim_search_word(false, false, window, cx);
         }))
+        .on_action(cx.listener(|this, _: &SelectMatch, window, cx| {
+            this.vim_select_match(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &SelectMatchBack, window, cx| {
+            this.vim_select_match(false, window, cx);
+        }))
         .on_action(cx.listener(|this, _: &OlderChange, window, cx| {
             this.vim_change_list(true, window, cx);
         }))
@@ -4607,7 +4892,14 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         }))
         // The key after a command that takes a letter, before the editor sees it.
         .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-            if !this.vim_on(cx) || this.vim.pending.is_none() {
+            if !this.vim_on(cx) {
+                return;
+            }
+            if this.vim.pending.is_none() {
+                // The first key of a sequence comes here, on its own, when no other follows in time.
+                if gpui::Focusable::focus_handle(this.editor.read(cx), cx).is_focused(window) {
+                    this.vim_ends_operator(cx);
+                }
                 return;
             }
             let keystroke = &event.keystroke;
@@ -4620,6 +4912,12 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
             if this.vim_pending_key(&key, window, cx) {
                 cx.stop_propagation();
             }
+        }))
+        .on_action(cx.listener(|this, _: &IndentLine, window, cx| {
+            this.vim_indent_line(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &OutdentLine, window, cx| {
+            this.vim_indent_line(false, window, cx);
         }))
         .on_action(cx.listener(|this, _: &SwapEnds, window, cx| {
             this.vim_swap_ends(window, cx);

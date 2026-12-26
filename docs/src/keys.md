@@ -414,6 +414,12 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `}` | `vim::ParagraphForward` | Move to the next empty line (`}`). |
 | `{` | `vim::ParagraphBack` | Move to the previous empty line (`{`). |
 | `%` | `vim::MatchingBracket` | Move to the matching bracket (`%`). |
+| `)` | `vim::SentenceForward` | Move to the next sentence's start (`)`). |
+| `(` | `vim::SentenceBack` | Move to the sentence's start, or the one before's (`(`). |
+| `+` | `vim::LineBelow` | Move to the first character that is not blank of the line below (`+`). |
+| `-` | `vim::LineAbove` | Move to the first character that is not blank of the line above (`-`). |
+| `_` | `vim::LineOn` | Move to the line's first character that is not blank, the count less one lines down (`_`). |
+| `\|` | `vim::Column` | Move to the line's first character, or the count's (`\|`). |
 | `ctrl-d` | `vim::HalfPageDown` | Scroll down half the lines in view, or the count, the cursor with them (`ctrl-d`). |
 | `ctrl-u` | `vim::HalfPageUp` | Scroll up half the lines in view, or the count, the cursor with them (`ctrl-u`). |
 | `g d` | `input::GoToDefinition` | Go to the definition of the name at the cursor. |
@@ -429,6 +435,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `#` | `vim::SearchWordBackward` | Search backward for the word at the cursor (`#`). |
 | `g *` | `vim::SearchText` | Search for the word at the cursor, also inside other words (`g*`). |
 | `g #` | `vim::SearchTextBackward` | Search backward for the word at the cursor, also inside other words (`g#`). |
+| `g n` | `vim::SelectMatch` | Select the last search's match at or after the cursor, for the operator waiting if one is; in a visual mode, select to the end of the next one (`gn`). |
+| `g shift-n` | `vim::SelectMatchBack` | Select the last search's match at or before the cursor, as `gn` does (`gN`). |
 | `g ;` | `vim::OlderChange` | Go to the place of an older change, or the count's older (`g;`). |
 | `g ,` | `vim::NewerChange` | Go to the place of a newer change, after `g;` (`g,`). |
 | `m` | `vim::SetMark` | Set the mark of the letter typed next at the cursor (`m`). |
@@ -580,6 +588,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-w` | `input::DeleteToPreviousWordStart` | Delete the word before the cursor. |
 | `ctrl-u` | `input::DeleteToBeginningOfLine` | Delete the line before the cursor. |
 | `ctrl-h` | `input::Backspace` | Delete the character before the cursor. |
+| `ctrl-t` | `vim::IndentLine` | Indent the cursor's line by one level (`ctrl-t` in insert mode). |
+| `ctrl-d` | `vim::OutdentLine` | Take one level of indentation from the cursor's line (`ctrl-d` in insert mode). |
 
 ## `VimReplace > Input`
 
@@ -704,6 +714,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `a t` | `vim::AroundTag` | The element around the cursor with its tags (`at`). |
 | `i w` | `vim::InnerWord` | The word, run of punctuation, or blanks at the cursor, for the operator waiting or the visual mode (`iw`). |
 | `a w` | `vim::AroundWord` | The word with the blanks after it, else before it (`aw`). |
+| `i shift-w` | `vim::InnerBigWord` | The run of characters that are not blank, or blanks, at the cursor (`iW`). |
+| `a shift-w` | `vim::AroundBigWord` | The run of characters that are not blank with the blanks after it, else before it (`aW`). |
 | `i "` | `vim::InnerDoubleQuote` | Inside the double-quoted string around the cursor, or the next in its line (`i"`). |
 | `a "` | `vim::AroundDoubleQuote` | The double-quoted string with its quotes (`a"`). |
 | `i '` | `vim::InnerSingleQuote` | Inside the single-quoted string (`i'`). |
