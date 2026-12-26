@@ -3197,7 +3197,8 @@ fn closing_a_workspace_window_with_unsaved_edits_asks_first(cx: &mut TestAppCont
     vcx.run_until_parked();
     vcx.simulate_input("x");
     assert!(!vcx.simulate_close(), "held back");
-    assert!(vcx.has_pending_prompt());
+    let (_, detail) = vcx.pending_prompt().unwrap();
+    assert_eq!(detail, "a.rs has unsaved edits, which closing loses.");
     vcx.simulate_prompt_answer("Cancel");
     vcx.run_until_parked();
     assert_eq!(vcx.read(|cx| cx.windows().len()), 1);
@@ -5044,6 +5045,112 @@ fn a_file_left_with_unsaved_edits_opens_in_its_tab(cx: &mut TestAppContext) {
     assert_eq!(tab(vcx), [said("a.rs *", "a.rs @ work tree")]);
     let text = code.read_with(vcx, |v, cx| v.editor.read(cx).text().to_string());
     assert_eq!(text, "xone\ntwo\nthree\nfour\n");
+}
+
+#[gpui::test]
+fn a_file_with_unsaved_edits_is_not_opened_a_second_time(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("c.rs"), "one\ntwo\nthree\n").unwrap();
+    let (ws, code, vcx) = left_unsaved(d, cx);
+    let from_tree = |vcx: &mut VisualTestContext, path: &str, beside: bool| {
+        vcx.dispatch_action(detente_gui::OpenFromTree {
+            path: path.into(),
+            beside,
+            down: false,
+            at: None,
+        });
+        vcx.run_until_parked();
+    };
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            let tabs: Vec<String> = ws.tabs().map(|t| t.view.label(cx)).collect();
+            let view = ws.active_view().unwrap().code().unwrap().read(cx);
+            (tabs, view.editor.read(cx).text().to_string())
+        })
+    };
+    let edited = "xone\ntwo\nthree\nfour\n".to_owned();
+    let both = |a: &str, b: &str| vec![a.to_owned(), b.to_owned()];
+
+    // By its name, from another tab.
+    from_tree(vcx, "c.rs", false);
+    assert_eq!(shown(vcx).0, both("b.rs *", "c.rs"));
+    vcx.simulate_keystrokes(&format!("i {}-shift-f", detente_gui::SECONDARY));
+    vcx.simulate_input("a.rs");
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx), (both("a.rs *", "c.rs"), edited.clone()));
+
+    // From the tree, where it was left.
+    vcx.simulate_keystrokes("j j");
+    from_tree(vcx, "c.rs", false);
+    from_tree(vcx, "a.rs", false);
+    assert_eq!(shown(vcx), (both("a.rs *", "c.rs"), edited.clone()));
+    let line = code.read_with(vcx, |v, cx| v.editor.read(cx).cursor_position().line);
+    assert_eq!(line, 2);
+
+    // Beside itself it would be shown without them.
+    from_tree(vcx, "a.rs", true);
+    let (panes, said) = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        (ws.panes().len(), ws.notice.clone())
+    });
+    assert_eq!(panes, 1);
+    assert_eq!(
+        said.as_deref(),
+        Some("a.rs has unsaved edits: save it first")
+    );
+}
+
+#[gpui::test]
+fn going_back_to_a_file_edited_in_another_tab_leads_there(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let to = |path: &str, line| detente_core::navigate::Location {
+        path: path.into(),
+        line,
+        column: 0,
+    };
+    std::fs::write(d.join("c.rs"), "one\ntwo\nthree\n").unwrap();
+    run(cx, Target::Focused, open(d, "c.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let ws = w.workspace.clone();
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let first = vcx.update(|_, cx| ws.read(cx).view(1).unwrap().clone());
+    first.update_in(vcx, |code, window, cx| {
+        code.navigate(to("a.rs", 1), window, cx);
+        code.navigate(to("b.rs", 0), window, cx);
+    });
+    vcx.dispatch_action(detente_gui::OpenFromTree {
+        path: "a.rs".into(),
+        beside: false,
+        down: false,
+        at: None,
+    });
+    vcx.run_until_parked();
+    vcx.simulate_input("x");
+    let active = |cx: &gpui::App| ws.read(cx).active_view().unwrap().code().unwrap().clone();
+    let edited = vcx.update(|_, cx| active(cx));
+    assert_ne!(edited.entity_id(), first.entity_id());
+
+    first.update_in(vcx, |code, window, cx| code.go_back(window, cx));
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        assert_eq!(active(cx).entity_id(), edited.entity_id());
+        let edited = edited.read(cx).editor.read(cx);
+        assert_eq!(edited.text().to_string(), "xone\ntwo\nthree\nfour\n");
+        assert_eq!(edited.cursor_position().line, 1, "at the place");
+        assert_eq!(first.read(cx).location.path, Path::new("b.rs"));
+    });
+    // From there, back goes on past it.
+    first.update_in(vcx, |code, window, cx| code.go_back(window, cx));
+    first.read_with(vcx, |v, _| assert_eq!(v.location.path, Path::new("c.rs")));
 }
 
 #[gpui::test]

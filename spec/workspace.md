@@ -52,7 +52,7 @@ a diff that no longer has changes, leave no tab. `restore_tabs = false` (WORKSP-
 off.
 
 A window asks before it closes, or the app quits, over work that would be lost: unsaved files
-(NAVIGA-9), text written for GitHub and not sent, conflict choices not written, and what was
+(NAVIGA-9), which it names, text written for GitHub and not sent, conflict choices not written, and what was
 written for the agent: a message being written, one not read while a session holds the window,
 an edit of a proposed patch, a typed answer, and findings accepted or noted that neither the agent
 nor a review was sent (`Workspace::loss`). Cancel in a proposal's edit box asks before it drops an
@@ -79,7 +79,9 @@ tab closes the pane, unless it is the only one, and a split left with one child 
 it. Splitting moves the focused pane's shown tab into a new pane beside it,
 or into the parent split when that runs the same way. The file of a pane's only tab shows in both, the
 new view at the cursor, or at the first line in view when the cursor is not; one with unsaved edits is to
-be saved first, and another view alone does not split, and says so (`Workspace::split`). Keys,
+be saved first, and another view alone does not split, and says so (`Workspace::split`). Neither is a file
+with unsaved edits opened in a second tab: what goes to it shows the tab that has them, and `open` with a
+`pane` is refused (`Workspace::tab_of`, `CodeView::kept_beside`). Keys,
 in the `Workspace` key context:
 
 | Action | Keys |

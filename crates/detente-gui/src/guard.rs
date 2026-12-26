@@ -6,10 +6,10 @@ use std::rc::Rc;
 use gpui::{AnyWindowHandle, App, Global, PromptLevel, Window};
 
 /// What closing would lose.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Loss {
-    /// Files with unsaved edits, which Save writes.
-    pub files: bool,
+    /// The files with unsaved edits, which Save writes.
+    pub files: Vec<PathBuf>,
     /// Text written and not sent, and choices not written, which nothing saves.
     pub text: bool,
     /// Findings the user accepted or noted that neither the agent nor a review was sent.
@@ -17,8 +17,8 @@ pub struct Loss {
 }
 
 impl Loss {
-    pub fn any(self) -> bool {
-        self.files || self.text || self.findings
+    pub fn any(&self) -> bool {
+        !self.files.is_empty() || self.text || self.findings
     }
 }
 
@@ -49,8 +49,7 @@ impl Guard {
         then: impl FnOnce(&mut Window, &mut App) + 'static,
     ) {
         let save = self.save.clone();
-        let save = loss
-            .files
+        let save = (!loss.files.is_empty())
             .then(|| Box::new(move |window: &mut Window, cx: &mut App| save(window, cx)) as Save);
         confirm_discard(window, cx, save, loss, then);
     }
@@ -149,6 +148,16 @@ fn quit_asking(mut done: Vec<AnyWindowHandle>, end: Rc<dyn Fn(&mut App)>, cx: &m
     }
 }
 
+/// `files` as what has something: `a.rs and b.rs have`.
+fn have(files: &[PathBuf]) -> String {
+    match files {
+        [file] => format!("{} has", file.display()),
+        [file, other] => format!("{} and {} have", file.display(), other.display()),
+        [file, rest @ ..] => format!("{} and {} more files have", file.display(), rest.len()),
+        [] => String::new(),
+    }
+}
+
 /// Asks whether to save `files` of the work tree at `root`, which have unsaved edits that `act`
 /// (`Commit`) would not take, and runs `then` with whether they were, unless told to go back.
 /// One that can not be saved is an error to it.
@@ -163,12 +172,7 @@ pub(crate) fn ask_to_save(
     let handle = window.window_handle();
     let what = act.to_lowercase();
     let title = format!("Save unsaved edits before the {what}?");
-    let have = match files.as_slice() {
-        [file] => format!("{} has", file.display()),
-        [file, other] => format!("{} and {} have", file.display(), other.display()),
-        [file, rest @ ..] => format!("{} and {} more files have", file.display(), rest.len()),
-        [] => String::new(),
-    };
+    let have = have(&files);
     let detail = format!("{have} unsaved edits, which the {what} would not have.{also}");
     let answers = [
         &format!("Save and {act}"),
@@ -209,8 +213,9 @@ pub(crate) fn confirm_discard(
         (None, true) => ("Discard text not sent?", &["Discard", "Cancel"]),
         (None, false) => ("Discard the findings you chose?", &["Discard", "Cancel"]),
     };
+    let files = format!("{} unsaved edits, which closing loses.", have(&loss.files));
     let lost = [
-        (loss.files, "Closing loses the changes that were not saved."),
+        (!loss.files.is_empty(), files.as_str()),
         (loss.text, "Text not sent is lost."),
         (
             loss.findings,

@@ -25,7 +25,7 @@ use gpui::{
 
 use crate::branches::{GitChoice, Pick};
 use crate::chrome::PathText;
-use crate::code::{CodeView, RunTestAt};
+use crate::code::{CodeView, GoBeside, RunTestAt};
 use crate::conflicts::ConflictView;
 use crate::diff::{ChecksFinished, DiffView};
 use crate::findings::Found;
@@ -1243,15 +1243,11 @@ impl Workspace {
     /// What closing the window would lose: unsaved files; text not sent to GitHub or written
     /// for the agent; conflict choices not written; and the user's triage of findings.
     pub fn loss(&self, cx: &gpui::App) -> Loss {
-        let code = |view: &View| view.code().is_some();
-        let lost = self
-            .tabs()
-            .filter(|t| t.view.modified(cx))
-            .map(|t| code(&t.view))
-            .collect::<Vec<bool>>();
+        let code = self.tabs().filter_map(|t| t.view.code());
+        let mut others = self.tabs().filter(|t| t.view.code().is_none());
         Loss {
-            files: lost.contains(&true),
-            text: lost.contains(&false)
+            files: code.flat_map(|v| v.read(cx).all_unsaved(cx)).collect(),
+            text: others.any(|t| t.view.modified(cx))
                 || self.has_unposted(cx)
                 || self.new_pulls.values().any(|form| form.written(cx))
                 || self.new_issues.values().any(|form| form.written(cx))
@@ -2562,20 +2558,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
-        let find = |matches: &dyn Fn(&CodeView, &gpui::App) -> bool| {
-            self.find_tab(pane, cx, |view, cx| {
-                view.code().is_some_and(|v| {
-                    let v = v.read(cx);
-                    v.repo().root() == repo.root() && v.rev == rev && matches(v, cx)
-                })
-            })
-        };
-        // The tab with unsaved edits of the file, also when it shows another now. While moves are
-        // held it stays on that one.
-        let edited = (!self.holding)
-            .then(|| find(&|v, cx| v.keeps(&location.path, cx)))
-            .flatten();
-        let existing = edited.or_else(|| find(&|v, _| v.location.path == location.path));
+        let existing = self.tab_of(&repo, rev.as_deref(), &location.path, pane, cx);
         let (pane, index, id) = match existing {
             Some((pane, index, id, view)) => {
                 if self.holding {
@@ -2594,6 +2577,14 @@ impl Workspace {
                 (pane, index, id)
             }
             None => {
+                // A second copy would be without the edits, and saving it would lose them.
+                let kept = |pane| self.tab_of(&repo, rev.as_deref(), &location.path, pane, cx);
+                if rev.is_none()
+                    && let Some((.., view)) = pane.and_then(|_| kept(None))
+                    && (view.code()).is_some_and(|v| v.read(cx).keeps(&location.path, cx))
+                {
+                    return Err(crate::files::unsaved(&location.path));
+                }
                 let target = self.target_pane(pane)?;
                 let view = cx.new(|cx| match text {
                     Some(text) => CodeView::with_text(repo, rev, location, text, window, cx),
@@ -3356,6 +3347,77 @@ impl Workspace {
             this.run_test_here(Some(at.0), window, cx);
         })
         .detach();
+        cx.subscribe_in(view, window, Self::go_beside).detach();
+    }
+
+    /// Goes to a place asked for in `view` in the tab that keeps its file's unsaved edits.
+    fn go_beside(
+        &mut self,
+        view: &Entity<CodeView>,
+        asked: &GoBeside,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = view.read(cx).repo().root().to_path_buf();
+        let kept = self.find_tab(None, cx, |view, cx| {
+            view.code().is_some_and(|v| {
+                let v = v.read(cx);
+                v.rev.is_none() && v.repo().root() == root && v.keeps(&asked.to.path, cx)
+            })
+        });
+        let Some((pane, index, _, view)) = kept else {
+            return;
+        };
+        if let Some(view) = view.code() {
+            view.update(cx, |view, cx| match asked.through {
+                Some(last) => view.navigate_to(asked.to.clone(), last, window, cx),
+                None => view.open_file(&asked.to.path, window, cx),
+            });
+        }
+        self.activate(pane, index, window, cx);
+    }
+
+    /// Shows the tab of the work tree's file at `path` in pane `pane` (any when `None`), as it was
+    /// left. False without one.
+    pub(crate) fn show_open_file(
+        &mut self,
+        repo: &Repo,
+        rev: Option<&str>,
+        path: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((pane, index, _, view)) = self.tab_of(repo, rev, path, None, cx) else {
+            return false;
+        };
+        if let Some(view) = view.code() {
+            view.update(cx, |view, cx| view.open_file(path, window, cx));
+        }
+        self.activate(pane, index, window, cx);
+        true
+    }
+
+    /// The tab in pane `pane` (in any when `None`) of the file at `path` of `repo` at `rev`: the one
+    /// with its unsaved edits, also when it shows another now, else one that shows it.
+    fn tab_of(
+        &self,
+        repo: &Repo,
+        rev: Option<&str>,
+        path: &std::path::Path,
+        pane: Option<u64>,
+        cx: &gpui::App,
+    ) -> Option<(u64, usize, u64, View)> {
+        let find = |matches: &dyn Fn(&CodeView, &gpui::App) -> bool| {
+            self.find_tab(pane, cx, |view, cx| {
+                view.code().is_some_and(|v| {
+                    let v = v.read(cx);
+                    v.repo().root() == repo.root() && v.rev.as_deref() == rev && matches(v, cx)
+                })
+            })
+        };
+        // While moves are held a tab stays on the file it shows.
+        let edited = (!self.holding).then(|| find(&|v, cx| v.keeps(path, cx)));
+        (edited.flatten()).or_else(|| find(&|v, _| v.location.path == path))
     }
 
     /// Follows diff view `view`: what it asks for, and what the user does in it.
@@ -4159,7 +4221,9 @@ impl Workspace {
                 .filter_map(|t| t.view.code().cloned())
                 .collect();
             let loss = Loss {
-                files: !code.is_empty(),
+                files: (code.iter())
+                    .flat_map(|v| v.read(cx).all_unsaved(cx))
+                    .collect(),
                 text: kept.len() > code.len(),
                 findings: false,
             };

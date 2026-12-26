@@ -207,6 +207,11 @@ fn parts(path: &Path) -> (String, Option<String>) {
 }
 
 impl CodeView {
+    /// Whether choice `ix` is a file found by its name, and not a line of one.
+    pub(super) fn names_file(&self, ix: usize) -> bool {
+        self.finding && ix < self.name_matches
+    }
+
     /// The buttons choosing what counts as a match, each with its key.
     fn matching_part(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut now = self.matching;
