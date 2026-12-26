@@ -143,7 +143,10 @@ list in the palette (WORKSP-12):
   one checked out first and then by last commit, a remote's when no local branch has its name. A
   name typed that no branch has makes a branch at `HEAD`. Changes in the work tree carry over. When
   that would lose some, it asks to stash them first.
-- NewBranch asks for a name, and RenameBranch for a branch and its new name.
+- NewBranch asks for a name, and RenameBranch for a branch and its new name. Spaces typed in a new name
+  become dashes. A name git does not take (`branches::refuse_name`), or cannot keep with the branches there
+  (`refuse_taken`: `a/b` beside `a`), makes an entry that says so and cannot be chosen. The same is true of a
+  name typed in SwitchBranch and of a tag's.
 - DeleteBranch lists the local branches that are not checked out. One whose commits are all on
   another branch, a remote's, a tag, or `HEAD` is deleted at once, saying the commit it was at. For
   one with commits of its own it asks, saying how many.

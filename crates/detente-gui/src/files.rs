@@ -126,21 +126,27 @@ impl Change {
 }
 
 /// The entry that makes the change `change` gives for a path typed in the work tree at `root`, or
-/// says why it cannot be made. A path that ends in `/` has its name still to come.
+/// says why it cannot be made. A path that ends in `/` has its name still to come, unless it can be
+/// a folder's.
 fn typed(
     root: PathBuf,
     verb: &'static str,
     change: impl Fn(PathBuf) -> Option<Change> + 'static,
 ) -> Typed {
     Box::new(move |text| {
+        let to_come = text.ends_with('/');
         let path = match files::typed_path(text) {
-            _ if text.ends_with('/') => return None,
             Ok(path) => path,
+            Err(_) if to_come => return None,
             Err(why) => return Some(Entry::refused(why)),
         };
         let title = format!("{verb} {}", path.display());
         let change = change(path)?;
-        Some(match change.refused(&root) {
+        let refused = change.refused(&root);
+        if to_come && (refused.is_some() || !matches!(change, Change::Folder(_))) {
+            return None;
+        }
+        Some(match refused {
             Some(why) => Entry::refused(why),
             None => Entry::new(ChangeFiles(change), title, None),
         })

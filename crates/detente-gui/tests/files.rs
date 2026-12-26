@@ -227,6 +227,16 @@ fn the_box_for_a_path_stays_until_it_has_one(cx: &mut TestAppContext) {
     s.answer("src/new.rs");
     assert_eq!(s.notice(), "made src/new.rs");
 
+    // A folder's can end in a slash, which one there is only the start of.
+    s.on("src");
+    s.vcx.dispatch_action(detente_gui::NewFolder);
+    assert_eq!(s.typed(), "src/");
+    assert!(s.offered().is_empty());
+    s.vcx.simulate_input("more/");
+    assert_eq!(s.offered(), ["New folder src/more"]);
+    s.vcx.simulate_keystrokes("enter");
+    assert_eq!(s.notice(), "made src/more/");
+
     // So does the box for a name of anything else.
     s.vcx.dispatch_action(detente_gui::NewBranch);
     s.vcx.run_until_parked();
