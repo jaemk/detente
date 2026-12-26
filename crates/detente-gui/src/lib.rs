@@ -304,7 +304,8 @@ actions!(
         NextDeclaration,
         /// Go to the previous declaration a diff changes, across files.
         PreviousDeclaration,
-        /// Go to a pull request's next unresolved thread, across files (REVIEW-5).
+        /// Go to a pull request's next unresolved thread, across files, or only to those that
+        /// wait for you while those are listed (REVIEW-5).
         NextComment,
         /// Go to a pull request's previous unresolved thread, across files.
         PreviousComment,
@@ -483,6 +484,9 @@ actions!(
         ShowConversation,
         /// Show a pull request's threads in the side panel (REVIEW-5).
         ShowThreads,
+        /// List only the threads of a pull request that wait for your answer, or all of them
+        /// again (REVIEW-5).
+        ToggleWaitingThreads,
         /// Check out the shown pull request's branch (REVIEW-8).
         CheckOutPull,
         /// Check out the shown pull request's branch in a folder of its own, and show that (REVIEW-8).
@@ -1645,6 +1649,7 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
             vec![
                 MenuItem::action("Show Conversation", ShowConversation),
                 MenuItem::action("Show Threads", ShowThreads),
+                MenuItem::action("Only Threads Waiting for You", ToggleWaitingThreads),
                 MenuItem::action("Refresh Pull Request", RefreshPull),
                 MenuItem::separator(),
                 MenuItem::action("Comment on Lines", NewComment),

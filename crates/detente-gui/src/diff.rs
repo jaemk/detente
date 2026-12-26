@@ -76,6 +76,7 @@ mod waiting_runs;
 
 pub use crate::picker::{PeopleChange, Pick};
 pub use actions::{PullAction, checkout_branch};
+pub use conversation::ThreadsOf;
 pub(crate) use conversation::{GoTo, check_icon, check_rank, fold_heading, state_color};
 pub use declarations::{GoToChanged, ListChanged};
 pub use edit::SetPullBase;
@@ -4903,6 +4904,11 @@ impl Render for DiffView {
                 .on_action(cx.listener(|this, _: &crate::ShowThreads, window, cx| {
                     this.show_threads(true, window, cx)
                 }))
+                .on_action(
+                    cx.listener(|this, _: &crate::ToggleWaitingThreads, window, cx| {
+                        this.toggle_waiting_threads(window, cx)
+                    }),
+                )
                 .on_action(cx.listener(|this, _: &crate::CheckOutPull, _, cx| {
                     let result = this.check_out_pull(cx);
                     this.report(result, cx);

@@ -6507,8 +6507,97 @@ fn many_resolved_threads_are_listed_when_asked_for(cx: &mut TestAppContext) {
     let button = vcx.debug_bounds("resolved-threads").unwrap();
     vcx.simulate_click(button.center(), gpui::Modifiers::none());
     assert_eq!(listed(vcx), [0, 1, 2, 3, 4, 5, 6]);
-    vcx.update(|_, cx| diff.update(cx, |d, cx| d.set_unresolved_only(true, cx)));
+    let open = vcx.debug_bounds("conversation-open").unwrap();
+    vcx.simulate_click(open.center(), Modifiers::none());
     assert_eq!(listed(vcx), [6]);
-    vcx.run_until_parked();
     assert!(vcx.debug_bounds("resolved-threads").is_none());
+    let waiting = vcx.debug_bounds("conversation-waiting");
+    assert!(waiting.is_none(), "none waits, so it is not offered");
+}
+
+#[gpui::test]
+fn threads_that_wait_for_the_user_are_listed_and_stepped_through(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.author = Some("ann".into());
+    pull.viewer = Some(Person {
+        id: "U_1".into(),
+        login: "me".into(),
+    });
+    pull.threads = vec![
+        thread("b.rs", Side::Right, Some(1), "answered"),
+        thread("a.rs", Side::Right, Some(1), "mine"),
+        thread("a.rs", Side::Left, Some(1), "of others"),
+        thread("a.rs", Side::Right, Some(1), "done"),
+    ];
+    let mut answer = pull.threads[0].comments[0].clone();
+    (answer.id, answer.author) = ("C_answer".into(), Some("ann".into()));
+    for i in [0, 3] {
+        pull.threads[i].comments.push(answer.clone());
+    }
+    pull.threads[2].comments[0].author = Some("bob".into());
+    pull.threads[3].resolved = true;
+    let open = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: fork,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let listed = |vcx: &mut VisualTestContext| -> Vec<usize> {
+        vcx.run_until_parked();
+        let rows = (0..4).filter(|i| {
+            vcx.debug_bounds(format!("thread-link-{i}").leak())
+                .is_some()
+        });
+        rows.collect()
+    };
+    let step = |vcx: &mut VisualTestContext| {
+        vcx.simulate_keystrokes("f6");
+        vcx.run_until_parked();
+        vcx.update(|_, cx| diff.read(cx).path().display().to_string())
+    };
+    let click = |vcx: &mut VisualTestContext, name: &'static str| {
+        let at = vcx.debug_bounds(name).unwrap().center();
+        vcx.simulate_click(at, Modifiers::none());
+    };
+    assert_eq!(listed(vcx), [0, 1, 2, 3]);
+    click(vcx, "conversation-waiting");
+    assert_eq!(listed(vcx), [0]);
+    vcx.update(|window, cx| diff.read(cx).focus_handle(cx).focus(window, cx));
+    // Only b.rs has one: F6 stays there.
+    assert_eq!([step(vcx), step(vcx)], ["b.rs", "b.rs"]);
+    click(vcx, "conversation-open");
+    assert_eq!(listed(vcx), [0, 1, 2]);
+    assert_eq!([step(vcx), step(vcx)], ["a.rs", "a.rs"]);
+
+    // The action lists them in the threads panel, and all of them again.
+    let toggle = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| diff.read(cx).focus_handle(cx).focus(window, cx));
+        vcx.dispatch_action(detente_gui::ToggleWaitingThreads);
+    };
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(false, window, cx)));
+    toggle(vcx);
+    assert_eq!(listed(vcx), [0]);
+    assert!(vcx.debug_bounds("threads").is_some());
+    // Answered, none waits any more, and it says so.
+    let notice = vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            let threads = &mut d.pull.as_mut().unwrap().threads;
+            threads[0].comments[1].author = Some("me".into());
+            d.step_comment(1, window, cx);
+            d.notice.clone()
+        })
+    });
+    assert_eq!(notice.as_deref(), Some("no comment waits for you"));
+    assert_eq!(listed(vcx), [0; 0]);
+    toggle(vcx);
+    assert_eq!(listed(vcx), [0, 1, 2, 3]);
 }

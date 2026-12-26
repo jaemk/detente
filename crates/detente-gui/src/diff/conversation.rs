@@ -107,6 +107,35 @@ const SKIPPED_LISTED: usize = 2;
 /// The most passed checks the conversation lists without being asked to.
 const PASSED_LISTED: usize = 8;
 
+/// Which of a pull request's threads the panels list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThreadsOf {
+    #[default]
+    All,
+    Open,
+    /// Those that wait for the user ([`PullRequest::waits_for_viewer`]).
+    Waiting,
+}
+
+impl ThreadsOf {
+    /// Whether `thread` of `pull` is one of them.
+    fn has(self, pull: &PullRequest, thread: &ReviewThread) -> bool {
+        match self {
+            ThreadsOf::All => true,
+            ThreadsOf::Open => !thread.resolved,
+            ThreadsOf::Waiting => pull.waits_for_viewer(thread),
+        }
+    }
+
+    /// Those NextComment goes through while these are listed: never resolved ones.
+    fn stepped(self) -> Self {
+        match self {
+            ThreadsOf::Waiting => ThreadsOf::Waiting,
+            _ => ThreadsOf::Open,
+        }
+    }
+}
+
 /// A place in a pull request to go to once it is read.
 #[derive(Debug, Clone)]
 pub(crate) enum GoTo {
@@ -411,15 +440,21 @@ impl DiffView {
     }
 
     /// Goes to the unresolved thread `by` after the one last gone to, or after the cursor once
-    /// it moved, in [`Self::threads_order`] across files and around its ends (REVIEW-5).
+    /// it moved, in [`Self::threads_order`] across files and around its ends: of those that wait
+    /// for the user while only they are listed (REVIEW-5).
     pub fn step_comment(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pull) = &self.pull else {
             return;
         };
         let mut order = self.threads_order();
-        order.retain(|&i| !pull.threads[i].resolved);
+        let stepped = self.pr.threads_of.stepped();
+        order.retain(|&i| stepped.has(pull, &pull.threads[i]));
         if order.is_empty() {
-            self.say_done("no unresolved comments", cx);
+            let none = match stepped {
+                ThreadsOf::Waiting => "no comment waits for you",
+                _ => "no unresolved comments",
+            };
+            self.say_done(none, cx);
             return;
         }
         let shown = self.path().to_str().unwrap_or_default();
@@ -516,10 +551,64 @@ impl DiffView {
         Ok(())
     }
 
-    /// Whether the conversation panel lists only unresolved threads, or all of them.
-    pub fn set_unresolved_only(&mut self, only: bool, cx: &mut Context<Self>) {
-        self.pr.unresolved_only = only;
+    /// Lists only the threads `of` in the conversation and the threads panel.
+    pub fn list_threads_of(&mut self, of: ThreadsOf, cx: &mut Context<Self>) {
+        self.pr.threads_of = of;
         cx.notify();
+    }
+
+    /// Lists only the threads that wait for the user, in the threads panel unless the
+    /// conversation shows, or all of them again.
+    pub fn toggle_waiting_threads(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pr.threads_of == ThreadsOf::Waiting {
+            return self.list_threads_of(ThreadsOf::All, cx);
+        }
+        self.list_threads_of(ThreadsOf::Waiting, cx);
+        if !self.pr.conversation {
+            self.show_threads(true, window, cx);
+        }
+    }
+
+    /// The choices of which threads to list, each with how many there are, in the panel named
+    /// `panel`.
+    fn thread_choices(&self, pull: &PullRequest, panel: &str, cx: &Context<Self>) -> gpui::Div {
+        let chosen = self.pr.threads_of;
+        let choices = [
+            (ThreadsOf::All, "all", "All", "List every thread"),
+            (
+                ThreadsOf::Open,
+                "open",
+                "Open",
+                "List the unresolved threads",
+            ),
+            (
+                ThreadsOf::Waiting,
+                "waiting",
+                "Waiting for you",
+                "List the unresolved threads you are part of, or all of your own pull request, \
+                 where someone else wrote last",
+            ),
+        ];
+        let choices = choices.into_iter().filter_map(|(of, id, label, tip)| {
+            let count = pull.threads.iter().filter(|t| of.has(pull, t)).count();
+            if of == ThreadsOf::Waiting && count == 0 && chosen != of {
+                return None;
+            }
+            let id = format!("{panel}-{id}");
+            let selector = id.clone();
+            let button = Button::new(SharedString::from(id))
+                .debug_selector(move || selector)
+                .xsmall()
+                .map(|b| match of == chosen {
+                    true => b.secondary().selected(true),
+                    false => b.ghost(),
+                })
+                .label(format!("{label} ({count})"))
+                .tooltip(tip)
+                .on_click(cx.listener(move |this, _, _, cx| this.list_threads_of(of, cx)));
+            Some(button)
+        });
+        h_flex().flex_none().gap_0p5().children(choices)
     }
 
     /// Thread `i` in the conversation panel's list: where it is, its state, and who started it,
@@ -531,10 +620,8 @@ impl DiffView {
         under_file: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let thread = self.pull.as_ref()?.threads.get(i)?;
-        if self.pr.unresolved_only && thread.resolved {
-            return None;
-        }
+        let pull = self.pull.as_ref()?;
+        let thread = (pull.threads.get(i)).filter(|t| self.pr.threads_of.has(pull, t))?;
         let theme = cx.theme();
         let (muted, border, hover, warning, success, fg) = (
             theme.muted_foreground,
@@ -795,14 +882,23 @@ impl DiffView {
         .collect()
     }
 
-    /// The header's arrows to the previous and next unresolved comment, when there is one.
+    /// The header's arrows to the previous and next comment of [`Self::step_comment`], when there
+    /// is one.
     pub(super) fn comment_arrows(
         &self,
         pull: &PullRequest,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
-        let any = pull.threads.iter().any(|t| !t.resolved);
+        let stepped = self.pr.threads_of.stepped();
+        let any = pull.threads.iter().any(|t| stepped.has(pull, t));
         let context = Some(crate::DIFF_CONTEXT);
+        let (previous, next) = match stepped {
+            ThreadsOf::Waiting => (
+                "Previous comment waiting for you",
+                "Next comment waiting for you",
+            ),
+            _ => ("Previous comment", "Next comment"),
+        };
         any.then(|| {
             h_flex()
                 .child(
@@ -810,7 +906,7 @@ impl DiffView {
                         .ghost()
                         .xsmall()
                         .icon(IconName::ChevronUp)
-                        .tooltip_with_action("Previous comment", &crate::PreviousComment, context)
+                        .tooltip_with_action(previous, &crate::PreviousComment, context)
                         .on_click(
                             cx.listener(|this, _, window, cx| this.step_comment(-1, window, cx)),
                         ),
@@ -820,7 +916,7 @@ impl DiffView {
                         .ghost()
                         .xsmall()
                         .icon(IconName::ChevronDown)
-                        .tooltip_with_action("Next comment", &crate::NextComment, context)
+                        .tooltip_with_action(next, &crate::NextComment, context)
                         .on_click(
                             cx.listener(|this, _, window, cx| this.step_comment(1, window, cx)),
                         ),
@@ -849,8 +945,7 @@ impl DiffView {
     pub(crate) fn threads_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pull = self.pull.as_ref().filter(|_| self.pr.threads_open)?;
         let count = pull.threads.len();
-        let open = pull.threads.iter().filter(|t| !t.resolved).count();
-        let only = self.pr.unresolved_only;
+        let of = self.pr.threads_of;
         // Each file under its path.
         let order = self.threads_order();
         let mut rows = Vec::new();
@@ -865,7 +960,7 @@ impl DiffView {
                 let shown = pull
                     .threads
                     .iter()
-                    .filter(|t| t.path == path && !(self.pr.unresolved_only && t.resolved))
+                    .filter(|t| t.path == path && of.has(pull, t))
                     .count();
                 let theme = cx.theme();
                 rows.push(
@@ -890,11 +985,7 @@ impl DiffView {
         let empty = rows.is_empty();
         let theme = cx.theme();
         let (muted, border, fg) = (theme.muted_foreground, theme.border, theme.foreground);
-        let filter = Button::new("threads-unresolved-only")
-            .ghost()
-            .xsmall()
-            .label(if only { "Show all" } else { "Unresolved only" })
-            .on_click(cx.listener(move |this, _, _, cx| this.set_unresolved_only(!only, cx)));
+        let choices = (count > 0).then(|| self.thread_choices(pull, "threads", cx));
         let outdated = self.outdated_open().len();
         let resolve = (outdated > 0).then(|| {
             Button::new("resolve-outdated")
@@ -916,7 +1007,9 @@ impl DiffView {
                 .debug_selector(|| "threads".into())
                 .child(
                     h_flex()
-                        .gap_2()
+                        .flex_wrap()
+                        .gap_x_2()
+                        .gap_y_1()
                         .p_2()
                         .border_b_1()
                         .border_color(border)
@@ -927,17 +1020,8 @@ impl DiffView {
                                 .text_color(fg)
                                 .child("Threads"),
                         )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(format!("{open} open of {count}")),
-                        )
-                        .children(resolve)
-                        .child(filter),
+                        .children(choices)
+                        .children(resolve),
                 )
                 .child(
                     v_flex()
@@ -956,6 +1040,7 @@ impl DiffView {
                                 }
                                 true if unread => "The threads were not read.",
                                 true => "no threads",
+                                false if of == ThreadsOf::Waiting => "no thread waits for you",
                                 false => "no unresolved threads",
                             };
                             d.child(div().text_sm().text_color(muted).child(none))
@@ -988,7 +1073,7 @@ impl DiffView {
         let done =
             |thread: &ReviewThread| thread.resolved && !self.pr.panel_threads.contains(&thread.id);
         let done_count = pull.threads.iter().filter(|t| done(t)).count();
-        let fold_done = done_count > RESOLVED_LISTED && !self.pr.unresolved_only;
+        let fold_done = done_count > RESOLVED_LISTED && self.pr.threads_of == ThreadsOf::All;
         let hide_done = fold_done && !self.pr.resolved_shown;
         let links: Vec<_> = (0..count)
             .filter(|&i| !(hide_done && done(&pull.threads[i])))
@@ -1261,32 +1346,25 @@ impl DiffView {
             let rows = v_flex().debug_selector(|| "people".into()).gap_1();
             card(rows.children(people))
         });
-        let open = pull.threads.iter().filter(|t| !t.resolved).count();
-        let only = self.pr.unresolved_only;
         let threads = (count > 0).then(|| {
             let folded = is_folded(Section::Threads);
             let links = if folded { Vec::new() } else { links };
-            let filter = Button::new("unresolved-only")
-                .ghost()
-                .xsmall()
-                .label(if only { "Show all" } else { "Unresolved only" })
-                .on_click(cx.listener(move |this, _, _, cx| this.set_unresolved_only(!only, cx)));
             card(v_flex())
                 .gap_1()
                 .child(
                     h_flex()
-                        .gap_2()
+                        .flex_wrap()
+                        .gap_x_2()
+                        .gap_y_1()
                         .child(fold_heading(Section::Threads, folded, cx))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(format!("{open} open of {count}")),
-                        )
-                        .children((!folded).then_some(filter)),
+                        .child(match folded {
+                            true => {
+                                let open = pull.threads.iter().filter(|t| !t.resolved).count();
+                                let counted = format!("{open} open of {count}");
+                                div().text_xs().text_color(muted).child(counted)
+                            }
+                            false => self.thread_choices(pull, "conversation", cx),
+                        }),
                 )
                 .children(links)
                 .children(done_button.filter(|_| !folded).map(|b| h_flex().child(b)))

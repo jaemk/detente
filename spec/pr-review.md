@@ -519,8 +519,14 @@ down, enter, tab, and escape act on the list only while it shows, and a click ta
 (`crates/detente-gui/src/complete.rs`, `crates/detente-gui/tests/pulls.rs`).
 
 Built: the panel lists the review threads (where, the first author and comment line, its state:
-open, outdated, or resolved, pending when it has a pending comment, its comment count, and the
-count open), and Unresolved only leaves out resolved ones. More than 5 resolved ones not open there
+open, outdated, or resolved, pending when it has a pending comment, and its comment count). Over them
+are the choices All, Open, and Waiting for you, each with how many there are (`ThreadsOf`). A thread
+waits for the user while it is unresolved, they wrote in it or opened the pull request, and its last
+comment is someone else's; their own answers not sent or in the pending review count
+(`PullRequest::waits_for_viewer`). The choice is offered only when a thread waits.
+ToggleWaitingThreads (in the Pull Request menu and the palette) turns it on and off, showing the
+Threads panel when neither panel is (`threads_that_wait_for_the_user_are_listed_and_stepped_through`).
+More than 5 resolved ones not open there
 are left out until Show N resolved is clicked. The description, checks, threads, and the timeline
 are cards under bold headings on a tinted panel, so the areas tell apart, as are who reviews it and
 its labels (REVIEW-2). A click on a heading but the timeline's folds the section to that line,
@@ -553,8 +559,8 @@ closes when the thread is closed. Go to code shows its file at its first line, e
 thread and the file when collapsed, and gives the diff the focus
 (`crates/detente-gui/tests/pulls.rs`). NextComment and PreviousComment (f6, shift-f6, or the
 arrows by the header's Threads button) go to the unresolved threads in the panel's order, across
-files and around its ends, from the one last gone to or from the cursor once it moved
-(`DiffView::step_comment`). The timeline is REVIEW-2's. ReplyToThread (`r`) and ResolveThread
+files and around its ends, from the one last gone to or from the cursor once it moved, and only to
+those that wait for the user while they are listed (`DiffView::step_comment`). The timeline is REVIEW-2's. ReplyToThread (`r`) and ResolveThread
 (`shift-r`, which unresolves a resolved one) act on the thread at the cursor: the first of those
 on its line, else the one last gone to while the cursor is where that left it. Their keys apply in
 the diff only while no box in it has the focus (`DIFF_ROWS_CONTEXT`). ResolveOutdatedThreads, or

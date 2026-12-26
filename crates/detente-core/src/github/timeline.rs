@@ -227,7 +227,7 @@ fn short(oid: &str) -> &str {
 }
 
 /// The login in `name`, "login" or "login (Name)".
-fn login(name: &str) -> &str {
+pub(super) fn login(name: &str) -> &str {
     name.split_once(" (").map_or(name, |(login, _)| login)
 }
 

@@ -184,7 +184,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-shift-down` | `NextDeclaration` | Go to the next declaration a diff changes, across files. |
 | `alt-shift-up` | `PreviousDeclaration` | Go to the previous declaration a diff changes, across files. |
 | `secondary-shift-o` | `ChangedDeclarations` | List the functions, types, and other declarations a diff changes, in all of its files, in a picker. |
-| `f6` | `NextComment` | Go to a pull request's next unresolved thread, across files. |
+| `f6` | `NextComment` | Go to a pull request's next unresolved thread, across files, or only to those that wait for you while those are listed. |
 | `shift-f6` | `PreviousComment` | Go to a pull request's previous unresolved thread, across files. |
 | `f4` | `NextCommit` | Go to the next commit from a commit's diff, or a pull request's to its next one. |
 | `shift-f4` | `PreviousCommit` | Go to the previous commit from a commit's diff, or a pull request's to its last one. |
@@ -518,7 +518,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `[ m` | `PreviousDeclaration` | Go to the previous declaration a diff changes, across files. |
 | `] f` | `NextFile` | Show the next file of a diff. |
 | `[ f` | `PreviousFile` | Show the previous file of a diff. |
-| `] t` | `NextComment` | Go to a pull request's next unresolved thread, across files. |
+| `] t` | `NextComment` | Go to a pull request's next unresolved thread, across files, or only to those that wait for you while those are listed. |
 | `[ t` | `PreviousComment` | Go to a pull request's previous unresolved thread, across files. |
 | `] d` | `NextProblem` | Go to the next error or warning the language servers reported, across the work tree's files, or in a diff, on the shown file's rows. |
 | `[ d` | `PreviousProblem` | Go to the previous error or warning. |
@@ -777,4 +777,5 @@ These are in the menus or the command palette, and can be given keys.
 | `SuggestChange` | Suggest other text for the lines the new comment box is on. |
 | `ToggleBlame` | Show beside the shown file's lines the date and author of the commit each last changed in, or stop showing them; clicking one shows that commit. |
 | `TogglePullServer` | Start a language server on the shown pull request's code, checked out beside the work tree, or stop it. |
+| `ToggleWaitingThreads` | List only the threads of a pull request that wait for your answer, or all of them again. |
 | `vim::CommentLines` | Comment out the cursor's line and the count's after it, or back in (`gcc`). |
