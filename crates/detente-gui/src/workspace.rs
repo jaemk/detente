@@ -4644,7 +4644,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_tree_file(path, Some(Direction::Row), None, window, cx);
+        self.open_tree_file(path, None, Some(Direction::Row), None, window, cx);
     }
 
     /// Runs `open` with a new pane to the right of the focused one, or below it for
@@ -5954,7 +5954,14 @@ impl Render for Workspace {
                     true => Direction::Column,
                     false => Direction::Row,
                 });
-                this.open_tree_file(open.path.clone(), side, open.at, window, cx)
+                this.open_tree_file(
+                    open.path.clone(),
+                    open.of.clone(),
+                    side,
+                    open.at,
+                    window,
+                    cx,
+                )
             }))
             .on_action(cx.listener(|this, _: &crate::NewFile, window, cx| {
                 this.ask_files(crate::files::Ask::File, window, cx)

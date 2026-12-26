@@ -829,6 +829,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Amend replaced another commit than the one it was ticked for when one was made meanwhile, as in a terminal, with
   the message of the first. It is off again then.
 - With vim mode, the keys typed right after `:e FILE` went into the file shown before.
+- With vim mode, `:e`, `:sp`, and `:vs` could open the file of that name in the repository of the tab shown before.
+- A vim macro goes on in the file it opens, or closes to, and ends when a command fails there. While one is recorded
+  the status line says so.
+- `3R` puts in again only what was typed in one place, `3.` before any change does nothing, and `:2,5>` leaves the
+  cursor on the last line.
 - With vim mode, `/` in the file tree did nothing, so that what was typed after it renamed files or moved them to the
   trash. It searches the repository.
 - `escape` in the finder while it still searched ended the search only. It closes the finder.

@@ -121,6 +121,7 @@ impl CodeView {
         let Some(edit) = edit else {
             return false;
         };
+        self.vim_closes_line(selected.start, &edit);
         self.replace_span(&text, edit.range, &edit.text, window, cx);
         self.editor.update(cx, |state, cx| {
             state.set_selected_range_with_direction(edit.cursor..edit.cursor, false, cx);

@@ -3,13 +3,14 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Weak;
 
 use detente_core::navigate::Location;
 use detente_core::vim;
 use gpui::base::input::RopeExt;
 use gpui::{Context, WeakEntity, Window};
 
-use super::{Pending, Register, Search, from_root};
+use super::{Pending, Played, Register, Search, from_root};
 use crate::code::CodeView;
 
 /// How many texts typed in each box are kept.
@@ -35,6 +36,12 @@ pub struct Shared {
     pub macros: HashMap<char, Vec<gpui::Keystroke>>,
     /// The register of the last macro played, for `@@`.
     pub last_macro: Option<char>,
+    /// The macro being recorded, in whichever file is typed in: its register and the keys so far.
+    pub recording: Option<(char, Vec<gpui::Keystroke>)>,
+    /// The keys being typed for `@` and `.`: a macro's wait for those of what it plays, the last.
+    pub(super) played: Vec<Played>,
+    /// Held while [`Shared::played`] are typed.
+    pub(super) typing: Weak<()>,
     /// The keys of the last change, which `.` types again.
     pub last_change: Vec<gpui::Keystroke>,
     /// The last search, for `n` and `N`.
@@ -51,6 +58,11 @@ pub struct Shared {
 impl gpui::Global for Shared {}
 
 impl Shared {
+    /// Whether `@` or `.` is typing keys: not once the window it typed them in is closed.
+    pub(super) fn playing(&self) -> bool {
+        !self.played.is_empty() && self.typing.strong_count() > 0
+    }
+
     fn typed(&mut self, ex: bool) -> &mut Vec<String> {
         match ex {
             true => &mut self.commands,

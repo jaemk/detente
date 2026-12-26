@@ -14,6 +14,7 @@ use gpui::component::input::{
 };
 use gpui::{Action, App, Context, Entity, KeyBinding, Window, actions, prelude::*};
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
 use crate::code::CodeView;
 
@@ -1106,8 +1107,6 @@ pub struct Vim {
     pub recording: Vec<gpui::Keystroke>,
     /// Whether the text changed while [`Vim::recording`] was typed.
     pub edited: bool,
-    /// The keys being typed for `@` and `.`: a macro's wait for those of what it plays, the last.
-    pub played: Vec<Played>,
     /// The shown file's changes.
     pub history: History,
     /// The changes of the files navigated away from, by path.
@@ -1119,8 +1118,6 @@ pub struct Vim {
     /// Set by `ctrl-o` in insert mode: false until that key is done, then true until the
     /// command after it is, when insert mode returns.
     pub insert_once: Option<bool>,
-    /// The macro being recorded: its register and the keys so far.
-    pub macro_keys: Option<(char, Vec<gpui::Keystroke>)>,
     /// In replace mode, what it typed since it started, which backspace takes back.
     pub replacing: Option<Vec<Replaced>>,
     /// Replace mode entered with a count: how many more times, and the byte it started at.
@@ -1813,6 +1810,25 @@ impl CodeView {
         }
     }
 
+    /// Before `edit` puts a closing bracket where the indentation of the line up to byte `at` was:
+    /// the lines that `2o` adds get the bracket's indentation too.
+    pub(crate) fn vim_closes_line(&mut self, at: usize, edit: &vim::Edit) {
+        let insert = self.vim.insert_times.as_mut();
+        let Some(insert) = insert.filter(|insert| insert.at == at && edit.range.end == at) else {
+            return;
+        };
+        let blank = |c| c == ' ' || c == '\t';
+        let indent = &edit.text[..edit.text.len() - edit.text.trim_start_matches(blank).len()];
+        insert.at = edit.range.start + indent.len();
+        insert.text.replace_range(edit.range.clone(), indent);
+        if !insert.line.is_empty() {
+            insert
+                .line
+                .truncate(insert.line.trim_end_matches(blank).len());
+            insert.line.push_str(indent);
+        }
+    }
+
     /// Types what was typed since insert mode was entered with a count again; as in vim, not when
     /// the cursor was moved to another place in it.
     fn vim_insert_times_done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2153,7 +2169,7 @@ impl CodeView {
         }
         .copied();
         if start.is_none() && !matches!(fold, Fold::CloseAll | Fold::OpenAll) {
-            self.vim_fail("no fold here");
+            self.vim_fail("no fold here", cx);
             cx.notify();
             return;
         }
@@ -2361,7 +2377,7 @@ impl CodeView {
             },
             (true, None) => {
                 (self.vim.count, self.vim.operator) = (None, None);
-                return self.vim_fail("no search to repeat");
+                return self.vim_fail("no search to repeat", cx);
             }
         };
         self.vim_searched(search, cx);
@@ -2396,7 +2412,7 @@ impl CodeView {
         match compiled {
             Ok(Some(search)) => return Some(search),
             Ok(None) => {}
-            Err(why) => self.vim_fail(why),
+            Err(why) => self.vim_fail(why, cx),
         }
         self.vim.operator = None;
         cx.notify();
@@ -2420,7 +2436,7 @@ impl CodeView {
         let found = vim::search_count(&text, from, &pattern, forward, count);
         let Some(to) = found else {
             self.vim.operator = None;
-            self.vim_fail(format!("not found: {}", search.pattern));
+            self.vim_fail(format!("not found: {}", search.pattern), cx);
             cx.notify();
             return;
         };
@@ -2447,7 +2463,7 @@ impl CodeView {
         let (text, at) = self.vim_at(cx);
         let Some((start, word)) = vim::word_at(&text, at) else {
             (self.vim.count, self.vim.operator) = (None, None);
-            self.vim_fail("no word at the cursor");
+            self.vim_fail("no word at the cursor", cx);
             cx.notify();
             return;
         };
@@ -2484,7 +2500,7 @@ impl CodeView {
             return;
         }
         let Some(found) = vim::match_near(&text, at, &pattern, forward, count) else {
-            self.vim_fail(format!("not found: {}", search.pattern));
+            self.vim_fail(format!("not found: {}", search.pattern), cx);
             cx.notify();
             return;
         };
@@ -2590,7 +2606,7 @@ impl CodeView {
             return;
         }
         if let Some(why) = self.read_only() {
-            self.vim_fail(why);
+            self.vim_fail(why, cx);
             cx.notify();
             return;
         }
@@ -2625,7 +2641,11 @@ impl CodeView {
             return;
         };
         let (text, at) = self.vim_at(cx);
-        let Some(typed) = text.get(start..at).filter(|typed| !typed.is_empty()) else {
+        // As in insert mode, not when the cursor was moved to another place in it.
+        let replaced = self.vim.replacing.as_deref().unwrap_or_default();
+        let typed = (text.get(start..at))
+            .filter(|typed| !typed.is_empty() && typed_through(&text, start, replaced) == Some(at));
+        let Some(typed) = typed else {
             return;
         };
         let new = typed.repeat(times);
@@ -2785,7 +2805,7 @@ impl CodeView {
         let count = self.vim.count.take();
         let waiting = self.vim.operator.take();
         if let Some(why) = self.read_only().filter(|_| operator.edits()) {
-            self.vim_fail(why);
+            self.vim_fail(why, cx);
             cx.notify();
             return;
         }
@@ -2829,7 +2849,7 @@ impl CodeView {
         self.vim.operator = None;
         self.vim.visual = None;
         if let Some(why) = self.read_only().filter(|_| operator.edits()) {
-            self.vim_fail(why);
+            self.vim_fail(why, cx);
             cx.notify();
             return;
         }
@@ -3052,7 +3072,7 @@ impl CodeView {
         self.vim.operator = None;
         let count = self.vim.count.take();
         if let Some(why) = self.read_only() {
-            self.vim_fail(why);
+            self.vim_fail(why, cx);
             cx.notify();
             return;
         }
@@ -3163,7 +3183,7 @@ impl CodeView {
     /// Types the text of register `name` at the cursor, in replace mode over the characters there.
     fn vim_insert_register(&mut self, name: char, window: &mut Window, cx: &mut Context<Self>) {
         let Some(register) = self.vim_register(Some(name), cx) else {
-            return self.vim_fail(format!("register {name} is empty"));
+            return self.vim_fail(format!("register {name} is empty"), cx);
         };
         let new = register.text;
         let mut range = self.editor.read(cx).selected_range();
@@ -3209,16 +3229,19 @@ impl CodeView {
         let name = self.vim.register.take();
         if let Some(why) = self.read_only() {
             self.vim.visual = None;
-            self.vim_fail(why);
+            self.vim_fail(why, cx);
             cx.notify();
             return;
         }
         let Some(register) = self.vim_register(name, cx) else {
             self.vim.visual = None;
-            self.vim_fail(match name {
-                Some(name) => format!("register {name} is empty"),
-                None => "nothing to put".into(),
-            });
+            self.vim_fail(
+                match name {
+                    Some(name) => format!("register {name} is empty"),
+                    None => "nothing to put".into(),
+                },
+                cx,
+            );
             cx.notify();
             return;
         };
@@ -3381,16 +3404,16 @@ impl CodeView {
             let name = match (chars.next(), chars.next()) {
                 (Some(name), None) if name.is_ascii_alphanumeric() || name == '@' => name,
                 _ => {
-                    self.vim_fail(format!("not a register: {key}"));
+                    self.vim_fail(format!("not a register: {key}"), cx);
                     return true;
                 }
             };
             match pending {
                 Pending::Play(count) => self.vim_play_macro(name, count, window, cx),
-                _ if name == '@' => self.vim_fail("not a register: @"),
+                _ if name == '@' => self.vim_fail("not a register: @", cx),
                 _ => {
-                    self.vim.macro_keys = Some((name, Vec::new()));
-                    self.status = format!("recording @{name}");
+                    cx.global_mut::<Shared>().recording = Some((name, Vec::new()));
+                    self.status.clear();
                 }
             }
             return true;
@@ -3414,7 +3437,7 @@ impl CodeView {
                 }
                 _ => {
                     self.vim.operator = None;
-                    self.vim_fail(format!("not a character: {key}"));
+                    self.vim_fail(format!("not a character: {key}"), cx);
                 }
             }
             return true;
@@ -3422,7 +3445,7 @@ impl CodeView {
         if let Pending::Replace(count) = pending {
             match (chars.next(), chars.next()) {
                 (Some(with), None) => self.vim_replace(with, count, window, cx),
-                _ => self.vim_fail(format!("not a character: {key}")),
+                _ => self.vim_fail(format!("not a character: {key}"), cx),
             }
             return true;
         }
@@ -3440,14 +3463,14 @@ impl CodeView {
                         _ => self.vim_insert_register(name, window, cx),
                     }
                 }
-                _ => self.vim_fail(format!("not a register: {key}")),
+                _ => self.vim_fail(format!("not a register: {key}"), cx),
             }
             return true;
         }
         let jump = pending != Pending::SetMark && matches!(key, "'" | "`");
         let known = |c: &char| c.is_alphabetic() || jump;
         let (Some(mark), None) = (chars.next().filter(known), chars.next()) else {
-            self.vim_fail(format!("not a mark: {key}"));
+            self.vim_fail(format!("not a mark: {key}"), cx);
             return true;
         };
         self.vim_sync(cx);
@@ -3480,7 +3503,7 @@ impl CodeView {
             false => self.marked(mark, cx),
         };
         let Some(to) = to.cloned() else {
-            self.vim_fail(format!("mark {mark} is not set"));
+            self.vim_fail(format!("mark {mark} is not set"), cx);
             return true;
         };
         // A mark is a jump. One in another file shows that file.
@@ -3554,7 +3577,7 @@ impl CodeView {
         let Some((target, forward, till)) = self.vim.find else {
             self.vim.count = None;
             self.vim.operator = None;
-            self.vim_fail("no f, F, t, or T to repeat");
+            self.vim_fail("no f, F, t, or T to repeat", cx);
             cx.notify();
             return;
         };
@@ -3619,7 +3642,7 @@ impl CodeView {
     pub fn vim_reselect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.count = None;
         let Some(last) = self.vim.history.last_visual else {
-            self.vim_fail("no visual selection to select again");
+            self.vim_fail("no visual selection to select again", cx);
             cx.notify();
             return;
         };
@@ -3635,10 +3658,17 @@ impl CodeView {
         self.vim_go(&text, head, window, cx);
     }
 
+    /// What the status line says while a macro is recorded.
+    pub fn vim_recording(&self, cx: &App) -> Option<String> {
+        let shared = cx.try_global::<Shared>().filter(|_| self.vim_on(cx))?;
+        let (name, _) = shared.recording.as_ref()?;
+        Some(format!("recording @{name}"))
+    }
+
     /// Starts recording a macro, waiting for its register; while one is recorded, stops (`q`).
     pub fn vim_record_macro(&mut self, cx: &mut Context<Self>) {
         self.vim.count = None;
-        match self.vim.macro_keys.take() {
+        match cx.global_mut::<Shared>().recording.take() {
             Some((name, mut keys)) => {
                 // Without the `q` that stops it.
                 keys.pop();
@@ -3652,16 +3682,17 @@ impl CodeView {
 
     /// Adds `keystroke` to the macro being recorded, unless `@` or `.` types it: they type it again
     /// when the macro is played.
-    pub(crate) fn vim_macro_key(&mut self, keystroke: &gpui::Keystroke) {
-        if self.vim.played.is_empty()
-            && let Some((_, keys)) = &mut self.vim.macro_keys
+    pub(crate) fn vim_macro_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut App) {
+        let shared = cx.global_mut::<Shared>();
+        if !shared.playing()
+            && let Some((_, keys)) = &mut shared.recording
         {
             keys.push(keystroke.clone());
         }
     }
 
     /// Types the keys of macro `name` (`@` for the last one played), `count` times.
-    fn vim_play_macro(
+    pub fn vim_play_macro(
         &mut self,
         name: char,
         count: Option<usize>,
@@ -3671,13 +3702,13 @@ impl CodeView {
         let name = match (name, cx.global::<Shared>().last_macro) {
             ('@', Some(last)) => last,
             ('@', None) => {
-                self.vim_fail("no macro played yet");
+                self.vim_fail("no macro played yet", cx);
                 return;
             }
             (name, _) => name,
         };
         let Some(keys) = cx.global::<Shared>().macros.get(&name).cloned() else {
-            self.vim_fail(format!("no macro in @{name}"));
+            self.vim_fail(format!("no macro in @{name}"), cx);
             return;
         };
         cx.global_mut::<Shared>().last_macro = Some(name);
@@ -3696,54 +3727,58 @@ impl CodeView {
         if keys.is_empty() {
             return;
         }
-        let depth = self.vim.played.last().map_or(1, |outer| outer.depth + 1);
+        let shared = cx.global_mut::<Shared>();
+        let playing = shared.playing();
+        if !playing {
+            shared.played.clear();
+        }
+        let depth = shared.played.last().map_or(1, |outer| outer.depth + 1);
         if depth > MAX_DEPTH {
-            self.vim_fail(format!(
-                "macros stopped after playing one another {MAX_DEPTH} times"
-            ));
+            self.vim_fail(
+                format!("macros stopped after playing one another {MAX_DEPTH} times"),
+                cx,
+            );
             return;
         }
-        let typing = !self.vim.played.is_empty();
         // One that ends in this is done, so a macro that plays itself last does not pile up.
-        self.vim.played.pop_if(|outer| outer.done());
-        self.vim.played.push(Played {
+        shared.played.pop_if(|outer| outer.done());
+        shared.played.push(Played {
             keys,
             next: 0,
             times,
             repeat,
             depth,
         });
-        if !typing {
-            type_played(cx.entity().downgrade(), window, cx);
+        if !playing {
+            let typing = Rc::new(());
+            shared.typing = Rc::downgrade(&typing);
+            type_played(cx.entity().downgrade(), typing, window, cx);
         }
     }
 
-    /// The next key `@` or `.` types.
-    fn vim_next_key(&mut self) -> Option<gpui::Keystroke> {
-        while self.vim.played.pop_if(|played| played.done()).is_some() {}
-        let played = self.vim.played.last_mut()?;
-        if played.next == played.keys.len() {
-            played.next = 0;
-            played.times -= 1;
-        }
-        played.next += 1;
-        played.keys.get(played.next - 1).cloned()
+    /// Whether the keys typed go to this view's text or the box of a search or an ex command, and
+    /// so into the macro being recorded.
+    pub(crate) fn vim_hears(&self, window: &Window, cx: &App) -> bool {
+        let editor = gpui::Focusable::focus_handle(self.editor.read(cx), cx);
+        let typed = gpui::Focusable::focus_handle(self.vim_search.read(cx), cx);
+        editor.is_focused(window) || typed.is_focused(window)
     }
 
     /// Whether `.` is typing the last change's keys.
-    fn vim_repeating(&self) -> bool {
-        self.vim.played.iter().any(|played| played.repeat)
+    fn vim_repeating(&self, cx: &App) -> bool {
+        let shared = cx.global::<Shared>();
+        shared.playing() && shared.played.iter().any(|played| played.repeat)
     }
 
     /// A command failed, for `why`: as in vim, what `@` or `.` was still to type is not typed.
-    fn vim_fail(&mut self, why: impl Into<String>) {
+    fn vim_fail(&mut self, why: impl Into<String>, cx: &mut App) {
         self.status = why.into();
-        self.vim.played.clear();
+        cx.global_mut::<Shared>().played.clear();
     }
 
     /// A command failed where vim beeps: [`CodeView::vim_fail`] with nothing said.
     fn vim_beep(&mut self, cx: &mut Context<Self>) {
-        self.vim.played.clear();
+        cx.global_mut::<Shared>().played.clear();
         cx.notify();
     }
 
@@ -3794,7 +3829,7 @@ impl CodeView {
             Ok(ex) => ex,
             Err(why) => {
                 if !typed.trim().is_empty() {
-                    self.vim_fail(why);
+                    self.vim_fail(why, cx);
                 }
                 cx.notify();
                 return;
@@ -3815,7 +3850,7 @@ impl CodeView {
                 let text = self.editor.read(cx).text().to_string();
                 match self.vim_ex_lines(&text, Some((line, line)), false, cx) {
                     Ok((line, _)) => self.vim_ex_go(&text, line, None, window, cx),
-                    Err(why) => self.vim_fail(why),
+                    Err(why) => self.vim_fail(why, cx),
                 }
             }
             vim::Ex::Undo { redo } => self.vim_undo(redo, window, cx),
@@ -3888,7 +3923,7 @@ impl CodeView {
             | vim::Ex::Sort { .. }
             | vim::Ex::DeleteMatching { .. } => {
                 if let Err(why) = self.vim_line_command(ex, window, cx) {
-                    self.vim_fail(why);
+                    self.vim_fail(why, cx);
                 }
             }
         }
@@ -3962,8 +3997,15 @@ impl CodeView {
                 self.vim.recording.clear();
                 let at = self.vim_at(cx).1;
                 self.vim_operate_times((operator, times), &text, range, true, window, cx);
-                if operator == Operator::Yank {
-                    self.vim_go(&text, at, window, cx);
+                match operator {
+                    Operator::Yank => self.vim_go(&text, at, window, cx),
+                    Operator::Indent | Operator::Outdent => {
+                        let text = self.editor.read(cx).text().to_string();
+                        let start = vim::line_place(&text, last, 0).unwrap_or(0);
+                        let to = vim::apply(&text, start, Motion::FirstNonBlank, None);
+                        self.vim_go(&text, to, window, cx);
+                    }
+                    _ => {}
                 }
                 return Ok(());
             }
@@ -4112,7 +4154,7 @@ impl CodeView {
     fn vim_reload(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.modified(cx) {
             if !force {
-                self.vim_fail("unsaved edits; :e! drops them");
+                self.vim_fail("unsaved edits; :e! drops them", cx);
                 return;
             }
             self.reload_text(self.saved.clone(), window, cx);
@@ -4137,7 +4179,7 @@ impl CodeView {
         match named {
             _ if self.scratch => self.status = "the result editor has no other files".into(),
             Some((name, line)) => self.vim_open(&name, line, None, window, cx),
-            None => self.vim_fail("no file named at the cursor"),
+            None => self.vim_fail("no file named at the cursor", cx),
         }
         cx.notify();
     }
@@ -4161,8 +4203,10 @@ impl CodeView {
             .filter_map(|dir| from_root(&root, dir, typed))
             .collect();
         let missing = format!("no file {typed}");
+        let of = Some((root.clone(), self.rev.clone()));
         let open = move |path| crate::OpenFromTree {
             path,
+            of,
             beside: split.is_some(),
             down: split == Some(true),
             at: line.map(|line| (line, 0)),
@@ -4170,7 +4214,7 @@ impl CodeView {
         let Some(rev) = self.rev.clone() else {
             match named.into_iter().find(|path| root.join(path).is_file()) {
                 Some(path) => window.dispatch_action(Box::new(open(path)), cx),
-                None => self.vim_fail(missing),
+                None => self.vim_fail(missing, cx),
             }
             return;
         };
@@ -4213,7 +4257,7 @@ impl CodeView {
     fn vim_quit(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(why) = self.vim_kept(cx) {
             if !force {
-                self.vim_fail(why);
+                self.vim_fail(why, cx);
                 return;
             }
             self.drop_shown(window, cx);
@@ -4224,7 +4268,7 @@ impl CodeView {
         };
         self.open_file(&path, window, cx);
         if let Some(why) = self.vim_kept(cx) {
-            self.vim_fail(why);
+            self.vim_fail(why, cx);
         }
     }
 
@@ -4240,7 +4284,7 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         let Some(pattern) = self.vim_ex_pattern(pattern, cx) else {
-            self.vim_fail("no pattern: s/pattern/replacement/");
+            self.vim_fail("no pattern: s/pattern/replacement/", cx);
             return;
         };
         let last = (pattern.clone(), replacement.to_owned(), flags);
@@ -4248,14 +4292,14 @@ impl CodeView {
         let text = self.editor.read(cx).text().to_string();
         let lines = match self.vim_ex_lines(&text, range, false, cx) {
             Ok(lines) => lines,
-            Err(why) => return self.vim_fail(why),
+            Err(why) => return self.vim_fail(why, cx),
         };
         let matches = match vim::substitutions(&text, lines, &pattern, replacement, flags) {
             Ok(matches) => matches,
-            Err(why) => return self.vim_fail(format!("bad pattern {pattern}: {why}")),
+            Err(why) => return self.vim_fail(format!("bad pattern {pattern}: {why}"), cx),
         };
         if matches.is_empty() {
-            return self.vim_fail(format!("not found: {pattern}"));
+            return self.vim_fail(format!("not found: {pattern}"), cx);
         }
         if !self.vim_editable(cx) {
             return;
@@ -4331,7 +4375,7 @@ impl CodeView {
         // Not keys for `.` to type.
         self.vim.recording.clear();
         if *self.editor.read(cx).text() != asking.text {
-            return self.vim_fail("the text changed; no more is replaced");
+            return self.vim_fail("the text changed; no more is replaced", cx);
         }
         let replaced = match key {
             "y" | "l" => 1,
@@ -4405,7 +4449,7 @@ impl CodeView {
                 key => key == "s" && keystroke.modifiers.shift,
             };
         }
-        if self.vim_repeating() {
+        if self.vim_repeating(cx) {
             return;
         }
         if self.vim_idle() && !window.has_pending_keystrokes() {
@@ -4421,10 +4465,10 @@ impl CodeView {
 
     /// Notes that the text changed, for [`CodeView::vim_record`]: only while keys are recorded,
     /// so a change from outside (a reload) or from `u` and `.` is not a change to repeat.
-    pub(crate) fn vim_text_changed(&mut self) {
+    pub(crate) fn vim_text_changed(&mut self, cx: &App) {
         self.vim.history.changed = true;
         self.vim.matches_stale = true;
-        if !self.vim_repeating() && !self.vim.recording.is_empty() {
+        if !self.vim_repeating(cx) && !self.vim.recording.is_empty() {
             self.vim.edited = true;
         }
     }
@@ -4508,6 +4552,7 @@ impl CodeView {
         vim.visual = None;
         vim.operator = None;
         vim.replacing = None;
+        vim.replace_times = None;
         (vim.pending).take_if(|pending| matches!(pending, Pending::Substitute(_)));
     }
 
@@ -4613,7 +4658,7 @@ impl CodeView {
         let count = self.vim.count.take().unwrap_or(1).max(1);
         let changes = self.vim.history.undo.len();
         if changes == 0 {
-            self.vim_fail("no changes");
+            self.vim_fail("no changes", cx);
             cx.notify();
             return;
         }
@@ -4624,10 +4669,13 @@ impl CodeView {
             (Some(i), false) => i.checked_add(count).filter(|j| *j < changes),
         };
         let Some(to) = to else {
-            self.vim_fail(match older {
-                true => "at the oldest change",
-                false => "at the newest change",
-            });
+            self.vim_fail(
+                match older {
+                    true => "at the oldest change",
+                    false => "at the newest change",
+                },
+                cx,
+            );
             cx.notify();
             return;
         };
@@ -4671,7 +4719,7 @@ impl CodeView {
     ) {
         let last = cx.global::<Shared>().last_substitute.clone();
         let Some((pattern, replacement, last)) = last else {
-            self.vim_fail("no substitute to repeat");
+            self.vim_fail("no substitute to repeat", cx);
             cx.notify();
             return;
         };
@@ -4765,6 +4813,9 @@ impl CodeView {
         let count = self.vim.count.take();
         self.vim.recording.clear();
         let last = &mut cx.global_mut::<Shared>().last_change;
+        if last.is_empty() {
+            return self.vim_beep(cx);
+        }
         if let Some(count) = count {
             *last = with_count(last, count);
         }
@@ -4777,7 +4828,7 @@ impl CodeView {
         if let Some(why) = self.read_only() {
             self.vim.count = None;
             self.vim.visual = None;
-            self.vim_fail(why);
+            self.vim_fail(why, cx);
             cx.notify();
             return false;
         }
@@ -4966,7 +5017,7 @@ impl CodeView {
         match edit {
             Some(edit) => self.vim_edit(edit, false, window, cx),
             None => {
-                self.vim_fail("no number");
+                self.vim_fail("no number", cx);
                 cx.notify();
             }
         }
@@ -5524,18 +5575,71 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         }))
 }
 
-/// Types the keys of `@` and `.` in `view`, each once what the one before it did is done: entering a
-/// search or an ex command does it after its key, and what that starts comes after it too.
-fn type_played(view: gpui::WeakEntity<CodeView>, window: &mut Window, cx: &mut App) {
+/// Types the keys of `@` and `.` while `typing` is the one held for them, each once what the one
+/// before it did is done: entering a search or an ex command does it after its key, and what that
+/// starts comes after it too. They go to the file shown by then, `view`'s at first, and end where
+/// they would go to something else, whose keys mean other things.
+fn type_played(
+    view: gpui::WeakEntity<CodeView>,
+    typing: Rc<()>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     window.defer(cx, move |window, cx| {
         window.defer(cx, move |window, cx| {
-            let Ok(Some(key)) = view.update(cx, |this, _| this.vim_next_key()) else {
+            let of = window.window_handle();
+            let shown = cx
+                .try_global::<crate::instance::Instance>()
+                .and_then(|instance| instance.windows.iter().find(|w| w.handle == of))
+                .and_then(|w| w.workspace.read(cx).active_view()?.code().cloned())
+                .or_else(|| view.upgrade());
+            let heard = shown.is_some_and(|view| view.read(cx).vim_hears(window, cx));
+            let shared = cx.global_mut::<Shared>();
+            if shared.typing.as_ptr() != Rc::as_ptr(&typing) {
+                return;
+            }
+            if !heard {
+                shared.played.clear();
+            }
+            let Some(key) = next_key(&mut shared.played) else {
                 return;
             };
             window.dispatch_keystroke(key, cx);
-            type_played(view, window, cx);
+            type_played(view, typing, window, cx);
         });
     });
+}
+
+/// The next key `@` or `.` types, of `played`.
+fn next_key(played: &mut Vec<Played>) -> Option<gpui::Keystroke> {
+    while played.pop_if(|played| played.done()).is_some() {}
+    let played = played.last_mut()?;
+    if played.next == played.keys.len() {
+        played.next = 0;
+        played.times -= 1;
+    }
+    played.next += 1;
+    played.keys.get(played.next - 1).cloned()
+}
+
+/// The byte of `text` after what replace mode typed from byte `start` on, `replaced`; `None` when
+/// that was not typed there in one go.
+fn typed_through(text: &str, start: usize, replaced: &[Replaced]) -> Option<usize> {
+    // Where the next character was typed: past an indentation that a line break got, or in it.
+    let mut next = start..start;
+    for typed in replaced {
+        if !(next.start..=next.end).contains(&typed.at) {
+            return None;
+        }
+        let rest = text.get(typed.at..)?;
+        let end = typed.at + rest.chars().next()?.len_utf8();
+        let indent = match typed.line_break {
+            true => &text[end..text.len() - text[end..].trim_start_matches([' ', '\t']).len()],
+            false => "",
+        };
+        next = end..end + indent.len();
+    }
+    Some(next.end)
 }
 
 /// Where to scroll `editor` to for `offset` to be in view: as little as shows it, or not at all.

@@ -958,8 +958,9 @@ file, and `ctrl-r` puts in a register or, with `ctrl-w` after it, the word at th
 command and returns to insert mode. `gc` (`gcc`) comments lines out or back in by the file's
 extension (`vim::comment_style`, `vim::toggle_comment`), and `=` (`==`) indents lines from the
 line above and their brackets (`vim::reindent`). `q` and a register records the keys typed in
-the view and its search box until `q`; `@` plays them, `@@` the last played: each key once what the
-one before did is done, until a command fails (`Vim::played`). What was entered, the registers, macros, the last change
+files and their search boxes until `q`; `@` plays them, `@@` the last played: each key once what the
+one before did is done, in the file shown by then, until a command fails or another view has the
+focus (`vim::Shared`). What was entered, the registers, macros, the last change
 and search, and marks of uppercase letters are kept for all files and windows (`vim::Shared`). `ctrl-v` enters
 block visual mode: the editor shows the cursor alone and the block's columns on each line are
 filled (`vim::block_ranges`); operators work per line, `I` and `A` repeat what is typed in the

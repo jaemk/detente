@@ -166,7 +166,7 @@ Insert mode edits work tree files. Other revisions stay read-only. Escape return
 
 ## Macros
 
-`q` and a letter or digit records the keys typed next, including searches and ex commands, until `q` again. `@` and the register types them (`3@a` three times), and `@@` the last one played. A macro may play others, and ends at a command that fails: a motion that goes nowhere, a search with no match. Macros are kept apart from the text registers.
+`q` and a letter or digit records the keys typed next, including searches and ex commands, until `q` again; the status line says `recording @q` meanwhile. `@` and the register types them (`3@a` three times), and `@@` the last one played. A macro may play others, and ends at a command that fails: a motion that goes nowhere, a search with no match. It goes on in the file it opens or closes to, and ends where the keys go to something else, as the file tree. Macros are kept apart from the text registers.
 
 ## Ex commands
 
@@ -239,7 +239,7 @@ While the diff has the keys, not its filter or a comment box:
 | `gd` | go to definition |
 | `y` | copy the selected rows, or the cursor's |
 
-`j k J K { } w b`, `] c [ c`, and the scrolling and screen keys take a count (`12j`). `v` stays the key that marks a file viewed: `V` selects.
+`j k J K { } w b`, `] c [ c`, and the scrolling and screen keys take a count (`12j`). A count of changes ends at the first change of a file not read yet. `v` stays the key that marks a file viewed: `V` selects, in one file.
 
 The [keys of a diff](views.md#move-through-a-diff) without vim mode (`space`, `v`, `x`, `c`, ...) work too, and so does `ctrl-w`.
 

@@ -5043,6 +5043,7 @@ fn a_file_left_with_unsaved_edits_opens_in_its_tab(cx: &mut TestAppContext) {
         beside: false,
         down: false,
         at: None,
+        of: None,
     });
     vcx.run_until_parked();
     assert_eq!(tab(vcx), [said("a.rs *", "a.rs @ work tree")]);
@@ -5063,6 +5064,7 @@ fn a_file_with_unsaved_edits_is_not_opened_a_second_time(cx: &mut TestAppContext
             beside,
             down: false,
             at: None,
+            of: None,
         });
         vcx.run_until_parked();
     };
@@ -5135,6 +5137,7 @@ fn going_back_to_a_file_edited_in_another_tab_leads_there(cx: &mut TestAppContex
         beside: false,
         down: false,
         at: None,
+        of: None,
     });
     vcx.run_until_parked();
     vcx.simulate_input("x");
@@ -5727,6 +5730,7 @@ fn a_tree_row_s_menu_opens_a_file_beside(cx: &mut TestAppContext) {
         vcx.dispatch_action(detente_gui::OpenFromTree {
             down: false,
             at: None,
+            of: None,
             path: path.into(),
             beside,
         });
@@ -6339,6 +6343,7 @@ fn a_file_that_is_not_text_is_named_and_never_written(cx: &mut TestAppContext) {
     vcx.dispatch_action(detente_gui::OpenFromTree {
         down: false,
         at: None,
+        of: None,
         path: "bin.dat".into(),
         beside: false,
     });
@@ -6416,6 +6421,7 @@ fn images_are_drawn_in_place_of_the_editor(cx: &mut TestAppContext) {
         vcx.dispatch_action(detente_gui::OpenFromTree {
             down: false,
             at: None,
+            of: None,
             path: path.into(),
             beside: false,
         });

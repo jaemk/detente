@@ -748,7 +748,8 @@ pub struct PathInGitHub {
 
 /// Open file `path` (from the repository root) as the file tree does, in a new pane when
 /// `beside`, to the right of the focused one or below it when `down`, at line and column `at`
-/// (from 0): a tree row's right-click menu, and vim's `:e`, `:sp`, and `:vs`.
+/// (from 0): a tree row's right-click menu, and vim's `:e`, `:sp`, and `:vs`, which say the
+/// repository's root and the revision the file is `of`.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
 pub struct OpenFromTree {
@@ -756,6 +757,7 @@ pub struct OpenFromTree {
     pub beside: bool,
     pub down: bool,
     pub at: Option<(usize, usize)>,
+    pub of: Option<(std::path::PathBuf, Option<String>)>,
 }
 
 /// Limit the shown pull request's diff to commit `oid`, or show all its changes with `None`: the

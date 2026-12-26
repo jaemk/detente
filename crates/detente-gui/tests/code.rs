@@ -4871,9 +4871,11 @@ fn vim_macros_record_and_play(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, repo, None, at("m.txt", 0, 0));
     vim(cx);
     cx.simulate_keystrokes("q q");
-    view.read_with(cx, |v, _| assert_eq!(v.status, "recording @q"));
+    let recording = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.vim_recording(cx));
+    assert_eq!(recording(cx).as_deref(), Some("recording @q"));
     cx.simulate_keystrokes("shift-a ; escape j q");
     cx.run_until_parked();
+    assert_eq!(recording(cx), None);
     view.read_with(cx, |v, _| assert_eq!(v.status, "recorded @q"));
     assert_eq!(text(&view, cx), "a;\nb\nc\nd\nef\nf\n");
     cx.simulate_keystrokes("@ q");
@@ -5359,6 +5361,23 @@ fn vim_visual_modes_take_the_commands_of_lines(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn vim_repeats_nothing_before_a_change_and_ends_on_the_last_line_shifted(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("n.txt"), "a\nb\nc\nd\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("n.txt", 0, 0));
+    vim(cx);
+    let run = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        (text(&view, cx), cursor(&view, cx))
+    };
+    assert_eq!(run("3 . d d", cx), ("b\nc\nd\n".into(), (0, 0)));
+    let shifted = "    b\n    c\nd\n";
+    assert_eq!(run(": 1 , 2 > enter", cx), (shifted.into(), (1, 4)));
+    assert_eq!(run("g g : 1 , 2 < enter", cx), ("b\nc\nd\n".into(), (1, 0)));
+}
+
+#[gpui::test]
 fn vim_types_an_insert_as_many_times_as_its_count(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let source = "a\n  b\n";
@@ -5383,6 +5402,11 @@ fn vim_types_an_insert_as_many_times_as_its_count(cx: &mut TestAppContext) {
         ("j 2 shift-o c escape", "a\n  c\n  c\n  b\n", (2, 2)),
         // Not once the cursor was moved, as in vim.
         ("3 i x left y escape", "yxa\n  b\n", (0, 0)),
+        ("2 shift-r x y escape", "xyxy\n  b\n", (0, 3)),
+        ("2 shift-r x enter y escape", "x\nyx\ny\n  b\n", (2, 0)),
+        ("j 0 3 shift-r x backspace y escape", "a\nyyy\n", (1, 2)),
+        ("3 shift-r x down y escape", "x\n yb\n", (1, 1)),
+        ("3 shift-r x down escape", "x\n  b\n", (1, 0)),
     ] {
         assert_eq!(run(keys, cx), (changed.into(), at), "{keys}");
         undone(cx);

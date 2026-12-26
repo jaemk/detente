@@ -1972,7 +1972,8 @@ impl DiffView {
             } else {
                 self.unfolded.clear();
                 self.close_draft_kept(cx);
-                self.caret = None;
+                // Rows selected were those of the text before.
+                self.clear_selection(cx);
                 self.lay_out_from_top();
                 match place.filter(|_| !self.diff.rows.is_empty()) {
                     Some(Place::Line(old, new)) => {
@@ -5057,6 +5058,10 @@ impl Render for DiffView {
             .on_action(cx.listener(|this, _: &NextChange, window, cx| {
                 for _ in 0..this.times() {
                     this.next_change(window, cx);
+                    // Its changes are not known yet, to count on through them.
+                    if this.loading.is_some() {
+                        break;
+                    }
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::NextProblem, window, cx| {
@@ -5068,6 +5073,10 @@ impl Render for DiffView {
             .on_action(cx.listener(|this, _: &PreviousChange, window, cx| {
                 for _ in 0..this.times() {
                     this.previous_change(window, cx);
+                    // Its changes are not known yet, to count on through them.
+                    if this.loading.is_some() {
+                        break;
+                    }
                 }
             }))
             // Off in the menu where there is no commit to go to.

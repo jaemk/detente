@@ -326,6 +326,7 @@ impl DiffView {
             self.lay_out();
         }
         (self.anchor, self.columns, self.caret, self.press) = (None, None, None, None);
+        self.typed.lines = false;
         // Read again when its diff was about to be.
         let old = self.loading == Some(self.selected);
         let length = self.length();

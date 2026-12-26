@@ -1,7 +1,7 @@
 //! Vim's keys beyond one file's text: across files, panes, the file tree, diffs, the commit graph, and
 //! conflicts (WORKSP-12). What they do to a text is tested in `code.rs`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::settings::Settings;
@@ -97,6 +97,27 @@ impl Shown<'_> {
     fn enter(&mut self, text: &str) {
         self.vcx.simulate_input(text);
         self.keys("enter");
+    }
+
+    /// Has the app show `file` of `repo` in `target`.
+    fn open(&mut self, repo: PathBuf, file: &str, target: Target) {
+        let request = Request {
+            id: 1,
+            target,
+            session: None,
+            named: false,
+            command: Command::Open {
+                repo,
+                path: file.into(),
+                rev: None,
+                lines: None,
+                pane: None,
+            },
+        };
+        let running = (self.vcx)
+            .update(|_, cx| cx.spawn(async move |cx| instance::run(None, request, cx).await));
+        self.vcx.run_until_parked();
+        assert!(running.is_ready());
     }
 
     fn view(&mut self) -> View {
@@ -247,6 +268,112 @@ fn keys_after_a_file_s_name_are_typed_in_that_file(cx: &mut TestAppContext) {
         (s.at().0, s.text()),
         ("a.rs".into(), "one two\nthree\n".into())
     );
+}
+
+#[gpui::test]
+fn a_file_s_name_is_of_the_repository_of_the_file_shown(cx: &mut TestAppContext) {
+    let mut s = shown(cx, VIM);
+    let other = tempfile::tempdir().unwrap();
+    assert!(git(other.path(), &["init", "-q", "-b", "main"]));
+    for file in ["a.rs", "b.rs"] {
+        std::fs::write(other.path().join(file), format!("other {file}\n")).unwrap();
+    }
+    // Over what the tree reads while something else may be done.
+    let large = "large\n".repeat(400_000);
+    std::fs::write(other.path().join("large.txt"), &large).unwrap();
+    s.open(other.path().to_owned(), "a.rs", Target::Window(1));
+    assert_eq!(s.text(), "other a.rs\n");
+    // Before the file tree lists the repository of the tab gone to.
+    s.keys("g t : e space b . r s enter x");
+    assert_eq!(s.text(), "our\nfive two\n");
+    s.keys("g t g t : e space l a r g e . t x t enter x");
+    let large = &large[1..];
+    assert!(s.at().0 == "large.txt" && s.text() == large);
+}
+
+#[gpui::test]
+fn a_macro_goes_on_in_the_files_it_opens(cx: &mut TestAppContext) {
+    let mut s = shown(cx, VIM);
+    let recording = |s: &mut Shown| {
+        let code = s.code();
+        (s.vcx).update(|_, cx| code.read(cx).vim_recording(cx))
+    };
+    s.keys("q a :");
+    s.enter("e b.rs");
+    assert_eq!(recording(&mut s).as_deref(), Some("recording @a"));
+    s.keys("d d q");
+    assert_eq!(
+        (s.status(), recording(&mut s)),
+        ("recorded @a".into(), None)
+    );
+    assert_eq!(s.text(), "five two\n");
+    s.keys("g t @ a");
+    assert_eq!((s.at().0, s.text()), ("b.rs".into(), "".into()));
+    s.keys("u u g t");
+    assert_eq!(
+        (s.at().0, s.text()),
+        ("a.rs".into(), "one two\nthree\n".into())
+    );
+
+    // What fails in the file opened ends it.
+    s.keys("q c :");
+    s.enter("e b.rs");
+    s.keys("/");
+    s.enter("two");
+    s.keys("x q u g g :");
+    s.enter("s/two/2/");
+    s.keys("2 g g :");
+    s.enter("s/two/2/");
+    s.keys("g t @ c");
+    assert_eq!(s.at().0, "b.rs");
+    assert_eq!(s.status(), "not found: two");
+    assert_eq!(s.text(), "four\nfive 2\n");
+
+    // It goes on where closing its tab leads, and in no view that has other keys.
+    let play = |s: &mut Shown, keys: &'static str| {
+        let keys = keys.split(' ').map(gpui::Keystroke::parse);
+        let keys = keys.collect::<Result<_, _>>().unwrap();
+        (s.vcx).update(|_, cx| {
+            let shared = cx.global_mut::<detente_gui::vim::Shared>();
+            shared.macros.insert('z', keys);
+        });
+        s.keys("@ z");
+    };
+    play(&mut s, "shift-z shift-z x");
+    assert_eq!(s.panes(), ["*a.rs *"], "with edits");
+    assert_eq!(s.text(), "ne two\nthree\n");
+    play(&mut s, "ctrl-w h j d");
+    assert!(s.tree_has_keys());
+    assert_eq!(s.vcx.pending_prompt(), None);
+    // The next is not held up by the one that ended.
+    s.keys("ctrl-w l");
+    play(&mut s, "x");
+    assert_eq!(s.text(), "e two\nthree\n");
+}
+
+#[gpui::test]
+fn a_macro_ends_with_its_window(cx: &mut TestAppContext) {
+    let mut s = shown(cx, VIM);
+    let keys = ["x", "x"].map(|key| gpui::Keystroke::parse(key).unwrap());
+    let code = s.code();
+    s.open(s.dir.path().to_owned(), "b.rs", Target::New);
+    // The window goes before the first of them is typed.
+    s.vcx.update(|window, cx| {
+        let shared = cx.global_mut::<detente_gui::vim::Shared>();
+        shared.macros.insert('z', keys.into());
+        code.update(cx, |code, cx| code.vim_play_macro('z', None, window, cx));
+        window.remove_window();
+    });
+    s.vcx.cx.run_until_parked();
+    let w = (s.vcx.cx).update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, &s.vcx.cx).into_mut();
+    let mut s = Shown {
+        dir: s.dir,
+        ws: w.workspace.clone(),
+        vcx,
+    };
+    s.keys("@ z");
+    assert_eq!(s.text(), "ur\nfive two\n");
 }
 
 #[gpui::test]
@@ -493,6 +620,41 @@ fn a_diff_s_lines_are_selected_and_copied(cx: &mut TestAppContext) {
     assert_eq!((s.selected(), s.row()), (vec![], "line 3 end".into()));
     s.keys("shift-v } escape j");
     assert_eq!((s.selected(), s.row()), (vec![], "line 6 end".into()));
+}
+
+#[gpui::test]
+fn lines_selected_are_of_one_file_of_a_diff(cx: &mut TestAppContext) {
+    let mut s = changed(cx, VIM);
+    std::fs::write(s.dir.path().join("b.rs"), "4\nfive two\n6\n").unwrap();
+    s.vcx.dispatch_action(detente_gui::ShowChanges);
+    s.vcx.run_until_parked();
+    s.keys("g g shift-v 2 j");
+    assert_eq!(s.selected().len(), 3);
+    s.keys("] f");
+    assert_eq!((s.selected(), s.row()), (vec![], "four".into()));
+    s.keys("j j");
+    assert_eq!((s.selected(), s.row()), (vec![], "five two".into()));
+}
+
+#[gpui::test]
+fn a_count_of_changes_ends_at_a_file_not_read_yet(cx: &mut TestAppContext) {
+    let mut s = changed(cx, VIM);
+    for file in ["b.rs", "c.rs", "d.rs", "e.rs", "f.rs"] {
+        std::fs::write(s.dir.path().join(file), format!("{file}\n")).unwrap();
+    }
+    s.vcx.dispatch_action(detente_gui::ShowChanges);
+    s.vcx.run_until_parked();
+    let path = |s: &mut Shown| {
+        let diff = s.diff();
+        (s.vcx).update(|_, cx| diff.read(cx).path().display().to_string())
+    };
+    // Of the files after the shown one, only the first is read before it is gone to.
+    s.keys("shift-g");
+    assert_eq!(path(&mut s), "a.rs");
+    s.keys("5 ] c");
+    assert_eq!(path(&mut s), "c.rs");
+    s.keys("5 [ c");
+    assert_eq!(path(&mut s), "b.rs");
 }
 
 #[gpui::test]
@@ -760,4 +922,16 @@ fn a_closed_tab_of_conflicts_is_opened_again(cx: &mut TestAppContext) {
     assert!(s.vcx.debug_bounds("conflicts-ended").is_some());
     s.keys("enter");
     assert!(s.view().conflicts().is_none());
+}
+
+#[gpui::test]
+fn the_brackets_of_lines_typed_with_a_count_line_up(cx: &mut TestAppContext) {
+    let mut s = shown(cx, "close_brackets = false\nvim = true");
+    s.keys("c c");
+    s.enter("  if a {");
+    s.vcx.simulate_input("b;");
+    s.keys("escape 3 o");
+    s.vcx.simulate_input("}");
+    s.keys("escape");
+    assert_eq!(s.text(), "  if a {\n      b;\n  }\n  }\n  }\nthree\n");
 }

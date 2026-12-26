@@ -847,7 +847,7 @@ impl CodeView {
                         this.vim_replace_typed(&event.keystroke, cx);
                     }
                     // A macro has the keys typed in the search box too.
-                    this.vim_macro_key(&event.keystroke);
+                    this.vim_macro_key(&event.keystroke, cx);
                     if in_editor
                         && this.vim_refuses(&event.keystroke, &event.context_stack, window, cx)
                     {
@@ -869,7 +869,7 @@ impl CodeView {
                 this.texts_put -= 1;
                 return;
             }
-            this.vim_text_changed();
+            this.vim_text_changed(cx);
             this.lsp_synced = false;
             this.diagnostics_stale = true;
             this.follow_edits(before.as_ref(), cx);
@@ -3724,7 +3724,11 @@ impl Render for CodeView {
             .child(
                 crate::chrome::status_bar(cx)
                     .child(div().flex_auto().min_w_0().truncate().child(match mode {
-                        Some(mode) => format!("{mode}  {}", self.status),
+                        Some(mode) => {
+                            let recording = self.vim_recording(cx);
+                            let said = recording.map(|said| said + "  ").unwrap_or_default();
+                            format!("{mode}  {said}{}", self.status)
+                        }
                         None => self.status.clone(),
                     }))
                     .children(self.searching.as_ref().map(|name| {

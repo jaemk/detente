@@ -945,15 +945,16 @@ impl Workspace {
     /// Shows the file `path` of the tree, from the repository root, in the focused pane. A
     /// deleted file shows as its diff from `HEAD`, all removed.
     pub fn open_from_tree(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_tree_file(path, None, None, window, cx);
+        self.open_tree_file(path, None, None, None, window, cx);
     }
 
     /// [`Self::open_from_tree`], in a new pane `beside` the focused one when that says on which
-    /// side, at line and column `at`. Git reads it off the UI thread; something asked for
-    /// meanwhile replaces it.
+    /// side, at line and column `at`, or the file of the repository and revision it is said to be
+    /// `of`. Git reads it off the UI thread; something asked for meanwhile replaces it.
     pub(crate) fn open_tree_file(
         &mut self,
         path: PathBuf,
+        of: Option<(PathBuf, Option<String>)>,
         beside: Option<Direction>,
         at: Option<(usize, usize)>,
         window: &mut Window,
@@ -961,18 +962,22 @@ impl Workspace {
     ) {
         // The rows are of the repository and revision listed, which another view shown may not
         // be until its list arrives.
-        let listed = self.tree.shown.clone();
-        let Some((root, rev)) =
-            listed.or_else(|| self.tree_subject(cx).map(|(root, rev, _)| (root, rev)))
-        else {
+        let listed = (self.tree.shown.clone())
+            .or_else(|| self.tree_subject(cx).map(|(root, rev, _)| (root, rev)));
+        let of_tree = of.is_none() || of == listed;
+        let typed = of.is_some();
+        let Some((root, rev)) = of.or(listed) else {
             self.tell("no repository is shown", cx);
             return;
         };
-        self.tree.cursor = Some(path.clone());
-        let deleted = rev.is_none() && self.tree.marks.get(&path) == Some(&'D');
+        if of_tree {
+            self.tree.cursor = Some(path.clone());
+        }
+        let deleted = !typed && rev.is_none() && self.tree.marks.get(&path) == Some(&'D');
         let asked = self.next_show();
-        // A file of the work tree is there before the next key, which is typed for it.
-        if !deleted && rev.is_none() && small(&root.join(&path)) {
+        // A file of the work tree is there before the next key, which is typed for it: a large one
+        // too when its name was typed.
+        if !deleted && rev.is_none() && (typed || small(&root.join(&path))) {
             let repo = Repo::at(root);
             let read = Opened::File(repo.read(None, &path).ok());
             let read = Ok((repo, None, read));
@@ -1545,6 +1550,7 @@ pub fn tree_menu(
             Box::new(crate::OpenFromTree {
                 down: false,
                 at: None,
+                of: None,
                 path: path.to_path_buf(),
                 beside,
             })
