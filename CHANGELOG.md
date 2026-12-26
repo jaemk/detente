@@ -170,6 +170,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`alt-up`, `alt-down`), duplicate them (`ctrl-alt-shift-up` and `ctrl-alt-shift-down`, `alt-shift-up` and
   `alt-shift-down` on macOS), and delete them (`secondary-shift-k`). With nothing selected, cut and copy take
   the cursor's whole line, which pastes above the line the cursor is in.
+- Find in File and its replace match whole words or a regular expression, whose groups can go in what replaces
+  it. `f3` and `shift-f3` go to the next and previous match in a file, with the bar closed too.
 
 ### Changed
 
@@ -388,6 +390,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with the last of them, or on the line. `gx` and the like do nothing either.
 - Vim's `d*` and `d#` delete to the word they find.
 - `alt-s` in a diff keeps the cursor's line where it is on the screen. It could leave it out of view.
+- Find in File leaves the cursor on the match when `escape` closes it, starts with the next match after the
+  cursor, and opens the fold a match is in. `enter` in the box of what replaces it replaces the match and goes
+  to the next. It went on without replacing.
 - A commit that a hook or a passphrase window holds up can be cancelled. Once a hook refused a commit, Skip
   hooks is beside Sign off.
 - Cancel on a pull or fetch ends all that git started for it. The fetch of a pull went on. Once a pull

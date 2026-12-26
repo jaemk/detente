@@ -882,10 +882,10 @@ pub struct Replaced {
 }
 
 /// A file of more bytes than this has its search matches filled only around what is in view.
-const LARGE_TEXT: usize = 200_000;
+pub(crate) const LARGE_TEXT: usize = 200_000;
 
 /// How many rows each way past those in view a large file's matches are filled.
-const MATCH_MARGIN: usize = 200;
+pub(crate) const MATCH_MARGIN: usize = 200;
 
 /// What the search matches filled are of.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1360,9 +1360,14 @@ impl CodeView {
         let visual = self.vim.visual.zip(anchor);
         self.vim.visual = visual.map(|(visual, anchor)| Selecting { anchor, ..visual });
         self.vim_go(text, to, window, cx);
+        self.vim_edited(cx);
+    }
+
+    /// Adds an edit just made, by no command of vim's, to the history of its own.
+    pub(crate) fn vim_edited(&mut self, cx: &mut Context<Self>) {
         // The editor says that it changed only later.
         self.vim.history.changed = true;
-        self.vim_commit(cx);
+        self.vim_settle(cx);
     }
 
     /// Enters the visual mode selecting characters, or lines when `line`; leaves it when
@@ -4251,6 +4256,7 @@ impl CodeView {
     /// from disk): its places are of the old text.
     fn vim_text_replaced(&mut self) {
         self.occurrences_edited();
+        self.in_file.text_changed();
         let vim = &mut self.vim;
         vim.matches_stale = true;
         vim.block_insert = None;
@@ -4695,7 +4701,10 @@ impl CodeView {
     /// Closes what escape closes before it is vim's: the box for a line or a new name, or a search
     /// that runs. Whether there was one.
     fn escape_closes(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.go_to_line_close(window, cx) || self.rename_close(window, cx) || self.cancel_search(cx)
+        self.go_to_line_close(window, cx)
+            || self.rename_close(window, cx)
+            || self.cancel_search(cx)
+            || (!self.vim_on(cx) && self.close_find_bar(window, cx))
     }
 
     /// Returns to normal mode, with the cursor on the character before it as vim leaves it.
@@ -4721,6 +4730,7 @@ impl CodeView {
             return;
         }
         if !self.vim.insert {
+            self.close_find_bar(window, cx);
             return;
         }
         self.vim_drop_indent(window, cx);
@@ -5181,6 +5191,9 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         }))
         // The editor takes escape first; it leaves insert mode too.
         .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+            if this.find_bar_focused(window, cx) {
+                return;
+            }
             if this.escape_closes(window, cx) {
                 cx.stop_propagation();
             } else if this.vim_on(cx) {

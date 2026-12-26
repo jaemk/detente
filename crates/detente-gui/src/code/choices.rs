@@ -22,7 +22,7 @@ const NAMES: usize = 8;
 const PREVIEW: (usize, usize) = (11, 21);
 
 /// The part of a [`Matching`] that a button turns on and off.
-type Part = fn(&mut Matching) -> &mut bool;
+pub(super) type Part = fn(&mut Matching) -> &mut bool;
 
 /// The most of a line that a row shows, in characters.
 const LINE: usize = 240;
@@ -206,56 +206,58 @@ fn parts(path: &Path) -> (String, Option<String>) {
     )
 }
 
+/// The buttons choosing what counts as a match, `now`, each with its key in `context`. `change` is
+/// given the part to turn on or off.
+pub(super) fn matching_part(
+    mut now: Matching,
+    context: &'static str,
+    change: fn(&mut CodeView, Part, &mut Window, &mut Context<CodeView>),
+    cx: &mut Context<CodeView>,
+) -> impl IntoElement + use<> {
+    let mut part = |id: &'static str, icon: IconName, says, action: &dyn gpui::Action, of: Part| {
+        let button = Button::new(id).debug_selector(move || id.into());
+        (match *of(&mut now) {
+            true => button.outline().selected(true),
+            false => button.ghost(),
+        })
+        .small()
+        .icon(icon)
+        // Tab goes from box to box.
+        .tab_stop(false)
+        .tooltip_with_action(says, action, Some(context))
+        .on_click(cx.listener(move |this, _, window, cx| change(this, of, window, cx)))
+    };
+    let (case, word) = (IconName::CaseSensitive, IconName::WholeWord);
+    h_flex()
+        .flex_none()
+        .gap_0p5()
+        .child(part(
+            "match-case",
+            case,
+            "Match Case",
+            &crate::MatchCase,
+            |m| &mut m.case,
+        ))
+        .child(part(
+            "match-word",
+            word,
+            "Match Whole Word",
+            &crate::MatchWholeWord,
+            |m| &mut m.word,
+        ))
+        .child(part(
+            "match-expression",
+            IconName::Regex,
+            "Regular Expression",
+            &crate::MatchExpression,
+            |m| &mut m.regex,
+        ))
+}
+
 impl CodeView {
     /// Whether choice `ix` is a file found by its name, and not a line of one.
     pub(super) fn names_file(&self, ix: usize) -> bool {
         self.finding && ix < self.name_matches
-    }
-
-    /// The buttons choosing what counts as a match, each with its key.
-    fn matching_part(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let mut now = self.matching;
-        let mut part =
-            |id: &'static str, icon: IconName, says, action: &dyn gpui::Action, of: Part| {
-                let button = Button::new(id).debug_selector(move || id.into());
-                (match *of(&mut now) {
-                    true => button.outline().selected(true),
-                    false => button.ghost(),
-                })
-                .small()
-                .icon(icon)
-                // Tab goes from box to box.
-                .tab_stop(false)
-                .tooltip_with_action(says, action, Some(crate::PICKER_CONTEXT))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.match_as(|matching| *of(matching) ^= true, window, cx);
-                }))
-            };
-        let (case, word) = (IconName::CaseSensitive, IconName::WholeWord);
-        h_flex()
-            .flex_none()
-            .gap_0p5()
-            .child(part(
-                "match-case",
-                case,
-                "Match Case",
-                &crate::MatchCase,
-                |m| &mut m.case,
-            ))
-            .child(part(
-                "match-word",
-                word,
-                "Match Whole Word",
-                &crate::MatchWholeWord,
-                |m| &mut m.word,
-            ))
-            .child(part(
-                "match-expression",
-                IconName::Regex,
-                "Regular Expression",
-                &crate::MatchExpression,
-                |m| &mut m.regex,
-            ))
     }
 
     /// The box of the files to look in.
@@ -874,7 +876,17 @@ impl CodeView {
                         .px_2()
                         .pb_1()
                         .child(div().flex_1().child(find))
-                        .when(self.finds_in_files(), |d| d.child(self.matching_part(cx)))
+                        .when(self.finds_in_files(), |d| {
+                            let change =
+                                |this: &mut Self,
+                                 part: Part,
+                                 window: &mut Window,
+                                 cx: &mut Context<Self>| {
+                                    this.match_as(|matching| *part(matching) ^= true, window, cx);
+                                };
+                            let context = crate::PICKER_CONTEXT;
+                            d.child(matching_part(self.matching, context, change, cx))
+                        })
                         // Replacing, it is after the box that tab goes to.
                         .when(self.finds_in_files() && !self.replacing, |d| {
                             d.child(self.within_part(muted))
