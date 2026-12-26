@@ -2659,6 +2659,23 @@ impl PullRequest {
         self.head().is_some_and(|head| head.same(&self.repository))
     }
 
+    /// Whether `thread` waits for the viewer: it is unresolved, they took part in it or opened the
+    /// pull request, and the last word in it is someone else's.
+    pub fn waits_for_viewer(&self, thread: &ReviewThread) -> bool {
+        // A kept copy says only whether the viewer is the author.
+        let author = self.author.as_deref().filter(|_| self.viewer_is_author);
+        let viewer = (self.viewer.as_ref().map(|viewer| &*viewer.login)).or(author);
+        let viewers = |comment: &ReviewComment| {
+            let by = comment.author.as_deref().map(timeline::login);
+            comment.pending
+                || crate::outbox::waiting_id(&comment.id).is_some()
+                || (by.is_some() && by == viewer.map(timeline::login))
+        };
+        !thread.resolved
+            && thread.comments.last().is_some_and(|last| !viewers(last))
+            && (self.viewer_is_author || thread.comments.iter().any(viewers))
+    }
+
     /// Pull request `number` of `repository`, not read yet: nothing else of it is known.
     pub fn unread(repository: Repository, number: u64) -> Self {
         PullRequest {
@@ -5766,6 +5783,66 @@ mod tests {
         assert!(query(2).contains("resolveReviewThread(input") && !query(2).contains("unresolve"));
         assert!(query(3).contains("unresolveReviewThread(input"));
         assert_eq!(sent[3]["variables"], json!({"thread": "T_1"}));
+    }
+
+    #[test]
+    fn threads_wait_for_the_viewer_when_someone_else_spoke_last() {
+        let said = |by: &str| ReviewComment {
+            id: format!("C_{by}"),
+            author: Some(by.into()),
+            body: String::new(),
+            created_at: String::new(),
+            url: String::new(),
+            pending: false,
+            can_edit: false,
+            can_delete: false,
+            hiding: Default::default(),
+            reactions: Vec::new(),
+        };
+        let thread = |comments: Vec<ReviewComment>| ReviewThread {
+            id: "T_1".into(),
+            path: "a.rs".into(),
+            side: Side::Right,
+            line: Some(1),
+            start_line: None,
+            start_side: None,
+            original_line: Some(1),
+            resolved: false,
+            outdated: false,
+            file: false,
+            comments,
+        };
+        let mut pull = PullRequest::unread(repository(), 1);
+        pull.author = Some("ann (Ann Lee)".into());
+        let answered = thread(vec![said("me"), said("ann (Ann Lee)")]);
+        assert!(!pull.waits_for_viewer(&answered), "who reads it is unknown");
+        pull.viewer = Some(Person {
+            id: "U_1".into(),
+            login: "me".into(),
+        });
+        assert!(pull.waits_for_viewer(&answered));
+        let resolved = ReviewThread {
+            resolved: true,
+            ..answered.clone()
+        };
+        assert!(!pull.waits_for_viewer(&resolved));
+        assert!(!pull.waits_for_viewer(&thread(vec![said("ann"), said("me (Me)")])));
+        let others = thread(vec![said("bob"), said("ann")]);
+        assert!(!pull.waits_for_viewer(&others), "not part of it");
+        assert!(!pull.waits_for_viewer(&thread(Vec::new())));
+        // An answer that others do not see yet is one too.
+        for (id, pending) in [("C_2", true), ("not-sent-2", false)] {
+            let mut answer = said("me");
+            (answer.id, answer.pending, answer.author) = (id.into(), pending, None);
+            let written = thread(vec![said("me"), said("ann"), answer]);
+            assert!(!pull.waits_for_viewer(&written), "{id}");
+        }
+
+        // On their own pull request every thread is the viewer's, also in a kept copy, which does
+        // not say who they are.
+        (pull.viewer, pull.viewer_is_author) = (None, true);
+        assert!(pull.waits_for_viewer(&thread(vec![said("bob")])));
+        assert!(!pull.waits_for_viewer(&thread(vec![said("bob"), said("ann")])));
     }
 
     #[test]

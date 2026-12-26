@@ -46,8 +46,8 @@ pub struct PullViewState {
     pub reply_in_panel: bool,
     /// Threads open in the conversation panel's list, by node id (REVIEW-5).
     pub panel_threads: HashSet<String>,
-    /// Whether the conversation panel lists only unresolved threads.
-    pub unresolved_only: bool,
+    /// Which threads the panels list, and NextComment goes through.
+    pub threads_of: ThreadsOf,
     /// Whether the conversation lists every resolved thread, when there are many of them.
     pub(super) resolved_shown: bool,
     /// Whether the conversation lists every skipped check, when there are many of them.
@@ -239,7 +239,7 @@ impl PullViewState {
             replies: HashMap::new(),
             reply_in_panel: false,
             panel_threads: HashSet::new(),
-            unresolved_only: false,
+            threads_of: ThreadsOf::default(),
             resolved_shown: false,
             done_checks_shown: false,
             at_thread: None,
