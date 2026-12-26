@@ -5103,6 +5103,70 @@ fn a_markdown_file_is_drawn_and_its_links_followed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_text_and_its_preview_show_the_same_place(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let words = "Some words of it, which wrap in a narrow view. ".repeat(12);
+    let long: String = (0..120).map(|i| format!("part {i}. {words}\n\n")).collect();
+    std::fs::write(dir.path().join("README.md"), long).unwrap();
+    let (view, cx) = open(cx, repo, None, at("README.md", 0, 0));
+    let toggle = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.update(cx, |v, cx| v.toggle_preview(window, cx)));
+        cx.run_until_parked();
+    };
+    let cursor = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| v.editor.read(cx).cursor_position().line)
+    };
+    // The block at the top of the preview: one for each part.
+    let top = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let state = v.preview().expect("drawn").read(cx);
+            state.list_state().logical_scroll_top().item_ix as u32
+        })
+    };
+    let scroll = |cx: &mut VisualTestContext, by: f32| {
+        let bounds = cx.debug_bounds("preview").unwrap();
+        cx.simulate_event(gpui::ScrollEvent {
+            position: bounds.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(by))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+
+    // With the cursor's line in view it stays there.
+    toggle(cx);
+    scroll(cx, -10.);
+    toggle(cx);
+    assert_eq!(cursor(cx), 0);
+
+    toggle(cx);
+    scroll(cx, -4000.);
+    let read = top(cx);
+    assert!(read > 5, "{read}");
+    toggle(cx);
+    let line = cursor(cx);
+    assert!(
+        (2 * read..=2 * read + 2).contains(&line),
+        "{line} for {read}"
+    );
+    let seen = view.read_with(cx, |v, cx| v.visible_lines(cx)).unwrap();
+    assert_eq!(seen.start as u32, line + 1, "at the top of the view");
+
+    // Back in the preview it is there again, also once its lines wrap anew.
+    toggle(cx);
+    // It scrolls to a place once that is laid out, in the frames after.
+    for _ in 0..4 {
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    }
+    let again = top(cx);
+    assert!(again.abs_diff(line / 2) <= 1, "{again} for line {line}");
+    cx.simulate_resize(gpui::size(gpui::px(500.), gpui::px(700.)));
+    cx.run_until_parked();
+    assert!(top(cx).abs_diff(again) <= 1, "{} for {again}", top(cx));
+}
+
+#[gpui::test]
 fn an_address_in_a_file_opens_its_page(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let line = "// \u{e9}: see (https://example.com/a?b=1#c), or helper\n";
