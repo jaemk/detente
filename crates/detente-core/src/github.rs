@@ -44,7 +44,7 @@ pub use tasks::{Described, Task, task_at};
 pub use timeline::{
     Check, Event, Label, Person, Reviewer, TimelineItem, row_labels, row_pushed, row_summary, rows,
 };
-pub(crate) use upstream::Upstream;
+pub(crate) use upstream::{SEEN, Upstream};
 
 /// The host of GitHub itself.
 pub const GITHUB: &str = "github.com";

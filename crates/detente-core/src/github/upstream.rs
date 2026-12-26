@@ -10,7 +10,7 @@ use crate::branches::Switched;
 use crate::git::{Head, Repo};
 
 /// The refs with the commits those branches were last seen at, by their names here.
-const SEEN: &str = "refs/detente/upstream/";
+pub(crate) const SEEN: &str = "refs/detente/upstream/";
 
 /// What a pull request's branch follows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -314,7 +314,7 @@ mod tests {
         let amend = ["commit", "-q", "--amend", "--allow-empty", "-m"];
         git(&work, &[&amend[..], &["better"]].concat());
         assert_eq!(head(&repo), (upstream(), 1, 1));
-        assert!(push(&repo, Push::Plain).contains("Pull them first"));
+        assert!(push(&repo, Push::Plain).contains("had before it was amended"));
         assert!(push(&repo, Push::Force).contains("replacing what it had"));
         let unseen = author_pushes(&fork, "refs/heads/fix");
         git(&work, &[&amend[..], &["best"]].concat());

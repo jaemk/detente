@@ -63,7 +63,8 @@ pub(crate) fn commits(count: usize) -> String {
 
 impl Workspace {
     /// The buttons at the right of the file tree's header: push what the branch is ahead of its
-    /// upstream by, or the branch when it is on no remote, and pull what it is behind by.
+    /// upstream by, or the branch when it is on no remote, and pull what it is behind by. In their
+    /// place, push with force when that is only what the branch had before.
     pub(crate) fn sync_buttons(&self, cx: &mut Context<Self>) -> Vec<Button> {
         let (Some(repo), Some(checkout)) = (self.tree_repo(), &self.tree.checkout) else {
             return Vec::new();
@@ -84,12 +85,24 @@ impl Workspace {
                     .tooltip(tip)
                     .disabled(self.syncing)
                     .debug_selector(move || id.into())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.sync_of(repo.clone(), what.clone(), window, cx)
+                    .on_click(cx.listener(move |this, _, window, cx| match &what {
+                        Sync::Push(Push::Force) => this.ask_force_of(repo.clone(), window, cx),
+                        what => this.sync_of(repo.clone(), what.clone(), window, cx),
                     })),
             )
         };
         let up = IconName::ArrowUp;
+        if head.replaced {
+            let branch = checkout.label();
+            let tip = format!(
+                "Push with Force...: {upstream} has {} {branch} had before it was amended, rebased, \
+                 or reset",
+                commits(head.behind)
+            );
+            let (icon, force) = (IconName::ArrowUpFromLine, Sync::Push(Push::Force));
+            button("tree-force-push", head.ahead, icon, tip, force);
+            return buttons;
+        }
         if head.ahead > 0 {
             let tip = format!("Push {}: ahead of {upstream}", commits(head.ahead));
             button("tree-push", head.ahead, up, tip, Sync::Push(Push::Plain));
@@ -195,9 +208,13 @@ impl Workspace {
     pub fn ask_force_push(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Another may be shown by the time it is answered.
         if let Some(repo) = self.git_repo(cx) {
-            let label = "Reading the branch...";
-            self.with_repo(repo, label, window, cx, Repo::head, ask_force);
+            self.ask_force_of(repo, window, cx);
         }
+    }
+
+    fn ask_force_of(&mut self, repo: Repo, window: &mut Window, cx: &mut Context<Self>) {
+        let label = "Reading the branch...";
+        self.with_repo(repo, label, window, cx, Repo::head, ask_force);
     }
 }
 

@@ -53,7 +53,8 @@ Commit the index with a message; amend; sign-off and signing follow git config.
 
 Built: a box under the list of a work tree diff's changed files holds the message (WriteCommit,
 alt-m, goes to it; secondary-enter in it commits, escape goes back to the diff), with Amend and Sign off, and a button that says how many files it commits
-and, when it cannot, why. Amend gives the last commit's message to edit when none is written. The
+and, when it cannot, why. Amend gives the last commit's message to edit when none is written, and says when
+a remote's branch has that commit. The
 commit runs `git commit --file=-` off the UI thread, so hooks and signing run as configured; what
 git or a hook says when it fails shows over the message, which is kept. A first line over 72
 characters is counted. A message not committed counts as unsent when the tab is closed, but not the
@@ -78,6 +79,9 @@ upstream is a button that pushes, and the count behind one that pulls. An up arr
 is for a branch with no upstream, or whose upstream is gone (git shows that once a fetch prunes it),
 which the push makes again.
 
+- When every commit the branch is behind by was once its own, by its reflog, and it is ahead too
+  (`Head::replaced`), it was amended, rebased, or reset since: one button is in the place of both, which is
+  Push with Force. A branch that was only moved back can be pulled.
 - A pull is `git pull`, so it merges or rebases as configured. A branch with commits its upstream
   does not have, with neither configured, is left as it is, saying how to choose. One that
   conflicts opens the conflict view (GITOPS-6), also when only the changes git stashed for it do

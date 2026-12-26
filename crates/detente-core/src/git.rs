@@ -129,6 +129,9 @@ pub struct Head {
     /// Whether those are not known: it is a pull request's branch, which nothing here fetched or
     /// pushed yet.
     pub uncounted: bool,
+    /// Whether both have some, and all of the upstream's were once the branch's: it was amended,
+    /// rebased, or reset since, and has to be pushed with force.
+    pub replaced: bool,
 }
 
 impl Head {
@@ -172,6 +175,7 @@ impl Head {
             ahead: count("ahead "),
             behind: count("behind "),
             uncounted: false,
+            replaced: false,
         }
     }
 }
@@ -660,6 +664,7 @@ impl Repo {
             );
         }
         self.add_pull_upstream(&mut head);
+        head.replaced = head.ahead > 0 && head.behind > 0 && self.replaces_its_own(&head);
         Ok((marks, head))
     }
 

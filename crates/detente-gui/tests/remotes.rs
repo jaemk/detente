@@ -151,7 +151,8 @@ fn a_forced_push_is_asked_about(cx: &mut TestAppContext) {
     vcx.dispatch_action(detente_gui::PushBranch);
     vcx.run_until_parked();
     let refused = notice(vcx, &ws);
-    assert!(refused.contains("Push with Force"), "{refused}");
+    let why = "had before it was amended, rebased, or reset. Replace them with Push with Force";
+    assert!(refused.ends_with(why), "{refused}");
     // What failed stays to be read.
     vcx.executor().advance_clock(Duration::from_secs(60));
     vcx.run_until_parked();
@@ -166,11 +167,15 @@ fn a_forced_push_is_asked_about(cx: &mut TestAppContext) {
     vcx.simulate_prompt_answer("Cancel");
     vcx.run_until_parked();
     assert_eq!(there(), "one");
-    vcx.dispatch_action(detente_gui::ForcePush);
-    vcx.run_until_parked();
+    // It is offered in the place of a pull.
+    for name in ["tree-pull", "tree-push"] {
+        assert!(vcx.debug_bounds(name).is_none(), "{name}");
+    }
+    click(vcx, "tree-force-push");
     vcx.simulate_prompt_answer("Push with Force");
     vcx.run_until_parked();
     assert_eq!(there(), "better");
+    assert!(vcx.debug_bounds("tree-force-push").is_none());
 }
 
 #[gpui::test]

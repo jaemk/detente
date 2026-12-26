@@ -309,6 +309,12 @@ impl Repo {
         self.git_transfer(&args).map_err(|error| {
             let message = &error.message;
             let behind = ["(non-fast-forward)", "(fetch first)"];
+            if head.replaced && message.contains(behind[0]) {
+                return failed(format!(
+                    "{to} has commits {branch} had before it was amended, rebased, or reset. \
+                     Replace them with Push with Force"
+                ));
+            }
             if behind.iter().any(|why| message.contains(why)) {
                 return failed(format!(
                     "{to} has commits {branch} does not. Pull them first, or replace them with \
@@ -388,6 +394,22 @@ impl Repo {
         let (remote, seen) = out.trim_end().split_once('\0')?;
         let name = seen.strip_prefix(&format!("refs/remotes/{remote}/"))?;
         Some((format!("refs/heads/{name}"), seen.to_owned()))
+    }
+
+    /// Whether every commit the upstream of `head` has over it was once of its branch.
+    pub(crate) fn replaces_its_own(&self, head: &Head) -> bool {
+        let others = head.branch.as_deref().and_then(|branch| {
+            let seen = self.commit_hash(&self.seen(branch)).ok()?;
+            self.not_once_in(branch, &seen).ok()
+        });
+        others.is_some_and(|others| others.is_empty())
+    }
+
+    /// Whether a remote's branch has the commit checked out, as last seen here.
+    pub fn is_pushed(&self) -> bool {
+        let at = ["for-each-ref", "--count=1", "--contains=HEAD"];
+        let seen = ["refs/remotes", crate::github::SEEN];
+        (self.git(&[&at[..], &seen].concat())).is_ok_and(|refs| !refs.is_empty())
     }
 
     /// The commits up to `tip`, newest first, that `branch` does not have and never had, as far
@@ -574,7 +596,9 @@ mod tests {
         pushed(&ours, Push::Plain);
         let was = git(d, &["rev-parse", "HEAD"])[..7].to_owned();
         git(d, &["commit", "-q", "--amend", "-m", "better"]);
-        assert!(ours.push_branch(Push::Plain).is_err());
+        assert!(ours.head().unwrap().replaced && !ours.is_pushed());
+        let refused = ours.push_branch(Push::Plain).unwrap_err();
+        assert!(refused.contains("had before it was amended"), "{refused}");
         assert_eq!(
             pushed(&ours, Push::Force),
             format!("pushed main to origin/main, replacing what it had: it was at {was}")
@@ -592,7 +616,10 @@ mod tests {
         }
         git(&theirs, &["push", "-q"]);
         ours.fetch().unwrap();
+        assert!(ours.is_pushed());
         commit(d, "a", "three\n");
+        let head = ours.head().unwrap();
+        assert!(!head.replaced && (head.ahead, head.behind) == (1, 2));
         let over = |ours: &Repo| match ours.push_branch(Push::Force).unwrap() {
             Pushed::Replaces {
                 to, at, commits, ..

@@ -153,6 +153,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Checking out a pull request asks to stash the changes in the way first, as Switch Branch does.
+- After amending or rebasing commits that are pushed, the arrows beside the branch are one that pushes with
+  force, once asked. They offered to pull the old commits back in. Amend says when the commit is pushed.
 - What a hook or git says at length (a commit, push, or rebase refused) scrolls in the room of a few lines
   and opens at its end, with a button that copies it. It took over the window, or showed only its start.
 - Push with Force names the commits of others that were fetched and would be replaced, and does it once
