@@ -240,6 +240,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `cmd-alt-1` to `cmd-alt-9` choose an answer, `cmd-alt-]` and `cmd-alt-[` step through the activity,
   `cmd-alt-z` wraps lines, `cmd-ctrl-h` and `cmd-ctrl-shift-h` highlight and note lines, and `cmd-ctrl-g`
   goes to the agent.
+- The panel of a newer release has Later, and `escape` closes it wherever the keys are.
 
 ### Fixed
 

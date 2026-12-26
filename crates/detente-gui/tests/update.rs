@@ -208,16 +208,29 @@ fn the_daily_check_shows_a_release_until_it_is_ignored(cx: &mut TestAppContext) 
     assert_eq!(vcx.update(|window, cx| window.focused(cx)), keys);
     assert!(fake.seen().checked > 0);
 
+    // Later, or Escape without a click on it first, closes it until the next check.
+    for escape in [false, true] {
+        match escape {
+            true => vcx.simulate_keystrokes("escape"),
+            false => click(vcx, "update-close"),
+        }
+        assert_eq!((step(&ws, vcx), fake.seen().ignored), (None, None));
+        fake.seen.lock().unwrap().checked = 0;
+        pass(vcx, 20 * 60);
+        assert!(matches!(step(&ws, vcx), Some(Step::Newer(_))));
+    }
+    assert_eq!(*fake.checks.lock().unwrap(), 3);
+
     click(vcx, "update-ignore");
     assert_eq!(step(&ws, vcx), None);
     assert_eq!(fake.seen().ignored.as_deref(), Some("0.13.0"));
     // Checked today already.
     pass(vcx, 20 * 60);
-    assert_eq!(*fake.checks.lock().unwrap(), 1);
+    assert_eq!(*fake.checks.lock().unwrap(), 3);
     // A day later it is found again, and stays ignored.
     fake.seen.lock().unwrap().checked = 0;
     pass(vcx, 20 * 60);
-    assert_eq!(*fake.checks.lock().unwrap(), 2);
+    assert_eq!(*fake.checks.lock().unwrap(), 4);
     assert_eq!(step(&ws, vcx), None);
     // Asked for, it shows.
     vcx.dispatch_action(detente_gui::CheckForUpdates);

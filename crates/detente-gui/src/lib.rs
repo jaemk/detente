@@ -837,6 +837,10 @@ pub const DIFF_KEYS: &str = "Diff DiffRows";
 /// Key context of a workspace window.
 pub const WORKSPACE_CONTEXT: &str = "Workspace";
 
+/// Key context a window has beside [`WORKSPACE_CONTEXT`] while it shows the panel of a new
+/// release.
+pub const UPDATE_CONTEXT: &str = "Update";
+
 /// Key context of the file tree.
 pub const TREE_CONTEXT: &str = "FileTree";
 
@@ -1077,6 +1081,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
             Some(SETTINGS_CONTEXT),
         ),
         KeyBinding::new("escape", Cancel, Some(SETTINGS_CONTEXT)),
+        KeyBinding::new("escape", Cancel, Some(UPDATE_CONTEXT)),
         KeyBinding::new("up", SelectPrevious, Some(TEST_RUN_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(TEST_RUN_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(TEST_RUN_CONTEXT)),

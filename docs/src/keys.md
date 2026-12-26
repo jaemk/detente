@@ -142,6 +142,12 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-f` | `FindSetting` | Type what to find a setting by, in the settings tab. |
 | `escape` | `Cancel` | Close a picker, or leave a list. |
 
+## `Update`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `escape` | `Cancel` | Close a picker, or leave a list. |
+
 ## `TestRun`
 
 | Keys | Action | Does |
