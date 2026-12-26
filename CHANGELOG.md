@@ -458,6 +458,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   twice. Send now sends what GitHub refused of the shown pull request only.
 - Editing a comment while it was sent lost what was typed, and discarding a review left its comments that
   were not sent yet, which then started another.
+- Runs > Failed lists those that failed to start or ran out of time, and Running those that are pending. A
+  run that waits to deploy can be approved while its other jobs run.
+- Staging lines of a renamed file says that it is staged as a whole, or does so with all of them selected. It
+  said that the file was edited after it was staged.
 
 ## [0.16.0] - 2026-12-24
 

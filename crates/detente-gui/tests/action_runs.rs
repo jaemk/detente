@@ -88,7 +88,13 @@ impl Hub {
                 if *self.away.lock().unwrap() {
                     return Err("no route to host".into());
                 }
-                let ended = self.state.lock().unwrap().1.is_some();
+                let (state, conclusion) = self.state.lock().unwrap().clone();
+                let ended = conclusion.is_some();
+                let publish = if state == "waiting" {
+                    "waiting"
+                } else {
+                    "queued"
+                };
                 match path.as_str() {
                     "runs/9" => self.run(),
                     "runs/9/pending_deployments" => json!([
@@ -115,7 +121,7 @@ impl Hub {
                             {"name": "test", "status": "completed", "conclusion": "skipped",
                              "started_at": "2026-01-02T00:01:05Z",
                              "completed_at": "2026-01-02T00:01:05Z"}]},
-                        {"id": 2, "name": "publish", "status": "waiting"}]}),
+                        {"id": 2, "name": "publish", "status": publish}]}),
                     "jobs/1/logs" => {
                         let log = "2026-01-02T00:00:01.1Z ##[group]Run fetch\n\
                                    2026-01-02T00:00:01.2Z ##[error]tried again\n\
@@ -134,7 +140,16 @@ impl Hub {
                         json!({ "workflow_runs": [self.run()] })
                     }
                     path if path.starts_with("workflows/4/runs?") => json!({"workflow_runs": []}),
-                    path if path.contains("status=failure") => json!({"workflow_runs": []}),
+                    path if [
+                        "status=failure",
+                        "status=startup_failure",
+                        "status=timed_out",
+                    ]
+                    .iter()
+                    .any(|failed| path.contains(failed)) =>
+                    {
+                        json!({"workflow_runs": []})
+                    }
                     path if path.starts_with("runs?") && *self.many.lock().unwrap() => {
                         let runs = (100..150).map(|id| {
                             let mut run = self.run();
