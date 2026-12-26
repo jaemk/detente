@@ -216,6 +216,18 @@ fn the_session_is_named_by_the_environment_else_the_repository() {
 }
 
 #[test]
+fn the_help_names_the_skill_and_the_wait_command() {
+    let help = Command::cargo_bin("detente")
+        .unwrap()
+        .args(["agent", "--help"])
+        .output()
+        .unwrap();
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(help.contains("skills/detente"), "{help}");
+    assert!(help.contains("`detente wait`"), "{help}");
+}
+
+#[test]
 fn refusals_exit_1_and_bad_calls_exit_2() {
     let sockets = tempfile::tempdir().unwrap();
     let socket = sockets.path().join("detente.sock");

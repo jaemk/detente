@@ -186,8 +186,9 @@ The first pending result repeats this in its `next` field.
 ### The tools
 
 - `ask`: `options` each take a `label`, and optionally a place (`path`, lines, `diff`, `base`,
-  `pull`) or a `patch` that choosing the option shows. `multiple` allows several choices,
-  `free_text` a written answer.
+  `pull`) or a `patch` that choosing the option shows. Such a patch is not applied when the user
+  answers with that option: make the change yourself then, or give it to `propose_patch`.
+  `multiple` allows several choices, `free_text` a written answer.
 - `tour`: `{"steps": [{"note": "Where the token is read.", "path": "src/auth.rs", "start_line":
   10}]}` walks the user through places. With `"diff": true` a step shows the file's changes not
   committed yet, and with `"base"` (a commit or branch) those since that. The result has the user's

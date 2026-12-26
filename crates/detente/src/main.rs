@@ -218,6 +218,11 @@ enum Command {
     /// the tools and `detente agent tools TOOL` prints one's description and arguments. Calls
     /// with the same session name share a window; `detente agent end` marks it disconnected.
     /// Exits 1 when the tool fails and 2 on a bad call.
+    ///
+    /// The `detente` skill tells an agent when to use which tool:
+    /// https://github.com/jaemk/detente/tree/main/skills/detente. `ask`, `tour`, and
+    /// `propose_patch` return at once with `wait`, a `detente wait` command: run it in the
+    /// background, and it prints the user's decision when it ends.
     Agent {
         /// The tool to call, `tools`, or `end`.
         tool: String,
