@@ -706,6 +706,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A language server that stopped said nothing, and was started again without end, or not at all. The status
   bar says that it stopped and why, by the last line it logged, and it is started again at most 3 times in 5
   minutes.
+- With a project that rust-analyzer could not load the status bar named it as running, and the list of
+  problems said that there are none. Both say what is wrong with it, and there are no problems "so far" while a
+  server still loads or checks.
+- Code actions, a rename, or a hover asked for while a file changed failed with "content modified". They are
+  asked for again.
 - Why an issue could not be read or changed is said over the box to comment, with buttons to sign in or install
   the app where that helps, as in the forms for a new issue and a new pull request.
 - `secondary-enter` in the title or the description of an issue could save that of another one open in a tab.

@@ -553,25 +553,57 @@ pub fn running(root: &Path, path: &Path, cx: &App) -> Option<Arc<Client>> {
 /// file with no server, or one not started.
 pub fn state(root: &Path, path: &Path, cx: &App) -> Option<(String, State)> {
     let servers = servers(cx)?;
-    let program = servers.command(path)?.into_iter().next()?;
-    let program = (Path::new(&program).file_name())
-        .map_or(program.clone(), |name| name.to_string_lossy().into_owned());
+    let program = detente_core::lsp::program(&servers.command(path)?);
     match servers.state(root, path) {
         State::None => None,
         state => Some((program, state)),
     }
 }
 
-/// The diagnostics the running servers of the work tree at `root` published, sorted by place;
-/// none when no server runs (NAVIGA-10).
-pub fn problems(root: &Path, cx: &App) -> Option<Vec<Problem>> {
-    let clients = servers(cx)?.clients(root);
-    if clients.is_empty() {
-        return None;
-    }
+/// The diagnostics the running servers of the work tree at `root` published, sorted by place
+/// (NAVIGA-10), or why there are none ([`no_problems`]).
+pub fn problems(root: &Path, cx: &App) -> Result<Vec<Problem>, String> {
+    let clients = servers(cx).map_or(Vec::new(), |servers| servers.clients(root));
     let mut problems: Vec<Problem> = clients.iter().flat_map(|c| c.problems()).collect();
+    if problems.is_empty() {
+        return Err(no_problems(root, "", cx));
+    }
     problems.sort_by(|a, b| a.location.cmp(&b.location));
-    Some(problems)
+    Ok(problems)
+}
+
+/// What a running server of the work tree at `root` says is wrong with it: it may know of few
+/// problems, or none, for that.
+pub(crate) fn trouble(root: &Path, cx: &App) -> Option<String> {
+    let running = servers(cx)?.named_clients(root);
+    (running.iter()).find_map(|(program, client)| {
+        let trouble = client.trouble()?;
+        Some(format!("{program}: {}", trouble.line()))
+    })
+}
+
+/// Why a revision without a server's work tree has no problems to show.
+pub(crate) const NONE_READS: &str = "no language server reads this revision";
+
+/// What is said where the servers of the work tree at `root` published no problems `within` (" in
+/// this file", or nothing for all of it): that there are none only when they would know.
+pub(crate) fn no_problems(root: &Path, within: &str, cx: &App) -> String {
+    let servers = servers(cx);
+    let running = (servers.as_ref()).map_or(Vec::new(), |servers| servers.named_clients(root));
+    if running.is_empty() {
+        let starting = |servers: Arc<Servers>| servers.readers(root).iter().any(|r| r.starting);
+        return match servers.is_some_and(starting) {
+            true => "the language server is starting".into(),
+            false => "no language server is running".into(),
+        };
+    }
+    let none = format!("no problems{within}");
+    let busy = (running.iter()).find_map(|(program, client)| Some((program, client.busy()?)));
+    match (trouble(root, cx), busy) {
+        (Some(trouble), _) => trouble,
+        (None, Some((program, work))) => format!("{none} so far ({program}: {work})"),
+        (None, None) => none,
+    }
 }
 
 /// How many errors and warnings the servers of a work tree published for each of its files, for a
