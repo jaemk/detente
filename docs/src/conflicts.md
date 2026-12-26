@@ -46,11 +46,11 @@ A file you edited outside the view since git wrote it is overwritten only when y
 
 The view follows git: a file staged elsewhere leaves the list, and a merge continued or aborted in a terminal shows its new state. Files you settled keep their choices. Once it is over, the tab says how it ended.
 
-**A conflict that is not of text** (a file deleted on one side, a binary file, a symbolic link, or a submodule) is listed after the others with a warning icon. Ours or Theirs on its row keeps that side, and deletes the file when that side did. `secondary-z` takes it back.
+**A conflict that is not of text** (a file deleted on one side, a binary file, a symbolic link, or a submodule) is listed after the others with a warning icon. A click on its row shows the file. Ours or Theirs on its row keeps that side, and deletes the file when that side did. `secondary-z` takes it back.
 
 ## The magic wand
 
-A region that only one side changed takes that side without asking, and one that both changed alike takes the change. The rest are conflicts, which the wand merges again by words. It settles a conflict when the sides changed different words, e.g. when ours changes a parameter's type and theirs the return type on the same line.
+A region that only one side changed takes that side without asking, and one that both changed alike takes the change. The rest are conflicts, which the wand merges again by words. It settles a conflict when the sides changed different words, e.g. when ours changes a parameter's type and theirs the return type on the same line. A version or a date is one word: `0.1.1` and `0.2.0` do not make `0.2.1`.
 
 ![The conflict view after the magic wand settled one region](images/conflicts-wand.png)
 

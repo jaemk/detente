@@ -151,7 +151,8 @@ fn lines(text: &str) -> Vec<&str> {
     text.split_inclusive('\n').collect()
 }
 
-/// Runs of word characters, runs of whitespace, and single other characters.
+/// Runs of word characters, runs of whitespace, and single other characters. A number of several
+/// parts, such as a version or a date, is one word: parts of two of them make one nobody wrote.
 fn words(text: &str) -> Vec<&str> {
     #[derive(PartialEq)]
     enum Class {
@@ -172,7 +173,10 @@ fn words(text: &str) -> Vec<&str> {
     let mut start = 0;
     let mut prev: Option<Class> = None;
     for (i, c) in text.char_indices() {
-        let k = class(c);
+        let k = match joins_number(&text[start..i], &text[i..]) {
+            true => Class::Word,
+            false => class(c),
+        };
         let joins = matches!(&prev, Some(p) if *p == k && k != Class::Other);
         if !joins && i > start {
             out.push(&text[start..i]);
@@ -184,6 +188,20 @@ fn words(text: &str) -> Vec<&str> {
         out.push(&text[start..]);
     }
     out
+}
+
+/// Whether the character `rest` starts with joins a part to `number`, a word before it: `.`, `-`, or
+/// `:` with a digit after it (`1.2.3`, `2026-12-26`), or `.`, `-`, or `+` with a letter when the
+/// number has a dot already (`1.2.3-rc.1`).
+fn joins_number(number: &str, rest: &str) -> bool {
+    let digit = |text: &str| text.starts_with(|c: char| c.is_ascii_digit());
+    let part = rest.get(1..).unwrap_or_default();
+    match rest.as_bytes().first() {
+        _ if !digit(number.strip_prefix('v').unwrap_or(number)) => false,
+        Some(b'.' | b'-' | b':') if digit(part) => true,
+        Some(b'.' | b'-' | b'+') => number.contains('.') && part.starts_with(char::is_alphanumeric),
+        _ => false,
+    }
 }
 
 /// A side's change: base tokens `start..end` replaced by the side's tokens `repl`.
@@ -356,6 +374,32 @@ mod tests {
             ]
         );
         assert_eq!(words(""), Vec::<&str>::new());
+        assert_eq!(
+            words("v1.2.3-rc.1+7 2026-12-26 1..3 2.max(x.1) \u{e9}1.2"),
+            [
+                "v1.2.3-rc.1+7",
+                " ",
+                "2026-12-26",
+                " ",
+                "1",
+                ".",
+                ".",
+                "3",
+                " ",
+                "2",
+                ".",
+                "max",
+                "(",
+                "x",
+                ".",
+                "1",
+                ")",
+                " ",
+                "\u{e9}1",
+                ".",
+                "2"
+            ]
+        );
     }
 
     #[test]
@@ -433,8 +477,19 @@ mod tests {
 
     #[test]
     fn magic_wand_leaves_real_conflicts() {
-        let m = Merge::lines("x = 1\n", "x = 2\n", "x = 3\n").magic_wand();
-        assert_eq!(m.conflicts().count(), 1);
+        for (base, ours, theirs) in [
+            ("x = 1\n", "x = 2\n", "x = 3\n"),
+            // Not 0.2.1, nor 2027-12-26.
+            (
+                "version = \"0.1.0\"\n",
+                "version = \"0.1.1\"\n",
+                "version = \"0.2.0\"\n",
+            ),
+            ("on 2026-12-25\n", "on 2026-12-26\n", "on 2027-12-25\n"),
+        ] {
+            let m = Merge::lines(base, ours, theirs).magic_wand();
+            assert_eq!(m.conflicts().count(), 1, "{ours}");
+        }
     }
 
     #[test]

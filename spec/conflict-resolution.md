@@ -70,7 +70,9 @@ as which of the base's lines go with each part is not known.
 `Merge::magic_wand` then re-merges each conflict, except text only one side has where the base has
 none, by words (runs of word characters, runs of
 whitespace, and single other characters) and settles it when the finer merge has no conflicts,
-e.g. ours changes a parameter's type and theirs changes the return type on the same line.
+e.g. ours changes a parameter's type and theirs changes the return type on the same line. A number
+with `.`, `-`, or `:` between its parts is one word, with what follows a version (`1.2.3-rc.1`), so
+that `0.1.1` and `0.2.0` over `0.1.0` stay a conflict (test `magic_wand_leaves_real_conflicts`).
 
 In the GUI one action (MagicWand) applies the wand to every unmerged file and reports how many
 conflicts it settled and how many remain. Each settled region stays marked as automatically
@@ -173,8 +175,9 @@ a conflict changed in between (`FileResolution::stray_marker`, test
 A work tree file edited by hand (as in CLI-3) is overwritten only when marked resolved a second
 time. One that was also added with git is left as it is.
 
-While marking would overwrite edits, or save a marker, a line under the toolbar has "Confirm: ..."
-and Not yet, and Mark resolved stays where it is, selected; the key pressed again confirms too.
+While marking would overwrite edits, or save a marker, a line under the toolbar asks, with "Confirm:
+..." and Not yet, and Mark resolved stays where it is, selected; the key pressed again confirms too.
+The status line keeps the count of conflicts left meanwhile.
 
 ## CONFLI-6 Exploring while resolving
 
@@ -207,7 +210,8 @@ Delete/modify, rename/rename, binary, symbolic link, and submodule conflicts off
 side instead of a three-way view. They are listed after the text files (CONFLI-1) with a warning
 icon, the reason in its tooltip (deleted on our side and changed on theirs, changed on our side
 and deleted on theirs, only on one side, deleted on both, a binary file, a symbolic link, a
-submodule), and Ours and Theirs buttons. A button keeps that side's version as it is (its
+submodule), and Ours and Theirs buttons. A click on the row shows the file in a code view tab, as the
+work tree has it, or says the reason when it is not there (`ConflictView::open_other`). A button keeps that side's version as it is (its
 index entry, written to the work tree) or, when that side has none, deletes the file, and stages
 the result at once (`Repo::keep`); a rename/rename conflict is settled one path at a time.
 The choice is undone with the key and button of the others, in their order: the index stages
