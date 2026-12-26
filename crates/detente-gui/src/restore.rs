@@ -2,13 +2,16 @@
 //! its panes and tabs as they change, and opening the repository again shows them.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
+use detente_core::filetree::Row;
 use detente_core::recent::{self, Reopen, SavedNode, SavedTab, SavedTabs};
 use gpui::component::ActiveTheme as _;
+use gpui::component::resizable::ResizableState;
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Global, InteractiveElement, IntoElement,
-    ParentElement, Render, Styled, WeakEntity, Window, div,
+    ParentElement, Render, Styled, WeakEntity, Window, div, px,
 };
 
 use crate::workspace::{Node, Pane, Tab, View, Workspace};
@@ -49,8 +52,9 @@ pub fn init_at(dir: PathBuf, cx: &mut App) {
 /// The repository a window keeps its tabs for.
 pub(crate) struct Kept {
     root: PathBuf,
-    /// The tabs as they were last drawn.
+    /// The tabs, and the file tree's rows, as they were last drawn.
     latest: SavedTabs,
+    rows: Rc<[Row]>,
     /// Whether a write is waiting.
     writing: bool,
 }
@@ -87,9 +91,9 @@ impl Render for Waiting {
 }
 
 impl Workspace {
-    /// Shows the tabs kept for the repository at `root` in this window, which has none:
-    /// whether there were any. Files and issues are read now; diffs and pull requests when
-    /// first shown.
+    /// Shows the tabs kept for the repository at `root` in this window, which has none, and has
+    /// the directories open that were in its file tree: whether there were any tabs. Files and
+    /// issues are read now; diffs and pull requests when first shown.
     pub(crate) fn restore_tabs(
         &mut self,
         root: &Path,
@@ -102,6 +106,7 @@ impl Workspace {
         else {
             return false;
         };
+        self.tree.expand_in(root, saved.expanded);
         let mut waiting = Vec::new();
         let Some(tree) = self.build_saved(saved.layout, &mut waiting, cx) else {
             return false;
@@ -160,26 +165,43 @@ impl Workspace {
                 let active = active.min(tabs.len() - 1);
                 Some(Node::Pane(Pane::new(self.take_pane_id(), tabs, active)))
             }
-            SavedNode::Split { split, children } => {
+            SavedNode::Split {
+                split,
+                children,
+                sizes,
+            } => {
                 let mut children: Vec<Node> = children
                     .into_iter()
                     .filter_map(|child| self.build_saved(child, waiting, cx))
                     .collect();
-                match children.len() {
-                    0 | 1 => children.pop(),
-                    _ => Some(Node::Split {
-                        id: self.split_id(),
-                        direction: split,
-                        children,
-                    }),
+                if children.len() < 2 {
+                    return children.pop();
                 }
+                let id = self.split_id();
+                // They are fitted to the window as it is now, and are of no use for fewer.
+                if sizes.len() == children.len() && !sizes.contains(&0) {
+                    let state = cx.new(|cx| {
+                        let mut state = ResizableState::default();
+                        for size in sizes {
+                            state.insert_panel(Some(px(size as f32)), None, cx);
+                        }
+                        state
+                    });
+                    self.splits.insert(id, state);
+                }
+                Some(Node::Split {
+                    id,
+                    direction: split,
+                    children,
+                })
             }
         }
     }
 
-    /// The window's panes and tabs that can be shown again, as kept for `root`.
+    /// The window's panes and tabs that can be shown again, as kept for `root`, without the
+    /// file tree's open directories.
     fn saved_tabs(&self, root: &Path, cx: &App) -> SavedTabs {
-        fn walk(node: &Node, cx: &App) -> SavedNode {
+        fn walk(ws: &Workspace, node: &Node, cx: &App) -> SavedNode {
             match node {
                 Node::Pane(pane) => {
                     let mut tabs = Vec::new();
@@ -199,19 +221,24 @@ impl Workspace {
                     SavedNode::Pane { tabs, active }
                 }
                 Node::Split {
+                    id,
                     direction,
                     children,
-                    ..
                 } => SavedNode::Split {
                     split: *direction,
-                    children: children.iter().map(|c| walk(c, cx)).collect(),
+                    children: children.iter().map(|c| walk(ws, c, cx)).collect(),
+                    sizes: (ws.splits.get(id).into_iter())
+                        .flat_map(|state| state.read(cx).sizes())
+                        .map(|size| size.as_f32().round() as u32)
+                        .collect(),
                 },
             }
         }
         let panes = self.panes();
         SavedTabs {
             root: root.to_path_buf(),
-            layout: walk(&self.root, cx),
+            layout: walk(self, &self.root, cx),
+            expanded: Vec::new(),
             focused: panes.iter().position(|p| p.id == self.focused).unwrap_or(0),
         }
     }
@@ -230,6 +257,7 @@ impl Workspace {
         self.kept = Some(Kept {
             root: root.to_path_buf(),
             latest: self.saved_tabs(root, cx),
+            rows: self.tree.rows.clone(),
             writing: false,
         });
     }
@@ -243,10 +271,10 @@ impl Workspace {
         let Some(kept) = &mut self.kept else {
             return;
         };
-        if kept.latest == now {
+        if kept.latest == now && Rc::ptr_eq(&kept.rows, &self.tree.rows) {
             return;
         }
-        kept.latest = now;
+        (kept.latest, kept.rows) = (now, self.tree.rows.clone());
         if kept.writing {
             return;
         }
@@ -257,7 +285,9 @@ impl Workspace {
                 let kept = this.kept.as_mut()?;
                 kept.writing = false;
                 let dir = cx.try_global::<TabsDir>()?.0.clone();
-                Some((dir, kept.latest.clone()))
+                let mut latest = kept.latest.clone();
+                latest.expanded = this.tree.expanded_in(&latest.root);
+                Some((dir, latest))
             }) else {
                 return;
             };
@@ -278,7 +308,8 @@ impl Workspace {
         let (Some(kept), Some(dir)) = (&self.kept, cx.try_global::<TabsDir>()) else {
             return;
         };
-        let now = self.saved_tabs(&kept.root, cx);
+        let mut now = self.saved_tabs(&kept.root, cx);
+        now.expanded = self.tree.expanded_in(&kept.root);
         if let Err(error) = recent::save_tabs(&dir.0, &now) {
             log::warn!("could not keep the tabs: {error}");
         }

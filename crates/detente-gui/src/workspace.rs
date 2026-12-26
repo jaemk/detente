@@ -12,7 +12,7 @@ use detente_core::navigate::Location;
 use gpui::assets::IconName;
 use gpui::component::Icon;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::resizable::{h_resizable, resizable_panel, v_resizable};
+use gpui::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui::{
     AnyElement, Context, DragMoveEvent, Entity, Focusable, MouseButton, NavigationDirection,
@@ -430,6 +430,8 @@ pub struct Workspace {
     pub closed: Vec<crate::reopen::Closed>,
     /// What was shown, most recent last.
     pub(crate) used: Vec<crate::used::Used>,
+    /// How each split shares its room, by its id.
+    pub(crate) splits: HashMap<u64, gpui::Entity<ResizableState>>,
     /// The tab being opened again, once git has read it.
     pub(crate) reopening: Option<gpui::Task<()>>,
     /// Messages the user sent the agent (AGENT-9), oldest first, until it reads them.
@@ -584,6 +586,7 @@ impl Workspace {
             split_drop: None,
             closed: Vec::new(),
             used: Vec::new(),
+            splits: HashMap::new(),
             reopening: None,
             messages: Vec::new(),
             composing: None,
@@ -4362,6 +4365,22 @@ impl Workspace {
         pane.tabs.get(pane.active).map(|tab| &tab.view)
     }
 
+    /// Has the sizes of each split's children, dropping those of splits that are gone.
+    fn hold_splits(&mut self, cx: &mut Context<Self>) {
+        fn ids(node: &Node, out: &mut Vec<u64>) {
+            if let Node::Split { id, children, .. } = node {
+                out.push(*id);
+                children.iter().for_each(|child| ids(child, out));
+            }
+        }
+        let mut shown = Vec::new();
+        ids(&self.root, &mut shown);
+        self.splits.retain(|id, _| shown.contains(id));
+        for id in shown {
+            (self.splits.entry(id)).or_insert_with(|| cx.new(|_| ResizableState::default()));
+        }
+    }
+
     fn render_node(&self, node: &Node, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         match node {
             Node::Pane(pane) => self.render_pane(pane, window, cx),
@@ -4375,6 +4394,10 @@ impl Workspace {
                     Direction::Column => v_resizable(("split", *id)),
                 };
                 group
+                    .map(|group| match self.splits.get(id) {
+                        Some(sizes) => group.with_state(sizes),
+                        None => group,
+                    })
                     .children(
                         children.iter().map(|child| {
                             resizable_panel().child(self.render_node(child, window, cx))
@@ -5116,6 +5139,7 @@ impl Render for Workspace {
         // Views title the window with their own title as they change; the session's label
         // goes back in front.
         self.refresh_title(window, cx);
+        self.hold_splits(cx);
         self.note_used(cx);
         self.keep_tabs(cx);
         self.keep_unsent(window, cx);

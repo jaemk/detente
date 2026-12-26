@@ -11,6 +11,7 @@ use detente_core::command::{
     Columns, Command, Direction, Highlighted, Layout, Lines, Outcome, Owner, Pane, Request, Split,
     Style, Target, ViewInfo,
 };
+use detente_core::recent::SavedNode;
 use detente_gui::code::CodeView;
 use detente_gui::instance::{self, Instance};
 use detente_gui::workspace::{Link, View, Workspace};
@@ -3733,6 +3734,8 @@ fn a_repository_opens_on_the_tabs_it_had(cx: &mut TestAppContext) {
     });
     let dir = repo();
     let d = dir.path();
+    std::fs::create_dir_all(d.join("src/deep")).unwrap();
+    std::fs::write(d.join("src/deep/c.rs"), "c\n").unwrap();
     let repo = detente_core::git::Repo::discover(d).unwrap();
     let saved = || detente_core::recent::load_tabs(&kept, repo.root());
     let open_folder = |cx: &mut TestAppContext, file: Option<PathBuf>| {
@@ -3769,6 +3772,8 @@ fn a_repository_opens_on_the_tabs_it_had(cx: &mut TestAppContext) {
         .update(cx, |_, w, cx| {
             window.workspace.update(cx, |ws, cx| {
                 ws.split(Direction::Row, w, cx);
+                ws.toggle_tree_dir(Path::new("src"), cx);
+                ws.toggle_tree_dir(Path::new("src/deep"), cx);
             })
         })
         .unwrap();
@@ -3779,11 +3784,33 @@ fn a_repository_opens_on_the_tabs_it_had(cx: &mut TestAppContext) {
     assert_eq!(had[0].1, 1);
     assert_eq!(had[0].0[1], "code b.rs");
     assert_eq!(had[1], (vec!["code a.rs".to_owned()], 0));
-    assert!(saved().is_some());
+    let sizes = |saved: &detente_core::recent::SavedTabs| match &saved.layout {
+        SavedNode::Split { sizes, .. } => sizes.clone(),
+        pane => panic!("not split: {pane:?}"),
+    };
+    let mut kept_now = saved().unwrap();
+    let even = sizes(&kept_now);
+    assert_eq!(even.len(), 2);
+    assert!(even[0].abs_diff(even[1]) <= 1, "{even:?}");
+    let expanded = [PathBuf::from("src"), "src/deep".into()];
+    assert_eq!(kept_now.expanded, expanded);
     close(cx, &window);
+    // As it is once the divider was dragged.
+    let left = (even[0] + even[1]) / 4;
+    let dragged = vec![left, even[0] + even[1] - left];
+    let SavedNode::Split { sizes: shares, .. } = &mut kept_now.layout else {
+        panic!("not split");
+    };
+    shares.clone_from(&dragged);
+    detente_core::recent::save_tabs(&kept, &kept_now).unwrap();
 
     // Opening the folder again shows them: the diff behind is not read until it is shown.
     let window = open_folder(cx, None);
+    let rows = window.workspace.read_with(cx, |ws, _| {
+        let paths = ws.tree.rows().iter().map(|row| row.path.clone());
+        paths.collect::<Vec<_>>()
+    });
+    assert!(rows.contains(&"src/deep/c.rs".into()), "{rows:?}");
     let again = panes_shown(cx);
     assert!(again[0].0[0].starts_with("waiting"), "{again:?}");
     assert_eq!(
@@ -3807,6 +3834,16 @@ fn a_repository_opens_on_the_tabs_it_had(cx: &mut TestAppContext) {
         .unwrap();
     assert!(panes_shown(cx)[0].0[0].starts_with("diff"));
     close(cx, &window);
+    let now = saved().unwrap();
+    // The shares stay, though not to the pixel: a window can open a little wider.
+    let share = |sizes: &[u32]| f64::from(sizes[0]) / f64::from(sizes.iter().sum::<u32>());
+    let (now_at, was_at) = (share(&sizes(&now)), share(&dragged));
+    assert!(
+        (now_at - was_at).abs() < 0.01,
+        "{:?} {dragged:?}",
+        sizes(&now)
+    );
+    assert_eq!(now.expanded, expanded);
 
     // A file gone since is left out.
     std::fs::remove_file(d.join("b.rs")).unwrap();

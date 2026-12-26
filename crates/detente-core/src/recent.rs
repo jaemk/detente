@@ -258,6 +258,9 @@ pub enum SavedNode {
     Split {
         split: Direction,
         children: Vec<SavedNode>,
+        /// How wide or high each child was, in pixels; empty when they share alike.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sizes: Vec<u32>,
     },
     /// The tabs of a pane and the index of the shown one.
     Pane { tabs: Vec<SavedTab>, active: usize },
@@ -281,6 +284,9 @@ pub struct SavedTabs {
     /// The focused pane, counted depth first.
     #[serde(default)]
     pub focused: usize,
+    /// The directories open in the file tree, from the root.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expanded: Vec<PathBuf>,
 }
 
 /// How many repositories' tabs are kept.
@@ -309,12 +315,12 @@ pub fn load_tabs(dir: &Path, root: &Path) -> Option<SavedTabs> {
     (saved.root == root).then_some(saved)
 }
 
-/// Writes `saved` to its repository's file in `dir`, removing the file when there are no tabs,
-/// and then the files written longest ago past 50.
+/// Writes `saved` to its repository's file in `dir`, removing the file when there is nothing to
+/// keep, and then the files written longest ago past 50.
 pub fn save_tabs(dir: &Path, saved: &SavedTabs) -> Result<(), String> {
     let file = root_file(dir, &saved.root);
     let failed = |e: std::io::Error| format!("{}: {e}", file.display());
-    if saved.layout.is_empty() {
+    if saved.layout.is_empty() && saved.expanded.is_empty() {
         return match std::fs::remove_file(&file) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(failed(e)),
             _ => Ok(()),
@@ -553,20 +559,26 @@ mod tests {
                         active: 0,
                     },
                 ],
+                sizes: vec![300, 700],
             },
             focused: 1,
+            expanded: vec!["src".into(), "src/a".into()],
         };
         save_tabs(&dir, &saved("/r")).unwrap();
         assert_eq!(load_tabs(&dir, Path::new("/r")), Some(saved("/r")));
         assert_eq!(load_tabs(&dir, Path::new("/other")), None);
 
-        let empty = SavedTabs {
+        let mut empty = SavedTabs {
             layout: SavedNode::Pane {
                 tabs: Vec::new(),
                 active: 0,
             },
             ..saved("/r")
         };
+        save_tabs(&dir, &empty).unwrap();
+        let open = load_tabs(&dir, Path::new("/r")).unwrap().expanded;
+        assert_eq!(open, saved("/r").expanded, "the open directories stay");
+        empty.expanded.clear();
         save_tabs(&dir, &empty).unwrap();
         assert_eq!(load_tabs(&dir, Path::new("/r")), None, "no tabs, no file");
         save_tabs(&dir, &empty).unwrap();
