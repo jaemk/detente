@@ -374,7 +374,7 @@ as on GitHub; with a token that may not read workflow runs, every run's checks a
 combined state counts those left out, so with such ones, and no more than 100 checks, the state is
 that of the checks listed (`timeline::checks`); the lists show GitHub's. A
 reviewer who reviewed has a button requesting their review again
-(`Client::request_review`; of the bots, Copilot only), after which they show as
+(`Client::request_review`; of the bots, only the one that reviews with Copilot, shown as `Copilot`), after which they show as
 requested, or, when they had requested changes, as that with a clock, since it stands until they
 review again (`Reviewer::still_against`).
 A commit in the timeline is a line: its author's picture, its subject, cut with the whole on hover,
