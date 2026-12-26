@@ -2463,6 +2463,9 @@ fn definitions_open_from_the_revision_of_the_row(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert_eq!(code(vcx), (Some(base), "b.rs".into(), 1));
+    // Going to a line is no highlight, which is how an agent points at one.
+    let marked = vcx.update(|_, cx| w.workspace.read(cx).listed_highlights(cx).len());
+    assert_eq!(marked, 0);
 
     // The search everywhere key in a diff shows its line in a code view with the search open.
     vcx.update(|window, cx| {
