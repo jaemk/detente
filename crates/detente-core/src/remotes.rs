@@ -106,12 +106,22 @@ fn said(error: &Error) -> String {
         .collect();
     let message = lines.join("\n");
     let asked = ["terminal prompts disabled", "could not read Username"];
-    match asked.iter().any(|asked| message.contains(asked)) {
-        true => format!(
+    let refused = [
+        "Permission denied (publickey",
+        "Host key verification failed",
+    ];
+    if asked.iter().any(|asked| message.contains(asked)) {
+        format!(
             "{message}\ngit has no credentials for the remote: run `gh auth setup-git`, or the \
              command once in a terminal"
-        ),
-        false => message,
+        )
+    } else if refused.iter().any(|refused| message.contains(refused)) {
+        format!(
+            "{message}\nssh can not ask here: run `ssh-add` for a key with a passphrase, or the \
+             command once in a terminal"
+        )
+    } else {
+        message
     }
 }
 
@@ -152,7 +162,7 @@ impl Repo {
     /// upstream then. A remote's branch that is gone there goes here too.
     pub fn fetch(&self) -> Result<String, String> {
         self.fetching(&["fetch"])
-            .map_err(|e| format!("could not fetch: {}", said(&e)))?;
+            .map_err(|(e, _)| format!("could not fetch: {}", said(&e)))?;
         let head = self.head()?;
         let (Some(branch), Some(upstream)) = (&head.branch, &head.upstream) else {
             return Ok("fetched".into());
@@ -178,8 +188,9 @@ impl Repo {
     }
 
     /// Runs `git COMMAND`, a `fetch` or `pull` with its options, for the branch checked out: from its
-    /// remote, or from where its pull request is.
-    fn fetching(&self, command: &[&str]) -> Result<(), Error> {
+    /// remote, or from where its pull request is. An error is with whether a pull began to join what
+    /// it fetched.
+    fn fetching(&self, command: &[&str]) -> Result<(), (Error, bool)> {
         let pulls = command[0] == "pull";
         let from = self.checked_out().ok().and_then(|branch| {
             let upstream = self.pull_upstream(&branch)?;
@@ -194,7 +205,7 @@ impl Repo {
         }
         match pulls {
             true => self.git_pull(&args),
-            false => self.git_transfer(&args),
+            false => self.git_transfer(&args).map_err(|error| (error, false)),
         }
     }
 
@@ -226,18 +237,19 @@ impl Repo {
         let Some(upstream) = head.upstream else {
             return Err(format!("could not pull: {branch} has no upstream"));
         };
-        let (before, under_way) = (self.head_id(), self.operation());
+        let before = self.head_id();
         let pull: &[&str] = match join {
             None => &["pull"],
             Some(Join::Merge) => &["pull", "--no-rebase", "--ff"],
             Some(Join::Rebase) => &["pull", "--rebase"],
         };
-        if let Err(error) = self.fetching(pull) {
+        if let Err((error, began)) = self.fetching(pull) {
             if let Some(op) = self.operation() {
                 if self.conflicted(op, &error) {
                     return Ok(Started::Conflicts);
                 }
-                if under_way.is_none() {
+                // Not one that kept the pull from beginning.
+                if began {
                     let left = self.abort_operation(op);
                     left.map_err(|e| format!("could not pull: {}", said(&e)))?;
                 }
@@ -977,6 +989,8 @@ mod tests {
         let asked = "fatal: could not read Username for 'https://github.com': terminal prompts \
                      disabled";
         assert!(said(&error(asked)).contains("gh auth setup-git"));
+        let locked = "git@github.com: Permission denied (publickey).\nfatal: Could not read";
+        assert!(said(&error(locked)).contains("ssh-add"));
         assert_eq!(said(&error(CANCELLED)), CANCELLED);
     }
 

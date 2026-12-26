@@ -282,7 +282,11 @@ enum Command {
     },
     /// Run the app with no window, serving `detente open` and agents.
     #[command(hide = true)]
-    Serve,
+    Serve {
+        /// Leave the terminal it is started in, which a ctrl-c then does not end it from.
+        #[arg(long)]
+        detached: bool,
+    },
     /// Write the environment, for the app to have the one the user's shell gives.
     #[cfg(unix)]
     #[command(hide = true, name = detente_core::shell_env::COMMAND)]
@@ -927,7 +931,15 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Some(Command::Serve) => serve(),
+        Some(Command::Serve { detached }) => {
+            #[cfg(unix)]
+            if detached {
+                detente_core::shell_env::leave_terminal();
+            }
+            #[cfg(not(unix))]
+            let _ = detached;
+            serve()
+        }
         #[cfg(unix)]
         Some(Command::ShellEnv) => {
             match detente_core::shell_env::write(&mut std::io::stdout().lock()) {
@@ -2210,15 +2222,13 @@ fn blocked(path: &std::path::Path, error: std::io::Error) -> std::io::Error {
 /// Starts the app with `detente serve`, its errors written to `log`.
 #[cfg(all(unix, feature = "gui"))]
 fn start_app(log: &std::path::Path) -> std::io::Result<std::process::Child> {
-    use std::os::unix::process::CommandExt;
     use std::process::Stdio;
 
     let log = std::fs::File::create(log)?;
+    // A ctrl-c in the terminal, or a signal to the agent's process group, ends this command, not
+    // the app and its windows. What the app runs has no terminal to ask on either.
     std::process::Command::new(detente_core::update::program())
-        .arg("serve")
-        // Its own process group: a ctrl-c in the terminal, or a signal to the agent's process
-        // group, ends the command that started the app, not the app and its windows.
-        .process_group(0)
+        .args(["serve", "--detached"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(log)

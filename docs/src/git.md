@@ -30,7 +30,10 @@ The file tree's header counts the commits the branch is ahead of its upstream an
 - **One arrow in place of both** follows amending or rebasing commits that are pushed. It pushes with force, once asked. Git > Push with Force... does the same: it names the commits of others it would replace, and is refused when the remote has some you have not fetched.
 - **A pull** merges or rebases as git is configured (`pull.rebase`). When it is not, and the branch has commits of its own, detente asks which. It opens the [conflicts](conflicts.md) when it stops for some.
 - **A push the remote refuses** offers what it needs: the pull, the push with force, or the fetch.
-- **Uncommitted changes in the way** of a pull, merge, rebase, cherry-pick, or revert: detente offers to stash them and to put them back after it.
+- **Uncommitted changes in the way** of a pull, merge, rebase, cherry-pick, or revert: detente offers to stash them and to put them back after it. What can not be put back stays in the stash, and the notice names it.
+- **Cancel**, at the foot of the window once a fetch, pull, or push takes 5 s, ends git and its hooks as ctrl-c does.
+
+git and ssh can not ask for a password or a passphrase in detente, only in a window of their own (`SSH_ASKPASS`, a credential helper). Without one, load the key with `ssh-add`.
 
 ## Branches and stashes
 
