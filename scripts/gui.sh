@@ -9,7 +9,7 @@
 #   stop               stop the app, and Xvfb when start started it
 #   send JSON [--window N | --new-window]
 #                      send one command (ARCH-6) and print its outcome as JSON
-#   cli ARGS...        run `detente ARGS` against the app
+#   cli ARGS...        run `detente ARGS` against the app, which has to be running
 #   shot NAME          screenshot the display to STATE/NAME.png once a frame is drawn; prints
 #                      the path
 #   key KEYS...        send keystrokes (X keysym names: alt+v F8 ctrl+backslash Return)
@@ -60,6 +60,25 @@ bin=${GUI_BIN:-$root/target/$profile/detente}
 
 alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
 
+# Takes the way to GitHub from what runs after this, when the app was started without one.
+go_offline() {
+  [ -f "$state/offline.on" ] || return 0
+  unset GH_TOKEN GITHUB_TOKEN
+  export PATH="$state/offline:$PATH" HOME="${GUI_HOME:-$HOME}"
+  # Requests without a token, e.g. for the pictures of accounts, go to a proxy that is not there.
+  export ALL_PROXY="http://127.0.0.1:9"
+  # A session bus that is not there keeps it from the token `detente auth set-token` stored in
+  # the keychain.
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=$state/offline/no-bus"
+}
+
+# A command that finds no app becomes the app: not one this knows of, nor kept off GitHub.
+running() {
+  alive "$state/app.pid" && [ -S "$DETENTE_SOCKET" ] && return
+  echo "the app is not running: scripts/gui.sh start" >&2
+  exit 1
+}
+
 start() {
   for tool in Xvfb xdpyinfo xdotool scrot convert; do
     command -v "$tool" >/dev/null || {
@@ -82,25 +101,20 @@ start() {
     return
   fi
   rm -f "$DETENTE_SOCKET"
+  rm -f "$state/offline.on"
   if [ "${GUI_OFFLINE:-}" = 1 ]; then
     # `gh auth token` finds the user's token even with an empty GH_CONFIG_DIR (the system
-    # keyring), so the app gets a `gh` that has none. A session bus that is not there keeps
-    # it from the token `detente auth set-token` stored in the keychain.
+    # keyring), so the app gets a `gh` that has none.
     mkdir -p "$state/offline"
     printf '#!/bin/sh\necho "offline: no GitHub token" >&2\nexit 1\n' >"$state/offline/gh"
     # A browser would take the keyboard: what it would show is written down instead.
     printf '#!/bin/sh\necho "$@" >>"%s"\n' "$state/opened.log" >"$state/offline/xdg-open"
     rm -f "$state/opened.log"
     chmod +x "$state/offline/gh" "$state/offline/xdg-open"
-    # Requests without a token, e.g. for the pictures of accounts, go to a proxy that is not there.
-    env -u GH_TOKEN -u GITHUB_TOKEN PATH="$state/offline:$PATH" RUST_LOG="${RUST_LOG:-info}" \
-      HOME="${GUI_HOME:-$HOME}" \
-      ALL_PROXY="http://127.0.0.1:9" \
-      DBUS_SESSION_BUS_ADDRESS="unix:path=$state/offline/no-bus" \
-      "$bin" serve >"$state/app.log" 2>&1 &
-  else
-    RUST_LOG="${RUST_LOG:-info}" "$bin" serve >"$state/app.log" 2>&1 &
+    touch "$state/offline.on"
   fi
+  go_offline
+  RUST_LOG="${RUST_LOG:-info}" "$bin" serve >"$state/app.log" 2>&1 &
   echo $! >"$state/app.pid"
   for _ in $(seq 100); do [ -S "$DETENTE_SOCKET" ] && break; sleep 0.1; done
   if [ ! -S "$DETENTE_SOCKET" ]; then
@@ -144,9 +158,16 @@ case "$cmd" in
   send)
     json=${1:?usage: send JSON [--window N | --new-window]}
     shift
+    running
+    go_offline
     "$bin" send "$@" "$json"
     ;;
-  cli) (cd "${GUI_CWD:-$root}" && "$bin" "$@") ;;
+  cli)
+    running
+    go_offline
+    cd "${GUI_CWD:-$root}"
+    "$bin" "$@"
+    ;;
   shot) shot "$@" ;;
   # Not `xdotool key`, which adds Alt to function keys under Xvfb (see scripts/xkey.py).
   key) python3 "$root/scripts/xkey.py" "$@" ;;
