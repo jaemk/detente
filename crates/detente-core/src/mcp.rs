@@ -1406,6 +1406,7 @@ impl<'a> Server<'a> {
             conflict: conflict as usize,
             take,
             text,
+            replace: flag(args, "replace")?,
         };
         to_value(self.send_making_window(resolve)?)
     }
@@ -2275,7 +2276,7 @@ pub fn tools() -> Value {
         {
             "name": "get_layout",
             "title": "Read the layout",
-            "description": "Read this session's window: its split tree of panes (each with its tabs as view ids and the shown view), what each view shows (repo, path, rev), the focused pane, and the side panel (the section in front, hidden when it is folded away).",
+            "description": "Read this session's window: its split tree of panes (each with its tabs as view ids and the shown view), what each view shows (repo, path, rev, and shows for one that is neither a file nor a diff: conflicts, issue, settings, graph, tests, or run), the focused pane, and the side panel (the section in front, hidden when it is folded away).",
             "inputSchema": { "type": "object", "properties": {} },
         },
         {
@@ -2833,7 +2834,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "get_conflicts",
         "title": "Read the conflicts",
-        "description": "Read the unmerged files of a merge, rebase, cherry-pick, or revert stopped on conflicts, from the repository's conflict tab, opening one in the session's window when none is open. Returns the operation, how many conflicts are open, and for each file its path, whether the window wrote and staged it, and its conflicts: number (from 0), line (where it starts in the result, 1-based), state (open, or ours, theirs, ours_then_theirs, theirs_then_ours, base, wand, text: what settled it), the ours, base, and theirs text, and the result text once settled. A file or block both sides added has a conflict, with an empty base, for each place the two differ, not one for all of it. Files that are not a text merge (deleted on one side, binary, a link or submodule) are listed under other with the reason. Fails when the repository has no unmerged files.",
+        "description": "Read the unmerged files of a merge, rebase, cherry-pick, or revert stopped on conflicts, from the repository's conflict tab, opening one in the session's window when none is open, and showing it when it is behind another tab there. Returns the operation, how many conflicts are open, and for each file its path, whether the window wrote and staged it, and its conflicts: number (from 0), line (where it starts in the result, 1-based), state (open, or ours, theirs, ours_then_theirs, theirs_then_ours, base, wand, text: what settled it), by (agent or user: who settled it), the ours, base, and theirs text, and the result text once settled. A file or block both sides added has a conflict, with an empty base, for each place the two differ, not one for all of it. Files that are not a text merge (deleted on one side, binary, a link or submodule) are listed under other with the reason. Fails when the repository has no unmerged files.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2844,7 +2845,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "resolve_conflict",
         "title": "Settle a conflict",
-        "description": "Settle a conflict in the repository's conflict tab, as the user would there, for the user to review: with take (a side, both sides in either order, the merge base, the magic wand's word-by-word merge, or open to reopen it), or with text as its result. Nothing is written to the file until it is marked resolved, by the user in the window or with mark_resolved. A file listed under other (not a text merge) has one conflict, 0, settled with take ours or theirs: that side's version, or its deletion, is kept and staged at once. Returns the conflict as get_conflicts gives it, and how many are open in the file (open_in_file) and in all (open). Fails when the file is not unmerged, there is no such conflict, the wand cannot merge it, or the user is editing its result.",
+        "description": "Settle a conflict in the repository's conflict tab, as the user would there, for the user to review: with take (a side, both sides in either order, the merge base, the magic wand's word-by-word merge, or open to reopen it), or with text as its result. Nothing is written to the file until it is marked resolved, by the user in the window or with mark_resolved. A file listed under other (not a text merge) has one conflict, 0, settled with take ours or theirs: that side's version, or its deletion, is kept and staged at once. Returns the conflict as get_conflicts gives it, and how many are open in the file (open_in_file) and in all (open). Fails when the file is not unmerged, there is no such conflict, the wand cannot merge it, the user settled it (ask them, then pass replace), or the user is editing its result.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2852,6 +2853,7 @@ pub fn tools() -> Value {
                 "conflict": { "type": "integer", "description": "The conflict's number in the file, from get_conflicts." },
                 "take": { "type": "string", "enum": ["ours", "theirs", "ours_then_theirs", "theirs_then_ours", "base", "wand", "open"] },
                 "text": { "type": "string", "description": "The conflict's result instead of take: whole lines, without markers." },
+                "replace": { "type": "boolean", "description": "Replace what the user settled it with." },
                 "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
             },
             "required": ["path", "conflict"],
@@ -2873,7 +2875,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "step_operation",
         "title": "Continue, skip, or abort",
-        "description": "Continue, skip, or abort the merge, rebase, cherry-pick, revert, or git am in progress from the repository's conflict tab, as its toolbar does. continue first writes and stages every resolved file, and needs no open conflicts; skip and abort lose the resolutions, so call them only when the user asks. Answers once the git command ends, or after a minute with running true (then call get_conflicts until it is false), with the conflicts as get_conflicts gives them: read the status, and the conflicts of a later commit the operation stopped on. Fails, with the reason, when the step cannot start.",
+        "description": "Continue, skip, or abort the merge, rebase, cherry-pick, revert, or git am in progress from the repository's conflict tab, as its toolbar does. continue first writes and stages every settled file, also those not marked resolved, and commits them: call it once the user has looked at the resolutions. It needs no open conflicts; skip and abort lose the resolutions, so call them only when the user asks. Answers once the git command ends, or after a minute with running true (then call get_conflicts until it is false), with the conflicts as get_conflicts gives them: read the status, and the conflicts of a later commit the operation stopped on. Fails, with the reason, when the step cannot start.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -3240,6 +3242,7 @@ mod tests {
                             rev: None,
                             base: None,
                             agent: false,
+                            shows: None,
                         },
                         lines: Some(Lines { start: 1, end: 40 }),
                     }],
@@ -3267,6 +3270,7 @@ mod tests {
                             rev: None,
                             base: None,
                             agent: false,
+                            shows: None,
                         },
                         lines: Lines { start: 2, end: 3 },
                         base_lines: None,
@@ -5215,6 +5219,7 @@ mod tests {
                         conflict: 1,
                         take: Some(command::Take::OursThenTheirs),
                         text: None,
+                        replace: false,
                     }
                 ),
                 (
@@ -5225,6 +5230,7 @@ mod tests {
                         conflict: 0,
                         take: None,
                         text: Some("x = 4\n".into()),
+                        replace: false,
                     }
                 ),
             ]

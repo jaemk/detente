@@ -5,7 +5,9 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use detente_core::command::{self, Answer, Direction, Layout, Lines, Owner, Style, ViewInfo};
+use detente_core::command::{
+    self, Answer, Direction, Layout, Lines, Owner, Shows, Style, ViewInfo,
+};
 use detente_core::git::Repo;
 use detente_core::github::{PullRequest, Repository, Viewed};
 use detente_core::job_log::JobLog;
@@ -5120,120 +5122,85 @@ impl Workspace {
     }
 
     pub(crate) fn info(&self, tab: &Tab, cx: &gpui::App) -> ViewInfo {
-        let agent = self.agent_views.contains(&tab.id);
+        let of = |shows, repo: &std::path::Path, path| ViewInfo {
+            view: tab.id,
+            shows,
+            repo: repo.to_path_buf(),
+            path,
+            rev: None,
+            base: None,
+            agent: self.agent_views.contains(&tab.id),
+        };
+        let issue = |number| std::path::PathBuf::from(format!("issue #{number}"));
+        let run = |id| std::path::PathBuf::from(format!("run {id}"));
         match &tab.view {
-            View::Waiting(waiting) => {
-                let (repo, path, rev, base) = match &waiting.read(cx).what {
-                    Reopen::Code {
-                        root, rev, path, ..
-                    } => (root, path.clone(), rev.clone(), None),
-                    Reopen::Diff {
-                        root,
-                        scope,
-                        base,
-                        rev,
-                    } => (
-                        root,
-                        scope.clone().unwrap_or_default(),
-                        rev.clone(),
-                        Some(base.clone()),
-                    ),
-                    Reopen::Pull { root, .. } => (root, Default::default(), None, None),
-                    Reopen::Issue { root, number } => {
-                        (root, format!("issue #{number}").into(), None, None)
-                    }
-                    Reopen::Run { root, id, .. } => (root, format!("run {id}").into(), None, None),
-                };
-                ViewInfo {
-                    view: tab.id,
-                    repo: repo.clone(),
-                    path,
-                    rev,
+            View::Waiting(waiting) => match &waiting.read(cx).what {
+                Reopen::Code {
+                    root, rev, path, ..
+                } => ViewInfo {
+                    rev: rev.clone(),
+                    ..of(None, root, path.clone())
+                },
+                Reopen::Diff {
+                    root,
+                    scope,
                     base,
-                    agent,
-                }
-            }
+                    rev,
+                } => ViewInfo {
+                    rev: rev.clone(),
+                    base: Some(base.clone()),
+                    ..of(None, root, scope.clone().unwrap_or_default())
+                },
+                Reopen::Pull { root, .. } => of(None, root, Default::default()),
+                Reopen::Issue { root, number } => of(Some(Shows::Issue), root, issue(*number)),
+                Reopen::Run { root, id, .. } => of(Some(Shows::Run), root, run(*id)),
+            },
             View::Code(view) => {
                 let view = view.read(cx);
                 ViewInfo {
-                    view: tab.id,
-                    repo: view.repo().root().to_path_buf(),
-                    path: view.location.path.clone(),
                     rev: view.rev.clone(),
-                    base: None,
-                    agent,
+                    ..of(None, view.repo().root(), view.location.path.clone())
                 }
             }
             View::Diff(view) => {
                 let view = view.read(cx);
                 ViewInfo {
-                    view: tab.id,
-                    repo: view.repo().root().to_path_buf(),
-                    path: view.path().to_path_buf(),
                     rev: view.rev.clone(),
                     base: Some(view.base.clone()),
-                    agent,
+                    ..of(None, view.repo().root(), view.path().to_path_buf())
                 }
             }
-            View::TestRun(view) => ViewInfo {
-                view: tab.id,
-                repo: view.read(cx).repo().root().to_path_buf(),
-                path: "tests".into(),
-                rev: None,
-                base: None,
-                agent,
-            },
+            View::TestRun(view) => of(
+                Some(Shows::Tests),
+                view.read(cx).repo().root(),
+                "tests".into(),
+            ),
             View::Run(view) => {
                 let view = view.read(cx);
-                ViewInfo {
-                    view: tab.id,
-                    repo: view.repo().root().to_path_buf(),
-                    path: format!("run {}", view.id).into(),
-                    rev: None,
-                    base: None,
-                    agent,
-                }
+                of(Some(Shows::Run), view.repo().root(), run(view.id))
             }
-            View::Graph(view) => ViewInfo {
-                view: tab.id,
-                repo: view.read(cx).repo().root().to_path_buf(),
-                path: "commit graph".into(),
-                rev: None,
-                base: None,
-                agent,
-            },
-            View::Settings(_) => ViewInfo {
-                view: tab.id,
-                repo: Default::default(),
-                path: "settings".into(),
-                rev: None,
-                base: None,
-                agent,
-            },
+            View::Graph(view) => of(
+                Some(Shows::Graph),
+                view.read(cx).repo().root(),
+                "commit graph".into(),
+            ),
+            View::Settings(_) => of(
+                Some(Shows::Settings),
+                std::path::Path::new(""),
+                "settings".into(),
+            ),
             View::Issue(view) => {
                 let view = view.read(cx);
-                ViewInfo {
-                    view: tab.id,
-                    repo: view.root().to_path_buf(),
-                    path: format!("issue #{}", view.number()).into(),
-                    rev: None,
-                    base: None,
-                    agent,
-                }
+                of(Some(Shows::Issue), view.root(), issue(view.number()))
             }
             View::Conflicts(view) => {
                 let view = view.read(cx);
-                ViewInfo {
-                    view: tab.id,
-                    repo: view
-                        .repo()
-                        .map(|r| r.root().to_path_buf())
-                        .unwrap_or_default(),
-                    path: view.path(),
-                    rev: None,
-                    base: None,
-                    agent,
-                }
+                let root = view.repo().map(|repo| repo.root());
+                of(
+                    Some(Shows::Conflicts),
+                    root.unwrap_or(std::path::Path::new("")),
+                    view.path(),
+                )
             }
         }
     }
