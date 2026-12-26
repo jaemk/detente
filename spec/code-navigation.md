@@ -331,7 +331,7 @@ the edits stay, and the status says so once
 (`CodeView::check_disk`). A file deleted on disk keeps its text: the status says so once, the
 header shows "deleted", the tab's label is struck through, and saving writes it again, with its
 directory (`CodeView::gone`). Its text is nowhere else, so it is kept as unsaved edits are when another
-file is shown, until it is on disk again, and closing asks. `:wa` and a run of tests leave it deleted. A file that is not shown as text (WORKSP-3) cannot be edited or
+file is shown, until it is on disk again, and closing asks. Unsaved edits survive a crash (ARCH-5). `:wa` and a run of tests leave it deleted. A file that is not shown as text (WORKSP-3) cannot be edited or
 saved. In a file whose lines all end in CRLF, saving ends the lines typed with Enter or pasted
 with CRLF too, in the file and in the editor.
 

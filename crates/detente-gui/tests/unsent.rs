@@ -362,6 +362,196 @@ fn a_new_pull_request_is_back_after_a_crash(cx: &mut TestAppContext) {
     assert_eq!(kept(vcx, &file), [left]);
 }
 
+/// The text of the code view in front, its status, and whether it has unsaved edits.
+fn shown(vcx: &mut VisualTestContext, ws: &Entity<Workspace>) -> (String, String, bool) {
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let code = ws.read(cx).active_view().unwrap().code().unwrap().read(cx);
+        let text = code.editor.read(cx).text().to_string();
+        (text, code.status.clone(), code.modified(cx))
+    })
+}
+
+/// Has the view in front show `path` with `text` typed in place of its own.
+fn edit(vcx: &mut VisualTestContext, ws: &Entity<Workspace>, path: &str, text: &str) {
+    vcx.update(|window, cx| {
+        let code = ws.read(cx).active_view().unwrap().code().unwrap().clone();
+        code.update(cx, |code, cx| {
+            let to = detente_core::navigate::Location {
+                path: path.into(),
+                line: 0,
+                column: 0,
+            };
+            code.navigate(to, window, cx);
+            let editor = code.editor.clone();
+            editor.update(cx, |editor, cx| {
+                editor.set_value(text.to_owned(), window, cx)
+            });
+        })
+    });
+    vcx.run_until_parked();
+}
+
+/// [`kept`], once the view's check of its edits has run too.
+fn edits(vcx: &mut VisualTestContext, path: &Path) -> Vec<Unsent> {
+    kept(vcx, path);
+    kept(vcx, path)
+}
+
+#[gpui::test]
+fn edits_of_files_are_back_after_a_crash(first: &mut TestAppContext, second: &mut TestAppContext) {
+    let (_state, file, log) = state();
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    repository(d);
+    std::fs::write(d.join("b.rs"), "b\n").unwrap();
+    std::fs::write(d.join("c.rs"), "c\n").unwrap();
+    let repo = detente_core::git::Repo::discover(d).unwrap();
+    let of = |path: &str, read: &str, text: &str| {
+        Unsent::file(repo.root(), path.as_ref(), read, text).unwrap()
+    };
+
+    let (ws, vcx) = start(first, d, &file, &log);
+    assert_eq!(edits(vcx, &file), [], "nothing is edited");
+    edit(vcx, &ws, "c.rs", "c, edited\n");
+    edit(vcx, &ws, "b.rs", "b, edited\n");
+    edit(vcx, &ws, "a.rs", "a, edited\n");
+    let left = [
+        of("a.rs", "one\n2\n", "a, edited\n"),
+        of("b.rs", "b\n", "b, edited\n"),
+        of("c.rs", "c\n", "c, edited\n"),
+    ];
+    assert_eq!(edits(vcx, &file), left, "the shown one and those left");
+    let on_disk = |path: &str| std::fs::read_to_string(d.join(path)).unwrap();
+    assert_eq!(on_disk("a.rs"), "one\n2\n", "not in the repository");
+
+    // One changed and one saved since, by other programs.
+    let (_next, next, next_log) = state();
+    std::fs::copy(&file, &next).unwrap();
+    std::fs::write(d.join("b.rs"), "b, theirs\n").unwrap();
+    std::fs::write(d.join("c.rs"), "c, edited\n").unwrap();
+    let (ws, vcx) = start(second, d, &next, &next_log);
+    let name = repo.root().file_name().unwrap().to_string_lossy();
+    let said = format!(
+        "What you had not saved is kept for a.rs of {name} and b.rs of {name}, and is back when \
+         you open it."
+    );
+    assert_eq!(notice(vcx, &ws), Some(said));
+    let back = "your edits from before detente quit are back, not saved";
+    assert_eq!(
+        shown(vcx, &ws),
+        ("a, edited\n".into(), back.into(), true),
+        "opened on it"
+    );
+    vcx.executor().advance_clock(Duration::from_millis(600));
+    vcx.run_until_parked();
+    assert_eq!(unsent::load(&next).len(), 2, "written before the next look");
+    assert_eq!(edits(vcx, &next).len(), 2, "kept until they are saved");
+    vcx.update(|window, cx| {
+        let code = ws.read(cx).active_view().unwrap().code().unwrap().clone();
+        code.update(cx, |code, cx| code.save(window, cx));
+    });
+    assert_eq!(on_disk("a.rs"), "a, edited\n");
+    assert_eq!(edits(vcx, &next), left[1..2]);
+
+    // The change made to the other one is not written over at once.
+    let open = |vcx: &mut VisualTestContext, path: &str| {
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.open(repo.clone(), None, path.into(), None, None, window, cx)
+                    .unwrap();
+            })
+        });
+    };
+    open(vcx, "b.rs");
+    let changed = format!("{back}; the file changed on disk since");
+    let b = ("b, edited\n".to_owned(), changed, true);
+    assert_eq!(shown(vcx, &ws), b);
+    assert_eq!(edits(vcx, &next), left[1..2]);
+    assert_eq!(shown(vcx, &ws), b, "said once");
+    let save = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| {
+            let code = ws.read(cx).active_view().unwrap().code().unwrap().clone();
+            code.update(cx, |code, cx| code.save(window, cx));
+        });
+        on_disk("b.rs")
+    };
+    assert_eq!(save(vcx), "b, theirs\n");
+    assert_eq!(
+        shown(vcx, &ws).1,
+        "changed on disk; save again to overwrite it"
+    );
+    assert_eq!(save(vcx), "b, edited\n");
+    assert_eq!(edits(vcx, &next), []);
+
+    // A window closed takes its edits: it asked first.
+    edit(vcx, &ws, "c.rs", "c, again\n");
+    assert_eq!(edits(vcx, &next).len(), 1);
+    let second = vcx.cx.clone();
+    vcx.update(|window, _| window.remove_window());
+    drop(ws);
+    second.run_until_parked();
+    second.executor().advance_clock(Duration::from_secs(1));
+    second.run_until_parked();
+    assert_eq!(unsent::load(&next), []);
+}
+
+#[gpui::test]
+fn the_tab_of_a_deleted_file_is_back_with_the_edits_a_crash_left(cx: &mut TestAppContext) {
+    use detente_core::recent::{Reopen, SavedNode, SavedTab, SavedTabs};
+    let (state, file, _) = state();
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    repository(d);
+    let repo = detente_core::git::Repo::discover(d).unwrap();
+    let tab = |path: &str| SavedTab {
+        what: Reopen::Code {
+            root: repo.root().to_path_buf(),
+            rev: None,
+            path: path.into(),
+            line: 0,
+        },
+        title: path.into(),
+    };
+    let saved = SavedTabs {
+        root: repo.root().to_path_buf(),
+        layout: SavedNode::Pane {
+            tabs: vec![tab("gone.rs"), tab("edited.rs")],
+            active: 1,
+        },
+        expanded: Vec::new(),
+        focused: 0,
+    };
+    let tabs = state.path().join("tabs");
+    detente_core::recent::save_tabs(&tabs, &saved).unwrap();
+    let left = Unsent::file(repo.root(), "edited.rs".as_ref(), "was\n", "is\n").unwrap();
+    unsent::save(&file, &[left]).unwrap();
+
+    cx.update(detente_gui::init);
+    cx.update(|cx| {
+        detente_gui::unsent::init_at(file.clone(), None, cx);
+        detente_gui::restore::init_at(tabs, cx);
+        cx.set_global(Recent(None));
+    });
+    let opening = cx.update(|cx| detente_gui::start::open_window(repo, None, cx));
+    cx.foreground_executor().block_test(opening).unwrap();
+    cx.run_until_parked();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let (text, said, modified) = shown(vcx, &w.workspace);
+    assert_eq!((text.as_str(), modified), ("is\n", true));
+    assert_eq!(
+        said,
+        "your edits from before detente quit are back, not saved"
+    );
+    let tabs = vcx.update(|_, cx| {
+        let ws = w.workspace.read(cx);
+        let code = ws.active_view().unwrap().code().unwrap().read(cx);
+        (ws.tabs().count(), code.gone())
+    });
+    assert_eq!(tabs, (1, true), "without the other one");
+}
+
 /// GitHub, with a connection to it that can be cut.
 #[derive(Default)]
 struct Remote {

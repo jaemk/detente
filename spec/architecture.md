@@ -193,13 +193,18 @@ that no longer reads is passed over (`detente_core::saved`, with its tests;
 What is written and not sent is kept in `unsent.json` beside `recent.json`, readable by the user
 only, half a second after it changes and off the UI thread: a pull request's review summary,
 comments, and replies, an issue's comment, the forms for a new pull request or issue, and the
-messages the agent has not read, with the one being written. A window closed or an app quit
+messages the agent has not read, with the one being written. So are the texts of files with unsaved
+edits (NAVIGA-9), looked at once a second, each with the text it was read as; a file over 1 MiB is
+not kept. A window closed or an app quit
 asks before it loses them (WORKSP-1) and leaves none, so the file has something at a start only
 after a crash, a kill, or a power cut. Each text is then put back when the place it was written
 in is opened, which a pull request says; those for the agent are put back in the first window on
 their repository (`detente_core::unsent`, `crates/detente-gui/src/unsent.rs`; tests:
-`crates/detente-gui/tests/unsent.rs`). Edits of files, of comments already on GitHub, and of a
-merge's message are not kept. What was sent but did not reach GitHub is kept apart, in
+`crates/detente-gui/tests/unsent.rs`). A file opened, or shown again with its window's tabs, has its
+edits back as unsaved ones, which the status bar says, and that the file changed on disk since when it is
+no longer what they were made to: saving then asks as after any such change (`CodeView::take_back`).
+Edits a file has by now are dropped. Edits of comments already on GitHub, of a merge's message, and of the
+results of conflicts are not kept. What was sent but did not reach GitHub is kept apart, in
 `outbox.json` (REVIEW-13).
 
 A panic is added to `crash.log` there, with the version, the thread, and a backtrace; the log
