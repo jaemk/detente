@@ -161,7 +161,8 @@ pub fn markdown(docs: impl Fn(&str) -> Option<String>) -> String {
             true => action.to_owned(),
             false => format!("detente::{action}"),
         };
-        docs(&name).unwrap_or_default().replace('|', "\\|")
+        let does = docs(&name).or_else(|| of_a_box(&name).map(str::to_owned));
+        does.unwrap_or_default().replace('|', "\\|")
     };
     for context in contexts {
         out.push_str(&format!(
@@ -169,8 +170,8 @@ pub fn markdown(docs: impl Fn(&str) -> Option<String>) -> String {
         ));
         for row in rows.iter().filter(|r| r.context == context) {
             out.push_str(&format!(
-                "| `{}` | `{}` | {} |\n",
-                row.keys.replace('|', "\\|"),
+                "| {} | `{}` | {} |\n",
+                code(&row.keys.replace('|', "\\|")),
                 row.action,
                 does(&row.action)
             ));
@@ -185,6 +186,28 @@ pub fn markdown(docs: impl Fn(&str) -> Option<String>) -> String {
         out.push_str(&format!("| `{action}` | {} |\n", does(&action)));
     }
     out
+}
+
+/// `keys` as Markdown code, also one with a backtick.
+fn code(keys: &str) -> String {
+    match keys.contains('`') {
+        true => format!("`` {keys} ``"),
+        false => format!("`{keys}`"),
+    }
+}
+
+/// What an action of the text boxes and the editor, which are the kit's and say nothing of
+/// themselves, does.
+fn of_a_box(action: &str) -> Option<&'static str> {
+    Some(match action {
+        "input::GoToDefinition" => "Go to the definition of the name at the cursor.",
+        "input::ShowHover" => "Show the type and the documentation of the name at the cursor.",
+        "input::Replace" => "Find and replace in the shown file.",
+        "input::Backspace" => "Delete the character before the cursor.",
+        "input::DeleteToBeginningOfLine" => "Delete the line before the cursor.",
+        "input::DeleteToPreviousWordStart" => "Delete the word before the cursor.",
+        _ => return None,
+    })
 }
 
 /// The reference on this platform as text, a binding a line: context, keys, and action, in

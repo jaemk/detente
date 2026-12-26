@@ -159,6 +159,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   whose result it has not read, so that an agent that lost its place finds them again.
 - `get_conflicts` says whether you or the agent settled a conflict, and `get_layout` whether a tab
   shows conflicts, an issue, the settings, the commit graph, tests, or a run.
+- The Go menu has Go to Definition, and what goes through a diff under In a Diff.
+- With vim mode, `j` and `k` go down and up in the list of results, definitions, or a peek over a file.
 
 ### Changed
 
@@ -341,6 +343,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An agent's question takes plain strings as options.
 - An agent's patch that does not apply to its files any more says that, and that the agent was told, in place
   of git's words.
+- Right-click menus show all the keys of an action that has two after each other.
 - The question before unsaved edits are lost names the files.
 
 ### Fixed
@@ -682,6 +685,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Undoing a rename, or another edit made in several files, takes it back in all of them. It did in the shown
   file alone. Undoing one no longer selects what it changed.
 - A file shown again with unsaved edits had no colors and no folds.
+- With vim mode, letters typed in the finder's box or the find bar over a file were taken as commands.
 - Choosing an open file in the file tree or the finder keeps the place it was left at. It went to the first line.
 - A file being saved could be read empty or cut short by another program, as a language server.
 

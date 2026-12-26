@@ -53,6 +53,15 @@ fn no_box_loses_what_option_types() {
 }
 
 #[test]
+fn every_key_of_the_page_says_what_it_does() {
+    let page = include_str!("../../../docs/src/keys.md");
+    let empty = page
+        .lines()
+        .filter(|line| line.starts_with('|') && line.ends_with("|  |"));
+    assert_eq!(empty.collect::<Vec<_>>(), Vec::<&str>::new());
+}
+
+#[test]
 fn bindings_pair_up_across_platforms() {
     let rows = detente_gui::keys::reference();
     let find = |action: &str| {

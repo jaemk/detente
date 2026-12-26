@@ -3620,16 +3620,7 @@ impl DiffView {
         let gutter = event.position.x < layout.bounds().left() - TEXT_INSET;
         self.caret =
             (row == self.cursor && !gutter).then(|| self.column_at(row, layout, event.position));
-        let mut menu = gpui::component::native_menu::NativeMenu::new();
-        for (i, items) in self.menu_items().into_iter().enumerate() {
-            if i > 0 {
-                menu = menu.separator();
-            }
-            for (label, action) in items {
-                menu = menu.menu(label, action);
-            }
-        }
-        menu.show(event.position, window, cx);
+        crate::chrome::menu_of(self.menu_items(), window, cx).show(event.position, window, cx);
         cx.stop_propagation();
         cx.notify();
     }
@@ -5094,6 +5085,10 @@ impl Render for DiffView {
                 this.report(result, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::OpenInCode, window, cx| {
+                this.go_to_definition(window, cx);
+            }))
+            // As the menu and the palette have it for every view.
+            .on_action(cx.listener(|this, _: &crate::GoToDefinition, window, cx| {
                 this.go_to_definition(window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::OpenLineInCode, _, cx| {

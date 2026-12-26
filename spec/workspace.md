@@ -891,6 +891,8 @@ view, or the count, and move the cursor by as many), `ctrl-e ctrl-y` (scroll a l
 view), `zt zz zb` (scroll the cursor's line to the view's top, middle, or bottom), `gv` (the last
 visual selection), and counts (`3w`, `12G`). Searches, marks, and `H M L` are motions an operator
 covers to (`d/x`, `` y`a ``, `d'a` and `dL` by whole lines; `vim::span_range`); `i` and `a` enter insert mode in a work tree file, and escape returns.
+In a list of places over the text (results, definitions, a peek) `j` and `k` go down and up; what is typed in
+the finder's box, the find bar, and the other boxes is text (`vim::PICKER_CONTEXT`).
 `zc zo za` close, open, and toggle the innermost fold around the cursor, leaving the cursor on
 the line left showing, and `zM zR` close and open every fold; a motion, search, or jump landing
 in a closed fold opens it. The result editor has no folds.

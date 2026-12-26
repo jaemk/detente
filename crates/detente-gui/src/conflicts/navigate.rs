@@ -7,7 +7,6 @@ use detente_core::git::Repo;
 use detente_core::navigate::Location;
 use detente_core::resolution::Region;
 use gpui::component::Theme;
-use gpui::component::native_menu::NativeMenu;
 use gpui::{
     Action, AppContext as _, Context, FocusHandle, HighlightStyle, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, Point, Task, Window, anchored, deferred, point, px,
@@ -383,16 +382,7 @@ impl ConflictView {
             self.select_region(region);
         }
         self.choose_word(word, cx);
-        let mut menu = NativeMenu::new();
-        for (i, items) in self.menu_items(region).into_iter().enumerate() {
-            if i > 0 {
-                menu = menu.separator();
-            }
-            for (label, action) in items {
-                menu = menu.menu(label, action);
-            }
-        }
-        menu.show(at, window, cx);
+        crate::chrome::menu_of(self.menu_items(region), window, cx).show(at, window, cx);
     }
 
     /// The items of region `region`'s right-click menu, in groups: those for the identifier when
