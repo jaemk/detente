@@ -1462,6 +1462,7 @@ impl<'a> Server<'a> {
             severity: severity(args)?,
             title: string(args, "title")?,
             body: string(args, "body")?,
+            lines: lines(args)?,
         };
         let target = self.own_window()?;
         let outcome = self.send(target, update)?;
@@ -1587,6 +1588,7 @@ impl<'a> Server<'a> {
 
     fn highlight(&mut self, args: &Value) -> Result<Value, String> {
         let view = int(args, "view")?.ok_or("highlight needs a view")?;
+        let path = string(args, "path")?.map(|path| self.dir.join(path));
         let lines = lines(args)?.ok_or("highlight needs start_line")?;
         let style = style(args)?.unwrap_or_default();
         let columns = match (int(args, "start_column")?, int(args, "end_column")?) {
@@ -1603,6 +1605,7 @@ impl<'a> Server<'a> {
             target,
             Command::Highlight {
                 view,
+                path,
                 lines,
                 columns,
                 style,
@@ -1613,6 +1616,7 @@ impl<'a> Server<'a> {
 
     fn annotate(&mut self, args: &Value) -> Result<Value, String> {
         let view = int(args, "view")?.ok_or("annotate needs a view")?;
+        let path = string(args, "path")?.map(|path| self.dir.join(path));
         let lines = lines(args)?.ok_or("annotate needs start_line")?;
         let note = string(args, "note")?.ok_or("annotate needs a note")?;
         let style = style(args)?;
@@ -1621,6 +1625,7 @@ impl<'a> Server<'a> {
             target,
             Command::Annotate {
                 view,
+                path,
                 lines,
                 note,
                 style,
@@ -2009,6 +2014,7 @@ pub fn tools() -> Value {
     });
     let mut highlight = json!({
         "view": { "type": "integer", "description": "View id returned by open." },
+        "path": { "type": "string", "description": "In a diff view, the changed file the lines are of, absolute or relative to the server's directory: give it, as the user may have another in front. That one when omitted." },
         "style": {
             "type": "string",
             "enum": ["focus", "info", "warning", "error", "added", "removed"],
@@ -2027,8 +2033,9 @@ pub fn tools() -> Value {
     let mut mark = annotate.clone();
     if let Some(fields) = mark.as_object_mut() {
         fields.remove("view");
+        fields.remove("path");
     }
-    mark["note"]["description"] = json!("Markdown, listed below the file.");
+    mark["note"]["description"] = json!("Markdown, shown below the lines.");
     let pull_place = json!({ "type": "integer", "description": "The number of a pull request shown in the window (open_pr): show the file's changes in its view; lines are in the new version. Pass it for every place in a pull request's review: without it, lines are the work tree's. Not with rev or base." });
     let mut choice = json!({
         "label": { "type": "string" },
@@ -2036,7 +2043,7 @@ pub fn tools() -> Value {
         "rev": { "type": "string" },
         "repo": { "type": "string" },
         "diff": { "type": "boolean", "description": "Show the file's changes from base to rev instead of the file; lines are in the new version." },
-        "base": { "type": "string", "description": "With diff, the revision to compare from; as for open_diff." },
+        "base": { "type": "string", "description": "The revision to compare from, as for open_diff; implies diff. Give it for a branch's changes: without it, only what is not committed yet counts." },
         "pull": pull_place,
         "patch": { "type": "string", "description": "Instead of path: a unified diff against the work tree, as for propose_patch, shown as a diff when the user picks the option. It is not applied." },
     });
@@ -2045,7 +2052,7 @@ pub fn tools() -> Value {
     }
     let step_highlights = json!({
         "type": "array",
-        "description": "More lines of the file to highlight while the step is shown, e.g. the callers of the step's lines; with diff, lines of the new version, their notes listed with the step.",
+        "description": "More lines of the file to highlight while the step is shown, e.g. the callers of the step's lines; with diff, lines of the new version.",
         "items": { "type": "object", "properties": mark, "required": ["start_line"] },
     });
     let review_findings = json!({
@@ -2194,7 +2201,7 @@ pub fn tools() -> Value {
         {
             "name": "open",
             "title": "Open a file",
-            "description": "Show a file in this session's detente window, as a new tab or the tab already showing it. With lines, moves the cursor there and highlights them (replacing the highlight of the previous open in that tab). Returns the window, view, and highlight ids. When the user is using the window and has follow_agent off, the window does not move there: the result has held: true and the window shows a bar the user can follow; do not repeat the call.",
+            "description": "Show a file in this session's detente window, as a new tab or the tab already showing it. With lines, moves the cursor there and highlights them (replacing the highlight of the previous open in that tab). Returns the window, view, and highlight ids. Refused when start_line is past the end of the file. While the user writes in a file or a comment, or uses the window with follow_agent off, the window does not move there: the result has held: true and the window shows a bar the user can follow; do not repeat the call.",
             "inputSchema": { "type": "object", "properties": open, "required": ["path"] },
         },
         {
@@ -2257,7 +2264,7 @@ pub fn tools() -> Value {
         {
             "name": "highlight",
             "title": "Highlight lines",
-            "description": "Highlight lines, or with columns a range of characters, of the file a view shows; in a diff view, lines of the new version of the file it shows, colored at their line numbers. Returns the highlight id.",
+            "description": "Highlight lines, or with columns a range of characters, of the file a view shows; in a diff view, lines of the new version of path, colored at their line numbers. Returns the highlight id, and in a diff view the path of the file.",
             "inputSchema": { "type": "object", "properties": highlight, "required": ["view", "start_line"] },
         },
         {
@@ -2419,7 +2426,7 @@ pub fn tools() -> Value {
                                 "start_line": { "type": "integer", "minimum": 1 },
                                 "end_line": { "type": "integer", "minimum": 1 },
                                 "diff": { "type": "boolean", "description": "Show the file's changes from base to rev instead of the file; lines are in the new version." },
-                                "base": { "type": "string", "description": "With diff, the revision to compare from; as for open_diff." },
+                                "base": { "type": "string", "description": "The revision to compare from, as for open_diff; implies diff. Give it for a branch's changes: without it, only what is not committed yet counts." },
                                 "pull": pull_place,
                                 "highlights": step_highlights,
                             },
@@ -2487,7 +2494,7 @@ pub fn tools() -> Value {
                                 "start_line": { "type": "integer", "minimum": 1 },
                                 "end_line": { "type": "integer", "minimum": 1 },
                                 "diff": { "type": "boolean", "description": "Show the file's changes from base to rev instead of the file; lines are in the new version." },
-                                "base": { "type": "string", "description": "With diff, the revision to compare from; as for open_diff." },
+                                "base": { "type": "string", "description": "The revision to compare from, as for open_diff; implies diff. Give it for a branch's changes: without it, only what is not committed yet counts." },
                                 "pull": pull_place,
                             },
                             "required": ["title", "path"],
@@ -2500,7 +2507,7 @@ pub fn tools() -> Value {
         {
             "name": "update_finding",
             "title": "Change a finding",
-            "description": "Change a finding's severity, title, or body; the user's triage stays. Returns the finding.",
+            "description": "Change a finding's severity, title, or body, or the lines it is about; the user's triage stays. Lines of the work tree follow the edits to their file by themselves. Returns the finding.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2508,6 +2515,8 @@ pub fn tools() -> Value {
                     "severity": { "type": "string", "enum": ["high", "medium", "low"] },
                     "title": { "type": "string" },
                     "body": { "type": "string" },
+                    "start_line": { "type": "integer", "minimum": 1 },
+                    "end_line": { "type": "integer", "minimum": 1 },
                 },
                 "required": ["finding"],
             },
@@ -2625,7 +2634,7 @@ pub fn tools() -> Value {
         {
             "name": "annotate",
             "title": "Annotate lines",
-            "description": "Highlight lines of the file a view shows with a Markdown note, listed below the editor while the view shows that file (clicking it goes to the lines). In a diff view the lines are of the new version of the file it shows, and the note is drawn below them. Returns the highlight id; clear removes it.",
+            "description": "Highlight lines of the file a view shows with a Markdown note, drawn below them. In a diff view the lines are of the new version of path. Returns the highlight id, and in a diff view the path of the file; clear removes it.",
             "inputSchema": { "type": "object", "properties": annotate, "required": ["view", "start_line", "note"] },
         },
         {
@@ -3161,8 +3170,14 @@ mod tests {
                     error: None,
                 }),
                 (_, Command::UpdateFinding { finding, .. }) => Err(format!("no finding {finding}")),
-                (_, Command::Highlight { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
-                (_, Command::Annotate { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
+                (_, Command::Highlight { .. }) => Ok(Outcome::Highlighted {
+                    highlight: 3,
+                    path: None,
+                }),
+                (_, Command::Annotate { .. }) => Ok(Outcome::Highlighted {
+                    highlight: 3,
+                    path: None,
+                }),
                 (_, Command::Clear { .. }) => Ok(Outcome::Cleared { count: 1 }),
                 (Target::Window(window), Command::ListHighlights) => Ok(Outcome::Highlights {
                     window,
@@ -4371,6 +4386,7 @@ mod tests {
                     lines: Lines { start: 3, end: 3 },
                     note: "Reads the *cache*".into(),
                     style: None,
+                    path: None,
                 }
             )
         );
@@ -4383,6 +4399,7 @@ mod tests {
                     lines: Lines { start: 2, end: 4 },
                     columns: Some(command::Columns { start: 5, end: 9 }),
                     style: Style::Warning,
+                    path: None,
                 }
             )
         );
@@ -5290,7 +5307,7 @@ mod tests {
             (
                 "highlight",
                 json!({"view": 1, "line": 4}),
-                "highlight has no argument line; it takes end_column, end_line, start_column, \
+                "highlight has no argument line; it takes end_column, end_line, path, start_column, \
                  start_line, style, view",
             ),
             (
@@ -5558,6 +5575,7 @@ mod tests {
                     severity: Some(command::Severity::Low),
                     title: Some("names".into()),
                     body: None,
+                    lines: None,
                 }
             )
         );

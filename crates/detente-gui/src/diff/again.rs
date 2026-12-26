@@ -2,12 +2,15 @@
 //! are other ones now.
 
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use detente_core::command::Lines;
 use detente_core::diff::{Diff, Row};
+use detente_core::line_shift::LineShift;
 use gpui::{Context, ListOffset, Pixels, px};
 
-use super::{DiffView, Item};
+use super::{DiffView, Item, Mark};
 
 /// Where the file of this path goes to once it shows, in place of its first change.
 pub(super) type Again = (PathBuf, Place);
@@ -102,6 +105,53 @@ fn same_rows(was: &Diff, rows: Range<usize>, now: &Diff) -> Option<Range<usize>>
 }
 
 impl DiffView {
+    /// The text of the new version of `path`, when it can be told at once: as it is now in the work
+    /// tree, or in a commit as the diff shows it.
+    pub(super) fn new_text(&self, path: &Path) -> Option<Arc<str>> {
+        if self.rev.is_none() {
+            let text = std::fs::read_to_string(self.repo.root().join(path));
+            return text.ok().map(Arc::from);
+        }
+        let shown = path == self.path() && !self.diff.rows.is_empty();
+        shown.then(|| {
+            let rows = self.diff.rows.iter().enumerate();
+            let new = rows.filter(|(_, row)| lines(**row).1.is_some());
+            let text = new.filter_map(|(row, _)| Some(format!("{}\n", text(&self.diff, row)?)));
+            text.collect::<String>().into()
+        })
+    }
+
+    /// Refuses `lines` unless they are in the new version of `path`, as far as that can be told at
+    /// once.
+    pub(crate) fn check_lines(&self, path: &Path, lines: Lines) -> Result<(), String> {
+        if self.rev.is_none() {
+            return crate::instance::check_new_lines(&self.repo, None, path, lines);
+        }
+        match self.new_text(path) {
+            Some(text) => lines.check(&text, &format!("the new version of {}", path.display())),
+            None => Ok(()),
+        }
+    }
+
+    /// Moves the highlights of the shown file, whose diff was computed again, to where their lines
+    /// are now. Bookmarks are found by their text.
+    pub(super) fn follow_marks(&mut self) {
+        let path = self.path().to_path_buf();
+        let here = |mark: &Mark| mark.path == path && mark.bookmark.is_none();
+        if !self.marks.iter().any(here) {
+            return;
+        }
+        let Some(now) = self.new_text(&path) else {
+            return;
+        };
+        for mark in self.marks.iter_mut().filter(|mark| here(mark)) {
+            let was = self.marked_in.insert(mark.id, now.clone());
+            if let Some(was) = was.filter(|was| *was != now) {
+                mark.lines = LineShift::between(&was, &now).lines(mark.lines);
+            }
+        }
+    }
+
     /// What is at the top of the view. Nothing is when that is in another file, above or below
     /// the shown one, or above its first row.
     pub(super) fn top(&self) -> Top {

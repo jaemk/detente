@@ -356,8 +356,8 @@ impl Workspace {
                     };
                     self.mark_diff(view, mark, cx)
                 }
-                (None, Some(note)) => self.annotate(view, mark.lines, note, style, cx),
-                (None, None) => self.highlight(view, mark.lines, None, style, cx),
+                (None, Some(note)) => self.annotate(view, None, mark.lines, note, style, cx),
+                (None, None) => self.highlight(view, None, mark.lines, None, style, cx),
             };
             match placed {
                 Ok(highlight) => marks.push((view, highlight)),

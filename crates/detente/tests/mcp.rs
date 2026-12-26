@@ -27,7 +27,10 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     highlight: None,
                     held: false,
                 }),
-                Cmd::Highlight { .. } => Ok(Outcome::Highlighted { highlight: 8 }),
+                Cmd::Highlight { .. } => Ok(Outcome::Highlighted {
+                    highlight: 8,
+                    path: None,
+                }),
                 Cmd::Ask { .. } => Ok(Outcome::Asked {
                     window: 4,
                     question: 7,
