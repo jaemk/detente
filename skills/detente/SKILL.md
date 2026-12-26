@@ -181,7 +181,7 @@ they cannot talk to you. So:
 5. If the user answers in the chat instead, cancel what you asked with `cancel_question`,
    `cancel_tour`, or `cancel_patch` and the id, so it leaves the window.
 
-The pending result repeats this in its `next` field.
+The first pending result repeats this in its `next` field.
 
 ### The tools
 
@@ -242,7 +242,8 @@ detente's conflict tab rather than editing the markers yourself. To ask about a 
 `ask` option the file's `path` and the conflict's `line` as `start_line`: it opens the conflict.
 
 - `get_conflicts` opens the repository's conflict tab in your window, unless the user has it open,
-  and reads each file's conflicts: ours, base, theirs, what settled each, and who (`by`). A file
+  and reads each file's conflicts: ours, base, theirs, what settled each, and who (`by`). Texts are of
+  the open ones: `"settled": true` gives those of the others too. A file
   both sides added has one for each place they differ.
 - `resolve_conflict`: `{"path": "src/lib.rs", "conflict": 0, "take": "theirs"}` settles one in
   the window for the user to review; `"text"` gives the result instead. Say why with `"note"`, which

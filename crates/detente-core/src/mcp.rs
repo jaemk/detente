@@ -134,13 +134,18 @@ impl<'a> Server<'a> {
     }
 
     /// The result of asking where question, tour, or patch (`kind`) `id` stands: `outcome`,
-    /// and while it is pending `wait`, a shell command that waits for the user in its place.
-    fn standing(&self, kind: &str, id: u64, outcome: Outcome) -> Result<Value, String> {
+    /// and while it is pending `wait`, a shell command that waits for the user in its place, with
+    /// how to run it when the agent is not told yet.
+    fn standing(&mut self, kind: &str, id: u64, outcome: Outcome) -> Result<Value, String> {
         let pending = outcome.pending();
         let mut value = to_value(outcome)?;
         if let (true, Some(window)) = (pending, self.window) {
             let exe = self.shell_exe();
             value["wait"] = json!(format!("{exe} wait {kind} {id} --window {window}"));
+            let told = self.send(Target::Window(window), Command::Advise);
+            if matches!(told, Ok(Outcome::Advised { first: false })) {
+                return Ok(value);
+            }
             value["next"] = json!(format!(
                 "Run `wait` as a background shell command (in Claude Code, Bash with \
                  run_in_background) and go on; you are told when it exits, with the user's \
@@ -505,7 +510,9 @@ impl<'a> Server<'a> {
             "submit_review" => self.submit_review(args),
             "get_threads" => self.get_threads(args),
             "get_conflicts" => self.repo_dir(args).and_then(|repo| {
-                to_value(self.send_making_window(Command::GetConflicts { repo })?)
+                let settled = flag(args, "settled")?;
+                let outcome = self.send_making_window(Command::GetConflicts { repo })?;
+                conflicts(outcome, settled)
             }),
             "resolve_conflict" => self.resolve_conflict(args),
             "mark_resolved" => self.repo_dir(args).and_then(|repo| {
@@ -528,12 +535,12 @@ impl<'a> Server<'a> {
                 };
                 let started = self.send_making_window(step)?;
                 if !started.pending() {
-                    return to_value(started);
+                    return conflicts(started, false);
                 }
                 // The step runs in the background: answered once it ends.
                 let check = Command::GetConflicts { repo };
                 let target = self.window.map_or(Target::New, Target::Window);
-                to_value(self.settle(target, check, STEP_WAIT)?)
+                conflicts(self.settle(target, check, STEP_WAIT)?, false)
             }),
             "reply_to_thread" => self.reply_to_thread(args),
             "resolve_thread" => self.resolve_thread(args),
@@ -556,7 +563,7 @@ impl<'a> Server<'a> {
                     let target = self.own_window()?;
                     self.send(target, Command::Close { view })
                 })
-                .and_then(to_value),
+                .and_then(arranged),
             "focus" => int(args, "view")
                 .and_then(|view| Ok((view, int(args, "pane")?)))
                 .and_then(|(view, pane)| {
@@ -566,7 +573,7 @@ impl<'a> Server<'a> {
                     let target = self.own_window()?;
                     self.send(target, Command::Focus { view, pane })
                 })
-                .and_then(to_value),
+                .and_then(arranged),
             "scroll" => int(args, "view")
                 .and_then(|view| view.ok_or_else(|| "scroll needs a view".to_string()))
                 .and_then(|view| {
@@ -578,7 +585,7 @@ impl<'a> Server<'a> {
                     let target = self.own_window()?;
                     self.send(target, Command::Scroll { view, lines, path })
                 })
-                .and_then(to_value),
+                .and_then(arranged),
             "propose_patch" => self.propose_patch(args),
             "await_patch" => self.await_patch(args),
             "cancel_patch" => self.cancel_patch(args),
@@ -1285,13 +1292,7 @@ impl<'a> Server<'a> {
         if findings.is_empty() {
             return Err("add_findings needs findings".into());
         }
-        let Outcome::Findings { window, findings } =
-            self.send_making_window(Command::AddFindings { findings })?
-        else {
-            return Err("the app did not list the findings".into());
-        };
-        let ids: Vec<u64> = findings.iter().map(|finding| finding.id).collect();
-        Ok(json!({ "outcome": "findings", "window": window, "count": ids.len(), "ids": ids }))
+        finding_ids(self.send_making_window(Command::AddFindings { findings })?)
     }
 
     fn add_review_comments(&mut self, args: &Value) -> Result<Value, String> {
@@ -1466,7 +1467,16 @@ impl<'a> Server<'a> {
             replace: flag(args, "replace")?,
             note: note(args)?,
         };
-        to_value(self.send_making_window(resolve)?)
+        // The agent has read the texts; only what the wand made of them is news.
+        let made = take == Some(command::Take::Wand);
+        let mut value = to_value(self.send_making_window(resolve)?)?;
+        if let Some(conflict) = value.get_mut("conflict") {
+            leave_out(conflict, &["ours", "base", "theirs"]);
+            if !made {
+                leave_out(conflict, &["result"]);
+            }
+        }
+        Ok(value)
     }
 
     fn reply_to_thread(&mut self, args: &Value) -> Result<Value, String> {
@@ -1535,8 +1545,7 @@ impl<'a> Server<'a> {
             .map(|id| id.as_u64().ok_or("ids must be finding ids"))
             .collect::<Result<_, _>>()?;
         let target = self.own_window()?;
-        let outcome = self.send(target, Command::RemoveFindings { ids })?;
-        to_value(outcome)
+        finding_ids(self.send(target, Command::RemoveFindings { ids })?)
     }
 
     fn await_tour(&mut self, args: &Value) -> Result<Value, String> {
@@ -1738,7 +1747,7 @@ impl<'a> Server<'a> {
         })?;
         let target = self.own_window()?;
         let outcome = self.send(target, Command::SetLayout { layout })?;
-        to_value(outcome)
+        arranged(outcome)
     }
 }
 
@@ -1784,6 +1793,57 @@ fn log_excerpt(log: &JobLog, lines: usize) -> String {
 
 fn to_value(outcome: Outcome) -> Result<Value, String> {
     serde_json::to_value(outcome).map_err(|e| e.to_string())
+}
+
+/// Takes `fields` out of object `value`.
+fn leave_out(value: &mut Value, fields: &[&str]) {
+    if let Some(object) = value.as_object_mut() {
+        object.retain(|name, _| !fields.contains(&name.as_str()));
+    }
+}
+
+/// `outcome` of `get_conflicts`, with the texts of settled conflicts only if `settled`.
+fn conflicts(outcome: Outcome, settled: bool) -> Result<Value, String> {
+    let mut value = to_value(outcome)?;
+    let files = value.get_mut("files").and_then(Value::as_array_mut);
+    let conflicts = files.into_iter().flatten().filter_map(|file| {
+        let conflicts = file.get_mut("conflicts")?;
+        conflicts.as_array_mut()
+    });
+    for conflict in conflicts.flatten() {
+        if !settled && conflict["state"] != "open" {
+            leave_out(conflict, &["ours", "base", "theirs", "result"]);
+        }
+    }
+    Ok(value)
+}
+
+/// `outcome`, a layout a tool changed, with the repository of its views once: a view has its own
+/// `repo` where it shows another.
+fn arranged(outcome: Outcome) -> Result<Value, String> {
+    let mut value = to_value(outcome)?;
+    let views = value.get_mut("views").and_then(Value::as_array_mut);
+    let Some(views) = views else { return Ok(value) };
+    let shown = views.iter().map(|view| view["repo"].clone());
+    let Some(repo) = shown.into_iter().find(|repo| repo != "") else {
+        return Ok(value);
+    };
+    for view in views {
+        if view["repo"] == repo {
+            leave_out(view, &["repo"]);
+        }
+    }
+    value["repo"] = repo;
+    Ok(value)
+}
+
+/// `outcome`, findings, as their ids alone: the agent has their texts.
+fn finding_ids(outcome: Outcome) -> Result<Value, String> {
+    let Outcome::Findings { window, findings } = outcome else {
+        return Err("the app did not list the findings".into());
+    };
+    let ids: Vec<u64> = findings.iter().map(|finding| finding.id).collect();
+    Ok(json!({ "outcome": "findings", "window": window, "count": ids.len(), "ids": ids }))
 }
 
 /// `outcome` of `get_messages`, with the call that reads each thing asked.
@@ -2413,7 +2473,7 @@ pub fn tools() -> Value {
         {
             "name": "layout",
             "title": "Arrange views",
-            "description": "Rearrange this session's window into a split tree, e.g. two files side by side: {\"split\": \"row\", \"children\": [{\"views\": [1]}, {\"views\": [2]}]}. Every open view must be placed exactly once and every pane needs a view; `pane` keeps an existing pane's id. Returns the new layout as get_layout does.",
+            "description": "Rearrange this session's window into a split tree, e.g. two files side by side: {\"split\": \"row\", \"children\": [{\"views\": [1]}, {\"views\": [2]}]}. Every open view must be placed exactly once and every pane needs a view; `pane` keeps an existing pane's id. Returns the new layout as get_layout does, but with the repository once, as repo, and at a view only when it is another.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2481,7 +2541,7 @@ pub fn tools() -> Value {
         {
             "name": "close",
             "title": "Close a view",
-            "description": "Close a view's tab, and its pane when that was the pane's last tab. A view with unsaved edits by the user is not closed. Returns the new layout as get_layout does.",
+            "description": "Close a view's tab, and its pane when that was the pane's last tab. A view with unsaved edits by the user is not closed. Returns the new layout as layout does.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "view": { "type": "integer" } },
@@ -2658,7 +2718,7 @@ pub fn tools() -> Value {
         {
             "name": "remove_findings",
             "title": "Remove findings",
-            "description": "Remove findings from this session's list, e.g. ones fixed or withdrawn. Returns the findings left. Removes none when an id is not there.",
+            "description": "Remove findings from this session's list, e.g. ones fixed or withdrawn. Returns the ids left and their count. Removes none when an id is not there.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2670,7 +2730,7 @@ pub fn tools() -> Value {
         {
             "name": "focus",
             "title": "Focus a view",
-            "description": "Show a view in its pane and focus it, or focus a pane (showing its shown view). Returns the new layout as get_layout does, with held: true when the window did not move (see open).",
+            "description": "Show a view in its pane and focus it, or focus a pane (showing its shown view). Returns the new layout as layout does, with held: true when the window did not move (see open).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2682,7 +2742,7 @@ pub fn tools() -> Value {
         {
             "name": "scroll",
             "title": "Scroll a view",
-            "description": "Scroll a view to lines without highlighting them: of its file, or in a diff, of the shown file's new version. In a diff or pull request view, path chooses the shown file among the changed ones, with or without lines. Use open to also highlight them. Needs start_line or path. Returns the layout as get_layout does, with held: true when the window did not move (see open).",
+            "description": "Scroll a view to lines without highlighting them: of its file, or in a diff, of the shown file's new version. In a diff or pull request view, path chooses the shown file among the changed ones, with or without lines. Use open to also highlight them. Needs start_line or path. Returns the layout as layout does, with held: true when the window did not move (see open).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2968,10 +3028,11 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "get_conflicts",
         "title": "Read the conflicts",
-        "description": "Read the unmerged files of a merge, rebase, cherry-pick, or revert stopped on conflicts, from the repository's conflict tab, opening one in the session's window when none is open, and showing it when it is behind another tab there. Returns the operation, how many conflicts are open, and for each file its path, whether the window wrote and staged it, and its conflicts: number (from 0), line (where it starts in the result, 1-based; a place of an option, tour step, or finding in a file with conflicts is such a line, and opens the conflict that has it), state (open, or ours, theirs, ours_then_theirs, theirs_then_ours, base, wand, text: what settled it), by (agent or user: who settled it), note (why, as given to resolve_conflict), the ours, base, and theirs text, and the result text once settled. A file or block both sides added has a conflict, with an empty base, for each place the two differ, not one for all of it. Files that are not a text merge (deleted on one side, binary, a link or submodule) are listed under other with the reason. Fails when the repository has no unmerged files.",
+        "description": "Read the unmerged files of a merge, rebase, cherry-pick, or revert stopped on conflicts, from the repository's conflict tab, opening one in the session's window when none is open, and showing it when it is behind another tab there. Returns the operation, how many conflicts are open, and for each file its path, whether the window wrote and staged it, and its conflicts: number (from 0), line (where it starts in the result, 1-based; a place of an option, tour step, or finding in a file with conflicts is such a line, and opens the conflict that has it), state (open, or ours, theirs, ours_then_theirs, theirs_then_ours, base, wand, text: what settled it), by (agent or user: who settled it), note (why, as given to resolve_conflict), the ours, base, and theirs text, and the result text once settled (the texts of settled ones only with settled: true). A file or block both sides added has a conflict, with an empty base, for each place the two differ, not one for all of it. Files that are not a text merge (deleted on one side, binary, a link or submodule) are listed under other with the reason. Fails when the repository has no unmerged files.",
         "inputSchema": {
             "type": "object",
             "properties": {
+                "settled": { "type": "boolean", "description": "The texts of settled conflicts too." },
                 "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
             },
         },
@@ -2979,7 +3040,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "resolve_conflict",
         "title": "Settle a conflict",
-        "description": "Settle a conflict in the repository's conflict tab, as the user would there, for the user to review: with take (a side, both sides in either order, the merge base, the magic wand's word-by-word merge, or open to reopen it), or with text as its result. Nothing is written to the file until it is marked resolved, by the user in the window or with mark_resolved. A file listed under other (not a text merge) has one conflict, 0, settled with take ours or theirs: that side's version, or its deletion, is kept and staged at once. Returns the conflict as get_conflicts gives it, and how many are open in the file (open_in_file) and in all (open). When the user settles it otherwise later, a get_messages note says so, and `detente wait message` ends. Fails when the file is not unmerged, there is no such conflict, the wand cannot merge it, the user settled it (ask them, then pass replace), or the user is editing its result.",
+        "description": "Settle a conflict in the repository's conflict tab, as the user would there, for the user to review: with take (a side, both sides in either order, the merge base, the magic wand's word-by-word merge, or open to reopen it), or with text as its result. Nothing is written to the file until it is marked resolved, by the user in the window or with mark_resolved. A file listed under other (not a text merge) has one conflict, 0, settled with take ours or theirs: that side's version, or its deletion, is kept and staged at once. Returns the conflict as get_conflicts gives it, without its texts (but for the wand's result), and how many are open in the file (open_in_file) and in all (open). When the user settles it otherwise later, a get_messages note says so, and `detente wait message` ends. Fails when the file is not unmerged, there is no such conflict, the wand cannot merge it, the user settled it (ask them, then pass replace), or the user is editing its result.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -3050,10 +3111,15 @@ mod tests {
     ) -> impl FnMut(Target, Command) -> io::Result<Result<Outcome, String>> + '_ {
         // Questions are answered on the third check.
         let mut checks = 0;
+        let mut advised = false;
         move |target, command| {
             // Answered at once, as a check of it.
             let command = match command {
                 Command::Await { check, .. } => *check,
+                Command::Advise => {
+                    let first = !std::mem::replace(&mut advised, true);
+                    return Ok(Ok(Outcome::Advised { first }));
+                }
                 command => command,
             };
             sent.borrow_mut().push((target, command.clone()));
@@ -3485,6 +3551,7 @@ mod tests {
                     | Command::EndSession { .. }
                     | Command::CountMessages
                     | Command::RemoveFindings { .. }
+                    | Command::Advise
                     | Command::Committed { .. }
                     | Command::Await { .. },
                 ) => Err("unexpected".into()),
@@ -5128,6 +5195,177 @@ mod tests {
         assert_eq!(done["structuredContent"]["status"], "done");
         assert_eq!(done["structuredContent"]["tour"], 3);
         assert_eq!(sent.borrow()[1], (Target::Window(5), Command::TourFindings));
+    }
+
+    #[test]
+    fn the_first_pending_result_of_a_session_says_how_to_wait() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let args = json!({"question": "Which?", "options": ["a", "b"]});
+        let first = call(&mut server, 1, "ask", args.clone());
+        assert!(first["structuredContent"]["next"].is_string(), "{first}");
+        let again = call(&mut server, 2, "ask", args);
+        let again = &again["structuredContent"];
+        assert_eq!(again["status"], "pending");
+        assert_eq!(again["wait"], "detente wait question 7 --window 5");
+        assert_eq!(again["next"], Value::Null, "{again}");
+    }
+
+    #[test]
+    fn settled_conflicts_are_told_without_their_texts() {
+        let conflict = |conflict, state, result: Option<&str>| command::ConflictState {
+            conflict,
+            line: 1 + conflict,
+            state,
+            by: result.map(|_| command::Owner::Agent),
+            note: result.map(|_| "the newer one".into()),
+            ours: "a".into(),
+            base: "b".into(),
+            theirs: "c".into(),
+            result: result.map(str::to_owned),
+        };
+        let file = command::ConflictFile {
+            path: "a.rs".into(),
+            staged: false,
+            conflicts: vec![
+                conflict(0, command::Settled::Open, None),
+                conflict(1, command::Settled::Wand, Some("ac")),
+            ],
+        };
+        let dir = repo();
+        let mut server = Server::new(dir.path().to_path_buf(), |_, command| {
+            Ok(Ok(match command {
+                Command::ResolveConflict { path, .. } => Outcome::Settled {
+                    window: Some(5),
+                    path,
+                    conflict: Some(file.conflicts[1].clone()),
+                    open_in_file: 1,
+                    open: 1,
+                    status: "1 conflict left".into(),
+                },
+                _ => Outcome::Conflicts {
+                    window: Some(5),
+                    repo: "/r".into(),
+                    operation: Some("merge".into()),
+                    open: 1,
+                    files: vec![file.clone()],
+                    other: Vec::new(),
+                    status: "1 conflict left".into(),
+                    running: false,
+                },
+            }))
+        });
+        let of = |answer: &Value| answer["structuredContent"]["files"][0]["conflicts"].clone();
+        let short = json!({"conflict": 1, "line": 2, "state": "wand", "by": "agent",
+            "note": "the newer one"});
+        let read = of(&call(&mut server, 1, "get_conflicts", json!({})));
+        assert_eq!(read[0]["ours"], "a", "an open one in full");
+        assert_eq!(read[1], short);
+        let read = of(&call(
+            &mut server,
+            2,
+            "get_conflicts",
+            json!({"settled": true}),
+        ));
+        assert_eq!(read[1]["ours"], "a");
+        assert_eq!(read[1]["result"], "ac");
+
+        let settle = |take| json!({"path": "a.rs", "conflict": 1, "take": take});
+        let ours = call(&mut server, 3, "resolve_conflict", settle("ours"));
+        assert_eq!(ours["structuredContent"]["conflict"], short);
+        assert_eq!(ours["structuredContent"]["open_in_file"], 1);
+        let wand = call(&mut server, 4, "resolve_conflict", settle("wand"));
+        let wand = &wand["structuredContent"]["conflict"];
+        assert_eq!(wand["result"], "ac", "what the wand made is news");
+        assert_eq!(wand["ours"], Value::Null);
+    }
+
+    #[test]
+    fn a_changed_layout_names_a_repository_once() {
+        let dir = repo();
+        let view = |view, repo: &str| command::ViewInfo {
+            view,
+            repo: repo.into(),
+            path: "a.rs".into(),
+            rev: None,
+            base: None,
+            agent: false,
+            shows: None,
+            edits: Default::default(),
+        };
+        let views = [view(1, ""), view(2, "/r"), view(3, "/r"), view(4, "/other")];
+        let mut server = Server::new(dir.path().to_path_buf(), |_, _| {
+            Ok(Ok(Outcome::Layout {
+                window: 5,
+                layout: Layout::Pane(command::Pane {
+                    pane: Some(1),
+                    views: vec![1, 2, 3, 4],
+                    active: Some(1),
+                }),
+                views: views.to_vec(),
+                focused: 1,
+                side: None,
+                held: false,
+            }))
+        });
+        server.window = Some(5);
+        let tree = json!({"layout": {"views": [1, 2, 3, 4]}});
+        for (tool, args) in [
+            ("focus", json!({"view": 1})),
+            ("scroll", json!({"view": 1, "start_line": 2})),
+            ("close", json!({"view": 9})),
+            ("layout", tree),
+        ] {
+            let answer = call(&mut server, 1, tool, args);
+            let answer = &answer["structuredContent"];
+            assert_eq!(answer["repo"], "/r", "{tool}");
+            let repos = [0, 1, 2, 3].map(|i| answer["views"][i]["repo"].clone());
+            assert_eq!(
+                repos,
+                [json!(""), Value::Null, Value::Null, json!("/other")]
+            );
+        }
+        let read = call(&mut server, 2, "get_layout", json!({}));
+        assert_eq!(read["structuredContent"]["views"][1]["repo"], "/r");
+    }
+
+    #[test]
+    fn removing_findings_answers_with_the_ids_left() {
+        let dir = repo();
+        let left = command::FindingState {
+            id: 2,
+            finding: command::Finding {
+                severity: Default::default(),
+                title: "t".into(),
+                body: "long".into(),
+                place: command::Place {
+                    repo: "/r".into(),
+                    path: "a.rs".into(),
+                    rev: None,
+                    lines: None,
+                    diff: false,
+                    base: None,
+                    pull: None,
+                },
+            },
+            status: Default::default(),
+            comment: None,
+            in_review: false,
+            sent: false,
+        };
+        let mut server = Server::new(dir.path().to_path_buf(), |_, _| {
+            Ok(Ok(Outcome::Findings {
+                window: 5,
+                findings: vec![left.clone()],
+            }))
+        });
+        server.window = Some(5);
+        let removed = call(&mut server, 1, "remove_findings", json!({"ids": [1]}));
+        assert_eq!(
+            removed["structuredContent"],
+            json!({"outcome": "findings", "window": 5, "count": 1, "ids": [2]})
+        );
     }
 
     #[test]

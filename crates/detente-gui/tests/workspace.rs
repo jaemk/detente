@@ -1508,6 +1508,43 @@ fn a_session_without_a_window_is_told_how_to_get_one_for_messages(cx: &mut TestA
 }
 
 #[gpui::test]
+fn a_session_is_advised_once_how_to_wait(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let on = |connection, target, command, cx: &mut TestAppContext| {
+        let request = Request {
+            id: 1,
+            target,
+            session: Some("s".into()),
+            named: false,
+            command,
+        };
+        let running = cx.update(|cx| {
+            cx.spawn(async move |cx| instance::run(Some(connection), request, cx).await)
+        });
+        cx.foreground_executor().block_test(running).unwrap()
+    };
+    let first = |connection, id, cx: &mut TestAppContext| match on(
+        connection,
+        Target::Window(id),
+        Command::Advise,
+        cx,
+    ) {
+        Outcome::Advised { first } => first,
+        other => panic!("{other:?}"),
+    };
+    let made = open(dir.path(), "a.rs", None, None);
+    on(7, Target::New, made.clone(), cx);
+    assert!(first(7, 1, cx));
+    assert!(!first(7, 1, cx));
+    on(7, Target::New, made, cx);
+    assert!(first(7, 2, cx), "another window");
+    // The next agent that takes the window is told again.
+    cx.update(|cx| instance::connection_closed(7, cx));
+    assert!(first(8, 1, cx));
+}
+
+#[gpui::test]
 fn a_view_is_found_by_the_file_it_shows(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

@@ -1131,6 +1131,11 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             let target = window(request.target, false, cx)?;
             Ok(layout(&target, cx))
         }
+        Command::Advise => {
+            let target = window(request.target, false, cx)?;
+            let first = target.workspace.update(cx, |ws, _| ws.advise());
+            Ok(Outcome::Advised { first })
+        }
         Command::FindView { path } => {
             let target = window(request.target, false, cx)?;
             let view = target.workspace.read(cx).view_with(&path, cx)?;

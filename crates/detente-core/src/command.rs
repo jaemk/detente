@@ -810,6 +810,9 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         draft: bool,
     },
+    /// Asks whether the agent has yet to be told how to wait for what it asks in the window: yes
+    /// once in a session.
+    Advise,
     /// Reads the window's layout.
     GetLayout,
     /// Finds the view that shows file `path`, or a diff that has it among its changes: one in
@@ -1299,6 +1302,10 @@ pub enum Outcome {
     Found {
         view: u64,
     },
+    /// Whether the agent has yet to be told how to wait ([`Command::Advise`]).
+    Advised {
+        first: bool,
+    },
     /// How many messages the user sent from a window wait to be read.
     MessageCount {
         window: u64,
@@ -1447,6 +1454,7 @@ impl Outcome {
             | Outcome::UnsavedFiles { .. }
             | Outcome::Session { .. }
             | Outcome::Highlighted { .. }
+            | Outcome::Advised { .. }
             | Outcome::Found { .. }
             | Outcome::Cleared { .. }
             | Outcome::Tour { .. }

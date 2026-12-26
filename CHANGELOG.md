@@ -735,9 +735,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the panel says so. It waited there unread. With several, or none, the panel says that nobody reads it.
 - `detente wait` for a question, tour, or patch says that it was cancelled and why when you close its window
   or quit the app. It failed with `no window 1`.
-- An agent's tools answer with less: settling a conflict gives that conflict and how many are left, adding
-  findings their ids, and reading a pull request leaves out its conversation, its resolved threads, and
-  files after 100 unless asked for them. Places and diagnostics stop at 100, or at `limit`, errors first.
+- An agent's tools answer with less: settling a conflict gives its number, what settled it, and how many are
+  left, adding or removing findings their ids, and reading a pull request leaves out its conversation, its
+  resolved threads, and files after 100 unless asked for them. Places and diagnostics stop at 100, or at
+  `limit`, errors first. `get_conflicts` leaves out the texts of settled conflicts without `"settled": true`.
+  `layout`, `focus`, `scroll`, and `close` name the repository once, not for each tab. How to wait for you
+  (`next`) is said once in a session's window.
 - An agent connected before an upgrade can still start the app and wait for you afterwards: it looked for
   `detente (deleted)`. When the app and a command or an agent's server do not understand each other, the
   error says which of them is older and what to restart.

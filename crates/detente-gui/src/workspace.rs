@@ -477,6 +477,8 @@ pub struct Workspace {
     pub(crate) listeners: Vec<std::rc::Weak<()>>,
     /// Whether an agent was told of the messages, and has yet to read them.
     pub(crate) told_of_messages: bool,
+    /// Whether the session's agent was told how to wait for what it asks.
+    advised: bool,
     /// The message being written, if one is.
     pub composing: Option<crate::messages::Composing>,
     /// The waiting message whose removal is being confirmed, by position and note.
@@ -685,6 +687,7 @@ impl Workspace {
             messages: Vec::new(),
             listeners: Vec::new(),
             told_of_messages: false,
+            advised: false,
             composing: None,
             removing_message: None,
             question_shown: None,
@@ -798,6 +801,11 @@ impl Workspace {
         }
     }
 
+    /// Whether the window's session is told now, for the first time, how to wait for the user.
+    pub(crate) fn advise(&mut self) -> bool {
+        !std::mem::replace(&mut self.advised, true)
+    }
+
     /// Marks the window disconnected when its session sent on `connection`. Returns whether it
     /// did.
     pub fn detach(&mut self, connection: u64, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -826,6 +834,7 @@ impl Workspace {
         if let Some(session) = &mut self.session {
             let at = Instant::now();
             session.link = Link::Ended { named, at };
+            self.advised = false;
             self.refresh_title(window, cx);
             cx.notify();
             cx.refresh_windows();

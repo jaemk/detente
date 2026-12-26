@@ -94,6 +94,8 @@ view read (`command::Unsaved`). Both are left out when false. The file is read w
 Built: `focus` shows a view in its pane (or a pane's shown view) and focuses it; `scroll` moves
 a view's cursor to a line without a highlight, in a diff of the shown file's new version, and
 with a `path` shows that changed file of a diff;
+the answers of `layout`, `focus`, `scroll`, and `close` name the repository of the views once, and at a
+view only where it is another;
 `get_visible` gives each pane's shown view and the lines in view, in a diff of the shown file's
 new version (its old version when only removed lines are)
 (`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/diff.rs`).
@@ -119,7 +121,8 @@ stepping to the previous and next ("2 of 3"), and keeps showing it while it is o
 (`crates/detente-gui/tests/questions.rs`).
 
 Every place an agent learns this says it plainly, since an agent that waits in the foreground
-stalls the chat: a pending result also carries `next`, an instruction to run `wait` in the
+stalls the chat: the first pending result in a session's window (the command `advise` keeps count, until
+the session ends) also carries `next`, an instruction to run `wait` in the
 background (Claude Code's `run_in_background` as the example) and not to run it in the
 foreground, poll, sleep, or call the matching `await_` tool, and to cancel with the matching
 `cancel_` tool when the user answers in the chat. The server's instructions say the same, the
@@ -201,7 +204,7 @@ queues a message (AGENT-9) naming the chosen findings, most severe first, each w
 place, title, and note (`Workspace::ask_to_fix`). Those named are unticked and marked sent
 (`sent` in `list_findings`), which All leaves alone, until the user triages one or edits its
 note. A selected finding has Remove, and the list has Remove all dismissed, each confirmed
-first; `remove_findings` (the command and the MCP tool) does the same, all of the ids or none,
+first; `remove_findings` (the command and the MCP tool, which answers with the ids left) does the same, all of the ids or none,
 and a tour of a removed finding goes on. `tour_findings` (the command and the MCP tool, and the panel's "Tour the
 open findings" button) starts a tour with a step per open finding not sent to the agent, most severe first: agreeing
 with a step accepts its finding, dismissing it dismisses the finding, and the comment written
@@ -326,7 +329,8 @@ status line. `resolve_conflict` settles a conflict there as the toolbar or resul
 writing the file; it is refused for a file that is not unmerged, a conflict that is not there,
 one the wand cannot merge, and one whose result the user is editing. For a file that is not
 text it keeps `ours` or `theirs` for the file's one conflict, 0, and stages it (CONFLI-7),
-refusing any other take. It answers with the conflict as settled and how many are open in its file
+refusing any other take. It answers with the conflict as settled, without its texts, but for what the
+wand made (`get_conflicts` gives those of open conflicts, and of settled ones with `settled`), and how many are open in its file
 and in all, as `mark_resolved` does without the conflict. The view goes to what was settled, unless the user is at work in its
 window (WORKSP-7), and its tab comes to the front of its pane, but not for a command that waits
 (ARCH-6). `get_conflicts` says for each settled conflict whether the agent or the user settled it
