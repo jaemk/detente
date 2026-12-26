@@ -179,6 +179,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   discards them. They are kept when you log out too.
 - Actions, without keys but in vim mode, that focus the pane to the left, right, above, or below, show the file in a
   new pane as well as in its own (Split File Right and Down), and show what was shown before (Show Previous).
+- `escape` dismisses what the bar at the window's foot says when nothing else takes it.
 - Vim's `gf`, `ZZ`, `ZQ`, and `ctrl-^`, and `ctrl-w` with `h j k l` or an arrow, which goes to the pane on that side and
   from the leftmost to the file tree.
 - Vim's ex commands `:y`, `:>`, `:<`, `:j`, `:u`, `:red`, `:bn`, `:bp`, `:bd`, and `:s` alone, `:d` and `:y` with a

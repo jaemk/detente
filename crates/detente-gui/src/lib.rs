@@ -273,6 +273,8 @@ actions!(
         Confirm,
         /// Close a picker, or leave a list.
         Cancel,
+        /// Dismiss what the bar at the window's foot says.
+        DismissNotice,
         /// Close the focused pane's shown tab (WORKSP-2).
         CloseTab,
         /// Open the tab closed last again, where it was (WORKSP-2).
@@ -952,6 +954,10 @@ pub const WORKSPACE_CONTEXT: &str = "Workspace";
 /// release.
 pub const UPDATE_CONTEXT: &str = "Update";
 
+/// Where escape dismisses the notice when nothing else takes it. In a file with vim's keys, vim's
+/// own escape does, once there is no mode to leave.
+const NOTICE_CONTEXT: &str = "Workspace && !VimFile";
+
 /// Key context of the file tree.
 pub const TREE_CONTEXT: &str = "FileTree";
 
@@ -1412,6 +1418,8 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-7", "ctrl-7"), ShowTab7, w),
         KeyBinding::new(secondary("cmd-8", "ctrl-8"), ShowTab8, w),
         KeyBinding::new(secondary("cmd-9", "ctrl-9"), ShowLastTab, w),
+        // Where nothing else takes escape.
+        KeyBinding::new("escape", DismissNotice, Some(NOTICE_CONTEXT)),
         KeyBinding::new(secondary("cmd-\\", "ctrl-\\"), SplitRight, w),
         KeyBinding::new(secondary("cmd-alt-\\", "ctrl-alt-\\"), SplitDown, w),
         KeyBinding::new(

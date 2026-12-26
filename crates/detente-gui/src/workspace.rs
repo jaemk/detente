@@ -6136,6 +6136,12 @@ impl Render for Workspace {
                     false => cx.propagate(),
                 }
             }))
+            .on_action(cx.listener(|this, _: &crate::DismissNotice, _, cx| {
+                match this.notice.take().is_some() {
+                    true => cx.notify(),
+                    false => cx.propagate(),
+                }
+            }))
             .on_action(
                 cx.listener(|this, _: &crate::NextReview, window, cx| this.next_review(window, cx)),
             )

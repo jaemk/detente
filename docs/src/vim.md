@@ -79,6 +79,7 @@ A motion (`j` too), search, or jump that lands inside a closed fold opens it, un
 | `gt gT` | the next and previous tab |
 | `ctrl-^`, `ctrl-6` | what was shown before, and with the same key back |
 | `ZZ ZQ` | save and close the tab, close it without saving |
+| `escape` | with nothing else to leave, dismiss what the bar at the window's foot says |
 | `:` | an [ex command](#ex-commands), e.g. `:42` goes to line 42 |
 
 ### Edit

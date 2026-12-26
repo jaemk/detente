@@ -86,7 +86,8 @@ with unsaved edits opened in a second tab: what goes to it shows the tab that ha
 
 What the window has to say, its notice and where the agent went, and what the diff in front has (why the last
 thing asked for failed, what was done, a discard asked about or done) is over the foot of the panes, with a
-button that takes it away (`Workspace::said_bars`, `chrome::over_foot`). The panes keep their size and place
+button that takes it away (`Workspace::said_bars`, `chrome::over_foot`); escape does too, when nothing else takes
+it (`DismissNotice`, in a file with vim's keys from normal mode). The panes keep their size and place
 as it comes and goes, so a click lands on what was under the pointer. Keys,
 in the `Workspace` key context:
 

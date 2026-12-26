@@ -390,6 +390,12 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 |------|--------|------|
 | `down` | `SelectNext` | Highlight the next item of a picker or list. |
 
+## `Workspace && !VimFile`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `escape` | `DismissNotice` | Dismiss what the bar at the window's foot says. |
+
 ## `VimNormal`
 
 | Keys | Action | Does |

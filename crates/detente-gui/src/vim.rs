@@ -45,6 +45,8 @@ pub(crate) fn visual_range(
 pub const NORMAL_CONTEXT: &str = "VimNormal";
 /// The editor of a code view in normal mode: for keys the editor binds itself.
 const NORMAL_EDITOR_CONTEXT: &str = "VimNormal > Input";
+/// The key context a code view has in all of vim's modes, its boxes included.
+pub const FILE_CONTEXT: &str = "VimFile";
 /// The key context a code view has beside [`NORMAL_CONTEXT`] in the visual modes.
 pub const VISUAL_CONTEXT: &str = "VimVisual";
 /// The key context a diff view has beside [`crate::DIFF_CONTEXT`] in vim mode, while it has
@@ -1299,30 +1301,29 @@ impl CodeView {
                 false => crate::CODE_CONTEXT.to_owned(),
             };
         }
-        if self.vim_on(cx) && self.vim.pending.is_some() {
-            return format!("{} {PENDING_CONTEXT}", crate::CODE_CONTEXT);
+        if !self.vim_on(cx) {
+            return crate::CODE_CONTEXT.to_owned();
         }
-        let mode = match (self.vim_on(cx), self.vim.insert, typing) {
-            (false, ..) => return crate::CODE_CONTEXT.to_owned(),
+        let mode = match (self.vim.pending.is_some(), self.vim.insert, typing) {
+            (true, ..) => PENDING_CONTEXT.to_owned(),
             // Keys typed in the search box or the line box are text, not commands.
-            (true, _, true) => SEARCH_CONTEXT,
-            (true, false, false) => NORMAL_CONTEXT,
-            (true, true, false) if self.vim.replacing.is_some() => {
-                return format!("{} {INSERT_CONTEXT} {REPLACE_CONTEXT}", crate::CODE_CONTEXT);
+            (_, _, true) => SEARCH_CONTEXT.to_owned(),
+            (_, true, _) if self.vim.replacing.is_some() => {
+                format!("{INSERT_CONTEXT} {REPLACE_CONTEXT}")
             }
-            (true, true, false) => INSERT_CONTEXT,
+            (_, true, _) => INSERT_CONTEXT.to_owned(),
+            // The visual modes have normal mode's keys, and their own context for more, as does an
+            // operator waiting.
+            _ => match (self.vim.visual, self.vim.operator) {
+                (Some(_), _) => format!("{NORMAL_CONTEXT} {VISUAL_CONTEXT}"),
+                (None, Some((Operator::Comment, _))) => {
+                    format!("{NORMAL_CONTEXT} {OPERATOR_CONTEXT} {COMMENT_CONTEXT}")
+                }
+                (None, Some(_)) => format!("{NORMAL_CONTEXT} {OPERATOR_CONTEXT}"),
+                (None, None) => NORMAL_CONTEXT.to_owned(),
+            },
         };
-        // The visual modes have normal mode's keys, and their own context for more, as does an
-        // operator waiting.
-        match (mode == NORMAL_CONTEXT, self.vim.visual, self.vim.operator) {
-            (true, Some(_), _) => format!("{} {mode} {VISUAL_CONTEXT}", crate::CODE_CONTEXT),
-            (true, None, Some((Operator::Comment, _))) => format!(
-                "{} {mode} {OPERATOR_CONTEXT} {COMMENT_CONTEXT}",
-                crate::CODE_CONTEXT
-            ),
-            (true, None, Some(_)) => format!("{} {mode} {OPERATOR_CONTEXT}", crate::CODE_CONTEXT),
-            _ => format!("{} {mode}", crate::CODE_CONTEXT),
-        }
+        format!("{} {FILE_CONTEXT} {mode}", crate::CODE_CONTEXT)
     }
 
     /// The mode, as the status line names it, when vim mode is on.
@@ -4968,7 +4969,9 @@ impl CodeView {
             return;
         }
         if !self.vim.insert {
-            self.close_find_bar(window, cx);
+            if !self.close_find_bar(window, cx) {
+                window.dispatch_action(Box::new(crate::DismissNotice), cx);
+            }
             return;
         }
         self.vim_drop_indent(window, cx);

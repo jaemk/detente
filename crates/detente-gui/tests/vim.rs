@@ -347,3 +347,31 @@ fn a_tab_is_closed_with_its_edits_or_without(cx: &mut TestAppContext) {
     assert_eq!(s.panes(), ["*"]);
     assert_eq!(kept(&s, "a.rs"), "one two\nthree\n");
 }
+
+#[gpui::test]
+fn escape_dismisses_a_notice(cx: &mut TestAppContext) {
+    let mut s = shown(cx, VIM);
+    let say = |s: &mut Shown| {
+        let ws = s.ws.clone();
+        (s.vcx).update(|_, cx| ws.update(cx, |ws, cx| ws.tell("it could not be done", cx)));
+        s.vcx.run_until_parked();
+        assert!(s.notice().is_some());
+    };
+    say(&mut s);
+    s.keys("i");
+    assert!(s.notice().is_some(), "INSERT");
+    s.keys("escape");
+    assert!(s.notice().is_some(), "that left insert mode");
+    s.keys("escape");
+    assert_eq!(s.notice(), None);
+    // Where vim's keys do not go too.
+    let settings = Settings::default();
+    (s.vcx).update(|_, cx| detente_gui::settings::set(settings, cx));
+    s.vcx.run_until_parked();
+    say(&mut s);
+    s.vcx.dispatch_action(detente_gui::FocusFileTree);
+    s.keys("escape");
+    assert!(s.notice().is_some(), "that left the tree");
+    s.keys("escape");
+    assert_eq!(s.notice(), None);
+}

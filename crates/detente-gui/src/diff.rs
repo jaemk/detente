@@ -5293,7 +5293,11 @@ impl Render for DiffView {
                     true if this.find.open => this.close_find(window, cx),
                     true if this.pr.actions_open => this.show_actions(false, cx),
                     true if this.pr.finishing => this.open_finish(false, window, cx),
-                    _ => this.clear_selection(cx),
+                    true => {
+                        this.clear_selection(cx);
+                        cx.propagate();
+                    }
+                    false => this.clear_selection(cx),
                 }
             }))
             .on_action(cx.listener(|this, _: &CopyRows, _, cx| this.copy(cx)))
