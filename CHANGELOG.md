@@ -175,7 +175,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it. `f3` and `shift-f3` go to the next and previous match in a file, with the bar closed too.
 - Edits of files that were not saved survive a crash. They are back, not saved, when the file is opened again
   or its tab is restored, and the status bar says so, also when the file changed on disk since. They are kept
-  outside the repository, readable by you only, for files up to 1 MiB.
+  outside the repository, readable by you only, for files up to 1 MiB. The notice at the start opens them all, or
+  discards them. They are kept when you log out too.
 
 ### Changed
 

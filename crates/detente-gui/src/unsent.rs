@@ -1,6 +1,7 @@
 //! Text written and not sent or saved, kept on disk as it is typed and given back after a crash
 //! (ARCH-5): each view and window says what its boxes hold, and a new one asks for what was left
-//! where it is. A window closed or an app quit as usual leaves nothing: it asked first.
+//! where it is. A window closed or an app quit as usual leaves nothing: it asked first. One the
+//! system ends, as when the user logs out, leaves all of it.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -8,8 +9,9 @@ use std::time::Duration;
 
 use detente_core::command::Message;
 use detente_core::github::Repository;
+use detente_core::recent::Reopen;
 use detente_core::unsent::{self, PullText, Unsent};
-use gpui::{App, AppContext as _, BorrowAppContext as _, Context, EntityId, Global, Window};
+use gpui::{App, AppContext as _, Context, EntityId, Global, PromptLevel, Window};
 
 use crate::workspace::{NoticeMore, Workspace};
 
@@ -27,7 +29,9 @@ struct Texts {
     /// Whether a write is waiting or under way.
     writing: bool,
     /// What the first window says of the last run.
-    notice: Option<(String, Option<NoticeMore>)>,
+    notice: Option<(String, Vec<NoticeMore>)>,
+    /// Whether the user was asked about those in the boxes, as the app is about to quit.
+    settled: bool,
 }
 
 impl Global for Texts {}
@@ -61,30 +65,37 @@ pub fn init_at(path: PathBuf, log: Option<PathBuf>, cx: &mut App) {
             unsent::places(&left)
         )
     });
-    let notice = match (crashed, kept) {
-        (Some(log), kept) => {
-            let said = ["detente quit unexpectedly.".to_owned()];
-            let said: Vec<String> = said.into_iter().chain(kept).collect();
-            Some((said.join(" "), Some(NoticeMore::Log(log))))
-        }
-        (None, Some(kept)) => Some((kept, None)),
-        (None, None) => None,
-    };
+    let quit = (crashed.is_some()).then(|| "detente quit unexpectedly.".to_owned());
+    let said: Vec<String> = quit.into_iter().chain(kept).collect();
+    let notice = (!said.is_empty()).then(|| {
+        let more = [NoticeMore::OpenKept, NoticeMore::DropKept];
+        let more = more.into_iter().chain(crashed.map(NoticeMore::Log));
+        (said.join(" "), more.collect())
+    });
     cx.set_global(Texts {
         path,
         left,
         live: BTreeMap::new(),
         writing: false,
         notice,
+        settled: false,
     });
     cx.on_app_quit(|cx| {
-        cx.update_global(|texts: &mut Texts, _| {
-            texts.live.clear();
-            save(&texts.path, &texts.left);
-        });
+        let texts = cx.global::<Texts>();
+        match texts.settled {
+            true => save(&texts.path, &texts.left),
+            false => save(&texts.path, &texts.all()),
+        }
         async {}
     })
     .detach();
+}
+
+/// Says that the user was asked about what is in the boxes, and that the app is about to quit.
+pub(crate) fn settled(cx: &mut App) {
+    if cx.has_global::<Texts>() {
+        cx.global_mut::<Texts>().settled = true;
+    }
 }
 
 fn save(path: &Path, unsent: &[Unsent]) {
@@ -103,6 +114,8 @@ pub(crate) fn hold(owner: EntityId, now: Vec<Unsent>, cx: &mut App) {
         return;
     }
     let texts = cx.global_mut::<Texts>();
+    // It went on without a window, and has one again.
+    texts.settled &= now.is_empty();
     match now.is_empty() {
         true => texts.live.remove(&owner),
         false => texts.live.insert(owner, now),
@@ -218,6 +231,19 @@ pub(crate) fn has_file(root: &Path, path: &Path, cx: &App) -> bool {
         .is_some_and(|texts| texts.left.iter().any(|u| edits(u, root, path).is_some()))
 }
 
+/// The edits left of files.
+pub(crate) fn files(cx: &App) -> impl Iterator<Item = &Unsent> {
+    (cx.try_global::<Texts>().into_iter())
+        .flat_map(|texts| &texts.left)
+        .filter(|unsent| matches!(unsent, Unsent::File { .. }))
+}
+
+/// Lets go of `edits`, some of [`files`].
+fn drop_files(edits: &[Unsent], cx: &mut App) {
+    (cx.global_mut::<Texts>().left).retain(|unsent| !edits.contains(unsent));
+    write_later(cx);
+}
+
 fn edits(unsent: &Unsent, root: &Path, path: &Path) -> Option<(String, String)> {
     match unsent {
         Unsent::File {
@@ -253,9 +279,46 @@ impl Workspace {
             .then(|| cx.global_mut::<Texts>().notice.take())
             .flatten();
         if let Some((notice, more)) = notice {
-            self.notice_more = more.map(|more| (notice.clone(), vec![more]));
+            self.notice_more = Some((notice.clone(), more));
             self.notice = Some(notice);
         }
+    }
+
+    /// Opens each file with edits left, which gives them back.
+    pub(crate) fn open_kept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.notice = None;
+        let kept = files(cx).filter_map(|unsent| match unsent {
+            Unsent::File { root, path, .. } => Some(Reopen::Code {
+                root: root.clone(),
+                rev: None,
+                path: path.clone(),
+                line: 0,
+            }),
+            _ => None,
+        });
+        for file in kept.collect::<Vec<_>>() {
+            self.reopen(file, None, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Asks whether to let go of the edits left of files, and does on Discard.
+    pub(crate) fn drop_kept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let edits: Vec<_> = files(cx).cloned().collect();
+        let title = "Discard the edits kept?";
+        let detail = format!("Those of {} are lost.", unsent::places(&edits));
+        let answers = ["Discard", "Cancel"];
+        let answer = window.prompt(PromptLevel::Warning, title, Some(&detail), &answers, cx);
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update(cx, |this, cx| {
+                    drop_files(&edits, cx);
+                    this.notice = None;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// Keeps what the window's own boxes hold (issues, the forms, and what is for the agent), and
