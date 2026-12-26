@@ -324,14 +324,44 @@ impl SettingsView {
                 "Beside the names of accounts on github.com.",
                 cx,
             ),
-            self.text(
-                Text::WebUrl,
-                "Web app",
-                "Where Copy Web App Link leads. Empty: no such links.",
-                cx,
-            ),
         ]);
+        rows.extend(Self::searches(settings, cx));
+        rows.extend([self.text(
+            Text::WebUrl,
+            "Web app",
+            "Where Copy Web App Link leads. Empty: no such links.",
+            cx,
+        )]);
         rows
+    }
+
+    /// The searches kept beside For You's choices, each with a button that takes it out.
+    fn searches(settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {
+        let searches = settings.github.searches.iter().enumerate();
+        let searches = searches.map(|(at, search)| {
+            let choice = Choice::DropSearch(search.clone());
+            let remove = Button::new(("settings-drop-search", at))
+                .debug_selector(move || format!("settings-drop-search-{at}"))
+                .small()
+                .outline()
+                .label("Remove")
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    let choice = choice.clone();
+                    let set = crate::appearance::SetSetting { choice };
+                    window.dispatch_action(Box::new(set), cx);
+                }));
+            let row = h_flex()
+                .gap_2()
+                .child(rows::label("Search in For You", "github.searches"))
+                .child(div().w(px(rows::BOX)).truncate().child(search.clone()))
+                .child(remove);
+            Row::new(
+                &format!("search in for you {search} github.searches"),
+                true,
+                row,
+            )
+        });
+        searches.collect()
     }
 
     fn of_repositories(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<Row> {

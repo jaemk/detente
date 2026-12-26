@@ -69,13 +69,17 @@ fn key(notice: &Notice) -> (String, String) {
 }
 
 impl Workspace {
-    /// Shows the inbox in the For You tab.
-    pub fn show_inbox(&mut self, cx: &mut Context<Self>) {
+    /// Shows the inbox in the For You tab, in place of a search.
+    pub fn show_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(list) = self.pull_list.as_mut().filter(|list| !list.inbox.shown) else {
             return;
         };
         list.inbox.shown = true;
         list.cursor = None;
+        if !list.for_you.search.is_empty() {
+            list.for_you.start(list.for_you.concern);
+            self.type_search("", window, cx);
+        }
         self.read_inbox(false, cx);
     }
 

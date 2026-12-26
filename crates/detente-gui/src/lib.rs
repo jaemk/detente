@@ -560,6 +560,8 @@ actions!(
         NextReview,
         /// Take the notification at the inbox's cursor out of it (REVIEW-1).
         FinishNotice,
+        /// Keep the search typed in For You beside its choices, or stop keeping it (REVIEW-1).
+        KeepSearch,
         /// Open the pull request opened into this one's branch (REVIEW-1).
         PullAbove,
         /// Open the pull request whose branch this one is opened into (REVIEW-1).

@@ -93,6 +93,7 @@ impl ForYou {
     /// either.
     fn reviews(&self) -> Option<[&Vec<(Repository, Item)>; 2]> {
         match self.concern {
+            _ if !self.search.is_empty() => None,
             Concern::Review => Some([&self.requests, &self.beside]),
             Concern::Reviewed => Some([&self.beside, &self.requests]),
             _ => None,
@@ -107,6 +108,7 @@ impl ForYou {
         };
         let listed = self.requests.len();
         let (requested, reviewed) = match self.concern {
+            _ if !self.search.is_empty() => return,
             Concern::Review => (&mut self.requests, &mut self.beside),
             Concern::Reviewed => (&mut self.beside, &mut self.requests),
             _ => return,

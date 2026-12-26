@@ -1176,15 +1176,66 @@ impl Concern {
     pub fn page(self, host: &str) -> String {
         let of = match self {
             Concern::Review => "/review-requested",
-            Concern::Reviewed => {
-                "?q=is%3Aopen+is%3Apr+reviewed-by%3A%40me+-author%3A%40me+-review-requested%3A%40me"
-            }
+            Concern::Reviewed => return across_page(REVIEWED, host),
             Concern::Opened => "",
             Concern::Assigned => "/assigned",
             Concern::Mentioned => "/mentioned",
         };
         format!("https://{host}/pulls{of}")
     }
+}
+
+/// `host`'s page of what [`Client::pulls_matching`] finds for `text`.
+pub fn across_page(text: &str, host: &str) -> String {
+    let q = percent_encoded(across_query(text).as_bytes());
+    format!("https://{host}/pulls?q={q}")
+}
+
+/// Whether a word of the search `text` starts with one of `starts`, or with `-` and that.
+fn says(text: &str, starts: &[&str]) -> bool {
+    text.split_whitespace().any(|word| {
+        let word = word.to_ascii_lowercase();
+        let word = word.trim_start_matches('-');
+        starts.iter().any(|start| word.starts_with(start))
+    })
+}
+
+/// Whether the search `text` says which states it is about: [`Client::pulls_matching`] finds only
+/// open pull requests for one that does not.
+pub fn says_state(text: &str) -> bool {
+    let states = [
+        "is:open",
+        "is:closed",
+        "is:merged",
+        "is:unmerged",
+        "state:",
+        "closed:",
+        "merged:",
+    ];
+    says(text, &states)
+}
+
+/// GitHub's search for the pull requests of any repository that match `text`, in its search
+/// syntax (`org:acme label:bug`): the open ones outside of archived repositories, most recently
+/// updated first, unless `text` says otherwise.
+fn across_query(text: &str) -> String {
+    // Of another kind, or still being typed: GitHub refuses a qualifier that names nothing.
+    let left_out = |word: &str| {
+        let bare = word.trim_start_matches('-');
+        let unfinished = ["author:", "label:", "org:", "owner:", "repo:", "user:"];
+        bare.starts_with("type:")
+            || ["is:issue", "is:pr"].contains(&bare)
+            || unfinished.contains(&bare)
+    };
+    let words = (text.split_whitespace()).filter(|word| !left_out(&word.to_ascii_lowercase()));
+    let open = (!says_state(text)).then_some("is:open");
+    let archived = (!says(text, &["archived:"])).then_some("archived:false");
+    let sorted = (!says(text, &["sort:"])).then_some("sort:updated-desc");
+    (["is:pr"].into_iter().chain(open).chain(words))
+        .chain(archived)
+        .chain(sorted)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Pull requests of any repository, as one search found them.
@@ -3711,15 +3762,35 @@ impl Client {
         concerns: &[Concern],
         limit: usize,
     ) -> Result<Vec<Across>, String> {
+        let searches = concerns.iter().map(|concern| {
+            let q = across_query(concern.qualifiers());
+            (q, *concern == Concern::Reviewed)
+        });
+        self.search_across(searches.collect(), limit)
+    }
+
+    /// The pull requests of any repository that match `text`, as [`across_query`] asks for them:
+    /// up to `limit` (at most 100).
+    pub fn pulls_matching(&mut self, text: &str, limit: usize) -> Result<Across, String> {
+        let found = self.search_across(vec![(across_query(text), false)], limit)?;
+        Ok(found.into_iter().next().unwrap_or_default())
+    }
+
+    /// What each of `searches` finds, in one request. With one that is of reviewed ones, those
+    /// pushed to since are told apart, and come first.
+    fn search_across(
+        &mut self,
+        asked_for: Vec<(String, bool)>,
+        limit: usize,
+    ) -> Result<Vec<Across>, String> {
+        let count = asked_for.len();
         let mut variables = json!({ "limit": limit.clamp(1, 100) });
         let (mut asked, mut searches) = (String::new(), String::new());
-        for (i, concern) in concerns.iter().enumerate() {
-            let of = concern.qualifiers();
-            variables[format!("q{i}")] =
-                format!("is:pr is:open {of} archived:false sort:updated-desc").into();
-            let reviewed = match concern {
-                Concern::Reviewed => format!("... on PullRequest {{ {REVIEWED_FIELDS} }}"),
-                _ => String::new(),
+        for (i, (q, reviewed)) in asked_for.into_iter().enumerate() {
+            variables[format!("q{i}")] = q.into();
+            let reviewed = match reviewed {
+                true => format!("... on PullRequest {{ {REVIEWED_FIELDS} }}"),
+                false => String::new(),
             };
             asked.push_str(&format!("$q{i}: String!, "));
             searches.push_str(&format!(
@@ -3733,7 +3804,7 @@ impl Client {
             pull_item_fields(self.place_fields())
         );
         let data = self.graphql_skipping(&query, variables, UNLISTED)?;
-        (0..concerns.len())
+        (0..count)
             .map(|i| {
                 let mut found = self.across(&data[format!("s{i}")])?;
                 found.pulls.sort_by_key(|(_, item)| !item.pushed);
@@ -6755,6 +6826,44 @@ mod tests {
             "limit": 30,
         });
         assert_eq!(sent[0]["variables"], asked);
+    }
+
+    #[test]
+    fn pull_requests_of_every_repository_are_searched_by_text() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let page = json!({"data": {"s0": {"issueCount": 60, "nodes": [
+            {"number": 7, "title": "Crash", "url": "u7", "state": "MERGED",
+             "repository": {"name": "tool", "owner": {"login": "acme"}}}]}}});
+        let mut client = Client::new(transport(vec![page], sent.clone()));
+        let found = client.pulls_matching("org:acme  is:merged", 50).unwrap();
+        assert_eq!((found.total, found.pulls.len()), (60, 1));
+        assert_eq!(found.pulls[0].0.to_string(), "acme/tool");
+        assert_eq!(found.pulls[0].1.state, "merged");
+        let sent = sent.lock().unwrap();
+        let asked = "is:pr org:acme is:merged archived:false sort:updated-desc";
+        assert_eq!(sent[0]["variables"]["q0"], asked);
+
+        for (text, q) in [
+            (
+                "crash repo:a/b label:bug",
+                "is:pr is:open crash repo:a/b label:bug archived:false sort:updated-desc",
+            ),
+            (
+                "is:issue type:issue IS:PR org: State:closed -archived:true sort:created",
+                "is:pr State:closed -archived:true sort:created",
+            ),
+            (
+                "-is:open",
+                "is:pr -is:open archived:false sort:updated-desc",
+            ),
+        ] {
+            assert_eq!(across_query(text), q);
+        }
+        assert_eq!(
+            across_page("org:a", "ghe.example.com"),
+            "https://ghe.example.com/pulls?q=\
+             is%3Apr%20is%3Aopen%20org%3Aa%20archived%3Afalse%20sort%3Aupdated-desc"
+        );
     }
 
     #[test]

@@ -737,6 +737,7 @@ These are in the menus or the command palette, and can be given keys.
 | `GoToHighlight` | List the shown repository's lines highlighted by the user, to go to one. |
 | `GoToTypeDefinition` | List where the type of the identifier at the cursor is defined. |
 | `InteractiveRebase` | List the commits the branch's upstream does not have, to reorder, reword, join, or drop. |
+| `KeepSearch` | Keep the search typed in For You beside its choices, or stop keeping it. |
 | `ListStashes` | List what was stashed, to look at, apply, or drop. |
 | `MarkGeneratedViewed` | Mark every generated, vendored, and lock file of the diff viewed. |
 | `MarkListedViewed` | Mark every file the file list shows, those its filter matches, viewed. |

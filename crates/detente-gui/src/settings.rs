@@ -84,7 +84,7 @@ pub fn set(settings: Settings, cx: &mut App) {
     }
     crate::links::set_tickets(&settings);
     let state = cx.default_global::<AppSettings>();
-    let another_token = state.settings.github != settings.github;
+    let another_token = !state.settings.github.same_tokens(&settings.github);
     state.settings = settings;
     if another_token {
         crate::account::changed(cx);

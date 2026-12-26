@@ -742,7 +742,7 @@ command of their own, which are added, changed, and removed. Each language's ser
 (`settings_view/servers.rs`) has a box for its command, typed as in a shell, and Settings..., which
 opens a box of its `[lsp.settings.NAME]` table as TOML (`server_settings`), comments included; it is
 not saved over settings the file was given since. The programs of `lsp.dont_ask` are listed, each
-with Offer Again. The theme's colors, and with Colors by token kind the syntax ones, have a picker
+with Offer Again, and the searches of `github.searches`, each with Remove. The theme's colors, and with Colors by token kind the syntax ones, have a picker
 and a box of the color's hex for each theme (`settings_view/colors.rs`); an empty box shows the
 theme's own, and a picker's color is written once it is left alone for 200 ms. The file's key
 bindings are listed (`settings_view/keys.rs`), and those of the defaults and the actions without
@@ -826,6 +826,7 @@ token = "auto"    # or "gh", "env", "keychain" (`detente auth set-token`); ARCH-
 token_env = "GITHUB_TOKEN"
 read_ahead = true # false: pull requests asking for review are read only when opened; REVIEW-1
 avatars = true    # false: a letter in place of the pictures of accounts on github.com; REVIEW-1
+searches = []     # searches of pull requests kept beside For You's choices; REVIEW-1
 
 [lsp]             # language servers (NAVIGA-8)
 enabled = true    # false: none; definitions and references are searched for by name

@@ -2566,6 +2566,167 @@ fn review_requests_of_every_repository_open_from_a_known_folder(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn for_you_searches_every_repository_and_keeps_searches(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    let origin = "https://github.com/o/n.git";
+    git(d, &["remote", "add", "origin", origin]);
+    let config = d.join("config.toml");
+    std::fs::write(&config, "[github]\n# mine\nread_ahead = false\n").unwrap();
+    let sent = Arc::new(Mutex::new(Vec::<String>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        detente_gui::settings::load(config.clone(), cx);
+        cx.set_global(Recent(None));
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let Some(q) = body["variables"]["q0"].as_str() else {
+                    return Ok(
+                        json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": []}}}),
+                    );
+                };
+                record.lock().unwrap().push(q.to_owned());
+                let numbers = match q {
+                    _ if q.contains("broken") => return Err("offline".into()),
+                    _ if q.contains("nothing") => vec![],
+                    _ if q.contains("crash") => vec![7],
+                    _ => vec![3, 4],
+                };
+                let nodes: Vec<Value> = (numbers.into_iter())
+                    .map(|n| {
+                        json!({"number": n, "title": "Fix", "url": "u", "state": "OPEN",
+                            "repository": {"name": "tool", "owner": {"login": "acme"}}})
+                    })
+                    .collect();
+                let found = json!({"issueCount": nodes.len(), "nodes": nodes});
+                Ok(json!({"data": {"s0": found}}))
+            })))
+        })));
+    });
+    let open = Command::Open {
+        repo: d.to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let click = |vcx: &mut VisualTestContext, id: &'static str| {
+        let bounds = vcx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
+        vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let settle = |vcx: &mut VisualTestContext| {
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        vcx.run_until_parked();
+    };
+    // The search listed, the numbers it found, and whether it is still read.
+    let listed = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            let numbers: Vec<u64> = (list.for_you.requests.iter())
+                .map(|(_, item)| item.number)
+                .collect();
+            (list.for_you.search.clone(), numbers, list.for_you.loading)
+        })
+    };
+    let kept = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| detente_gui::settings::settings(cx).github.searches)
+    };
+    let searched = |text: &str| format!("is:pr is:open {text} archived:false sort:updated-desc");
+    let last = || sent.lock().unwrap().last().cloned().unwrap();
+    let count = || sent.lock().unwrap().len();
+
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    click(vcx, "tab-for-you");
+    assert_eq!(listed(vcx), (String::new(), vec![3, 4], false));
+    assert!(vcx.debug_bounds("keep-search").is_none(), "nothing to keep");
+
+    // Up from the first row goes to the box. What is typed is searched for once typing pauses.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.focus_pull_list(window, cx)));
+    vcx.simulate_keystrokes("down up");
+    let before = count();
+    vcx.simulate_input("crash");
+    assert_eq!(listed(vcx), ("crash".into(), vec![3, 4], true));
+    settle(vcx);
+    assert_eq!(listed(vcx), ("crash".into(), vec![7], false));
+    assert_eq!((count(), last()), (before + 1, searched("crash")));
+    vcx.simulate_keystrokes("down");
+    let at_keys = vcx.update(|_, cx| ws.read(cx).pull_list.as_ref().unwrap().row_at_keys());
+    assert_eq!(at_keys.as_deref(), Some("#7 Fix"));
+
+    // What it finds asks for no review.
+    vcx.dispatch_action(detente_gui::NextReview);
+    vcx.run_until_parked();
+    let notice = ws.read_with(vcx, |ws, _| ws.notice.clone());
+    let none = "no other pull request asks for your review";
+    assert_eq!(notice.as_deref(), Some(none));
+
+    // The star keeps it in the settings file, beside the choices, one of which ends the search.
+    click(vcx, "keep-search");
+    assert_eq!(kept(vcx), ["crash"]);
+    let text = std::fs::read_to_string(&config).unwrap();
+    assert!(
+        text.contains("# mine\n") && text.contains("searches = [\"crash\"]"),
+        "{text}"
+    );
+    assert_eq!(listed(vcx).1, [7], "still listed");
+    click(vcx, "concern-review");
+    assert_eq!(listed(vcx), (String::new(), vec![3, 4], false));
+    assert_eq!(last(), searched("review-requested:@me"));
+    assert!(
+        vcx.debug_bounds("keep-search").is_none(),
+        "the box is empty"
+    );
+    click(vcx, "kept-search-0");
+    assert_eq!(listed(vcx), ("crash".into(), vec![7], false));
+    settle(vcx);
+    assert_eq!(last(), searched("crash"));
+    vcx.dispatch_action(detente_gui::KeepSearch);
+    vcx.run_until_parked();
+    assert!(kept(vcx).is_empty());
+    assert!(vcx.debug_bounds("kept-search-0").is_none());
+
+    // One that failed lists nothing, and enter tries it again. An empty box ends the search.
+    click(vcx, "for-you-typed");
+    vcx.simulate_keystrokes("secondary-a");
+    vcx.simulate_input("broken");
+    settle(vcx);
+    assert_eq!(listed(vcx), ("broken".into(), vec![], false));
+    let before = count();
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!((count(), last()), (before + 1, searched("broken")));
+    vcx.simulate_keystrokes("secondary-a backspace");
+    settle(vcx);
+    assert_eq!(listed(vcx), (String::new(), vec![3, 4], false));
+
+    // A choice or the inbox taken before the pause is over drops what was typed.
+    for (choice, asked) in [
+        ("concern-mentioned", searched("mentions:@me")),
+        ("show-inbox", searched("mentions:@me")),
+    ] {
+        click(vcx, "for-you-typed");
+        vcx.simulate_input("nothing");
+        click(vcx, choice);
+        settle(vcx);
+        assert_eq!((listed(vcx).0, last()), (String::new(), asked));
+    }
+    click(vcx, "concern-mentioned");
+    assert_eq!(listed(vcx), (String::new(), vec![3, 4], false));
+}
+
+#[gpui::test]
 fn the_inbox_lists_notifications_and_takes_them_out(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();

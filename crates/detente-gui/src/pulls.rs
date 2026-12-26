@@ -2,6 +2,7 @@
 //! repository that ask for the user's review, the user's own, and those viewed lately, and those
 //! of any repository that ask for their review, each opened from the list.
 
+mod everywhere;
 mod inbox;
 mod queue;
 mod runs;
@@ -137,7 +138,7 @@ pub enum ListTab {
     #[default]
     Yours,
     /// The pull requests of every repository that ask for the viewer's review, are assigned to
-    /// them, or mention them.
+    /// them, or mention them, or that a search finds.
     ForYou,
     /// All pull requests, searched.
     Pulls,
@@ -232,10 +233,14 @@ pub fn none_found(issues: bool, open: Open, typed: &str) -> String {
 }
 
 /// The pull requests of every repository that concern the viewer (the For You tab): those that
-/// ask for their review, or as they chose.
+/// ask for their review, or as they chose. While something is searched for, those it finds.
 #[derive(Default)]
 pub struct ForYou {
     pub concern: Concern,
+    /// The box a search is typed in, once the tab was shown.
+    typed: Option<Entity<InputState>>,
+    /// The search listed, blank for none.
+    pub search: String,
     /// Where they are read from: the host of the repository listed.
     pub host: String,
     /// Each with its repository.
@@ -337,6 +342,15 @@ impl PullList {
     /// Whether the lists show, not an issue, or a new one or pull request, in their place.
     fn listing(&self) -> bool {
         self.issue.is_none() && !self.creating && !self.writing_issue
+    }
+
+    /// The box of the shown tab's search.
+    fn typed(&self) -> Option<&Entity<InputState>> {
+        match self.tab {
+            ListTab::Pulls | ListTab::Issues => self.search.as_ref().map(|search| &search.input),
+            ListTab::ForYou => self.for_you.typed.as_ref(),
+            ListTab::Yours | ListTab::Runs => None,
+        }
     }
 
     /// The rows of the shown tab, in order.
@@ -613,20 +627,22 @@ impl Workspace {
         }
     }
 
-    /// Lists the pull requests that concern the viewer as `concern` says in the For You tab.
-    pub fn set_concern(&mut self, concern: Concern, cx: &mut Context<Self>) {
+    /// Lists the pull requests that concern the viewer as `concern` says in the For You tab, in
+    /// place of a search or the inbox.
+    pub fn set_concern(&mut self, concern: Concern, window: &mut Window, cx: &mut Context<Self>) {
         let Some(list) = self.pull_list.as_mut() else {
             return;
         };
         let from_inbox = std::mem::take(&mut list.inbox.shown);
-        if list.for_you.concern == concern && !from_inbox {
+        let searched = !list.for_you.search.is_empty();
+        if list.for_you.concern == concern && !from_inbox && !searched {
             return;
         }
-        list.for_you = ForYou {
-            concern,
-            ..ForYou::default()
-        };
+        list.for_you.start(concern);
         list.cursor = None;
+        if searched {
+            self.type_search("", window, cx);
+        }
         self.read_for_you(false, cx);
     }
 
@@ -642,8 +658,8 @@ impl Workspace {
         }
     }
 
-    /// Reads the pull requests of every repository that concern the viewer, off the UI
-    /// thread. A `quiet` read shows nothing of itself, and one that fails leaves them as they
+    /// Reads the pull requests of every repository that concern the viewer, or that the search
+    /// finds, off the UI thread. A `quiet` read shows nothing of itself, and one that fails leaves them as they
     /// were.
     fn read_for_you(&mut self, quiet: bool, cx: &mut Context<Self>) {
         let Some(list) = self.pull_list.as_mut() else {
@@ -662,7 +678,10 @@ impl Workspace {
         let root = list.repo.root().to_path_buf();
         // Those of the listed repository's host; github.com's when it has none.
         let concern = list.for_you.concern;
+        let search = list.for_you.search.clone();
+        let searches = !search.is_empty();
         let reading = match concern {
+            _ if searches => "Searching GitHub...",
             Concern::Review => "Reading review requests...",
             _ => "Reading pull requests...",
         };
@@ -674,7 +693,10 @@ impl Workspace {
         };
         let read = crate::busy::read_when(!quiet, reading, cx, async move {
             let host = github::repo_host(&root).unwrap_or_else(|_| github::GITHUB.into());
-            let read = connect.0(&host).and_then(|mut c| c.concerning(&concerns, ITEM_LIMIT));
+            let read = connect.0(&host).and_then(|mut client| match searches {
+                true => Ok(vec![client.pulls_matching(&search, ITEM_LIMIT)?]),
+                false => client.concerning(&concerns, ITEM_LIMIT),
+            });
             Ok((host, read))
         });
         cx.spawn(async move |this, cx| {
@@ -709,7 +731,13 @@ impl Workspace {
                         list.for_you.beside = read.next().unwrap_or_default().pulls;
                         list.for_you.error = None;
                     }
-                    Err(error) if !quiet => list.for_you.error = Some(error),
+                    Err(error) if !quiet => {
+                        if searches {
+                            // Those listed are of the text searched for before.
+                            list.for_you.requests.clear();
+                        }
+                        list.for_you.error = Some(error);
+                    }
                     Err(_) => return,
                 }
                 if let Some((at, repository, number)) = at {
@@ -989,16 +1017,22 @@ impl Workspace {
         };
         if list.tab != tab {
             list.cursor = None;
+            let typed_in = (list.typed())
+                .is_some_and(|typed| typed.read(cx).focus_handle(cx).is_focused(window));
+            // A box goes with its tab, but for the one the searched tabs share; the keys go to the
+            // rows.
+            if typed_in && !(list.tab.searched() && tab.searched()) {
+                window.focus(&list.focus, cx);
+            }
             if let Some(search) = list.search.as_mut() {
                 search.items.clear();
                 search.next = None;
-                // The box goes from the tab with no search; the keys go to the rows.
-                if !tab.searched() && search.input.read(cx).focus_handle(cx).is_focused(window) {
-                    window.focus(&list.focus, cx);
-                }
             }
         }
         list.tab = tab;
+        if tab == ListTab::ForYou && list.for_you.typed.is_none() {
+            list.for_you.typed = Some(Self::search_box(window, cx));
+        }
         if tab.searched() && list.search.is_none() {
             let input =
                 cx.new(|cx| InputState::new(window, cx).placeholder("Search, e.g. label:bug"));
@@ -1517,6 +1551,8 @@ impl Workspace {
         };
         let count = list.rows().len();
         let searched = list.tab.searched();
+        // For You's rows have the keys from the start: only up leaves them for its box.
+        let typed = list.typed().filter(|_| searched || by < 0).cloned();
         let more = (list.search.as_ref()).is_some_and(|s| searched && s.next.is_some());
         if more && by > 0 && list.cursor == Some(count.saturating_sub(1)) {
             self.load_more_items(cx);
@@ -1524,7 +1560,7 @@ impl Workspace {
         }
         let at = match list.cursor {
             _ if count == 0 => None,
-            Some(0) if by < 0 && searched => None,
+            Some(0) if by < 0 && typed.is_some() => None,
             Some(at) => Some((at.min(count - 1) as isize + by).clamp(0, count as isize - 1)),
             None => Some(0),
         };
@@ -1532,8 +1568,8 @@ impl Workspace {
         if list.cursor.is_some() {
             list.reveal.set(true);
             window.focus(&list.focus, cx);
-        } else if let Some(search) = list.search.as_ref().filter(|_| searched) {
-            search.input.update(cx, |input, cx| input.focus(window, cx));
+        } else if let Some(typed) = typed {
+            typed.update(cx, |input, cx| input.focus(window, cx));
         }
         cx.notify();
     }
@@ -1995,6 +2031,7 @@ impl Workspace {
         }
         if list.tab == ListTab::ForYou {
             let for_you = &list.for_you;
+            let searching = !for_you.search.is_empty();
             let (reading, shown) = self.pulls_in_tabs(cx);
             let layers: Vec<Layer> = (for_you.requests.iter())
                 .map(|(repository, item)| Layer::of(Some(repository), item))
@@ -2008,7 +2045,7 @@ impl Workspace {
                 let mark = (changed && !shown).then(|| unseen_mark(item.number, cx));
                 let name = format!("{repository}#{}", item.number);
                 let by = match (for_you.concern, &item.branches) {
-                    (Concern::Opened, Some(branches)) => Some(branches.head.clone()),
+                    (Concern::Opened, Some(branches)) if !searching => Some(branches.head.clone()),
                     _ => author(item),
                 };
                 let details = item_details(mark, name, by, item, below, cx);
@@ -2029,39 +2066,36 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, window, cx| this.open_request(at, window, cx)))
             });
             let status = match (for_you.requests.is_empty(), for_you.loading) {
+                (_, true) if searching => Some("searching...".to_string()),
                 (true, true) => None,
-                (true, false) if for_you.error.is_none() => {
-                    let none = match for_you.concern {
-                        Concern::Review => "No open pull request asks for your review",
-                        Concern::Reviewed => "You reviewed no other open pull request",
-                        Concern::Opened => "You have no open pull request",
-                        Concern::Assigned => "No open pull request is assigned to you",
-                        Concern::Mentioned => "No open pull request mentions you",
-                    };
-                    Some(none.to_string())
-                }
+                (true, false) if for_you.error.is_none() => Some(for_you.none_found().to_string()),
                 (true, false) => None,
                 (false, _) => Some(github::results(for_you.requests.len(), for_you.total)),
             };
             let inbox = list.inbox.shown;
-            let choices = [
-                (Concern::Review, "concern-review", "To review"),
-                (Concern::Reviewed, "concern-reviewed", "Reviewed"),
-                (Concern::Opened, "concern-opened", "Created"),
-                (Concern::Assigned, "concern-assigned", "Assigned"),
-                (Concern::Mentioned, "concern-mentioned", "Mentioned"),
-            ]
-            .map(|(concern, id, label)| {
-                Button::new(id)
-                    .xsmall()
-                    .map(|b| match for_you.concern == concern && !inbox {
-                        true => b.secondary().selected(true),
-                        false => b.ghost(),
-                    })
-                    .label(label)
-                    .debug_selector(move || id.into())
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_concern(concern, cx)))
-            });
+            let choices =
+                [
+                    (Concern::Review, "concern-review", "To review"),
+                    (Concern::Reviewed, "concern-reviewed", "Reviewed"),
+                    (Concern::Opened, "concern-opened", "Created"),
+                    (Concern::Assigned, "concern-assigned", "Assigned"),
+                    (Concern::Mentioned, "concern-mentioned", "Mentioned"),
+                ]
+                .map(|(concern, id, label)| {
+                    Button::new(id)
+                        .xsmall()
+                        .map(
+                            |b| match for_you.concern == concern && !inbox && !searching {
+                                true => b.secondary().selected(true),
+                                false => b.ghost(),
+                            },
+                        )
+                        .label(label)
+                        .debug_selector(move || id.into())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.set_concern(concern, window, cx)
+                        }))
+                });
             let choices = h_flex().flex_wrap().gap_1().children(choices).child(
                 Button::new("show-inbox")
                     .xsmall()
@@ -2072,16 +2106,18 @@ impl Workspace {
                     .label(list.inbox.label())
                     .tooltip("Your unread notifications on GitHub")
                     .debug_selector(|| "show-inbox".into())
-                    .on_click(cx.listener(|this, _, _, cx| this.show_inbox(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.show_inbox(window, cx))),
             );
-            body = body.child(choices);
+            body = body
+                .children(self.draw_search(list, cx))
+                .child(choices.children(self.draw_kept(list, cx)));
             if inbox {
                 body = body.child(self.draw_inbox(list, cursor_at, reveal, cx));
             } else {
                 body = body
                     .children((for_you.error.as_ref()).map(|error| {
-                        let page = for_you.concern.page(&for_you.host);
-                        crate::sign_in::error_line("for-you-sign-in", error, Some(page), cx)
+                        let page = Some(for_you.page());
+                        crate::sign_in::error_line("for-you-sign-in", error, page, cx)
                     }))
                     .children(
                         (for_you.unfound.as_ref()).map(|unfound| self.draw_unfound(unfound, cx)),

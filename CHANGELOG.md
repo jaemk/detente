@@ -104,6 +104,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Vim's `/` and `?` show what they find as it is typed, and which match it is of how many.
 - The lists of pull requests keep those of a stack together, joined by a line, and say the branch of your
   own. Next Review goes through a stack from its lowest up.
+- A box in For You searches the pull requests of every repository you can see, in GitHub's search syntax
+  (`org:acme label:bug`). The star in it keeps a search beside To review, Reviewed, and the others, in the
+  `searches` setting under `[github]`.
 - Reviewed, in For You, lists the open pull requests you reviewed, those pushed to since first, marked
   "pushed since your review". Yours lists those of the repository, and Next Review goes on into them.
 - The inbox lists notifications by repository and takes out all of one at once, or with `e` the one at the
