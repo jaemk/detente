@@ -615,9 +615,10 @@ fn lower(value: &Value) -> Option<String> {
     value.as_str().map(str::to_lowercase)
 }
 
-/// What GitHub shows for account `login`: the app that reviews with Copilot has a shorter name.
+/// What GitHub shows for account `login`: the apps that write code and review with Copilot have a
+/// shorter name.
 fn shown(login: &str) -> &str {
-    match COPILOT.strip_suffix("[bot]") == Some(login) {
+    match login == COPILOT_CODER || COPILOT.strip_suffix("[bot]") == Some(login) {
         true => "Copilot",
         false => login,
     }
@@ -655,6 +656,9 @@ fn reviewer_name(value: &Value) -> Option<String> {
 
 /// The bot that reviews with Copilot, by what its review is requested by.
 const COPILOT: &str = "copilot-pull-request-reviewer[bot]";
+
+/// The bot that writes pull requests with Copilot, once it is assigned an issue.
+const COPILOT_CODER: &str = "copilot-swe-agent";
 
 /// See [`Reviewer::user_id`].
 fn requested_by(reviewer: &Value) -> Option<String> {
@@ -697,7 +701,7 @@ pub(super) fn people(list: &Value) -> Vec<Person> {
 pub(super) fn person(node: &Value) -> Option<Person> {
     Some(Person {
         id: node["id"].as_str()?.to_owned(),
-        login: node["login"].as_str()?.to_owned(),
+        login: shown(node["login"].as_str()?).to_owned(),
     })
 }
 
@@ -1418,6 +1422,11 @@ mod tests {
                 "UnassignedEvent",
                 json!({"assignee": {"login": "bob", "name": "Bob"}}),
                 Some("ann unassigned bob (Bob)"),
+            ),
+            (
+                "AssignedEvent",
+                json!({"assignee": {"login": "copilot-swe-agent"}}),
+                Some("ann assigned Copilot"),
             ),
             (
                 "BaseRefChangedEvent",

@@ -329,7 +329,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An open issue is read again when its tab is chosen, or its window is come back to, a minute or more after it
   was read. What is written and where it is scrolled to stay.
 - Apps such as `github-actions` are shown with their picture, not a letter.
-- `copilot-pull-request-reviewer` is shown as Copilot, as on GitHub.
+- `copilot-pull-request-reviewer` and `copilot-swe-agent` are shown as Copilot, as on GitHub.
+- `escape` in a diff closes the pull request's actions, or the box that submits the review, whose text it keeps.
 - The Comment button under a pull request's conversation is at the right, as an issue's is, and waits for text.
 - An agent can not settle a conflict that you settled unless it says that it replaces it, which it is told to
   ask you about.
