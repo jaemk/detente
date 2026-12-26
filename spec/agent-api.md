@@ -366,7 +366,10 @@ the agent reads them (`crates/detente-gui/tests/workspace.rs`,
 line and place: Edit puts one back in the message box, and Remove, then "Confirm: remove", drops
 it (`crates/detente-gui/tests/workspace.rs`). An agent hears of messages as they are sent by running
 `detente wait message` (CLI-8) in the background, as the server's instructions and the skill say:
-it awaits the command `count_messages`, which reads nothing. The server lists the resource `detente://selection` and reads
+it awaits the command `count_messages`, which reads nothing. The panel says that an agent is waiting
+while such a wait is under way (and for 2 seconds after one, `instance::Listening`), that it was told once
+one ended for a message, and else that the agent is not waiting (`Workspace::reader`,
+`crates/detente-gui/tests/workspace.rs`). The server lists the resource `detente://selection` and reads
 it as `get_selection`'s outcome in JSON, from the same window (`crates/detente-core/src/mcp.rs`).
 `resources/subscribe` watches it: while subscribed, the server reads the selection every half
 second between requests and sends `notifications/resources/updated` when it differs from the
