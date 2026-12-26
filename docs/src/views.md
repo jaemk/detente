@@ -43,7 +43,7 @@ The changed files are listed on the left, beside the diff of the selected one. C
 | `alt-f8`, `alt-shift-f8` | the next or previous problem a language server reports in the file |
 | `secondary-f`, then `f3` and `shift-f3` | text in the file, or with All files in the bar in every file of the diff |
 
-Finding ignores case unless you type a capital. [Definitions, references, and the rest](#find-your-way) work in a diff as in a file, in the revision of the row.
+Finding ignores case unless you type a capital. The bar's buttons, or `alt-c`, `alt-w`, and `alt-r` in its box (`cmd-alt-c`, `cmd-alt-w`, `cmd-alt-r` on macOS), have it match the same case, whole words, or a regular expression. [Definitions, references, and the rest](#find-your-way) work in a diff as in a file, in the revision of the row.
 
 ### Choose how it shows
 

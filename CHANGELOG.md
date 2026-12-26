@@ -173,6 +173,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the cursor's whole line, which pastes above the line the cursor is in.
 - Find in File and its replace match whole words or a regular expression, whose groups can go in what replaces
   it. `f3` and `shift-f3` go to the next and previous match in a file, with the bar closed too.
+- Find in a diff and in the conflict view match the same case, whole words, or a regular expression as well, by the
+  buttons of the bar or `alt-c`, `alt-w`, and `alt-r` in it (with `cmd` on macOS). A find bar's buttons stay in
+  place as the count changes.
 - Edits of files that were not saved survive a crash. They are back, not saved, when the file is opened again
   or its tab is restored, and the status bar says so, also when the file changed on disk since. They are kept
   outside the repository, readable by you only, for files up to 1 MiB. The notice at the start opens them all, or

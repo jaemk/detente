@@ -28,6 +28,7 @@ pub mod conflicts;
 pub mod diff;
 mod excerpt;
 pub mod files;
+pub mod find_bar;
 pub mod findings;
 pub mod first_run;
 pub mod follow;
@@ -1029,6 +1030,27 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
     let d = Some(DIFF_CONTEXT);
     // Alt with a letter types one on macOS, so in a diff only while no box has the focus.
     let rows = Some(DIFF_ROWS_CONTEXT);
+    // What counts as a match, in the find bars and the finder.
+    let matching = [
+        code::find::FIND_CONTEXT,
+        find_bar::FIND_CONTEXT,
+        PICKER_CONTEXT,
+    ]
+    .map(|context| {
+        [
+            KeyBinding::new(secondary("cmd-alt-c", "alt-c"), MatchCase, Some(context)),
+            KeyBinding::new(
+                secondary("cmd-alt-w", "alt-w"),
+                MatchWholeWord,
+                Some(context),
+            ),
+            KeyBinding::new(
+                secondary("cmd-alt-r", "alt-r"),
+                MatchExpression,
+                Some(context),
+            ),
+        ]
+    });
     vec![
         KeyBinding::new(secondary("cmd-q", "ctrl-q"), Quit, None),
         KeyBinding::new(secondary("cmd-shift-n", "ctrl-shift-n"), NewWindow, None),
@@ -1190,40 +1212,10 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("f3", FindNext, Some(CODE_CONTEXT)),
         KeyBinding::new("shift-f3", FindPrevious, Some(CODE_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(code::find::FIND_CONTEXT)),
-        KeyBinding::new(
-            secondary("cmd-alt-c", "alt-c"),
-            MatchCase,
-            Some(code::find::FIND_CONTEXT),
-        ),
-        KeyBinding::new(
-            secondary("cmd-alt-w", "alt-w"),
-            MatchWholeWord,
-            Some(code::find::FIND_CONTEXT),
-        ),
-        KeyBinding::new(
-            secondary("cmd-alt-r", "alt-r"),
-            MatchExpression,
-            Some(code::find::FIND_CONTEXT),
-        ),
         KeyBinding::new("up", SelectPrevious, Some(PICKER_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(PICKER_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(PICKER_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(PICKER_CONTEXT)),
-        KeyBinding::new(
-            secondary("cmd-alt-c", "alt-c"),
-            MatchCase,
-            Some(PICKER_CONTEXT),
-        ),
-        KeyBinding::new(
-            secondary("cmd-alt-w", "alt-w"),
-            MatchWholeWord,
-            Some(PICKER_CONTEXT),
-        ),
-        KeyBinding::new(
-            secondary("cmd-alt-r", "alt-r"),
-            MatchExpression,
-            Some(PICKER_CONTEXT),
-        ),
         KeyBinding::new("left", SelectPrevious, Some(QUESTION_CONTEXT)),
         KeyBinding::new("right", SelectNext, Some(QUESTION_CONTEXT)),
         KeyBinding::new("shift-tab", SelectPrevious, Some(QUESTION_CONTEXT)),
@@ -1339,9 +1331,9 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-f", "ctrl-f"), FindInDiff, d),
         KeyBinding::new("f3", FindNext, d),
         KeyBinding::new("shift-f3", FindPrevious, d),
-        KeyBinding::new("escape", Cancel, Some(diff::FIND_CONTEXT)),
-        KeyBinding::new("f3", FindNext, Some(diff::FIND_CONTEXT)),
-        KeyBinding::new("shift-f3", FindPrevious, Some(diff::FIND_CONTEXT)),
+        KeyBinding::new("escape", Cancel, Some(find_bar::FIND_CONTEXT)),
+        KeyBinding::new("f3", FindNext, Some(find_bar::FIND_CONTEXT)),
+        KeyBinding::new("shift-f3", FindPrevious, Some(find_bar::FIND_CONTEXT)),
         // Over the box's own enter.
         KeyBinding::new("shift-enter", FindPrevious, Some(DIFF_FIND_INPUT_CONTEXT)),
         // In a diff f4 goes to the next commit.
@@ -1464,6 +1456,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-enter", "ctrl-enter"), AnswerQuestion, w),
     ]
     .into_iter()
+    .chain(matching.into_iter().flatten())
     .chain(vim::bindings())
     .collect()
 }

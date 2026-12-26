@@ -2255,7 +2255,7 @@ fn text_is_found_in_all_the_files_of_a_diff(cx: &mut TestAppContext) {
         vcx.run_until_parked();
         vcx.update(|_, cx| {
             let view = view.read(cx);
-            (view.path().to_owned(), view.find_place(cx))
+            (view.path().to_owned(), view.find_place())
         })
     };
     let is = |path: &str, place: &str| (path.into(), place.to_owned());
@@ -2288,6 +2288,53 @@ fn text_is_found_in_all_the_files_of_a_diff(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let status = vcx.update(|_, cx| view.read(cx).status.clone());
     assert_eq!(status.as_deref(), Some("\"absent\" is not in any file"));
+}
+
+#[gpui::test]
+fn what_counts_as_a_match_is_chosen_in_a_diff(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("a.rs"), "Run rerun run(1)\n").unwrap();
+    std::fs::write(d.join("b.rs"), "rerun\nrun(2)\n").unwrap();
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let view = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let place = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| view.read(cx).find_place())
+    };
+    let press = |vcx: &mut VisualTestContext, id: &'static str| {
+        let button = vcx.debug_bounds(id).expect(id);
+        vcx.simulate_click(button.center(), gpui::Modifiers::none());
+    };
+
+    vcx.simulate_keystrokes("secondary-f");
+    vcx.simulate_input("run");
+    assert_eq!(place(vcx), "1 of 3");
+    press(vcx, "match-word");
+    assert_eq!(place(vcx), "1 of 2", "Run and run(1)");
+    press(vcx, "match-case");
+    assert_eq!(place(vcx), "1 of 1");
+    // The other files are searched for the same.
+    press(vcx, "find-all-files");
+    assert_eq!(place(vcx), "1 of 2 in 2 files");
+    press(vcx, "match-word");
+    assert_eq!(place(vcx), "2 of 4 in 2 files", "still run(1)");
+
+    // An expression, and one that is none.
+    press(vcx, "match-expression");
+    vcx.simulate_keystrokes("secondary-f");
+    vcx.simulate_input("run\\(\\d");
+    assert_eq!(place(vcx), "1 of 2 in 2 files");
+    vcx.simulate_input("(");
+    let error = "not a regular expression: unclosed group";
+    assert_eq!(place(vcx), error);
+    vcx.simulate_keystrokes("enter");
+    let status = vcx.update(|_, cx| view.read(cx).status.clone());
+    assert_eq!(status.as_deref(), Some(error));
 }
 
 #[gpui::test]
@@ -3561,7 +3608,7 @@ fn text_is_found_across_the_files_in_one_scroll(cx: &mut TestAppContext) {
             (
                 view.path().to_owned(),
                 view.selected_rows().start,
-                view.find_place(cx),
+                view.find_place(),
             )
         })
     };

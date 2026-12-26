@@ -55,6 +55,7 @@ pub use place::Visited;
 pub(crate) use place::{GoBeside, SearchLeft};
 pub use symbols::RunTestAt;
 
+use crate::find_bar::Part;
 use crate::lsp::{Ask, ByName, found_by};
 use crate::peek::Peek;
 use crate::picture::{self, Picture};
@@ -1643,15 +1644,10 @@ impl CodeView {
         .detach();
     }
 
-    /// Changes what the search everywhere takes for a match, and searches again.
-    pub(crate) fn match_as(
-        &mut self,
-        change: impl FnOnce(&mut Matching),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Turns a part of what the search everywhere takes for a match on or off, and searches again.
+    pub(crate) fn match_as(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
         if self.finds_in_files() {
-            change(&mut self.matching);
+            *part(&mut self.matching) ^= true;
             self.find_run(window, cx);
         }
     }

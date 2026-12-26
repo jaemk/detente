@@ -15,7 +15,7 @@ use gpui::{
 use super::cell::Spot;
 use super::{ConflictView, Show, Side, base_rev, display, display_numbers};
 use crate::chrome::fill_over;
-use crate::diff::found_fill;
+use crate::find_bar::found_fill;
 use crate::lsp::Ask;
 use crate::peek::Peek;
 use crate::{Cancel, Confirm, SelectNext, SelectPrevious};

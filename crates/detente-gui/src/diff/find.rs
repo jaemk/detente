@@ -4,9 +4,11 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use detente_core::matching::Matching;
 use gpui::component::Selectable;
 
 use super::*;
+use crate::find_bar::{FIND_CONTEXT, Part, Sought, find_bar, matching_keys, matching_part};
 
 /// What a [`DiffView`] keeps for finding text in its rows.
 pub struct FindState {
@@ -16,8 +18,11 @@ pub struct FindState {
     pub open: bool,
     /// The matches in the shown file: each row with one, and the bytes of the row's line.
     pub found: Vec<(usize, Range<usize>)>,
-    /// The text `found` has the matches of.
-    pub(super) found_of: String,
+    /// What `found` has the matches of.
+    pub(super) sought: Sought,
+    pub matching: Matching,
+    /// Whether `matching` is for the word that `*` took, not for what is typed next.
+    for_word: bool,
     /// The index in `found` of the match last gone to.
     pub at: Option<usize>,
     /// Whether all the diff's files are searched.
@@ -35,7 +40,7 @@ pub struct FindState {
 /// What a search of all files looked for, and where.
 #[derive(PartialEq)]
 struct Searched {
-    query: String,
+    sought: Sought,
     base: String,
     rev: Option<String>,
     ignore_whitespace: bool,
@@ -48,6 +53,9 @@ impl FindState {
         cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
             match event {
                 InputEvent::Change => {
+                    if std::mem::take(&mut this.find.for_word) {
+                        this.find.matching = Matching::default();
+                    }
                     this.find_matches(cx);
                     // As one types, the first match from the cursor on.
                     this.find_step(0, window, cx);
@@ -67,7 +75,9 @@ impl FindState {
             input,
             open: false,
             found: Vec::new(),
-            found_of: String::new(),
+            sought: Sought::default(),
+            matching: Matching::default(),
+            for_word: false,
             at: None,
             all: false,
             counts: HashMap::new(),
@@ -76,31 +86,6 @@ impl FindState {
             then: None,
         }
     }
-}
-
-/// The byte ranges of `line` holding `query`, apart: ignoring case unless `query` has an
-/// uppercase letter.
-pub fn find_in(line: &str, query: &str) -> Vec<Range<usize>> {
-    if query.is_empty() {
-        return Vec::new();
-    }
-    let exact = |line: &str| {
-        line.match_indices(query)
-            .map(|(i, m)| i..i + m.len())
-            .collect()
-    };
-    if query.chars().any(char::is_uppercase) {
-        return exact(line);
-    }
-    let (hay, needle) = (line.to_lowercase(), query.to_lowercase());
-    // Lowercasing can change lengths; then the bytes would not line up.
-    if hay.len() != line.len() || needle.len() != query.len() {
-        return exact(line);
-    }
-    hay.match_indices(&needle)
-        .map(|(i, m)| i..i + m.len())
-        .filter(|r| line.is_char_boundary(r.start) && line.is_char_boundary(r.end))
-        .collect()
 }
 
 impl DiffView {
@@ -130,22 +115,30 @@ impl DiffView {
 
     /// Finds the bar's text in the shown file's rows again.
     pub(super) fn find_matches(&mut self, cx: &mut Context<Self>) {
-        self.find_here(self.find_query(cx));
+        self.find_here(Sought::new(&self.find_query(cx), self.find.matching));
         self.find.at = None;
         if self.find.all {
             self.search_all(cx);
         }
     }
 
-    /// Finds `query` in the shown file's rows.
-    pub(super) fn find_here(&mut self, query: String) {
+    /// Finds `sought` in the shown file's rows.
+    pub(super) fn find_here(&mut self, sought: Sought) {
         self.find.found = (self.diff.spans.iter().enumerate())
             .flat_map(|(row, span)| {
-                let line = &self.diff.text[span.clone()];
-                find_in(line, &query).into_iter().map(move |r| (row, r))
+                let found = sought.places(&self.diff.text[span.clone()]);
+                found.into_iter().map(move |r| (row, r))
             })
             .collect();
-        self.find.found_of = query;
+        self.find.sought = sought;
+    }
+
+    /// Turns a part of what counts as a match on or off, and finds again.
+    pub(super) fn find_as(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
+        *part(&mut self.find.matching) ^= true;
+        self.find.for_word = false;
+        self.find_matches(cx);
+        self.find_step(0, window, cx);
     }
 
     /// Searches all the files, or only the shown one.
@@ -161,7 +154,7 @@ impl DiffView {
     /// shown on request, are left out. A search for other text stops the one running.
     fn search_all(&mut self, cx: &mut Context<Self>) {
         let searched = Searched {
-            query: self.find_query(cx),
+            sought: self.find.sought.clone(),
             base: self.base.clone(),
             rev: self.rev.clone(),
             ignore_whitespace: self.ignore_whitespace,
@@ -174,9 +167,9 @@ impl DiffView {
             running.store(true, Ordering::Relaxed);
         }
         self.find.counts.clear();
-        let query = searched.query.clone();
+        let sought = searched.sought.clone();
         self.find.searched = Some(searched);
-        if query.is_empty() {
+        if sought.matcher().is_none() {
             return;
         }
         let files: Vec<_> = (self.files.iter())
@@ -198,7 +191,7 @@ impl DiffView {
                     continue;
                 };
                 let lines = diff.spans.iter().map(|span| &diff.text[span.clone()]);
-                let count: usize = lines.map(|line| find_in(line, &query).len()).sum();
+                let count: usize = lines.map(|line| sought.places(line).len()).sum();
                 if count > 0 {
                     counts.insert(path, count);
                 }
@@ -245,8 +238,8 @@ impl DiffView {
     /// (0), wrapping at the file's ends, or with all files searched going on into the next or
     /// previous file with a match; says when there is none.
     pub fn find_step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.find_query(cx).is_empty() {
-            self.status = Some("nothing to find".into());
+        if self.find.sought.matcher().is_none() {
+            self.status = Some(self.find.sought.not_found(""));
             cx.notify();
             return;
         }
@@ -282,7 +275,7 @@ impl DiffView {
                 true => "any file",
                 false => "this file",
             };
-            self.status = Some(format!("\"{}\" is not in {within}", self.find_query(cx)));
+            self.status = Some(self.find.sought.not_found(within));
             cx.notify();
             return;
         }
@@ -290,9 +283,9 @@ impl DiffView {
         self.go_to_match(ahead.unwrap_or(wrapped), window, cx);
     }
 
-    /// Has the find bar look for `text`, and goes to the match after the cursor's place (`by` 1)
-    /// or before it (-1), the rows keeping the keys.
-    pub(super) fn find_text(
+    /// Has the find bar look for the word `text` as it is written, and goes to the match after the
+    /// cursor's place (`by` 1) or before it (-1), the rows keeping the keys.
+    pub(super) fn find_word_of(
         &mut self,
         text: &str,
         by: isize,
@@ -301,6 +294,12 @@ impl DiffView {
     ) {
         self.find.open = true;
         (self.find.input).update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
+        self.find.matching = Matching {
+            case: true,
+            word: true,
+            regex: false,
+        };
+        self.find.for_word = true;
         self.find_matches(cx);
         self.find_step(by, window, cx);
     }
@@ -343,32 +342,21 @@ impl DiffView {
     }
 
     /// Where the match gone to is among the matches, and how many there are.
-    pub fn find_place(&self, cx: &App) -> String {
-        if self.find_query(cx).is_empty() {
-            return String::new();
+    pub fn find_place(&self) -> String {
+        let sought = &self.find.sought;
+        if !self.find.all || sought.matcher().is_none() {
+            return sought.place(self.find.at, self.find.found.len());
         }
-        let (before, total, files) = match self.find.all {
-            true => {
-                let counts: Vec<_> = (0..self.files.len()).map(|i| self.matches_in(i)).collect();
-                let before = counts.iter().take(self.selected).sum();
-                let files = counts.iter().filter(|&&n| n > 0).count();
-                (before, counts.iter().sum(), Some(files))
-            }
-            false => (0, self.find.found.len(), None),
-        };
-        if self.find.all && self.find.searching.is_some() {
+        if self.find.searching.is_some() {
             return "searching...".into();
         }
-        let among = match files {
-            Some(1) => " in 1 file".to_owned(),
-            Some(files) => format!(" in {files} files"),
-            None => String::new(),
-        };
-        match (self.find.at, total) {
-            (_, 0) => "no matches".into(),
-            (Some(i), total) => format!("{} of {total}{among}", before + i + 1),
-            (None, 1) => format!("1 match{among}"),
-            (None, total) => format!("{total} matches{among}"),
+        let counts: Vec<_> = (0..self.files.len()).map(|i| self.matches_in(i)).collect();
+        let before: usize = counts.iter().take(self.selected).sum();
+        let place = sought.place(self.find.at.map(|i| before + i), counts.iter().sum());
+        match counts.iter().filter(|&&n| n > 0).count() {
+            0 => place,
+            1 => format!("{place} in 1 file"),
+            files => format!("{place} in {files} files"),
         }
     }
 
@@ -388,13 +376,14 @@ impl DiffView {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.set_find_all(!all, window, cx);
                 }))
-                .into_any_element()
         });
+        let matching = matching_part(self.find.matching, FIND_CONTEXT, Self::find_as, cx);
+        let more = h_flex().gap_1().child(matching).children(more);
         let view = cx.entity().downgrade();
         let close = view.clone();
         let bar = find_bar(
             &self.find.input,
-            self.find_place(cx),
+            self.find_place(),
             crate::DIFF_CONTEXT,
             move |by, window, cx| {
                 let _ = view.update(cx, |view, cx| view.find_step(by, window, cx));
@@ -402,96 +391,10 @@ impl DiffView {
             move |window, cx| {
                 let _ = close.update(cx, |view, cx| view.close_find(window, cx));
             },
-            more,
+            more.into_any_element(),
             cx,
         );
+        let bar = matching_keys(bar, Self::find_as, cx);
         Some(bar.debug_selector(|| "diff-find".into()).into_any_element())
-    }
-}
-
-/// What a match is filled with, as the code view's search fills them: the one gone to
-/// (`current`) in the selection's color.
-pub(crate) fn found_fill(current: bool, theme: &gpui::component::Theme) -> gpui::Hsla {
-    match current {
-        true => theme.selection,
-        false => gpui::Hsla {
-            s: 0.1,
-            ..theme.selection
-        },
-    }
-}
-
-/// A find bar: the box, `place`, where the match gone to is, buttons to `step` and `close`,
-/// whose keys are `context`'s, and what `more` the view has.
-pub(crate) fn find_bar(
-    input: &Entity<InputState>,
-    place: String,
-    context: &'static str,
-    step: impl Fn(isize, &mut Window, &mut App) + Clone + 'static,
-    close: impl Fn(&mut Window, &mut App) + Clone + 'static,
-    more: Option<AnyElement>,
-    cx: &App,
-) -> gpui::Div {
-    let theme = cx.theme();
-    let (border, muted) = (theme.border, theme.muted_foreground);
-    let context = Some(context);
-    let (back, cancel) = (step.clone(), close.clone());
-    h_flex()
-        .key_context(FIND_CONTEXT)
-        .h(px(32.))
-        .gap_1()
-        .px_2()
-        .border_b_1()
-        .border_color(border)
-        .child(
-            div()
-                .w(px(280.))
-                .child(Input::new(input).small().cleanable(true)),
-        )
-        .child(div().px_1().text_xs().text_color(muted).child(place))
-        .child(
-            Button::new("find-previous")
-                .ghost()
-                .xsmall()
-                .icon(IconName::ChevronUp)
-                .tooltip_with_action("Previous match", &crate::FindPrevious, context)
-                .on_click(move |_, window, cx| back(-1, window, cx)),
-        )
-        .child(
-            Button::new("find-next")
-                .ghost()
-                .xsmall()
-                .icon(IconName::ChevronDown)
-                .tooltip_with_action("Next match", &crate::FindNext, context)
-                .on_click(move |_, window, cx| step(1, window, cx)),
-        )
-        .children(more)
-        .child(div().flex_1())
-        .child(
-            Button::new("find-close")
-                .ghost()
-                .xsmall()
-                .icon(IconName::X)
-                .tooltip("Close")
-                .on_click(move |_, window, cx| close(window, cx)),
-        )
-        .on_action(move |_: &crate::Cancel, window, cx| cancel(window, cx))
-}
-
-/// Key context of a find bar.
-pub const FIND_CONTEXT: &str = "DiffFind";
-
-#[cfg(test)]
-mod tests {
-    use super::find_in;
-
-    #[test]
-    fn find_ignores_case_until_an_uppercase_letter() {
-        assert_eq!(find_in("Foo foo FOO", "foo"), vec![0..3, 4..7, 8..11]);
-        assert_eq!(find_in("Foo foo FOO", "Foo"), vec![0..3]);
-        assert_eq!(find_in("aaaa", "aa"), vec![0..2, 2..4]);
-        assert_eq!(find_in("x", ""), Vec::<std::ops::Range<usize>>::new());
-        // Lowercasing the line changes its length: found as typed.
-        assert_eq!(find_in("İx ix", "ix"), vec![4..6]);
     }
 }

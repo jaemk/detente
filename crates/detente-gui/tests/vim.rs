@@ -520,10 +520,16 @@ fn the_words_of_a_diff_are_gone_through_and_found(cx: &mut TestAppContext) {
     );
     s.keys("$");
     assert_eq!(place(&mut s).as_deref(), Some("o"));
+    // A whole word, around the end: not that of line 12.
     s.keys("4 shift-g 0 w *");
-    assert_eq!(s.row(), "line 12 end");
-    s.keys("shift-n shift-n");
     assert_eq!(s.row(), "one 2");
+    s.keys("n");
+    assert_eq!(s.row(), "line 2 end");
+    // What is typed next is found inside words again.
+    s.keys("/");
+    s.enter("2 en");
+    s.keys("n");
+    assert_eq!(s.row(), "line 12 end");
     s.keys("4 shift-g");
     s.keys("0 *");
     assert_eq!(s.row(), "line 3 end");

@@ -606,7 +606,8 @@ shown as the new version has them, keeping the cursor's line; a file whose only 
 whitespace says so in place of rows (`crates/detente-gui/tests/diff.rs`).
 
 FindInDiff (also the Edit menu's Find in File) shows a bar over the rows whose text is found in the shown file's lines as it is
-typed, ignoring case unless it has an uppercase letter: each match is filled, the one gone to
+typed, ignoring case unless it has an uppercase letter, or as MatchCase, MatchWholeWord, and MatchExpression (NAVIGA-5)
+have it, whose buttons and keys the bars of a file, a diff, and the conflict view share (`find_bar.rs`): each match is filled, the one gone to
 more, and the cursor goes to the first at or after it, with the bar saying which of how many.
 FindNext and FindPrevious step from the cursor. Escape (in the bar, or in the rows with nothing
 selected) closes the bar and its fills; FindNext and FindPrevious still step through what it had.
@@ -1058,7 +1059,7 @@ comment box): `j k` move a row, `h l` the caret, `J K` extend the selection, `ct
 page, `gg G` to the first and last row, or `G` with a count to that line of the new version, `]c [c` to the next and
 previous change, `]f [f` to the next and previous file, `]d [d` through the problems, `]a [a` through the activity, `gd` to the
 definition, and `y` copies the selected rows, or the cursor's. `w b 0 ^ $` move the caret, over the rows' ends too for the first two,
-`{ }` go to the empty rows, `* #` find the caret's word, `V` selects rows as the cursor moves until it, escape, or `y`, and
+`{ }` go to the empty rows, `* #` find the caret's word as a whole one, until something else is typed in the bar, `V` selects rows as the cursor moves until it, escape, or `y`, and
 `ctrl-e ctrl-y`, `zz zt zb`, and `H M L` are as in a file. Counts go with those that move, select, and scroll by rows
 (`crates/detente-gui/src/diff/motions.rs`). `v` still marks a file viewed. Enter in the find bar gives the rows the keys, for
 `n` and `N`. Their key context is `VimDiff` beside `Diff`.

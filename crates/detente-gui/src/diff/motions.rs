@@ -171,7 +171,7 @@ impl DiffView {
         };
         // Not to where it is itself.
         self.caret = Some(start);
-        self.find_text(&word, by, window, cx);
+        self.find_word_of(&word, by, window, cx);
     }
 
     /// `zz`, `zt`, and `zb`.

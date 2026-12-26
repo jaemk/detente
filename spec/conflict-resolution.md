@@ -199,7 +199,8 @@ identifier's line over the rows. A right-click on a cell's text opens a menu wit
 identifier, the conflict's choices, and find (test `the_identifier_clicked_is_navigated_from`).
 
 FindInConflicts (secondary-f, or Find in File) opens a bar that finds text in the shown file
-across the columns, the base's too when it shows (`crates/detente-gui/src/conflicts/find.rs`).
+across the columns, the base's too when it shows (`crates/detente-gui/src/conflicts/find.rs`), with the
+choices of what counts as a match that a diff's has (WORKSP-8).
 Matches are gone through by region, and in each a column at a time; unchanged text, which every
 column has, counts once. A match in a line that collapsed text leaves out shows it with the
 lines around it, and one in a conflict makes that the current one (test

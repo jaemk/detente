@@ -1443,12 +1443,12 @@ fn text_is_found_across_the_columns(cx: &mut TestAppContext) {
     cx.simulate_input("needle");
     cx.run_until_parked();
     let place = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |v, cx| {
+        view.read_with(cx, |v, _| {
             let at = v
                 .find
                 .at
                 .map(|i| (v.find.found[i].region, v.find.found[i].side));
-            (v.find_place(cx), at)
+            (v.find_place(), at)
         })
     };
     assert_eq!(place(cx), ("1 of 3".into(), Some((0, Side::Ours))));
@@ -1483,6 +1483,28 @@ fn text_is_found_across_the_columns(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn what_counts_as_a_match_is_chosen_in_conflicts(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, long_file(), None);
+    let place = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| v.find_place())
+    };
+    cx.simulate_keystrokes("secondary-f");
+    cx.simulate_input("line 3");
+    assert_eq!(place(cx), "1 of 11", "line 3 and line 30 to 39");
+    let word = cx.debug_bounds("match-word").expect("the button");
+    cx.simulate_click(word.center(), gpui::Modifiers::none());
+    assert_eq!(place(cx), "1 of 1");
+    let regex = cx.debug_bounds("match-expression").expect("the button");
+    cx.simulate_click(regex.center(), gpui::Modifiers::none());
+    cx.simulate_keystrokes("secondary-f");
+    cx.simulate_input("line [12]0");
+    assert_eq!(place(cx), "1 of 2");
+    cx.simulate_input("(");
+    assert_eq!(place(cx), "not a regular expression: unclosed group");
+}
+
+#[gpui::test]
 fn vim_s_capital_n_goes_back_through_a_search(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, long_file(), None);
     cx.update(|_, cx| {
@@ -1500,7 +1522,7 @@ fn vim_s_capital_n_goes_back_through_a_search(cx: &mut TestAppContext) {
     cx.simulate_input("needle");
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    let place = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.find_place(cx));
+    let place = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.find_place());
     assert_eq!(place(cx), "1 of 3");
     cx.simulate_keystrokes("n n");
     assert_eq!(place(cx), "3 of 3");
@@ -1517,8 +1539,8 @@ fn a_match_in_collapsed_text_is_shown(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("secondary-f");
     cx.simulate_input("line 30");
     cx.run_until_parked();
-    view.read_with(cx, |v, cx| {
-        assert_eq!(v.find_place(cx), "1 of 1", "unchanged text counts once");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.find_place(), "1 of 1", "unchanged text counts once");
         assert_eq!(v.find.found[0].line, 30);
     });
     for line in ["Ours-1-7", "Result-1-7", "Theirs-1-7"] {

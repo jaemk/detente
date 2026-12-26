@@ -235,7 +235,7 @@ While the diff has the keys, not its filter or a comment box:
 | `] d`, `[ d` | next and previous error or warning |
 | `] q`, `[ q`, `] a`, `[ a` | through the places last listed, and the agent's activity |
 | `/`, `n N` | find in the file, next and previous match; enter in the find bar gives the rows the keys again |
-| `* #` | find the word at the caret, forward and backward |
+| `* #` | find the word at the caret, as a whole word, forward and backward |
 | `gd` | go to definition |
 | `y` | copy the selected rows, or the cursor's |
 

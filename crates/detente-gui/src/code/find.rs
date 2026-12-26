@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use detente_core::matching::{Matcher, Matching};
+use detente_core::matching::Matching;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{
@@ -18,7 +18,7 @@ use gpui::{
 
 use super::CodeView;
 use super::place::Landing;
-use crate::diff::{find_bar, found_fill};
+use crate::find_bar::{Part, Sought, find_bar, found_fill, matching_keys, matching_part};
 use crate::vim::{LARGE_TEXT, MATCH_MARGIN};
 
 /// Key context of the bar.
@@ -40,12 +40,10 @@ pub struct InFile {
     pub matching: Matching,
     /// The matches, in bytes of the text.
     pub found: Vec<Range<usize>>,
-    /// What found them. `None` with nothing to find, or for `error`.
-    matcher: Option<Matcher>,
-    /// Why what is typed finds nothing: it is no regular expression.
-    error: Option<String>,
-    /// What `found` are the matches of. `None` once the text is another.
-    of: Option<(String, Matching)>,
+    /// What `found` are the matches of.
+    sought: Sought,
+    /// Whether they are those of the text as it is.
+    fresh: bool,
     /// Where the first match is looked for as one types.
     from: usize,
     /// What was selected for the match gone to last.
@@ -86,9 +84,8 @@ impl InFile {
             replacing: false,
             matching: Matching::default(),
             found: Vec::new(),
-            matcher: None,
-            error: None,
-            of: None,
+            sought: Sought::default(),
+            fresh: false,
             from: 0,
             gone_to: 0..0,
             filled: None,
@@ -97,7 +94,7 @@ impl InFile {
 
     /// Notes that the text changed.
     pub(crate) fn text_changed(&mut self) {
-        self.of = None;
+        self.fresh = false;
     }
 }
 
@@ -125,7 +122,7 @@ impl CodeView {
         self.in_file.from = self.editor.read(cx).selected_range().start;
         self.find_again(cx);
         // With the text known, what replaces it is next.
-        let known = (seeded || in_box) && self.in_file.matcher.is_some();
+        let known = (seeded || in_box) && self.in_file.sought.matcher().is_some();
         let next = match replacing && self.in_file.replacing && known {
             true => &self.in_file.with,
             false => &self.in_file.input,
@@ -156,21 +153,18 @@ impl CodeView {
 
     /// Finds what the bar has again when it or the text changed.
     fn find_again(&mut self, cx: &App) {
-        let query = self.in_file.input.read(cx).value().to_string();
-        let of = (query, self.in_file.matching);
-        if self.in_file.of.as_ref() == Some(&of) {
+        let query = self.in_file.input.read(cx).value();
+        let find = &self.in_file;
+        if find.fresh && find.sought.is(&query, find.matching) {
             return;
         }
-        let read = Matcher::new(&of.0, of.1.smart(&of.0));
-        (self.in_file.matcher, self.in_file.error) = match read {
-            Ok(matcher) => (matcher, None),
-            Err(error) => (None, Some(error.to_string())),
-        };
-        self.in_file.found = match &self.in_file.matcher {
+        let sought = Sought::new(&query, find.matching);
+        self.in_file.found = match sought.matcher() {
             Some(matcher) => matcher.places(&self.editor.read(cx).text().to_string()),
             None => Vec::new(),
         };
-        self.in_file.of = Some(of);
+        self.in_file.sought = sought;
+        self.in_file.fresh = true;
         self.in_file.filled = None;
     }
 
@@ -195,7 +189,7 @@ impl CodeView {
         }
         self.find_again(cx);
         let from = self.in_file.from;
-        match self.in_file.matcher.is_some() {
+        match self.in_file.sought.matcher().is_some() {
             true => self.find_from(from, window, cx),
             false => self.go_to_found(from..from, window, cx),
         }
@@ -246,12 +240,7 @@ impl CodeView {
     }
 
     fn say_not_found(&mut self, cx: &mut Context<Self>) {
-        let query = self.in_file.input.read(cx).value();
-        self.status = match (&self.in_file.error, query.is_empty()) {
-            (Some(error), _) => error.clone(),
-            (None, true) => "nothing to find".into(),
-            (None, false) => format!("\"{query}\" is not in this file"),
-        };
+        self.status = self.in_file.sought.not_found("this file");
         cx.notify();
     }
 
@@ -282,7 +271,7 @@ impl CodeView {
         }
         self.find_again(cx);
         let on = self.match_at_cursor(cx);
-        let (Some(i), Some(matcher)) = (on, self.in_file.matcher.clone()) else {
+        let (Some(i), Some(matcher)) = (on, self.in_file.sought.matcher().cloned()) else {
             return self.find_step(1, window, cx);
         };
         let at = self.in_file.found[i].clone();
@@ -303,7 +292,7 @@ impl CodeView {
             return;
         }
         self.find_again(cx);
-        let Some(matcher) = self.in_file.matcher.clone() else {
+        let Some(matcher) = self.in_file.sought.matcher().cloned() else {
             return self.say_not_found(cx);
         };
         let before = self.editor.read(cx).text().to_string();
@@ -344,14 +333,9 @@ impl CodeView {
         true
     }
 
-    /// Changes what counts as a match, and finds again.
-    fn find_as(
-        &mut self,
-        change: impl FnOnce(&mut Matching),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        change(&mut self.in_file.matching);
+    /// Turns a part of what counts as a match on or off, and finds again.
+    fn find_as(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
+        *part(&mut self.in_file.matching) ^= true;
         self.find_typed(window, cx);
     }
 
@@ -405,15 +389,7 @@ impl CodeView {
 
     /// Which match the cursor is on and how many there are, or why there are none.
     pub fn find_place(&self, cx: &App) -> String {
-        let find = &self.in_file;
-        match (&find.error, find.found.len(), self.match_at_cursor(cx)) {
-            (Some(error), ..) => error.clone(),
-            _ if find.matcher.is_none() => String::new(),
-            (_, 0, _) => "no matches".into(),
-            (_, count, Some(i)) => format!("{} of {count}", i + 1),
-            (_, 1, None) => "1 match".into(),
-            (_, count, None) => format!("{count} matches"),
-        }
+        (self.in_file.sought).place(self.match_at_cursor(cx), self.in_file.found.len())
     }
 
     /// The bar: the box, what counts as a match, the place among the matches, and buttons to step
@@ -423,14 +399,7 @@ impl CodeView {
             return None;
         }
         let replacing = self.in_file.replacing;
-        let matching = super::choices::matching_part(
-            self.in_file.matching,
-            FIND_CONTEXT,
-            |this, part, window, cx| {
-                this.find_as(|matching| *part(matching) ^= true, window, cx);
-            },
-            cx,
-        );
+        let matching = matching_part(self.in_file.matching, FIND_CONTEXT, Self::find_as, cx);
         let replace = self.read_only().is_none().then(|| {
             Button::new("find-replace")
                 .debug_selector(|| "find-replace".into())
@@ -459,7 +428,7 @@ impl CodeView {
             move |window, cx| {
                 let _ = close.update(cx, |view, cx| view.close_find_bar(window, cx));
             },
-            Some(more.into_any_element()),
+            more.into_any_element(),
             cx,
         );
         let bar = v_flex()
@@ -471,21 +440,13 @@ impl CodeView {
             .on_action(cx.listener(|this, _: &crate::Cancel, window, cx| {
                 this.close_find_bar(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &crate::MatchCase, window, cx| {
-                this.find_as(|matching| matching.case ^= true, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &crate::MatchWholeWord, window, cx| {
-                this.find_as(|matching| matching.word ^= true, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &crate::MatchExpression, window, cx| {
-                this.find_as(|matching| matching.regex ^= true, window, cx);
-            }))
             .on_action(cx.listener(|this, _: &IndentInline, window, cx| {
                 this.next_find_box(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OutdentInline, window, cx| {
                 this.next_find_box(window, cx);
             }));
+        let bar = matching_keys(bar, Self::find_as, cx);
         Some(bar.into_any_element())
     }
 

@@ -6,8 +6,7 @@
 use super::*;
 use crate::chrome::PathText;
 use crate::excerpt::{self, Colors};
-use gpui::assets::IconName;
-use gpui::component::Selectable;
+use crate::find_bar::{matching_keys, matching_part};
 use gpui::component::spinner::Spinner;
 use gpui::component::tooltip::Tooltip;
 use gpui::{
@@ -20,9 +19,6 @@ const NAMES: usize = 8;
 
 /// The lines the preview has, as many as the list has rows between these.
 const PREVIEW: (usize, usize) = (11, 21);
-
-/// The part of a [`Matching`] that a button turns on and off.
-pub(super) type Part = fn(&mut Matching) -> &mut bool;
 
 /// The most of a line that a row shows, in characters.
 const LINE: usize = 240;
@@ -207,54 +203,6 @@ fn parts(path: &Path) -> (String, Option<String>) {
         name.to_string_lossy().into_owned(),
         dir.map(|dir| dir.display().to_string()),
     )
-}
-
-/// The buttons choosing what counts as a match, `now`, each with its key in `context`. `change` is
-/// given the part to turn on or off.
-pub(super) fn matching_part(
-    mut now: Matching,
-    context: &'static str,
-    change: fn(&mut CodeView, Part, &mut Window, &mut Context<CodeView>),
-    cx: &mut Context<CodeView>,
-) -> impl IntoElement + use<> {
-    let mut part = |id: &'static str, icon: IconName, says, action: &dyn gpui::Action, of: Part| {
-        let button = Button::new(id).debug_selector(move || id.into());
-        (match *of(&mut now) {
-            true => button.outline().selected(true),
-            false => button.ghost(),
-        })
-        .small()
-        .icon(icon)
-        // Tab goes from box to box.
-        .tab_stop(false)
-        .tooltip_with_action(says, action, Some(context))
-        .on_click(cx.listener(move |this, _, window, cx| change(this, of, window, cx)))
-    };
-    let (case, word) = (IconName::CaseSensitive, IconName::WholeWord);
-    h_flex()
-        .flex_none()
-        .gap_0p5()
-        .child(part(
-            "match-case",
-            case,
-            "Match Case",
-            &crate::MatchCase,
-            |m| &mut m.case,
-        ))
-        .child(part(
-            "match-word",
-            word,
-            "Match Whole Word",
-            &crate::MatchWholeWord,
-            |m| &mut m.word,
-        ))
-        .child(part(
-            "match-expression",
-            IconName::Regex,
-            "Regular Expression",
-            &crate::MatchExpression,
-            |m| &mut m.regex,
-        ))
 }
 
 impl CodeView {
@@ -892,15 +840,8 @@ impl CodeView {
                         .pb_1()
                         .child(div().flex_1().child(find))
                         .when(self.finds_in_files(), |d| {
-                            let change =
-                                |this: &mut Self,
-                                 part: Part,
-                                 window: &mut Window,
-                                 cx: &mut Context<Self>| {
-                                    this.match_as(|matching| *part(matching) ^= true, window, cx);
-                                };
-                            let context = crate::PICKER_CONTEXT;
-                            d.child(matching_part(self.matching, context, change, cx))
+                            let (now, context) = (self.matching, crate::PICKER_CONTEXT);
+                            d.child(matching_part(now, context, Self::match_as, cx))
                         })
                         // Replacing, it is after the box that tab goes to.
                         .when(self.finds_in_files() && !self.replacing, |d| {
@@ -909,15 +850,7 @@ impl CodeView {
                 )
             })
             .when(self.is_replacing(), |d| d.child(self.replace_row(cx)))
-            .on_action(cx.listener(|this, _: &crate::MatchCase, window, cx| {
-                this.match_as(|matching| matching.case ^= true, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &crate::MatchWholeWord, window, cx| {
-                this.match_as(|matching| matching.word ^= true, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &crate::MatchExpression, window, cx| {
-                this.match_as(|matching| matching.regex ^= true, window, cx);
-            }))
+            .map(|d| matching_keys(d, Self::match_as, cx))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.move_choice(-1, cx)))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.move_choice(1, cx)))
             .on_action(cx.listener(|this, _: &Confirm, window, cx| {

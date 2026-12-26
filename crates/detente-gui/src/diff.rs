@@ -83,8 +83,7 @@ pub use conversation::ThreadsOf;
 pub(crate) use conversation::{GoTo, check_icon, check_rank, counted, fold_heading, state_color};
 pub use declarations::{GoToChanged, ListChanged};
 pub use edit::SetPullBase;
-pub use find::{FIND_CONTEXT, FindState, find_in};
-pub(crate) use find::{find_bar, found_fill};
+pub use find::FindState;
 pub use flow::Finish;
 pub use glance::OpenPeeked;
 pub use images::{ImageCompare, ImageMode, ImageSide, Images};
@@ -4168,7 +4167,7 @@ impl DiffView {
         let caret = caret.filter(|_| !found.iter().any(|(_, current)| *current));
         let found: Vec<_> = (found.into_iter())
             .filter(|(range, _)| range.end <= text.len())
-            .map(|(range, current)| (range, find::found_fill(current, theme)))
+            .map(|(range, current)| (range, crate::find_bar::found_fill(current, theme)))
             .collect();
         // A place among the words that differ still shows as one of them.
         let filled = |range: Range<usize>| {

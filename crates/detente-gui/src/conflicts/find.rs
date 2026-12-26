@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use detente_core::matching::Matching;
 use detente_core::resolution::{Cursor, FileResolution, Region};
 use gpui::component::input::{InputEvent, InputState};
 use gpui::{
@@ -11,7 +12,7 @@ use gpui::{
 
 use super::cell::Spot;
 use super::{ConflictView, Show, Side};
-use crate::diff::find_in;
+use crate::find_bar::{FIND_CONTEXT, Part, Sought, find_bar, matching_keys, matching_part};
 
 /// Text found in a column.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,14 +42,15 @@ impl Match {
     }
 }
 
-/// What the matches are of: the text, whether the base's column shows, and the file.
-type FoundOf = (String, bool, FileResolution);
+/// What the matches are of: what is looked for, whether the base's column shows, and the file.
+type FoundOf = (Sought, bool, FileResolution);
 
 /// What a [`ConflictView`] keeps for finding text.
 pub struct FindState {
     input: Entity<InputState>,
     /// Whether the bar shows.
     pub open: bool,
+    pub matching: Matching,
     pub found: Vec<Match>,
     of: Option<FoundOf>,
     /// The index in `found` of the match last gone to, and its place.
@@ -81,6 +83,7 @@ impl FindState {
         FindState {
             input,
             open: false,
+            matching: Matching::default(),
             found: Vec::new(),
             of: None,
             at: None,
@@ -128,14 +131,14 @@ impl FindState {
         line: usize,
         text: &str,
     ) -> Vec<(Range<usize>, bool)> {
-        let Some((query, _, file)) = self.of.as_ref().filter(|_| self.open) else {
+        let Some((sought, _, file)) = self.of.as_ref().filter(|_| self.open) else {
             return Vec::new();
         };
         let unchanged = matches!(file.regions.get(region), Some(Region::Unchanged(_)));
         let current = self
             .current()
             .filter(|m| (m.region, m.line) == (region, line) && (unchanged || m.side == side));
-        (find_in(text, query).into_iter())
+        (sought.places(text).into_iter())
             .map(|columns| {
                 let here = current.is_some_and(|m| m.columns == columns);
                 (columns, here)
@@ -150,9 +153,9 @@ impl FindState {
     }
 }
 
-/// The matches of `query` in `file`, in the order they are gone through; in the base too, when
+/// The matches of `sought` in `file`, in the order they are gone through; in the base too, when
 /// `base`.
-fn matches((query, base, file): &FoundOf) -> Vec<Match> {
+fn matches((sought, base, file): &FoundOf) -> Vec<Match> {
     let mut found = Vec::new();
     for (region, r) in file.regions.iter().enumerate() {
         let result = r.result();
@@ -167,7 +170,7 @@ fn matches((query, base, file): &FoundOf) -> Vec<Match> {
         };
         for (side, text) in sides {
             for (line, text) in text.unwrap_or_default().lines().enumerate() {
-                found.extend(find_in(text, query).into_iter().map(|columns| Match {
+                found.extend(sought.places(text).into_iter().map(|columns| Match {
                     region,
                     side,
                     line,
@@ -200,16 +203,16 @@ impl ConflictView {
 
     /// Finds the bar's text again when it, the file, or a conflict's state changed.
     pub(super) fn find_again(&mut self, cx: &App) {
-        let query = self.find.input.read(cx).value();
+        let (query, matching) = (self.find.input.read(cx).value(), self.find.matching);
         let Some(file) = self.session.files.get(self.file) else {
             return self.find.left_file();
         };
-        if (self.find.of.as_ref())
-            .is_some_and(|(q, base, f)| **q == *query && *base == self.show_base && f == file)
-        {
+        if self.find.of.as_ref().is_some_and(|(of, base, f)| {
+            of.is(&query, matching) && *base == self.show_base && f == file
+        }) {
             return;
         }
-        let of = (query.to_string(), self.show_base, file.clone());
+        let of = (Sought::new(&query, matching), self.show_base, file.clone());
         self.find.found = matches(&of);
         self.find.of = Some(of);
         let here = self.find.here;
@@ -222,12 +225,12 @@ impl ConflictView {
     pub fn find_step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         self.find_again(cx);
-        let query = self.find.input.read(cx).value();
-        if query.is_empty() {
+        let sought = self.find.of.as_ref().map(|of| &of.0);
+        let Some(sought) = sought.filter(|sought| sought.matcher().is_some()) else {
             self.find.here = None;
-            self.status = "nothing to find".into();
+            self.status = sought.map_or_else(String::new, |sought| sought.not_found(""));
             return;
-        }
+        };
         let start = (self.cursor.map_or(0, |c| c.region), 0, 0, 0);
         let from = self.find.here.unwrap_or(start);
         let started = self.find.here.is_some();
@@ -244,10 +247,16 @@ impl ConflictView {
         };
         let Some(i) = to.or(wrapped).filter(|&i| i < found.len()) else {
             self.find.at = None;
-            self.status = format!("\"{query}\" is not in this file");
+            self.status = sought.not_found("this file");
             return;
         };
         self.go_to_match(i, window, cx);
+    }
+
+    /// Turns a part of what counts as a match on or off, and finds again.
+    fn find_as(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
+        *part(&mut self.find.matching) ^= true;
+        self.find_step(0, window, cx);
     }
 
     fn go_to_match(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -305,16 +314,11 @@ impl ConflictView {
     }
 
     /// Where the match gone to is among the matches, and how many there are.
-    pub fn find_place(&self, cx: &App) -> String {
-        if self.find.input.read(cx).value().is_empty() {
-            return String::new();
-        }
-        match (self.find.at, self.find.found.len()) {
-            (_, 0) => "no matches".into(),
-            (Some(i), total) => format!("{} of {total}", i + 1),
-            (None, 1) => "1 match".into(),
-            (None, total) => format!("{total} matches"),
-        }
+    pub fn find_place(&self) -> String {
+        let sought = self.find.of.as_ref().map(|of| &of.0);
+        sought.map_or_else(String::new, |sought| {
+            sought.place(self.find.at, self.find.found.len())
+        })
     }
 
     pub(super) fn find_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -325,9 +329,10 @@ impl ConflictView {
         }
         let view = cx.entity().downgrade();
         let close = view.clone();
-        let bar = crate::diff::find_bar(
+        let matching = matching_part(self.find.matching, FIND_CONTEXT, Self::find_as, cx);
+        let bar = find_bar(
             &self.find.input,
-            self.find_place(cx),
+            self.find_place(),
             crate::CONFLICTS_CONTEXT,
             move |by, window, cx| {
                 let _ = view.update(cx, |view, cx| view.find_step(by, window, cx));
@@ -335,9 +340,10 @@ impl ConflictView {
             move |window, cx| {
                 let _ = close.update(cx, |view, cx| view.close_find(window, cx));
             },
-            None,
+            matching.into_any_element(),
             cx,
         );
+        let bar = matching_keys(bar, Self::find_as, cx);
         Some(bar.into_any_element())
     }
 }

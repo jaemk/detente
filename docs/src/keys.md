@@ -276,6 +276,9 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `escape` | `Cancel` | Close a picker, or leave a list. |
 | `f3` | `FindNext` | Go to the next match of what was found last in the shown file or diff, wrapping. |
 | `shift-f3` | `FindPrevious` | Go to the previous match of what was found last in the shown file or diff, wrapping. |
+| `alt-cmd-c / alt-c` | `MatchCase` | Finding in a file or everywhere matches only the same case, or any again. |
+| `alt-cmd-w / alt-w` | `MatchWholeWord` | Finding in a file or everywhere matches only whole words, or any text again. |
+| `alt-cmd-r / alt-r` | `MatchExpression` | Finding in a file or everywhere reads the text as a regular expression, or as it is again. |
 
 ## `DiffFind > Input`
 

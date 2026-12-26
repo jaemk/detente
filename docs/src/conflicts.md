@@ -29,7 +29,7 @@ Ours, the result, and theirs are side by side in one scroll, with the files list
 | Apply the edit | `alt-enter` or `secondary-s`; `escape` leaves it, and asks once when the text was edited |
 | Mark the file resolved | `secondary-s` |
 | Scroll | `up` and `down`, `pageup` and `pagedown`, `home` and `end` |
-| Find text in the file, across the columns | `secondary-f`, then `f3` and `shift-f3` |
+| Find text in the file, across the columns | `secondary-f`, then `f3` and `shift-f3`; `alt-c`, `alt-w`, and `alt-r` (`cmd-alt-c` and so on, on macOS) as in [a diff](views.md#move-through-a-diff) |
 | Definition, peek, or references of the identifier clicked | `f12`, `alt-f12`, or `shift-f12` |
 
 An open conflict has Ours, Theirs, and Both buttons over its result, and a settled one says what settled it. In [vim mode](vim.md#conflict-view) the view and the editor take vim's keys.
