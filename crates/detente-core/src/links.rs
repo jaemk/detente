@@ -438,29 +438,30 @@ pub fn addresses(text: &str) -> Vec<Range<usize>> {
             before if before.ends_with("http") => colon - 4,
             _ => continue,
         };
-        if (text[..start].chars().next_back()).is_some_and(char::is_alphanumeric) {
+        if (text[..start].chars().next_back()).is_some_and(char::is_alphanumeric)
+            || !text[from..].starts_with(|c: char| c.is_alphanumeric() || c == '[')
+        {
             continue;
         }
         let ends = |c: char| c.is_whitespace() || c.is_control() || "<>\"'`|\\{}^".contains(c);
         let rest = &text[from..];
         let mut address = &text[start..from + rest.find(ends).unwrap_or(rest.len())];
-        loop {
-            let shut = |open: char, close: char| {
-                address.ends_with(close)
-                    && address.matches(close).count() > address.matches(open).count()
-            };
-            let last = address.chars().next_back();
-            let ends_sentence = last.is_some_and(|c| ".,;:!?*".contains(c));
-            if !ends_sentence && !shut('(', ')') && !shut('[', ']') {
-                break;
+        // How many brackets more are shut in it than opened.
+        let over = |open: char, close: char| {
+            (address.matches(close).count()).saturating_sub(address.matches(open).count())
+        };
+        let (mut round, mut square) = (over('(', ')'), over('[', ']'));
+        while let Some(last) = address.chars().next_back() {
+            match last {
+                '.' | ',' | ';' | ':' | '!' | '?' | '*' => {}
+                ')' if round > 0 => round -= 1,
+                ']' if square > 0 => square -= 1,
+                _ => break,
             }
             address = &address[..address.len() - 1];
         }
-        let end = start + address.len();
-        if text[from..].starts_with(|c: char| c.is_alphanumeric() || c == '[') && end > from {
-            found.push(start..end);
-            from = end;
-        }
+        from = start + address.len();
+        found.push(start..from);
     }
     found
 }
@@ -875,9 +876,14 @@ mod tests {
             ),
             ("http://[::1]:80/", vec!["http://[::1]:80/"]),
             ("https:// https://. xhttps://a.b file:///a ://", vec![]),
+            ("(see [https://a.b/(c).].)", vec!["https://a.b/(c)"]),
         ] {
             assert_eq!(found(text), is, "{text}");
         }
+        // A long line made to be slow is read once, not once for each of its characters.
+        let shut = format!("https://a{}", ")].".repeat(200_000));
+        assert_eq!(found(&shut), ["https://a"]);
+        assert!(found(&"https://.".repeat(100_000)).is_empty());
         let text = "é\nat https://a.b/c, https://d.e\nhttps://f.g";
         let at = |offset: usize| address_at(text, offset).map(|range| &text[range]);
         let start = text.find("https").unwrap();

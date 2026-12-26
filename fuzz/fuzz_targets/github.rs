@@ -34,6 +34,8 @@ fuzz_target!(|input: &str| {
 
     github::parse_remote(input);
     github::parse_pull(input);
+    github::link_references(input, "https://github.com/o/n/pull/1");
+    github::with_dark_pictures(input);
     if let Some(suggested) = github::suggestion(input) {
         let _ = github::apply_suggestion(input, 1, 2, &suggested);
     }

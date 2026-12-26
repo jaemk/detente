@@ -469,12 +469,17 @@ fn picture(rest: &str) -> Option<(usize, String, &str)> {
     picture_at(rest, is_web)
 }
 
+/// The longest `picture` element read, in bytes. Many without an end would each be looked through
+/// to the end of the text.
+const LONGEST_PICTURE: usize = 4096;
+
 /// [`picture`], of versions that `takes` takes.
 fn picture_at(rest: &str, takes: fn(&str) -> bool) -> Option<(usize, String, &str)> {
-    let name = rest.get(..9)?;
-    if !name[..8].eq_ignore_ascii_case("<picture") || !name.ends_with(['>', ' ']) {
+    let (name, after) = rest.split_at_checked("<picture".len())?;
+    if !name.eq_ignore_ascii_case("<picture") || !after.starts_with(['>', ' ']) {
         return None;
     }
+    let rest = &rest[..rest.floor_char_boundary(LONGEST_PICTURE)];
     let end = rest.find("</picture>")?;
     let inside = &rest[..end];
     let version = |theme: &str| {
@@ -892,8 +897,25 @@ mod tests {
             format!("a `{}` b", picture.replace('\n', " ")),
             "<picture><img src=\"a.png\"></picture>".into(),
             "a < b\n\n<picture>".into(),
+            picture.replace("<img", &format!("{}<img", " ".repeat(LONGEST_PICTURE))),
         ] {
             assert_eq!(with_dark_pictures(&left), left);
+        }
+    }
+
+    #[test]
+    fn tags_before_characters_of_several_bytes_are_left() {
+        // The character is over where `<picture` would end, or right there.
+        for text in [
+            "<sub>\u{1f916} by a bot</sub>",
+            "<br> \u{1f680}",
+            "<br/> \u{2014} so",
+            "<b>voil\u{e0}</b>",
+            "<picture\u{e9}>",
+            "<\u{1f916}",
+        ] {
+            assert_eq!(with_dark_pictures(text), text);
+            assert_eq!(link_references(text, PAGE), text);
         }
     }
 
