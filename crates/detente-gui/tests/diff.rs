@@ -2899,6 +2899,39 @@ fn a_narrow_diff_keeps_its_files_name_and_buttons_in_view(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_narrow_diff_says_only_whole_words_in_its_status_bar(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    assert_eq!(run(cx, diff(dir.path(), "", None, None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.update(|_, cx| {
+        let shown = w.workspace.read(cx).diff(1).unwrap().clone();
+        shown.update(cx, |diff, cx| {
+            diff.status = Some("the work tree changed; reloaded".into());
+            cx.notify();
+        });
+    });
+    // The room the message takes, all of it in its place.
+    let mut said = |width: f32| {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(700.)));
+        vcx.run_until_parked();
+        let said = vcx.debug_bounds("diff-status").unwrap();
+        let position = vcx.debug_bounds("diff-position").unwrap();
+        assert!(said.right() <= position.left(), "{said:?} at {width}");
+        assert!(said.size.height < gpui::px(24.), "one line at {width}");
+        assert!(
+            position.right() <= gpui::px(width),
+            "{position:?} at {width}"
+        );
+        assert!(position.size.height < gpui::px(30.), "one line at {width}");
+        said.size.width
+    };
+    let whole = said(1400.);
+    assert!(said(620.) < whole);
+}
+
+#[gpui::test]
 fn compare_with_lists_branches_and_commits_and_diffs_from_the_merge_base(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

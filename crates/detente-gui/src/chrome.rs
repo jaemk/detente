@@ -504,6 +504,18 @@ pub fn status_end(kind: FileKind, cx: &App) -> impl IntoElement {
         })
 }
 
+/// `text` in a status bar: of a message too long for its place, the first words that fit.
+pub fn status_text(text: impl Into<SharedString>) -> gpui::Div {
+    // The rest wraps to a second line, out of view.
+    let line = px(20.);
+    div()
+        .min_w_0()
+        .h(line)
+        .line_height(line)
+        .overflow_hidden()
+        .child(text.into())
+}
+
 /// `element`, giving `by` times as much of its width as another where a line is too narrow.
 pub fn gives_way<E: Styled>(mut element: E, by: f32) -> E {
     element.style().flex_shrink = Some(by);

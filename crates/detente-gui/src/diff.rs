@@ -4561,6 +4561,9 @@ impl Render for DiffView {
         };
         let at = self.position().map(|(place, what)| {
             h_flex()
+                .debug_selector(|| "diff-position".into())
+                .flex_none()
+                .whitespace_nowrap()
                 .gap_2()
                 .child(div().text_color(color).child(place))
                 .children(what.map(|what| div().text_color(muted).child(format!("({what})"))))
@@ -4576,6 +4579,8 @@ impl Render for DiffView {
         let room = self.room;
         let place = (count > 1).then(|| {
             h_flex()
+                .flex_none()
+                .whitespace_nowrap()
                 .gap_1()
                 .child(
                     Button::new("previous-file")
@@ -4955,15 +4960,14 @@ impl Render for DiffView {
                             .overflow_hidden()
                             .gap_3()
                             .children(comment)
-                            .children(
-                                self.status
-                                    .clone()
-                                    .map(|s| div().text_color(muted).child(s)),
-                            )
+                            .children(self.status.clone().map(|said| {
+                                crate::chrome::status_text(said)
+                                    .debug_selector(|| "diff-status".into())
+                                    .text_color(muted)
+                            }))
                             .children(self.searching.as_ref().map(|name| {
-                                div()
+                                crate::chrome::status_text(format!("searching for {name}..."))
                                     .text_color(searching)
-                                    .child(format!("searching for {name}..."))
                             }))
                             .children(self.problem().map(|p| {
                                 let source = p
