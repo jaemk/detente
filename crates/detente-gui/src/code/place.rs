@@ -16,7 +16,7 @@ use detente_core::navigate::Location;
 use gpui::base::input::RopeExt;
 use gpui::component::input::{EditorState, Position, Rope};
 use gpui::prelude::*;
-use gpui::{Pixels, Window, point, px};
+use gpui::{EventEmitter, Pixels, Window, point, px};
 use ropey::LineType;
 
 use super::{CodeView, results};
@@ -56,6 +56,16 @@ impl Visited {
             .map_or(Landing::Through(self.at.line), Landing::AsLeft)
     }
 }
+
+/// Asks the window to go to `to` in the tab that keeps its file's unsaved edits
+/// ([`CodeView::kept_beside`]).
+pub(crate) struct GoBeside {
+    pub(crate) to: Location,
+    /// The last line to show with it, or none to show the file where it was left.
+    pub(crate) through: Option<usize>,
+}
+
+impl EventEmitter<GoBeside> for CodeView {}
 
 /// How the view shows a place it goes to.
 #[derive(Clone, Copy)]
@@ -255,6 +265,55 @@ impl CodeView {
             at: self.here(cx),
             seen,
         }
+    }
+
+    /// Shows the file at `path` where it was left, or else its start. The shown one stays as it is.
+    pub(crate) fn open_file(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let start = Location {
+            path: path.into(),
+            line: 0,
+            column: 0,
+        };
+        if self.kept_beside(path, cx) {
+            let through = None;
+            return cx.emit(GoBeside { to: start, through });
+        }
+        let here = self.visited(cx);
+        let stays = here.at.path == path;
+        // Those gone back from were left last.
+        let mut left = (self.forward.iter()).chain(self.back.iter().rev());
+        let place = match stays {
+            true => Some(&here),
+            false => left.find(|place| place.at.path == path),
+        };
+        let landing = place.map_or(Landing::Through(0), Visited::landing);
+        let to = place.map_or(start, |place| place.at.clone());
+        if self.show_as(to, landing, window, cx) && !stays {
+            self.remember(here);
+        }
+    }
+
+    /// Whether another tab of the window has the text of the work tree's file at `path`, which has
+    /// unsaved edits, and this one not: it is shown there, as a second copy of it would be without
+    /// them, and saving that would lose them.
+    pub(super) fn kept_beside(&self, path: &Path, cx: &Context<Self>) -> bool {
+        if self.rev.is_some() || self.scratch || self.keeps(path, cx) {
+            return false;
+        }
+        let shown = *self.shown.borrow() == *path;
+        let this = cx.entity_id();
+        let mut others = super::views(cx).into_iter();
+        !shown
+            && others.any(|view| {
+                view.entity_id() != this && {
+                    let view = view.read(cx);
+                    view.window == self.window
+                        && view.rev.is_none()
+                        && !view.scratch
+                        && view.repo.root() == self.repo.root()
+                        && view.keeps(path, cx)
+                }
+            })
     }
 
     /// Makes `here` the place to go back to, with none to go forward to.
