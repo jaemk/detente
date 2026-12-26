@@ -326,7 +326,13 @@ refusing any other take. It answers with the conflict as settled and how many ar
 and in all, as `mark_resolved` does without the conflict. The view goes to what was settled, unless the user is at work in its
 window (WORKSP-7), and its tab comes to the front of its pane, but not for a command that waits
 (ARCH-6). `get_conflicts` says for each settled conflict whether the agent or the user settled it
-(`by`), and `resolve_conflict` refuses one the user settled unless given `replace`. It reads the index again before each of these commands (CONFLI-1). Neither is listed in a window's activity list (`crates/detente-gui/tests/conflicts.rs`,
+(`by`), and `resolve_conflict` refuses one the user settled unless given `replace`. Its `note`, why
+the conflict is settled so, is shown under the result and read with `get_conflicts`. When the user
+settles otherwise what an agent did, or undoes it, the agent's messages have a note that says what it
+is now, once for each state it is read in (`conflicts::take_overruled`). A place of an option, a tour
+step, or a finding in a work tree file with conflicts opens the conflict tab at the conflict its first
+line is in, in the numbering of `get_conflicts`, unless another window has that tab; so does
+`scroll`. It reads the index again before each of these commands (CONFLI-1). Neither is listed in a window's activity list (`crates/detente-gui/tests/conflicts.rs`,
 `crates/detente-core/src/mcp.rs`). `mark_resolved` marks a file resolved there as
 MarkResolved does (CONFLI-5), refused with the status when it cannot, and `step_operation`
 continues, skips, or aborts the operation as the toolbar does (GITOPS-6), skip and abort without

@@ -1283,6 +1283,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             take,
             text,
             replace,
+            note,
             ..
         } => {
             let (repo, view) = conflict_view(read, cx)?;
@@ -1291,8 +1292,14 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 view.read(cx).check_not_users(&path, conflict)?;
             }
             let stay = busy_with(&view, cx);
+            let of = match request.target {
+                Target::Window(id) => Some(id),
+                _ => None,
+            };
             view.update(cx, |view, cx| {
-                view.take(&path, conflict, take, text, stay, cx)
+                view.take(&path, conflict, take, text, stay, cx)?;
+                view.credit(&path, conflict, of, note, cx);
+                Ok::<_, String>(())
             })?;
             let shown = shown_in(request.target, &view, cx);
             Ok(view.read(cx).settled_state(shown, &path, Some(conflict)))
@@ -1543,9 +1550,17 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         }
         Command::GetMessages => {
             let windows = message_windows(request.session.is_some(), request.target, cx)?;
-            let messages = (windows.iter())
+            let mut messages: Vec<_> = (windows.iter())
                 .flat_map(|w| w.workspace.update(cx, |ws, cx| ws.take_messages(cx)))
                 .collect();
+            for w in &windows {
+                let window = w.workspace.read(cx).id;
+                let overruled = crate::conflicts::take_overruled(window, cx).into_iter();
+                messages.extend(overruled.map(|note| detente_core::command::Message {
+                    note,
+                    selection: None,
+                }));
+            }
             // The focused window is not the agent's, so neither is what is asked there.
             let own = matches!(request.target, Target::Window(_));
             let first = windows[0].workspace.read(cx);
@@ -1563,7 +1578,8 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             Ok(Outcome::MessageCount {
                 window: windows[0].workspace.read(cx).id,
                 count: (windows.iter())
-                    .map(|w| w.workspace.read(cx).messages.len())
+                    .map(|w| w.workspace.read(cx))
+                    .map(|ws| ws.messages.len() + crate::conflicts::overruled(ws.id, cx).len())
                     .sum(),
             })
         }

@@ -2,7 +2,7 @@
 //! their repository, each conflict's sides and state, settling one, marking a file resolved,
 //! and the operation's steps.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use detente_core::command::{
     ConflictFile, ConflictState, NotText, OperationStep, Outcome, Owner, Settled, Take,
@@ -11,7 +11,7 @@ use detente_core::git::Keep;
 use detente_core::resolution::{Choice, Cursor, Region, State};
 use gpui::{App, Context, Entity, Global, Task, WeakEntity};
 
-use super::{Asked, ConflictView, ResultEdit, Step};
+use super::{Asked, ConflictView, ResultEdit, Step, settled_by};
 
 /// The conflict views made, to find a repository's.
 #[derive(Default)]
@@ -33,6 +33,88 @@ pub fn view_of(root: &Path, cx: &App) -> Option<Entity<ConflictView>> {
         let repo = view.read(cx).repo.as_ref();
         repo.is_some_and(|repo| repo.root() == root)
     })
+}
+
+/// What an agent settled a conflict with.
+pub(super) struct AgentChoice {
+    pub(super) state: State,
+    /// Why, shown under the result.
+    pub(super) note: Option<String>,
+    /// The window of its session, which is told when the user settles the conflict otherwise.
+    window: Option<u64>,
+    /// Whether the user settled the conflict since, also with the same.
+    pub(super) users: bool,
+    /// What the agent was last told the conflict is now.
+    told: Option<State>,
+}
+
+/// What the user made of the conflicts an agent of window `window` settled, as far as it was not
+/// told: a sentence for each.
+pub(crate) fn overruled(window: u64, cx: &App) -> Vec<String> {
+    let views = cx.try_global::<ConflictViews>();
+    let views = views.into_iter().flat_map(|views| views.0.iter());
+    (views.filter_map(WeakEntity::upgrade))
+        .flat_map(|view| view.read(cx).overruled(window))
+        .map(|(_, _, said)| said)
+        .collect()
+}
+
+/// [`overruled`], which the agent is told with this.
+pub(crate) fn take_overruled(window: u64, cx: &mut App) -> Vec<String> {
+    let views = cx.try_global::<ConflictViews>();
+    let views: Vec<_> = (views.into_iter())
+        .flat_map(|views| views.0.iter().filter_map(WeakEntity::upgrade))
+        .collect();
+    (views.into_iter())
+        .flat_map(|view| {
+            view.update(cx, |view, _| {
+                let overruled = view.overruled(window).into_iter();
+                let told = overruled.map(|(key, now, said)| {
+                    if let Some(choice) = view.by_agent.get_mut(&key) {
+                        choice.told = Some(now);
+                    }
+                    said
+                });
+                told.collect::<Vec<_>>()
+            })
+        })
+        .collect()
+}
+
+/// What an agent that settled a conflict with `state` did, as the result's label says it and as
+/// that says on hover (CONFLI-3).
+pub(super) fn settled_by_agent(state: &State) -> Option<(&'static str, &'static str)> {
+    Some(match state {
+        State::Open => return None,
+        State::Auto(_) => (
+            "agent: wand",
+            "the agent used the magic wand: merged by words",
+        ),
+        State::Chosen(Choice::Ours) => ("agent: ours", "the agent took ours"),
+        State::Chosen(Choice::Theirs) => ("agent: theirs", "the agent took theirs"),
+        State::Chosen(Choice::OursThenTheirs) => {
+            ("agent: ours + theirs", "the agent took ours, then theirs")
+        }
+        State::Chosen(Choice::TheirsThenOurs) => {
+            ("agent: theirs + ours", "the agent took theirs, then ours")
+        }
+        State::Chosen(Choice::Base) => ("agent: base", "the agent took the base"),
+        State::Chosen(Choice::Custom(_)) => ("agent: edited", "the agent wrote this result"),
+    })
+}
+
+/// `state` within a sentence, `text` being what one written by hand is called.
+fn in_words(state: &State, text: &'static str) -> &'static str {
+    match state {
+        State::Open => "open",
+        State::Auto(_) => "the magic wand's merge",
+        State::Chosen(Choice::Ours) => "ours",
+        State::Chosen(Choice::Theirs) => "theirs",
+        State::Chosen(Choice::OursThenTheirs) => "ours, then theirs",
+        State::Chosen(Choice::TheirsThenOurs) => "theirs, then ours",
+        State::Chosen(Choice::Base) => "the base",
+        State::Chosen(Choice::Custom(_)) => text,
+    }
 }
 
 /// What settled a conflict in `state`.
@@ -87,16 +169,17 @@ impl ConflictView {
                 let Region::Conflict { conflict, state } = &resolution.regions[region] else {
                     return None;
                 };
-                let by_agent = self.by_agent.get(&(resolution.path.clone(), number));
-                let by = match by_agent == Some(state) {
-                    true => Owner::Agent,
-                    false => Owner::User,
+                let agents = self.agents_choice(file, region);
+                let by = match agents {
+                    Some(_) => Owner::Agent,
+                    None => Owner::User,
                 };
                 Some(ConflictState {
                     conflict: number,
                     line: self.result_line(Cursor { file, region }) + 1,
                     state: settled(state),
                     by: (*state != State::Open).then_some(by),
+                    note: agents.and_then(|choice| choice.note.clone()),
                     ours: conflict.ours.clone(),
                     base: conflict.base.clone(),
                     theirs: conflict.theirs.clone(),
@@ -104,6 +187,162 @@ impl ConflictView {
                 })
             })
             .collect()
+    }
+
+    /// The agent's choice for the conflict `at`, when it made one.
+    pub(super) fn choice_at(&mut self, at: Cursor) -> Option<&mut AgentChoice> {
+        let file = self.session.files.get(at.file)?;
+        let number = file.conflicts().position(|region| region == at.region)?;
+        self.by_agent.get_mut(&(file.path.clone(), number))
+    }
+
+    /// Notes that undoing gave conflict `at` back `state`, the agent's choice when it made it.
+    pub(super) fn given_back(&mut self, at: Cursor, state: &State) {
+        if let Some(choice) = self.choice_at(at) {
+            choice.users = choice.state != *state;
+        }
+    }
+
+    /// What an agent settled conflict `region` of the session's `file`th file with, while that
+    /// stands.
+    pub(super) fn agents_choice(&self, file: usize, region: usize) -> Option<&AgentChoice> {
+        if self.by_agent.is_empty() {
+            return None;
+        }
+        let resolution = self.session.files.get(file)?;
+        let Region::Conflict { state, .. } = resolution.regions.get(region)? else {
+            return None;
+        };
+        let number = resolution.conflicts().position(|r| r == region)?;
+        (self.by_agent.get(&(resolution.path.clone(), number)))
+            .filter(|choice| !choice.users && choice.state == *state)
+    }
+
+    /// What settled region `region` of the session's `file`th file, as the label of its result
+    /// says it, and as that says on hover: [`settled_by`], or what an agent chose.
+    pub fn settled_label(
+        &self,
+        file: usize,
+        region: usize,
+    ) -> Option<(&'static str, &'static str)> {
+        match self.agents_choice(file, region) {
+            Some(choice) => settled_by_agent(&choice.state),
+            None => settled_by(self.session.files.get(file)?.regions.get(region)?),
+        }
+    }
+
+    /// What conflict `number` of `path` is settled with now, a file that is not a text merge
+    /// having one, 0. `None` once the file is not in the view.
+    fn state_of(&self, path: &Path, number: usize) -> Option<State> {
+        if let Some(file) = self.session.files.iter().find(|f| f.path == path) {
+            return match file.regions.get(file.conflicts().nth(number)?)? {
+                Region::Conflict { state, .. } => Some(state.clone()),
+                _ => None,
+            };
+        }
+        if let Some(kept) = self.kept_rows().find(|kept| kept.path == path) {
+            return Some(State::Chosen(match kept.side {
+                Keep::Ours => Choice::Ours,
+                Keep::Theirs => Choice::Theirs,
+            }));
+        }
+        let listed = self.session.other.iter().any(|(other, _)| other == path);
+        listed.then_some(State::Open)
+    }
+
+    /// The conflicts [`overruled`] tells of: where each is, what it is now, and what to say.
+    fn overruled(&self, window: u64) -> Vec<((PathBuf, usize), State, String)> {
+        let of_window = (self.by_agent.iter()).filter(|(_, choice)| choice.window == Some(window));
+        let mut changed: Vec<_> = of_window
+            .filter_map(|(key, choice)| {
+                let (path, number) = key;
+                let now = self.state_of(path, *number)?;
+                if now == *choice.told.as_ref().unwrap_or(&choice.state) {
+                    return None;
+                }
+                let said = format!(
+                    "The user changed conflict {number} of {}, which you settled with {}: it is \
+                     now {}.",
+                    path.display(),
+                    in_words(&choice.state, "your text"),
+                    in_words(&now, "text they wrote"),
+                );
+                Some((key.clone(), now, said))
+            })
+            .collect();
+        changed.sort_by(|a, b| a.0.cmp(&b.0));
+        changed
+    }
+
+    /// Notes that an agent of window `window` settled conflict `number` of `path` as it is now,
+    /// and `note`, why.
+    pub fn credit(
+        &mut self,
+        path: &Path,
+        number: usize,
+        window: Option<u64>,
+        note: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let key = (path.to_path_buf(), number);
+        match self.state_of(path, number) {
+            None | Some(State::Open) => {
+                self.by_agent.remove(&key);
+            }
+            Some(state) => {
+                let choice = AgentChoice {
+                    state,
+                    note,
+                    window,
+                    users: false,
+                    told: None,
+                };
+                self.by_agent.insert(key, choice);
+            }
+        }
+        // The note is part of the row.
+        self.rows.remeasure();
+        cx.notify();
+    }
+
+    /// Shows `path`, else the file shown, at the conflict that has line `line` (1-based) of the
+    /// file's result, else where that line is; without one, at its first open conflict.
+    pub(crate) fn go_to_place(
+        &mut self,
+        path: Option<&Path>,
+        line: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let file = match (path, &self.repo) {
+            (Some(path), Some(repo)) => self.file_of(&crate::instance::within(repo, path)?)?,
+            (Some(path), None) => self.file_of(path)?,
+            (None, _) => self.file,
+        };
+        self.select_file(file);
+        if let Some(region) = line.and_then(|line| self.region_with(file, line.saturating_sub(1))) {
+            match self.session.files[file].regions[region] {
+                Region::Conflict { .. } => self.go(Some(Cursor { file, region })),
+                _ => self.reveal(region),
+            }
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    /// The region of file `file` with line `line` (from 0) of its result: the conflict that
+    /// starts there, which may be empty, else the one that has it, or the last.
+    fn region_with(&self, file: usize, line: usize) -> Option<usize> {
+        let (mut start, mut has) = (0, None);
+        for (i, region) in self.session.files.get(file)?.regions.iter().enumerate() {
+            if start == line && matches!(region, Region::Conflict { .. }) {
+                return Some(i);
+            }
+            if start <= line {
+                has = Some(i);
+            }
+            start += super::result_lines(region);
+        }
+        has
     }
 
     /// Conflict `number` of `path` as it was settled, or `path` as marked resolved without one,
@@ -232,11 +471,6 @@ impl ConflictView {
             // Shown where it is settled, as a choice of the user's is.
             self.go(Some(at));
             self.set(state);
-        }
-        // As the file has it, whose line breaks a text takes.
-        if let Region::Conflict { state, .. } = &self.session.files[file].regions[region] {
-            let settled = state.clone();
-            self.by_agent.insert((path.to_path_buf(), number), settled);
         }
         cx.notify();
         Ok(())

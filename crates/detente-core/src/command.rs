@@ -567,6 +567,9 @@ pub struct ConflictState {
     /// Who settled it, unless it is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<Owner>,
+    /// Why the agent settled it so, while that stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     pub ours: String,
     pub base: String,
     pub theirs: String,
@@ -947,7 +950,8 @@ pub enum Command {
     /// Settles conflict `conflict` (its number among the file's conflicts, from 0) of `path` in
     /// the conflict tab of the repository at `repo`, opening one when none is open, with
     /// `take`, else with `text` as its result (AGENT-8). Nothing is written until the file is
-    /// marked resolved. One the user settled is left as it is unless `replace` is set.
+    /// marked resolved. One the user settled is left as it is unless `replace` is set. `note` is
+    /// shown under the result.
     ResolveConflict {
         repo: PathBuf,
         path: PathBuf,
@@ -958,6 +962,8 @@ pub enum Command {
         text: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         replace: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     /// Marks unmerged file `path` resolved in the conflict tab of the repository at `repo`,
     /// as the user would (CONFLI-5): writes and stages it when none of its conflicts is open.

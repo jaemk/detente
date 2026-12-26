@@ -1461,6 +1461,7 @@ impl<'a> Server<'a> {
             take,
             text,
             replace: flag(args, "replace")?,
+            note: note(args)?,
         };
         to_value(self.send_making_window(resolve)?)
     }
@@ -2929,7 +2930,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "get_conflicts",
         "title": "Read the conflicts",
-        "description": "Read the unmerged files of a merge, rebase, cherry-pick, or revert stopped on conflicts, from the repository's conflict tab, opening one in the session's window when none is open, and showing it when it is behind another tab there. Returns the operation, how many conflicts are open, and for each file its path, whether the window wrote and staged it, and its conflicts: number (from 0), line (where it starts in the result, 1-based), state (open, or ours, theirs, ours_then_theirs, theirs_then_ours, base, wand, text: what settled it), by (agent or user: who settled it), the ours, base, and theirs text, and the result text once settled. A file or block both sides added has a conflict, with an empty base, for each place the two differ, not one for all of it. Files that are not a text merge (deleted on one side, binary, a link or submodule) are listed under other with the reason. Fails when the repository has no unmerged files.",
+        "description": "Read the unmerged files of a merge, rebase, cherry-pick, or revert stopped on conflicts, from the repository's conflict tab, opening one in the session's window when none is open, and showing it when it is behind another tab there. Returns the operation, how many conflicts are open, and for each file its path, whether the window wrote and staged it, and its conflicts: number (from 0), line (where it starts in the result, 1-based; a place of an option, tour step, or finding in a file with conflicts is such a line, and opens the conflict that has it), state (open, or ours, theirs, ours_then_theirs, theirs_then_ours, base, wand, text: what settled it), by (agent or user: who settled it), note (why, as given to resolve_conflict), the ours, base, and theirs text, and the result text once settled. A file or block both sides added has a conflict, with an empty base, for each place the two differ, not one for all of it. Files that are not a text merge (deleted on one side, binary, a link or submodule) are listed under other with the reason. Fails when the repository has no unmerged files.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2940,7 +2941,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "resolve_conflict",
         "title": "Settle a conflict",
-        "description": "Settle a conflict in the repository's conflict tab, as the user would there, for the user to review: with take (a side, both sides in either order, the merge base, the magic wand's word-by-word merge, or open to reopen it), or with text as its result. Nothing is written to the file until it is marked resolved, by the user in the window or with mark_resolved. A file listed under other (not a text merge) has one conflict, 0, settled with take ours or theirs: that side's version, or its deletion, is kept and staged at once. Returns the conflict as get_conflicts gives it, and how many are open in the file (open_in_file) and in all (open). Fails when the file is not unmerged, there is no such conflict, the wand cannot merge it, the user settled it (ask them, then pass replace), or the user is editing its result.",
+        "description": "Settle a conflict in the repository's conflict tab, as the user would there, for the user to review: with take (a side, both sides in either order, the merge base, the magic wand's word-by-word merge, or open to reopen it), or with text as its result. Nothing is written to the file until it is marked resolved, by the user in the window or with mark_resolved. A file listed under other (not a text merge) has one conflict, 0, settled with take ours or theirs: that side's version, or its deletion, is kept and staged at once. Returns the conflict as get_conflicts gives it, and how many are open in the file (open_in_file) and in all (open). When the user settles it otherwise later, a get_messages note says so, and `detente wait message` ends. Fails when the file is not unmerged, there is no such conflict, the wand cannot merge it, the user settled it (ask them, then pass replace), or the user is editing its result.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2949,6 +2950,7 @@ pub fn tools() -> Value {
                 "take": { "type": "string", "enum": ["ours", "theirs", "ours_then_theirs", "theirs_then_ours", "base", "wand", "open"] },
                 "text": { "type": "string", "description": "The conflict's result instead of take: whole lines, without markers." },
                 "replace": { "type": "boolean", "description": "Replace what the user settled it with." },
+                "note": { "type": "string", "description": "Why it is settled so, shown under the result for the user." },
                 "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
             },
             "required": ["path", "conflict"],
@@ -5443,6 +5445,7 @@ mod tests {
                         take: Some(command::Take::OursThenTheirs),
                         text: None,
                         replace: false,
+                        note: None,
                     }
                 ),
                 (
@@ -5454,6 +5457,7 @@ mod tests {
                         take: None,
                         text: Some("x = 4\n".into()),
                         replace: false,
+                        note: None,
                     }
                 ),
             ]

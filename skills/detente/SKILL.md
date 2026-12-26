@@ -237,13 +237,16 @@ The pending result repeats this in its `next` field.
 ## Merge conflicts
 
 When a merge, rebase, cherry-pick, or revert stops on conflicts, show them to the user in
-detente's conflict tab rather than editing the markers yourself:
+detente's conflict tab rather than editing the markers yourself. To ask about a conflict, give an
+`ask` option the file's `path` and the conflict's `line` as `start_line`: it opens the conflict.
 
 - `get_conflicts` opens the repository's conflict tab in your window, unless the user has it open,
   and reads each file's conflicts: ours, base, theirs, what settled each, and who (`by`). A file
   both sides added has one for each place they differ.
 - `resolve_conflict`: `{"path": "src/lib.rs", "conflict": 0, "take": "theirs"}` settles one in
-  the window for the user to review; `"text"` gives the result instead. A file under `other`
+  the window for the user to review; `"text"` gives the result instead. Say why with `"note"`, which
+  is shown under the result; `annotate` is for files. When the user settles it otherwise later, a
+  `get_messages` note says what it is now. A file under `other`
   (not a text merge: deleted on one side, binary, a link) has one conflict, 0: `ours` or
   `theirs` keeps that side's version, or its deletion, and stages it at once. One the user settled
   is refused: ask them, then pass `"replace": true`.

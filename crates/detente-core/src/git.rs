@@ -762,6 +762,12 @@ impl Repo {
             .collect())
     }
 
+    /// Whether `path`, relative to the root, is unmerged.
+    pub fn is_unmerged(&self, path: &Path) -> bool {
+        (self.entries(&path.to_string_lossy()))
+            .is_ok_and(|entries| entries.iter().any(|(_, _, stage)| *stage > 0))
+    }
+
     /// The index entries of `path`: mode, object, and stage of each.
     fn entries(&self, path: &str) -> Result<Vec<(String, String, u8)>, Error> {
         let args = ["--literal-pathspecs", "ls-files", "-s", "-z", "--", path];

@@ -357,6 +357,8 @@ enum PlaceRead {
     File(Repo, Option<String>),
     /// The repository, the base, and what the diff reads.
     Diff(Repo, String, Box<crate::diff::Read>),
+    /// The repository, the text of the file with its markers, and the conflicts it is one of.
+    Conflicts(Repo, Option<String>, Box<detente_core::resolution::Session>),
 }
 
 impl PlaceRead {
@@ -364,6 +366,13 @@ impl PlaceRead {
         let repo = Repo::discover(&place.repo).map_err(|e| e.to_string())?;
         if !place.diff {
             let text = repo.read(place.rev.as_deref(), &place.path).ok();
+            if place.rev.is_none()
+                && repo.is_unmerged(&place.path)
+                && let Ok(session) = detente_core::resolution::Session::load(&repo)
+                && session.files.iter().any(|file| file.path == place.path)
+            {
+                return Ok(Self::Conflicts(repo, text, Box::new(session)));
+            }
             return Ok(Self::File(repo, text));
         }
         let base = place.base.clone().unwrap_or_else(|| "HEAD".into());
@@ -1493,10 +1502,15 @@ impl Workspace {
             .tabs()
             .find(|t| t.id == id)
             .ok_or(format!("no view {id}"))?;
-        tab.view
-            .code()
-            .cloned()
-            .ok_or(format!("view {id} is a diff, not a file"))
+        match &tab.view {
+            View::Code(code) => Ok(code.clone()),
+            View::Diff(_) => Err(format!("view {id} is a diff, not a file")),
+            View::Conflicts(_) => Err(format!(
+                "view {id} shows conflicts, not a file: say why you settled one with the note of \
+                 resolve_conflict"
+            )),
+            _ => Err(format!("view {id} shows no file")),
+        }
     }
 
     /// The changed file of diff view `view` that `path` names, or the one it shows without.
@@ -1961,7 +1975,8 @@ impl Workspace {
     }
 
     /// Scrolls view `view` to `lines`: in a diff, of the new version of the shown file, which
-    /// becomes `path` (one of its changed files) when given.
+    /// becomes `path` (one of its changed files) when given; among conflicts, to the one that has
+    /// them in the file's result.
     pub fn scroll(
         &mut self,
         view: u64,
@@ -1983,9 +1998,6 @@ impl Workspace {
             (View::TestRun(_), _, _) => Err(format!("view {view} shows a run of tests")),
             (View::Run(_), _, _) => Err(format!("view {view} shows an Actions run")),
             (View::Waiting(_), _, _) => Err(format!("view {view} is not read yet; focus it first")),
-            (View::Conflicts(_), _, _) => Err(format!(
-                "view {view} shows conflicts; go to one with resolve_conflict"
-            )),
             (shown, lines, path) if self.holding => {
                 if let (View::Code(code), Some(lines)) = (&shown, lines) {
                     code.read(cx).check_lines(lines, cx)?;
@@ -1996,6 +2008,9 @@ impl Workspace {
             (View::Code(code), Some(lines), None) => {
                 code.update(cx, |code, cx| code.scroll_to(lines, window, cx))
             }
+            (View::Conflicts(conflicts), lines, path) => conflicts.update(cx, |view, cx| {
+                view.go_to_place(path.as_deref(), lines.map(|lines| lines.start), cx)
+            }),
             (View::Diff(diff), lines, path) => diff.update(cx, |diff, cx| {
                 if let Some(path) = path {
                     let path = crate::instance::within(diff.repo(), &path)?;
@@ -4108,7 +4123,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
+        let read = match read {
+            PlaceRead::Conflicts(repo, text, session) => {
+                // Those another window has open are settled there.
+                let open = crate::conflicts::view_of(repo.root(), cx);
+                let here = |view| self.tabs().any(|tab| tab.view.conflicts() == Some(view));
+                if open.as_ref().is_none_or(here) {
+                    return self.open_conflict_place(repo, *session, &place, window, cx);
+                }
+                PlaceRead::File(repo, text)
+            }
+            read => read,
+        };
         let (repo, base, read) = match read {
+            PlaceRead::Conflicts(..) => return Err("the conflicts are open elsewhere".into()),
             PlaceRead::File(repo, text) => {
                 return self
                     .open_text(
@@ -4141,6 +4169,26 @@ impl Workspace {
         } else if let Some(diff) = self.diff(view).cloned() {
             diff.update(cx, |diff, cx| diff.show_file(&place.path, line, window, cx))?;
             self.mark_place(view, &place.path, place.lines, cx);
+        }
+        Ok(view)
+    }
+
+    /// Shows `place`, of a file with conflicts, in the conflict tab: at the conflict that has its
+    /// first line, counted in the file's result as `get_conflicts` does (AGENT-8).
+    fn open_conflict_place(
+        &mut self,
+        repo: Repo,
+        session: detente_core::resolution::Session,
+        place: &command::Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        let (view, conflicts) = self.open_conflicts(session, Some(repo), window, cx)?;
+        if self.holding {
+            self.pend_place(view, &place.path, place.lines);
+        } else {
+            let line = place.lines.map(|lines| lines.start);
+            conflicts.update(cx, |view, cx| view.go_to_place(Some(&place.path), line, cx))?;
         }
         Ok(view)
     }

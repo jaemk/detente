@@ -287,6 +287,7 @@ fn it_stands_whatever_is_done(cx: &mut TestAppContext) {
             take: Some(Take::Ours),
             text: None,
             replace: false,
+            note: None,
         },
     ];
     for command in start.iter().cloned() {

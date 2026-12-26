@@ -10,8 +10,8 @@ The conflict view, a workspace tab (WORKSP-3), lists the unmerged files with eac
 non-text conflict, CONFLI-7) and names the operation in progress with Continue and Abort
 actions (GITOPS-6). A file's row has its whole path in its tooltip. The list's right edge is
 dragged to resize it, between 120 pixels and what leaves the columns 320 (`conflicts_width` in
-the layout, WORKSP-1). A narrow view leaves the code the room of the chip naming what settled a
-result. The list is read again after Continue, Skip, and Abort, and when the index
+the layout, WORKSP-1). In a narrow view the chip naming what settled a conflict is under its result, and
+a region that was none has no chip. The list is read again after Continue, Skip, and Abort, and when the index
 changes on disk (checked each second, and before an agent command for the view): a file no
 longer unmerged that the view did not stage was added with git and leaves the list; a file whose
 versions changed is read again and loses its choices; other files keep theirs, also when a branch
@@ -79,7 +79,9 @@ In the GUI one action (MagicWand) applies the wand to every unmerged file and re
 conflicts it settled and how many remain. Each settled region stays marked as automatically
 resolved and can be reverted to a conflict (Reopen). Beside a settled region's result is
 what settled it, in a word, and in full on hover (`conflicts::settled_by`): the merge's rule (`How`: only ours changed, only
-theirs changed, same on both sides), the magic wand, or the choice taken or edit made
+theirs changed, same on both sides), the magic wand, or the choice taken or edit made. What an agent
+settled is named so (`agent: ours`, `ConflictView::settled_label`) until the user settles it, also with
+the same, with the agent's note under the result, and the file's row says that it has some
 (`crates/detente-gui/tests/conflicts.rs`).
 
 ## CONFLI-4 Stepping through conflicts

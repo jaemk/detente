@@ -166,6 +166,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   how they differ, reload the file, or save over it.
 - Agents are told which views have unsaved edits and which files changed on disk since (`open`, `get_layout`,
   `get_visible`, `get_selection`, `get_status`).
+- What the agent settled in the conflict view says so (`agent: ours`), as does a file of the list with
+  such conflicts. The agent can say why (`note` of `resolve_conflict`), which is under the result.
+- An agent that waits for messages is told when you settle a conflict otherwise than it did.
+- Lines an agent names in a file with conflicts, in an option, a tour step, or a finding, open the
+  conflict there.
 - `get_conflicts` says whether you or the agent settled a conflict, and `get_layout` whether a tab
   shows conflicts, an issue, the settings, the commit graph, tests, or a run.
 - `ctrl-shift-g` shows the changes since `HEAD` (Show Changes), and `alt-m` goes to the commit message from any
@@ -425,8 +430,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the window's foot.
 - In the conflict view, the file list can be dragged wider, keeps that width, and has each path in its
   tooltip. Opening the commit message box, or the question of Skip or Abort, no longer moves the toolbar's
-  buttons: both open under it. A narrow tab leaves out the chip saying what settled a result, which took
-  the code's room.
+  buttons: both open under it. In a narrow tab the chip saying what settled a result, which took the
+  code's room, is under it.
 - A side kept of a file that is not a text merge (deleted on one side, binary, a link) can be undone with
   Undo like other choices. Its row stays in place, marked, until then.
 - In vim mode an operator followed by keys that are no command (`dgx`, `d[{`, `dx`) does nothing. It ran
