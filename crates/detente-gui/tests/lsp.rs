@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use detente_core::command::{Command, Outcome, Request, Target};
+use detente_core::command::{Command, Lines, Outcome, Owner, Request, Style, Target};
 use detente_core::diff::Row;
 use detente_core::git::Repo;
 use detente_core::github::PullRequest;
@@ -393,7 +393,7 @@ fn renames_and_code_actions_edit_the_text_and_the_work_tree(cx: &mut TestAppCont
     );
     view.read_with(cx, |v, cx| {
         assert!(!v.renaming);
-        assert_eq!(v.status, "renamed 2 places in 2 files");
+        assert_eq!(v.status, "renamed 2 places in 2 files, 1 of them saved");
         let at = v.editor.read(cx).cursor_position();
         assert_eq!((at.line, at.character), (1, 4));
     });
@@ -548,6 +548,64 @@ fn a_rename_edits_the_unsaved_text_of_a_file_left(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn undoing_a_rename_takes_all_of_it_back(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let (one, two) = ("fn main() {\n    helper();\n", "    helper();\n}\n");
+    let was = format!("{one}    one();\n    two();\n{two}");
+    std::fs::write(root.join("main.rs"), &was).unwrap();
+    let servers = renaming();
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
+    view.update(cx, |v, cx| {
+        let lines = |start, end| Lines { start, end };
+        for (id, lines) in [(1, lines(2, 2)), (2, lines(3, 4))] {
+            v.highlight(id, lines, Style::Info, Owner::Agent, None, cx);
+        }
+    });
+    let marked = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let lines = v.highlights.iter().map(|h| h.lines.to_string());
+            lines.collect::<Vec<_>>().join(" ")
+        })
+    };
+    let undo = format!("{}-z", detente_gui::SECONDARY);
+    let status = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.status.clone());
+
+    rename_helper(&view, cx);
+    let now = was.replace("helper", "assist");
+    assert_eq!(text_of(&view, cx), now);
+    assert_eq!(read("lib.rs"), "pub fn assist() {}\n");
+    assert_eq!(status(cx), "renamed 3 places in 2 files, 1 of them saved");
+    assert_eq!(marked(cx), "2 3-4", "where they were");
+
+    // The file written is written back, and nothing is selected for the next key to replace.
+    cx.simulate_keystrokes(&undo);
+    cx.run_until_parked();
+    assert_eq!(text_of(&view, cx), was);
+    assert_eq!(read("lib.rs"), "pub fn helper() {}\n");
+    assert_eq!(status(cx), "undone in 1 other file too");
+    assert_eq!(marked(cx), "2 3-4");
+    view.read_with(cx, |v, cx| {
+        assert!(v.editor.read(cx).selected_range().is_empty())
+    });
+
+    cx.dispatch_action(gpui::component::input::Redo);
+    cx.run_until_parked();
+    assert_eq!(text_of(&view, cx), now);
+    assert_eq!(read("lib.rs"), "pub fn assist() {}\n");
+
+    // One changed since is left as it is.
+    std::fs::write(root.join("lib.rs"), "mine\n").unwrap();
+    cx.simulate_keystrokes(&undo);
+    cx.run_until_parked();
+    assert_eq!(text_of(&view, cx), was);
+    assert_eq!(read("lib.rs"), "mine\n");
+    assert_eq!(status(cx), "not undone in lib.rs, changed since");
+}
+
+#[gpui::test]
 fn edits_are_asked_for_once_the_server_heard_of_changes_on_disk(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let root: PathBuf = repo.root().to_owned();
@@ -563,7 +621,7 @@ fn edits_are_asked_for_once_the_server_heard_of_changes_on_disk(cx: &mut TestApp
     std::fs::write(&lib, "// added\npub fn helper() {}\n").unwrap();
     rename_helper(&view, cx);
     view.read_with(cx, |v, _| {
-        assert_eq!(v.status, "renamed 2 places in 2 files")
+        assert_eq!(v.status, "renamed 2 places in 2 files, 1 of them saved")
     });
     assert_eq!(disk(), "// added\npub fn assist() {}\n");
 
@@ -608,7 +666,7 @@ fn a_rename_leaves_a_file_unsaved_in_another_view(cx: &mut TestAppContext) {
     bcx.run_until_parked();
     rename_helper(&a, cx);
     a.read_with(cx, |v, _| {
-        assert_eq!(v.status, "renamed 2 places in 2 files")
+        assert_eq!(v.status, "renamed 2 places in 2 files, 1 of them saved")
     });
     assert_eq!(disk(), "// added\npub fn assist() {}\n");
     let client = servers.running(&root, Path::new("lib.rs")).unwrap();

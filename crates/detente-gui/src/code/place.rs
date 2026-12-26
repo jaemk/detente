@@ -206,8 +206,8 @@ impl CodeView {
     /// Has the places kept in the shown file follow its lines through the edits made since this
     /// was last called: those of the history, of vim mode, and of the results last listed. It is
     /// called at each change of the text, and before a place is kept or gone to by what may have
-    /// changed it first.
-    pub(crate) fn follow_lines(&mut self, cx: &mut Context<Self>) {
+    /// changed it first. Returns the text before those edits.
+    pub(crate) fn follow_lines(&mut self, cx: &mut Context<Self>) -> Option<Rope> {
         let text = self.editor.read(cx).text().clone();
         let path = self.shown.borrow().clone();
         let before = self.vim.history.placed.replace(text.clone());
@@ -216,9 +216,9 @@ impl CodeView {
         }
         let mut visited = self.back.iter().chain(&self.forward);
         let kept = visited.any(|place| place.at.path == path) || self.vim.keeps_places(&path);
-        let shift = before.filter(|_| kept).and_then(|b| line_shift(&b, &text));
+        let shift = (before.as_ref().filter(|_| kept)).and_then(|b| line_shift(b, &text));
         let Some(shift) = shift else {
-            return;
+            return before;
         };
         for place in self.back.iter_mut().chain(&mut self.forward) {
             if place.at.path == path {
@@ -229,6 +229,7 @@ impl CodeView {
             }
         }
         self.vim_shift(&path, &shift);
+        before
     }
 
     /// Has the places kept in the files at or in `from`, moved to `to`, go with them. Not those in
@@ -458,6 +459,18 @@ pub(super) fn line_shift(before: &Rope, after: &Rope) -> Option<LineShift> {
     let ended = after.len() > 0 && after.byte(after.len() - 1) == b'\n';
     let last = after.len_lines(LineType::LF) - 1 - usize::from(ended);
     Some(shift.within(above, last))
+}
+
+/// Whether several lines of `before` gave way to several of `after`, from the first change to the
+/// last.
+pub(super) fn several_lines(before: &Rope, after: &Rope) -> bool {
+    let start = alike(before, after, false);
+    let most = before.len().min(after.len()) - start;
+    let end = alike(before, after, true).min(most);
+    [before, after].iter().all(|text| {
+        let line = |byte| text.byte_to_line_idx(byte, LineType::LF);
+        line(start) < line(text.len() - end)
+    })
 }
 
 /// How many bytes `a` and `b` start with alike, or `from_end` end with.

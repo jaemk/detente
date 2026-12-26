@@ -602,6 +602,8 @@ pub struct CodeView {
     /// The changes the editor is still to report that are texts [`CodeView::put_text`] put in, not
     /// edits of the user's.
     texts_put: usize,
+    /// The last edit made in several files at once, which undoing it here takes back in all.
+    together: Option<refactor::Together>,
     /// Contents on disk that differ from the edited text, already reported.
     stale: Option<String>,
     /// The shown file's size and modification time when it was last read from disk.
@@ -831,7 +833,7 @@ impl CodeView {
             if !matches!(event, InputEvent::Change) {
                 return;
             }
-            this.follow_lines(cx);
+            let before = this.follow_lines(cx);
             if this.texts_put > 0 {
                 this.texts_put -= 1;
                 return;
@@ -839,7 +841,8 @@ impl CodeView {
             this.vim_text_changed();
             this.lsp_synced = false;
             this.diagnostics_stale = true;
-            this.follow_edits(cx);
+            this.follow_edits(before.as_ref(), cx);
+            this.follow_together(cx);
             this.bookmarks.edited();
             this.text_edited(cx);
             this.symbols_edited(cx);
@@ -916,6 +919,7 @@ impl CodeView {
             unsaved: HashMap::new(),
             overwrite: None,
             texts_put: 0,
+            together: None,
             stale: None,
             disk_stamp: None,
             gone: false,
@@ -2167,7 +2171,10 @@ impl CodeView {
 
     /// Moves the shown file's highlights to the lines (and columns) edits took their ranges
     /// to, so drawing them again and listing them keep up with the text.
-    fn follow_edits(&mut self, cx: &App) {
+    ///
+    /// An edit that replaced several lines at once, as a rename in many places does, takes a range
+    /// in it to all of them: the lines are then found in `before`, the text until now.
+    fn follow_edits(&mut self, before: Option<&ropey::Rope>, cx: &mut Context<Self>) {
         let ids = self.decorations.ids.borrow().clone();
         if ids.is_empty() {
             return;
@@ -2176,7 +2183,10 @@ impl CodeView {
         if ranges.len() != ids.len() {
             return;
         }
-        let text = self.editor.read(cx).text();
+        let text = self.editor.read(cx).text().clone();
+        let shift = (before.filter(|before| place::several_lines(before, &text)))
+            .and_then(|before| place::line_shift(before, &text));
+        let mut found = false;
         let len = text.len();
         let line_of = |byte: usize| text.byte_to_line_idx(byte.min(len), ropey::LineType::LF);
         // The 1-based column of the character at `byte`, in characters.
@@ -2190,10 +2200,17 @@ impl CodeView {
                 continue;
             };
             let end = range.end.max(range.start);
-            h.lines = Lines {
+            let lines = Lines {
                 start: line_of(range.start) + 1,
                 end: line_of(end) + 1,
             };
+            let shifted = shift.as_ref().map(|shift| shift.lines(h.lines));
+            if let Some(shifted) = shifted.filter(|shifted| *shifted != lines) {
+                h.lines = shifted;
+                found = true;
+                continue;
+            }
+            h.lines = lines;
             if h.columns.is_some() {
                 h.columns = Some(Columns {
                     start: column_of(range.start),
@@ -2205,6 +2222,9 @@ impl CodeView {
             if let Some(h) = self.highlights.iter().find(|h| h.id == note.id) {
                 note.lines = h.lines;
             }
+        }
+        if found {
+            self.decorate(cx);
         }
     }
 
@@ -2484,7 +2504,7 @@ impl CodeView {
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent).map_err(SaveError::Write)?;
         }
-        std::fs::write(&file, text).map_err(SaveError::Write)
+        detente_core::files::write_over(&file, text).map_err(SaveError::Write)
     }
 
     /// Drops the unsaved edits of the files navigated away from.
