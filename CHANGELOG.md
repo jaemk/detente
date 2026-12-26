@@ -139,6 +139,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Findings an agent adds to a window that is not in front are notified about, as its questions are.
 - `detente config keys` and the key bindings page list the actions without a default key, and
   `detente auth logout` is in the help.
+- `@name` in the box over a diff's files lists those of a code owner, as `CODEOWNERS` at the diff's base
+  says, and `!@` those without one. A file's tooltip names its owners.
 
 ### Changed
 

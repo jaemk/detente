@@ -3110,7 +3110,7 @@ fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
 #[test]
 fn filter_words_match_paths_extensions_and_exclusions() {
     use detente_gui::diff::filter_matches;
-    let m = |f: &str, p: &str| filter_matches(f, Path::new(p));
+    let m = |f: &str, p: &str| filter_matches(f, Path::new(p), &["@octo/Web".into()]);
     assert!(m("", "a.rs"));
     assert!(m("SRC/", "src/a.rs"));
     assert!(m("*.rs", "src/a.rs"));
@@ -3120,6 +3120,51 @@ fn filter_words_match_paths_extensions_and_exclusions() {
     assert!(m("!*.lock", "a.rs"));
     assert!(m("! *.rs", "a.rs"), "a bare ! is ignored");
     assert!(m("*", "a.rs"), "a bare * matches all");
+    assert!(m("@web a.rs", "a.rs"), "one of its owners");
+    assert!(m("@types", "node_modules/@types/a.ts"), "or the path");
+    assert!(!m("@bob", "a.rs") && !m("!@octo/web", "a.rs"));
+    assert!(!m("web", "a.rs"), "an owner is asked for with an @");
+}
+
+#[gpui::test]
+fn files_are_listed_by_their_code_owners(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::create_dir(d.join("web")).unwrap();
+    std::fs::write(d.join("web/a.ts"), "a\n").unwrap();
+    std::fs::write(d.join("web/b.ts"), "b\n").unwrap();
+    std::fs::write(d.join("CODEOWNERS"), "web/ @octo/web\nweb/b.ts @ann\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "owners"]);
+    std::fs::write(d.join("web/a.ts"), "a\na\n").unwrap();
+    std::fs::write(d.join("web/b.ts"), "b\nb\n").unwrap();
+    // GitHub goes by the file at the base, not by a change of it.
+    std::fs::write(d.join("CODEOWNERS"), "* @bob\n").unwrap();
+
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let listed = |vcx: &mut VisualTestContext, filter: &str| {
+        vcx.update(|window, cx| view.update(cx, |d, cx| d.set_filter(filter, window, cx)));
+        vcx.update(|_, cx| {
+            let view = view.read(cx);
+            let path = |i: usize| view.files[i].path.display().to_string();
+            view.listed(cx).into_iter().map(path).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(listed(vcx, "@web"), ["web/a.ts"]);
+    assert_eq!(listed(vcx, "@ANN"), ["web/b.ts"]);
+    assert_eq!(listed(vcx, "!@"), ["CODEOWNERS"], "without an owner");
+    assert_eq!(listed(vcx, "@bob"), [] as [&str; 0]);
+
+    // A file that changes later has its owner too.
+    std::fs::write(d.join("web/c.ts"), "c\n").unwrap();
+    vcx.update(|window, cx| view.update(cx, |d, cx| d.check_work_tree(window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(listed(vcx, "@web"), ["web/a.ts", "web/c.ts"]);
 }
 
 /// The view of a diff of `d`'s work tree with every file in one scroll.

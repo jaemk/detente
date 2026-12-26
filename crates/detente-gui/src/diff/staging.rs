@@ -320,6 +320,7 @@ impl DiffView {
     pub(super) fn files_listed(&mut self, cx: &mut Context<Self>) {
         self.match_staged();
         self.find_moves(cx);
+        self.find_owners(cx);
     }
 
     /// Whether changed row `row` of the shown diff is staged.

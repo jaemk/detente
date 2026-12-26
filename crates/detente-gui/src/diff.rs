@@ -61,6 +61,7 @@ mod moved;
 mod opening;
 mod outbox;
 mod own_commit;
+mod owners;
 mod people;
 mod pull;
 mod pull_server;
@@ -593,6 +594,7 @@ pub struct DiffView {
     pub moves: Vec<detente_core::moved::Moved>,
     moved: moved::MovedRows,
     finding_moves: Task<()>,
+    owned: owners::Owned,
     /// Comments sent to the agent that it has not read yet.
     pub for_agent: Vec<AgentNote>,
     /// The find bar and what it found in the shown file.
@@ -648,10 +650,10 @@ fn list_row(id: impl Into<gpui::ElementId>, depth: usize, cx: &App) -> gpui::Sta
         .hover(move |d| d.bg(hover))
 }
 
-/// Whether file list filter `filter` matches `path`, ignoring case. Each word of the filter must
-/// match: `*.ext` by the file's extension, anything else as a substring of the path; a word
-/// starting with `!` must not match.
-pub fn filter_matches(filter: &str, path: &Path) -> bool {
+/// Whether file list filter `filter` matches `path`, whose code owners are `owners`, ignoring case.
+/// Each word of the filter must match: `*.ext` by the file's extension, `@name` by an owner too,
+/// anything else as a substring of the path; a word starting with `!` must not match.
+pub fn filter_matches(filter: &str, path: &Path, owners: &[String]) -> bool {
     let path = path.to_string_lossy().to_lowercase();
     filter.to_lowercase().split_whitespace().all(|word| {
         let (negated, word) = match word.strip_prefix('!') {
@@ -664,7 +666,11 @@ pub fn filter_matches(filter: &str, path: &Path) -> bool {
         let matched = match word.strip_prefix('*') {
             Some("") => true,
             Some(suffix) if suffix.starts_with('.') => path.ends_with(suffix),
-            _ => path.contains(word),
+            _ => {
+                // `@web` is `@octo/web` too.
+                let owned = |name| owners.iter().any(|o| o.to_lowercase().contains(name));
+                path.contains(word) || word.strip_prefix('@').is_some_and(owned)
+            }
         };
         matched != negated
     })
@@ -1095,6 +1101,7 @@ impl DiffView {
             moves: Vec::new(),
             moved: Default::default(),
             finding_moves: Task::ready(()),
+            owned: Default::default(),
             for_agent: Vec::new(),
             find: FindState::new(window, cx),
             declarations: InDiff::default(),
@@ -1108,6 +1115,7 @@ impl DiffView {
         };
         view.follow_scrolling(cx);
         view.find_moves(cx);
+        view.find_owners(cx);
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
         cx.on_release(|this: &mut Self, cx| {
             this.release_images(|_| false, cx);
@@ -2553,7 +2561,7 @@ impl DiffView {
             .filter(|(_, f)| {
                 let unviewed =
                     !self.pr.unviewed_only || self.viewed(&f.path) != Some(Viewed::Viewed);
-                unviewed && filter_matches(&filter, &f.path)
+                unviewed && filter_matches(&filter, &f.path, self.owners_of(&f.path))
             })
             .map(|(i, _)| i)
             .collect()
@@ -4122,10 +4130,14 @@ impl DiffView {
             .path
             .file_name()
             .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-        let whole = match &file.from {
+        let mut whole = match &file.from {
             Some(from) => format!("{}, was {}", file.path.display(), from.display()),
             None => file.path.display().to_string(),
         };
+        let owners = self.owners_of(&file.path);
+        if !owners.is_empty() {
+            whole.push_str(&format!("\nOwned by {}", owners.join(", ")));
+        }
         // In the list, the directory after the name, cut short first.
         let dir = (!self.tree)
             .then(|| file.path.parent())
@@ -5252,10 +5264,12 @@ impl DiffView {
             );
         // Why none is listed, when the diff has files.
         let none = (listed.is_empty() && !self.files.is_empty()).then(|| {
-            let filtered = !self.filter.read(cx).value().trim().is_empty();
-            let said = match filtered {
-                true => "No file matches.",
-                false => "Every file is viewed.",
+            let filter = self.filter.read(cx).value();
+            let owner = filter.split_whitespace().any(|word| word.starts_with('@'));
+            let said = match filter.trim().is_empty() {
+                true => "Every file is viewed.",
+                false if owner && !self.owned.any() => "No file matches, and none has code owners.",
+                false => "No file matches.",
             };
             (div().px_3().py_1().text_sm().text_color(muted))
                 .debug_selector(|| "no-files-listed".into())
