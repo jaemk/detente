@@ -187,6 +187,9 @@ pub struct WorkStatus {
     /// The branch's upstream, and how many commits each has that the other does not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upstream: Option<String>,
+    /// Whether the upstream was deleted.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub upstream_gone: bool,
     pub ahead: usize,
     pub behind: usize,
     /// The operation in progress: `merge`, `rebase`, ...
@@ -233,6 +236,7 @@ impl Repo {
             branch: head.branch,
             detached_at: head.commit,
             upstream: head.upstream,
+            upstream_gone: head.gone,
             ahead: head.ahead,
             behind: head.behind,
             operation: self.operation().map(|op| op.to_string()),
@@ -401,16 +405,28 @@ impl Repo {
         };
         let blob = |of: &str| self.git(&["cat-file", "blob", of]).unwrap_or_default();
         let (path, old) = (&file.path, file.old.as_ref().unwrap_or(&file.path));
+        let index = text(blob(&format!(":0:{}", path.display())))?;
         let at = self.root().join(path);
         let work = match std::fs::symlink_metadata(&at) {
             Ok(meta) if !meta.is_file() => return Err("not a regular file: stage all of it".into()),
+            Ok(_) if index.contains("\r\n") => self.added(path).map_err(|e| e.to_string())?,
             Ok(_) => self.cleaned(path).map_err(|e| e.to_string())?,
             Err(_) => Vec::new(),
         };
         Ok(Versions {
             head: text(blob(&format!("HEAD:{}", old.display())))?,
-            index: text(blob(&format!(":0:{}", path.display())))?,
+            index,
             work: text(work)?,
+        })
+    }
+
+    /// Work tree file `path` as `git add` makes it. [`Self::cleaned`] does not look at the index:
+    /// a file that has CRLF there keeps it, unless its attributes say that it is text.
+    fn added(&self, path: &Path) -> Result<Vec<u8>, Error> {
+        let shown = path.to_string_lossy();
+        self.with_index_copy(|env| {
+            self.git_with(&["update-index", "--", &shown], env, b"")?;
+            self.git_with(&["cat-file", "blob", &format!(":0:{shown}")], env, b"")
         })
     }
 
@@ -740,7 +756,8 @@ impl Repo {
 
     /// The last commit's message, which amending it starts from.
     pub fn last_message(&self) -> Option<String> {
-        let out = self.git(&["log", "-1", "--format=%B"]).ok()?;
+        let log = ["log", "-1", "--no-show-signature", "--format=%B"];
+        let out = self.git(&log).ok()?;
         Some(String::from_utf8_lossy(&out).trim_end().to_owned())
     }
 }
@@ -936,6 +953,38 @@ mod tests {
                 repo.stage_lines(&file, &all, false).expect(&case);
                 assert_eq!(index(), head, "{case}");
             }
+        }
+    }
+
+    #[test]
+    fn crlf_is_kept_where_git_keeps_it() {
+        let crlf = |lines: &str| lines.replace(' ', "\r\n");
+        for by_attribute in [true, false] {
+            let (dir, repo) = repo(&[("a", &crlf("1 2 3 4 "))]);
+            let d = dir.path();
+            // Both make LF of the CRLF of a new file, and not of one committed with it.
+            if by_attribute {
+                std::fs::write(d.join(".gitattributes"), "* text=auto\n").unwrap();
+                git(d, &["add", ".gitattributes"]);
+                git(d, &["commit", "-qm", "attributes"]);
+            } else {
+                git(d, &["config", "core.autocrlf", "input"]);
+            }
+            let work = crlf("1 two 3 four ");
+            std::fs::write(d.join("a"), &work).unwrap();
+            let read = || std::fs::read_to_string(d.join("a")).unwrap();
+            let index = || git(d, &["cat-file", "blob", ":0:a"]);
+            let (file, second, fourth) = (at("a"), lines(&[2], &[2]), lines(&[4], &[4]));
+
+            repo.stage_lines(&file, &second, true).unwrap();
+            assert_eq!(index(), crlf("1 two 3 4 "));
+            assert_eq!(repo.staged_lines(&file), Ok(Some(second)));
+            let kept = repo.discard_lines(&file, &fourth).unwrap();
+            assert_eq!(read(), crlf("1 two 3 4 "));
+            repo.undiscard(&kept).unwrap();
+            assert_eq!(read(), work);
+            repo.stage_lines(&file, &fourth, true).unwrap();
+            assert_eq!(index(), work);
         }
     }
 

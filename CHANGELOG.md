@@ -313,6 +313,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Lines that start with `#` in the message the conflict view's Continue shows were dropped, so a merge with the
   subject `#12 fix the parser` lost it or was refused. All of what is typed is committed, and such lines of a
   picked commit's own message are shown and kept.
+- Staging or discarding some lines of a file committed with CRLF made LF of it, with `* text=auto` in
+  `.gitattributes` or git's `core.autocrlf` set to `input`.
+- A branch whose upstream was deleted looked up to date and had no button to push it. The arrow beside the
+  branch pushes it, and its tooltip says that the upstream is gone, as does `get_status` to agents.
+- Amend started from a message with what git says of the last commit's signature in it, with git's
+  `log.showSignature` on.
 
 ## [0.16.0] - 2026-12-24
 

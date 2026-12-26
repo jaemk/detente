@@ -76,6 +76,11 @@ impl Repo {
         let (Some(branch), Some(upstream)) = (&head.branch, &head.upstream) else {
             return Ok("fetched".into());
         };
+        if head.gone {
+            return Ok(format!(
+                "fetched: {upstream}, the upstream of {branch}, is gone"
+            ));
+        }
         Ok(match (head.ahead, head.behind) {
             (0, 0) => format!("fetched: {branch} is up to date with {upstream}"),
             (ahead, 0) => format!(
@@ -183,7 +188,8 @@ impl Repo {
                 || self.config("push.default").is_some()
         });
         let mut args = vec!["push", "--quiet"];
-        if force {
+        // Of one that is gone no commits were seen that a lease could name.
+        if force && !head.gone {
             args.extend(["--force-with-lease", "--force-if-includes"]);
         }
         let remote;
@@ -216,6 +222,7 @@ impl Repo {
         })?;
         Ok(match (own, force, head.ahead) {
             (None, ..) => format!("pushed {branch} to {to}, its upstream now"),
+            (Some(_), ..) if head.gone => format!("pushed {branch} to {to}, which was gone"),
             (Some(_), true, _) => format!("pushed {branch} to {to}, replacing what it had"),
             (Some(_), false, 0) => format!("{to} is up to date with {branch}"),
             (Some(_), false, ahead) => format!("pushed {} to {to}", commits(ahead)),
@@ -339,6 +346,27 @@ mod tests {
             ours.push_branch(false),
             Err("could not push: there is no remote to push to".into())
         );
+    }
+
+    #[test]
+    fn a_branch_whose_upstream_is_gone_is_made_there_again() {
+        let (_dir, ours, theirs) = clones();
+        let d = ours.root();
+        git(d, &["config", "fetch.prune", "true"]);
+        git(d, &["switch", "-qc", "fix"]);
+        commit(d, "a", "fix\n");
+        ours.push_branch(false).unwrap();
+        for force in [false, true] {
+            git(&theirs, &["push", "-q", "origin", ":fix"]);
+            assert_eq!(
+                ours.fetch().unwrap(),
+                "fetched: origin/fix, the upstream of fix, is gone"
+            );
+            assert!(ours.head().unwrap().gone);
+            let said = "pushed fix to origin/fix, which was gone";
+            assert_eq!(ours.push_branch(force).unwrap(), said);
+            assert!(!ours.head().unwrap().gone);
+        }
     }
 
     #[test]

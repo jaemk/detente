@@ -106,6 +106,8 @@ pub struct Head {
     pub commit: Option<String>,
     /// The branch's upstream, when it has one.
     pub upstream: Option<String>,
+    /// Whether the upstream is gone: deleted on the remote, as of the last fetch that pruned it.
+    pub gone: bool,
     /// Commits on the branch and not its upstream, and the other way.
     pub ahead: usize,
     pub behind: usize,
@@ -113,8 +115,8 @@ pub struct Head {
 
 impl Head {
     /// Reads the branch line of `git status --porcelain=v1 --branch`, after its `## `:
-    /// `main...origin/main [ahead 1, behind 2]`, `main`, `No commits yet on main`, or
-    /// `HEAD (no branch)`.
+    /// `main...origin/main [ahead 1, behind 2]`, `fix...origin/fix [gone]`, `main`,
+    /// `No commits yet on main`, or `HEAD (no branch)`.
     fn parse(line: &str) -> Head {
         let line = line.trim_end();
         if line == "HEAD (no branch)" {
@@ -146,6 +148,7 @@ impl Head {
             branch: Some(branch.to_owned()),
             commit: None,
             upstream,
+            gone: counts == "gone",
             ahead: count("ahead "),
             behind: count("behind "),
         }
@@ -1336,6 +1339,7 @@ mod tests {
             "{commit:?}"
         );
         assert_eq!(commit.message, "signed");
+        assert_eq!(repo.last_message().as_deref(), Some("signed"));
 
         assert!(is_parent_of("HEAD~1^", "HEAD~1"));
         assert!(is_parent_of("abc~", "abc"));
@@ -1423,8 +1427,10 @@ mod tests {
         let head = Head::parse("fix/a.b...up/fix/a.b [behind 3]");
         assert_eq!(head.branch.as_deref(), Some("fix/a.b"));
         assert_eq!((head.ahead, head.behind), (0, 3));
+        assert!(!head.gone);
         let head = Head::parse("topic...origin/topic [gone]");
-        assert_eq!((head.ahead, head.behind), (0, 0));
+        assert_eq!(head.upstream.as_deref(), Some("origin/topic"));
+        assert_eq!((head.gone, head.ahead, head.behind), (true, 0, 0));
         assert_eq!(Head::parse("main").branch.as_deref(), Some("main"));
         let unborn = Head::parse("No commits yet on trunk");
         assert_eq!(unborn.branch.as_deref(), Some("trunk"));

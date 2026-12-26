@@ -81,7 +81,11 @@ impl Workspace {
             let tip = format!("Push {}: ahead of {upstream}", commits(head.ahead));
             button("tree-push", head.ahead, up, tip, Sync::Push);
         } else if checkout.unpublished {
-            let tip = format!("Push {}, which has no upstream", checkout.label());
+            let why = match &head.upstream {
+                Some(upstream) => format!("whose upstream {upstream} is gone"),
+                None => "which has no upstream".into(),
+            };
+            let tip = format!("Push {}, {why}", checkout.label());
             button("tree-push", 0, up, tip, Sync::Push);
         }
         if head.behind > 0 {

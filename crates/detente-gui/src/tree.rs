@@ -136,7 +136,8 @@ pub struct Checkout {
     pub commit: Option<String>,
     /// A merge, rebase, cherry-pick, revert, or `git am` in progress.
     pub operation: Option<Operation>,
-    /// Whether the branch has no upstream and there is a remote to push it to.
+    /// Whether the branch has no upstream, or one that is gone, and there is a remote to push it
+    /// to.
     pub unpublished: bool,
 }
 
@@ -161,6 +162,7 @@ impl Checkout {
         if let Some(upstream) = &head.upstream {
             text.push_str(&format!(", tracking {upstream}"));
             match (head.ahead, head.behind) {
+                _ if head.gone => text.push_str(", which is gone"),
                 (0, 0) => text.push_str(", up to date"),
                 (ahead, 0) => text.push_str(&format!(", {ahead} ahead")),
                 (0, behind) => text.push_str(&format!(", {behind} behind")),
@@ -182,7 +184,7 @@ fn read_status(
     let operation = repo.operation();
     let commit = repo.head_id();
     let unpublished = head.branch.is_some()
-        && head.upstream.is_none()
+        && (head.upstream.is_none() || head.gone)
         && commit.is_some()
         && repo.remotes().is_ok_and(|remotes| !remotes.is_empty());
     let checkout = Checkout {
