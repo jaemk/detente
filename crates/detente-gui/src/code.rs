@@ -3,7 +3,7 @@
 //! the work tree are editable and saved with secondary-s; other revisions are read-only.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::str::FromStr;
@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::git::{Error, NOT_TEXT, Repo};
+use detente_core::line_shift::{Trail, Version};
 use detente_core::matching::{Matcher, Matching};
 use detente_core::navigate::{Declared, Location, word_at};
 use detente_core::replace::keep_crlf;
@@ -627,6 +628,8 @@ pub struct CodeView {
     pub(crate) in_front: std::cell::Cell<bool>,
     /// Highlights of every file the view has shown; those of the shown file are drawn.
     pub highlights: Vec<Highlight>,
+    /// Where their lines were in the texts reloaded, by their ids.
+    trails: HashMap<u64, Trail>,
     decorations: Decorations,
     /// The notes drawn in the editor, and the rows made for them.
     notes: Rc<notes::NoteRows>,
@@ -949,6 +952,7 @@ impl CodeView {
             gone: false,
             in_front: std::cell::Cell::new(true),
             highlights: Vec::new(),
+            trails: HashMap::new(),
             decorations,
             notes,
             vim: Default::default(),
@@ -2264,12 +2268,17 @@ impl CodeView {
     /// Moves the shown file's highlights to where the lines they were on in `was`, the text it
     /// showed until now, are in the one that took its place.
     fn follow_reload(&mut self, was: &ropey::Rope, cx: &App) {
-        let Some(shift) = place::line_shift(was, self.editor.read(cx).text()) else {
+        let ids: HashSet<u64> = self.highlights.iter().map(|h| h.id).collect();
+        self.trails.retain(|id, _| ids.contains(id));
+        let now = self.editor.read(cx).text();
+        if ids.is_empty() || was == now {
             return;
-        };
+        }
+        let (was, now) = (Version::of(was.to_string()), Version::of(now.to_string()));
         let path = &self.location.path;
         for highlight in self.highlights.iter_mut().filter(|h| h.path == *path) {
-            highlight.lines = shift.lines(highlight.lines);
+            let trail = self.trails.entry(highlight.id).or_default();
+            highlight.lines = trail.follow(&was, highlight.lines, &now, |from| from.shift_to(&now));
         }
     }
 

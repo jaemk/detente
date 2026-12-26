@@ -2,11 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use detente_core::command::{Lines, Place};
-use detente_core::line_shift::LineShift;
+use detente_core::line_shift::{LineShift, Trail, Version};
 use gpui::{AppContext as _, Context, Task};
 
 use crate::workspace::Workspace;
@@ -19,13 +18,15 @@ const EVERY: Duration = Duration::from_secs(1);
 struct Seen {
     /// Its size and modification time.
     stamp: Option<(u64, SystemTime)>,
-    text: Arc<str>,
+    text: Version,
 }
 
 /// The files the window's findings are about.
 #[derive(Default)]
 pub(crate) struct Followed {
     files: HashMap<PathBuf, Seen>,
+    /// Where each finding's lines were, by its id.
+    trails: HashMap<u64, Trail>,
     /// Whether they are looked at every [`EVERY`].
     looking: bool,
 }
@@ -44,7 +45,7 @@ fn followed(place: &Place) -> Option<PathBuf> {
 struct Again {
     file: PathBuf,
     now: Seen,
-    before: Option<(Arc<str>, LineShift)>,
+    before: Option<(Version, LineShift)>,
 }
 
 impl Again {
@@ -56,9 +57,9 @@ impl Again {
         if seen.as_ref().is_some_and(same) {
             return None;
         }
-        let text: Arc<str> = std::fs::read_to_string(&file).ok()?.into();
+        let text = Version::of(std::fs::read_to_string(&file).ok()?);
         let before = seen.map(|seen| {
-            let shift = LineShift::between(&seen.text, &text);
+            let shift = seen.text.shift_to(&text);
             (seen.text, shift)
         });
         let now = Seen { stamp, text };
@@ -73,6 +74,8 @@ impl Workspace {
         let places = self.findings.iter().map(|found| &found.finding.place);
         let files: HashSet<PathBuf> = places.filter_map(followed).collect();
         self.followed.files.retain(|file, _| files.contains(file));
+        let found = |id: &u64| self.findings.iter().any(|found| found.id == *id);
+        self.followed.trails.retain(|id, _| found(id));
         if files.is_empty() {
             return Task::ready(());
         }
@@ -97,13 +100,28 @@ impl Workspace {
         // Unless another look at it was done first.
         let known = self.followed.files.get(&file).map(|seen| &seen.text);
         let was = before.as_ref().map(|(text, _)| text);
-        if known.map(Arc::as_ptr) != was.map(Arc::as_ptr) {
+        if known != was {
             return;
         }
-        if let Some((_, shift)) = before {
-            let places = self.findings.iter_mut().map(|f| &mut f.finding.place);
-            for place in places.filter(|place| followed(place).as_ref() == Some(&file)) {
-                place.lines = place.lines.map(|lines| shift.lines(lines));
+        if let Some((was, shift)) = before {
+            // Those of findings whose lines are all gone from `was`.
+            let mut others: Vec<(Version, LineShift)> = vec![(was.clone(), shift)];
+            let mut shift = |from: &Version| {
+                let known = others.iter().find(|(had, _)| had == from);
+                known.map(|(_, shift)| shift.clone()).unwrap_or_else(|| {
+                    let shift = from.shift_to(&now.text);
+                    others.push((from.clone(), shift.clone()));
+                    shift
+                })
+            };
+            for found in &mut self.findings {
+                let place = &mut found.finding.place;
+                if followed(place).as_ref() == Some(&file)
+                    && let Some(lines) = &mut place.lines
+                {
+                    let trail = self.followed.trails.entry(found.id).or_default();
+                    *lines = trail.follow(&was, *lines, &now.text, &mut shift);
+                }
             }
             cx.notify();
         }
@@ -137,7 +155,7 @@ impl Workspace {
     pub(super) fn check_moved(&self, place: &Place, lines: Lines) -> Result<(), String> {
         let seen = file_of(place).and_then(|file| self.followed.files.get(&file));
         match seen {
-            Some(seen) => lines.check(&seen.text, &place.path.display().to_string()),
+            Some(seen) => lines.check(&seen.text.text, &place.path.display().to_string()),
             None => Ok(()),
         }
     }

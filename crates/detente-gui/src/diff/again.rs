@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use detente_core::command::Lines;
 use detente_core::diff::{Diff, Row};
-use detente_core::line_shift::LineShift;
+use detente_core::line_shift::{Trail, Version};
 use gpui::{Context, ListOffset, Pixels, px};
 
 use super::{DiffView, Item, Mark};
@@ -144,11 +144,18 @@ impl DiffView {
         let Some(now) = self.new_text(&path) else {
             return;
         };
+        let now = Version::of(now);
         for mark in self.marks.iter_mut().filter(|mark| here(mark)) {
-            let was = self.marked_in.insert(mark.id, now.clone());
-            if let Some(was) = was.filter(|was| *was != now) {
-                mark.lines = LineShift::between(&was, &now).lines(mark.lines);
+            let was = self.marked_in.remove(&mark.id);
+            let mut trail = Trail::default();
+            if let Some((was, been)) = was {
+                trail = been;
+                if was != now {
+                    let shift = |from: &Version| from.shift_to(&now);
+                    mark.lines = trail.follow(&was, mark.lines, &now, shift);
+                }
             }
+            self.marked_in.insert(mark.id, (now.clone(), trail));
         }
     }
 

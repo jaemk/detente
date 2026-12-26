@@ -751,7 +751,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `secondary-enter` that sent a comment or a message also answered an agent's open question, with whatever was
   chosen. In the question's own box it answered and then said that there is no open question.
 - An agent's findings, and highlights and notes in a file or a diff, stay on their lines when the agent or
-  another program edits the file. They stayed on the line numbers.
+  another program edits the file, and are back on them after a stash and its pop or another branch and back.
+  They stayed on the line numbers.
 - All the lines of a tour's step, an option, or a finding are highlighted in a diff, not the first alone.
 - An agent's calls made at once under a session name opened a window each.
 - A conflict that an agent settles comes to the front of its window when a file it opened covers it.
