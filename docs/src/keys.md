@@ -226,7 +226,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-backspace` | `DiscardLines` | Ask to put the selected changed lines of a work tree diff, or the change its cursor is in, back as `HEAD` has them. |
 | `alt-shift-backspace` | `PutBackDiscarded` | Put back what was discarded last in a work tree diff, then what was before it. |
 | `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
-| `alt-m` | `WriteCommit` | Go to the box the message of a commit is written in. |
+| `alt-m` | `WriteCommit` | Go to the box the message of a commit is written in, in the changes since `HEAD`. |
 | `alt-s` | `ToggleSplit` | Show a diff's old and new versions side by side, or unified again. |
 | `alt-a` | `ToggleAllFiles` | Show every file of a diff in one scroll, or one file at a time again. |
 | `alt-w` | `ToggleWhitespace` | Leave lines that differ only in whitespace out of a diff, or show them again. |
@@ -294,6 +294,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-cmd-r / ctrl-alt-r` | `MarkReviewed` | Record the shown repository's work tree as reviewed. |
 | `alt-cmd-s / ctrl-alt-s` | `SwitchBranch` | List the shown repository's branches to switch to one, or make one of the name typed. |
 | `alt-cmd-g / ctrl-alt-g` | `ShowGraph` | Show the shown repository's commit graph. |
+| `ctrl-shift-g` | `ShowChanges` | Show what changed in the shown repository's work tree since `HEAD`. |
 | `ctrl-cmd-h / alt-h` | `ToggleHighlight` | Highlight the selected lines as the user's, or remove that highlight. |
 | `ctrl-cmd-shift-h / alt-shift-h` | `NoteLines` | Highlight the selected lines as the user's with a note, or change its note. |
 | `ctrl-cmd-g / alt-g` | `GoToAgent` | Go where the agent moved while its moves were held. |
@@ -795,7 +796,6 @@ These are in the menus or the command palette, and can be given keys.
 | `RunFailedTests` | Run again only the tests that failed in the run shown. |
 | `RunTests` | Run the tests of the pull request in front, else of the shown repository's work tree, in a tab. |
 | `ShowCallers` | List the callers of the function at the cursor. |
-| `ShowChanges` | Show what changed in the shown repository's work tree since `HEAD`. |
 | `ShowConversation` | Show a pull request's conversation in the side panel. |
 | `ShowGitHubSettings` | Show the GitHub account, where the token is from, and the hosts in the settings tab. |
 | `ShowHistory` | List the commits of the checked out branch, newest first; choosing one shows what it changed. |
