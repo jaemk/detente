@@ -67,7 +67,8 @@ shot() { # shot NAME WHAT_IT_SHOULD_SHOW
   local name="$scenario-$1.png" taken
   # Windows open, and the files sidebar lists the work tree, after a command answers: let the
   # window draw them first.
-  sleep 0.5
+  settle
+  sleep 0.3
   taken=$(gui shot "$scenario-$1")
   mv "$GUI_STATE/$name" "$out/$name"
   echo "- \`$name\`: $2" >>"$report"
@@ -87,7 +88,13 @@ focus() {
   sleep 0.3
 }
 
-key() { gui key "$@"; sleep 0.3; }
+# Waits until the app took the keys and clicks sent before: it answers a command only then. On a
+# busy machine that can take seconds.
+settle() { gui send '{"command":"get_layout"}' >/dev/null; sleep 0.3; }
+
+key() { gui key "$@"; settle; }
+click() { gui click "$@"; settle; }
+typed() { gui type "$@"; settle; }
 
 # A repository where branch `fix` changes src/lib.rs and adds src/new.rs, and `main` then
 # moves on.
@@ -139,13 +146,15 @@ scenario_open() {
   check "highlight answers with its id" "$r" '.outcome == "highlighted" and .highlight == 2'
   sleep 0.3
   shot file "src/lib.rs in one tab, lines 9-12 (f3) highlighted and in view, the status bar ending in 'Ln 1, Col 1', 'Rust', 'LF', the band across the editor's whole width (line numbers included), not only under the text; the side panel, holding only the activity, is a narrow strip on the right with a '<' button at its top"
-  gui click 1300 164
-  sleep 0.3
-  shot highlight "clicking src/lib.rs:77-80 in the panel scrolled to f20, its lines banded in the warning color across the editor's whole width, the cursor on line 77"
+  # Shown by its button, the panel lists both.
+  click 1486 112
+  click 1250 165
+  shot highlight "the side panel is shown, and clicking lib.rs:77-80 in it scrolled to f20, its lines banded in the warning color across the editor's whole width, the cursor on line 77"
   r=$(gui send '{"command":"annotate","view":1,"lines":{"start":78,"end":78},"note":"Returns the **sum** of `f19` and one"}')
   check "annotate answers with its id" "$r" '.outcome == "highlighted" and .highlight == 3'
   sleep 0.3
   shot annotate "line 78 banded in the info color across the editor's whole width; right below it, between lines 78 and 79, a note with '78' and 'Returns the sum of f19 and one' (sum in bold, f19 as code) beside an info-colored bar, and line 79 moved down to make room; no notes strip below the editor"
+  click 1151 112
   r=$(gui send "$(jq -nc --arg repo "$repo" '{command:"open", repo:$repo, path:"missing.rs"}')" 2>&1 || true)
   check "a missing file is refused" "\"$r\"" 'test("missing.rs")'
   # References to u32 (on line 3 of src/lib.rs, which src/new.rs also has) in the picker.
@@ -160,19 +169,18 @@ scenario_open() {
   sleep 0.3
   shot file-tree-collapsed "the file tree is only a narrow strip with a '>' button on the left; the code view is wider"
   key ctrl+b
-  reaches "the side panel starts hidden, with only the activity" '.side == {section: "activity", hidden: true}'
+  reaches "the side panel is hidden, with only the activity" '.side == {section: "activity", hidden: true}'
   # Search everywhere: lines holding what is typed, and files whose path does, in the picker.
   focus
   key ctrl+shift+F
-  gui type "new"
+  typed "new"
   sleep 1
   shot find "over the top of the editor (the code does not move), a shadowed box titled '1 file named, 1 line in 1 file' with a box holding 'new' under it, three icon buttons (Aa, ab underlined, .*), and, after 'in', an empty one saying 'src, *.rs, !*.snap'; a 'File names' heading with new.rs and src after it, then a heading for new.rs in src with its line under it, the first row highlighted; to its right a numbered preview of the highlighted row's lines in syntax colors"
   key Escape
-  # The side panel holds only the activity, so it starts hidden: its '<' at the strip's top.
-  gui click 1486 112
+  click 1486 112
   reaches "its button shows the side panel" '.side == {section: "activity"}'
   shot side-shown "the side panel is shown: a '>' at the top of a strip down its left edge, level with 'Activity 3', the panel's lines to its right; no tabs over them (the activity is its only section)"
-  gui click 1151 112
+  click 1151 112
   reaches "its button hides the side panel" '.side.hidden'
   shot side-hidden "the side panel is only a narrow strip on the right with a '<' button at its top, level with where '>' was; the code view is wider"
 }
@@ -192,7 +200,7 @@ scenario_diff() {
   shot next-change "F7 scrolled to the f20 hunk: lines 75-79 above it at the top, removed old line 80 outlined, added new line 80 below"
   # Find in the shown file: each match filled, the cursor on the first from it.
   key ctrl+f
-  gui type "x + 2"
+  typed "x + 2"
   key Return
   sleep 0.5
   shot diff-find "a bar under the path bar with a box holding 'x + 2', '3 of 11' beside it, up and down arrows, and a close button at the right; enter went from removed line 80 (x + 20, its 'x + 2' filled grey) to line 84 (x + 21), its fold opened, the row outlined and its 'x + 2' filled in the selection color; the lines below (x + 22 ...) have theirs filled grey"
@@ -200,7 +208,7 @@ scenario_diff() {
   key F8
   reaches "F8 shows the next file" '.views[0].path == "src/new.rs"'
   shot new "diff of src/new.rs, all added; src/new.rs selected in the file list"
-  gui click 588 142
+  click 588 142
   sleep 0.5
   shot tree "Tree checked: the file list shows 'v src/' with lib.rs and new.rs indented under it, new.rs selected"
 }
@@ -244,7 +252,7 @@ scenario_staging() {
   shot discard "over the diff, a question whether to discard changed lines of src/lib.rs, with Discard and Cancel; the diff under it still has f9's change"
   check "nothing is discarded unasked" "$(grep -c 'x \* 9' "$own/src/lib.rs")" '. == 1'
   key alt+m
-  gui type "multiply in f5"
+  typed "multiply in f5"
   sleep 0.5
   shot message "'multiply in f5' in the message box under the list, the button 'Commit 1 file' now filled"
   key ctrl+Return
@@ -304,7 +312,7 @@ scenario_graph() {
   graph_git commit -q --allow-empty -m "one more"
   gui send "$(jq -nc --arg repo "$own" '{command:"open", repo:$repo, path:"README.md"}')" >/dev/null
   key ctrl+shift+p
-  gui type "interactive rebase"
+  typed "interactive rebase"
   sleep 0.5
   key Return
   sleep 1
@@ -314,7 +322,7 @@ scenario_graph() {
   key r
   sleep 0.5
   shot rebase "three commits, oldest first: 'pick start the topic', 'squash finish the topic' (indented, yellow), and 'one more' selected, with its message in a box at the foot, Cancel and Reword over it; Cancel and a filled Rebase button at the top right"
-  gui type "and "
+  typed "and "
   key ctrl+Return
   key ctrl+Return
   for _ in $(seq 50); do
@@ -372,71 +380,71 @@ scenario_pull() {
   reaches "the conversation is beside it" '.side.section == "conversation" and (.side.hidden | not)'
   shot overview "header: 'open #7 Fix f3 and f20, add new', with an 'open' chip, a green chip with a check, an avatar, and 'ann', and a red one with a cross, an avatar, and 'reviewer', then a red 'conflicts' chip with a warning sign before the number, then under it 'someone', chips 'fix' -> 'main', '1 commit', '2 files +5 -2', and on the right icon buttons (threads '2/3' with up and down arrows, conversation '5' shown as selected, refresh, GitHub) and a filled Review; the diff starts right under the header; the side panel on the right has tabs Conversation (selected) and Activity, and the conversation leads with a Description card (bold and a list) above Checks; NOTES.md not listed; over the file list '1 / 2 viewed' and a bar a bit over half filled; lib.rs (src) with a yellow comment icon and 2, +2 -2, and a green check, new.rs (src) +3 with a dot for changed since viewed; Viewed with a green check at the right of the diff's heading; on the ruler right of the rows a yellow dot by the first change and a grey one by the second; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
   # The docs' picture is without the Details card's error, as nothing reaches GitHub here.
-  gui click 1194 520
+  click 1194 419
   shot docs "as overview, with the Details card folded to its heading, no red text in it, and the Timeline's first events under Threads"
-  gui click 1194 520
-  gui click 775 440
+  click 1194 419
+  click 775 440
   sleep 0.5
   shot thread "clicking the thread put the cursor on the added line 'x * 3' (status 'line 12 added', the number green; row outlined), and the thread is outlined and filled: a 'line 12' heading, each comment under an avatar, bold name, and muted date (2026-11-30, 2026-12-01), a rule between them, and Reply and Resolve with icons"
-  gui click 476 541
+  click 476 541
   sleep 0.5
-  gui type "Scaling is the point."
+  typed "Scaling is the point."
   sleep 0.5
   shot reply "the thread's Reply opened a box under its comments holding 'Scaling is the point.', with Reply now (primary), Add to review, Cancel, and Resolve"
-  gui click 482 629
+  click 482 648
   sleep 1
   shot reply-refused "Send failed offline: the box still holds the text and the header shows 'could not reply: no GitHub token' in red with a Sign In button"
   # The added line 12, which gives the diff the keys.
-  gui click 680 368
+  click 680 344
   key alt+v
   sleep 1
   shot refused "src/lib.rs checked again (GitHub refused), header shows 'src/lib.rs: no GitHub token' in red with a Sign In button (the reply box still open)"
   key shift+Up
   key alt+c
   sleep 0.5
-  gui type "Is 3 right?"
+  typed "Is 3 right?"
   sleep 0.5
   shot draft "shift-up selected the removed and added line 12 (both rows filled with the selection color); alt-c opened a box under the line 12 thread: 'new comment on line 12', holding 'Is 3 right?', with Comment now (primary), Start a review, Suggest, and Cancel; status bar has a Comment button with an icon, and up and down buttons around 'file 1 of 2'"
-  gui click 1104 168
+  click 1104 168
   sleep 0.5
-  gui type "Mostly fine."
+  typed "Mostly fine."
   sleep 0.5
   shot review "the header's Review opened a panel under the header: a summary box holding 'Mostly fine.', then Comment (primary), Approve, Request changes, and Cancel (no Discard: nothing is pending)"
-  gui click 635 289
+  click 635 289
   sleep 0.3
   shot conversation "the conversation, open since the pull request opened, in the side panel (tabs Conversation, selected, and Activity), from its left edge to its right (no strip with a hide button): the Description card, then Checks with 'failure' in a red chip, then test (a red x icon, 'failure') and lint (a green check icon, 'success'); Reviewers, each with an avatar: reviewer 'changes requested' (red chip), ann 'approved' (green chip), and core 'requested' (gray chip); Labels bug (red) and needs review (green); Details with 'no GitHub token' in red, Sign In to GitHub..., and Try Again; Threads '2 open of 3' with Unresolved only, then src/lib.rs:12 ('2 comments', 'open' in a green chip; an R avatar then 'Why multiply here?', without the Markdown stars), src/lib.rs:80 ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in a yellow chip; a G avatar then 'Typo.'); the heading Timeline below them; a comment box with Comment at the bottom"
   # Line 12 in the diff, clear of the conversation panel.
-  gui click 680 368
+  click 680 344
   key F7
   sleep 0.5
   shot resolved "F7 moved to the f20 change (old lines 79-80); under it the resolved thread is one dimmed line: 'old lines 79-80', 'resolved', 'reviewer', '1 comment' (cut short with ... when narrow), and a show button on the right"
   # The card over the threads, folded so that the timeline is in view.
-  gui click 1190 520
+  click 1190 520
   sleep 0.3
-  gui click 1230 625
+  click 1230 625
   sleep 0.5
   shot thread-link "clicking the resolved src/lib.rs:80 thread in the conversation's Threads opened it there in a card: 'src/lib.rs:80', '1 comment', 'resolved', then 'reviewer 2026-12-01', 'Overflows.', Go to code, Reply, and Unresolve; the diff did not move (the thread under line 80 is still one line with Show)"
-  gui click 1203 717
+  click 1203 717
   sleep 0.5
   shot thread-go "Go to code put the cursor on line 79 and expanded the thread under it in full (with a hide button, and Unresolve)"
-  gui click 1440 562
+  click 1440 562
   sleep 0.5
   shot thread-filter "Unresolved only (now Show all) left src/lib.rs:12 (open) and src/lib.rs:5 (outdated, 'Typo.' after a G avatar) in Threads, still '2 open of 3'"
-  gui click 311 131
+  click 311 131
   sleep 0.5
   shot unviewed "with Unviewed checked (the crossed eye over the 'Filter: path, *.rs, !test' box in the left column) the file list holds only src/new.rs; src/lib.rs (viewed) is left out but still shown"
-  gui click 1300 710
+  click 1300 710
   sleep 0.5
   shot commit "clicking the timeline's commit limited the diff to it: the header shows 'commit 1 of 1: <oid> fix f3 and f20, add new' in amber with All changes, the commit (the author's avatar, 'fix f3 and f20, add new', its hash, and '23d ago' or older, in a line) is marked in the Timeline, over 'someone requested a review from reviewer' led by an icon; as it is the newest commit the thread under new line 12 still shows, with Comment and Comment on file, and the resolved one on old lines 79-80 does not"
   # The header's Threads button, left of Conversation (which is open and takes its place).
-  gui click 865 168
+  click 865 168
   reaches "the header's button shows the threads" '.side.section == "threads"'
   shot threads "the header's threads button (now selected) replaced the conversation in the side panel (its tabs now Threads, selected, and Activity) with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Resolve outdated, Show all (the filter is still on), then under a 'src/lib.rs 2' heading src/lib.rs:12 (open) and src/lib.rs:5 (outdated, so last); no checks, reviewers, or timeline"
-  gui click 1045 168
+  click 1045 168
   sleep 0.5
   shot actions "the header's Actions opened a panel under it: a line with how it stands, the last part a red cross and 'conflicts with main', and an x at the right; then a row named Merge with Resolve conflicts (filled), Rebase 1 commit and merge and Squash 1 commit and merge (both greyed out, no Merge 1 commit), one named Pull request ending in Close, and one named Local with Check out fix, Start language server, and Run tests"
   # A line of the diff, which gives it the keys.
-  gui click 680 420
+  click 680 420
   key a
   sleep 0.5
   shot approve "a on the diff closed that row and opened the review box, still holding 'Mostly fine.', with Approve filled, between Comment and Request changes (no Approve and merge 1 commit: it conflicts)"
@@ -619,7 +627,7 @@ scenario_tests() {
   sleep 2
   shot one "a tab 'Tests: shop' with a green icon: 'sh tools/pytest' in the command box, a dark 'Run again' and a pale 'Run all' beside it, under it '1 passed in' some time, 'in the work tree, only test_total', and the output, its last line green"
   key ctrl+shift+P
-  gui type "run tests"
+  typed "run tests"
   sleep 0.5
   key Return
   sleep 2
@@ -673,7 +681,7 @@ scenario_session() {
     '. == "acceptance-repo (disconnected) - detente: src/lib.rs @ work tree"'
   shot disconnected "a bar above the panes: 'Agent session \"acceptance-repo\" disconnected; its next command reconnects this window.'"
   key ctrl+alt+m
-  gui type "Why is this public?"
+  typed "Why is this public?"
   sleep 0.5
   reaches "the message box is in front" '.side.section == "messages"'
   shot message "the side panel's 'Message the agent' shows 'src/lib.rs:1', the note box with 'Why is this public?', and Send and Cancel"
@@ -786,7 +794,7 @@ scenario_docs() {
   shot base "the toolbar's Base is selected and a Base column is left of Ours: the base's lines (hello {name}, u32 -> u32, a + b) numbered 1 to 11, its conflict rows a lighter red than the sides'"
   key alt+shift+b
   key ctrl+f
-  gui type "add"
+  typed "add"
   sleep 1
   shot conflict-find "a find bar under the toolbar holding 'add', '1 of N' and arrows beside it, and each 'add' in the columns filled, over the green and blue of what a side changed too, the match gone to stronger than the others"
   key Escape
