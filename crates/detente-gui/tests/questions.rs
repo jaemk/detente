@@ -426,7 +426,7 @@ fn options_can_show_patches(cx: &mut TestAppContext) {
     );
 
     let options = vec![patch_choice("a", d, first), patch_choice("b", d, second)];
-    run(cx, ask(options, false, false)).unwrap();
+    run(cx, ask(options, false, true)).unwrap();
     let w = window(cx);
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
     vcx.run_until_parked();
@@ -451,6 +451,12 @@ fn options_can_show_patches(cx: &mut TestAppContext) {
         (Some("option: a".into()), 2),
         "an option's patch shows again in its view"
     );
+    // What is typed meanwhile goes on being the answer.
+    vcx.simulate_input("why");
+    vcx.update(|_, cx| {
+        let text = ws.read(cx).questions[0].text.clone().unwrap();
+        assert_eq!(text.read(cx).value().as_ref(), "why");
+    });
     assert_eq!(
         std::fs::read_to_string(d.join("a.rs")).unwrap(),
         "one\ntwo\nthree\n",
