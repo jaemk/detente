@@ -9,8 +9,8 @@ gone (`| head`) is no error; stdout that can not be written to is one, with exit
 ## CLI-1 `detente [PATH]`
 
 Opens the GUI on the repository containing PATH (the current directory by default; a file
-is shown itself). With conflicts it shows them; otherwise a workspace window shows the work
-tree's changes, else the README or first file, and lists the repository's pull requests when it has a
+is shown itself). With conflicts it shows them; otherwise a workspace window shows the tabs
+it had, else the work tree's changes, else the README or first file, and lists the repository's pull requests when it has a
 GitHub remote (WORKSP-14). Without PATH, outside a repository (as when started from its
 icon), it shows the welcome page (WORKSP-14). When an app already answers on the socket, it asks that app to
 open the window (the `start` command, `crates/detente-gui/tests/workspace.rs`) and returns;
