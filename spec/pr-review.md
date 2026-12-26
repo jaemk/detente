@@ -214,7 +214,7 @@ header's GitHub opens the pull request's URL in the browser, and Refresh (f5 or 
 reads it and fetches its commits again off the UI thread, then shows it in place, keeping the
 shown file, whether the conversation is open, the reply box when its thread remains, and the
 threads open in the conversation panel; a failure shows in the header and leaves the view as it was
-(`DiffView::refresh_pull`, `DiffView::update_pull`, `crates/detente-gui/tests/pulls.rs`).
+(`DiffView::refresh_asked`, `DiffView::update_pull`, `crates/detente-gui/tests/pulls.rs`).
 While its window is in use, a shown pull request is asked every minute when it last changed, its
 checks' combined state, and whether it can be merged (`Client::pull_status`, a small query; while
 GitHub is still working out the last, up to 5 times more 4 s apart, what was known before showing until
@@ -222,7 +222,8 @@ then). Whether it can be merged shows
 at once; when either of the others moves, it is read again as Refresh does,
 unless the diff is limited to some commits, a reply or new comment box is open, or a comment is
 being sent, when the header says it changed and it is read once that ends, or on Refresh
-(`DiffView::polled`). What was read while one of these began is held the same way. When it then has
+(`DiffView::polled`). What was read while one of these began is held the same way, and so is reading it
+again after anything done to it here, whose outcome shows at once (`DiffView::read_again`). When it then has
 other commits while a merge waits to be confirmed or the review's box is open, the question is taken
 back and the header says that commits were pushed (`DiffView::pushed`).
 
@@ -557,7 +558,8 @@ open, outdated, or resolved, pending when it has a pending comment, and its comm
 are the choices All, Open, and Waiting for you, each with how many there are (`ThreadsOf`). A thread
 waits for the user while it is unresolved, they wrote in it or opened the pull request, and its last
 comment is someone else's; their own answers not sent or in the pending review count
-(`PullRequest::waits_for_viewer`). The choice is offered only when a thread waits.
+(`PullRequest::waits_for_viewer`). The choice is offered only when a thread waits. One whose reply box
+or edited comment is open in the list stays listed (`DiffView::lists`).
 ToggleWaitingThreads (in the Pull Request menu and the palette) turns it on and off, showing the
 Threads panel when neither panel is (`threads_that_wait_for_the_user_are_listed_and_stepped_through`).
 More than 5 resolved ones not open there
@@ -594,7 +596,7 @@ thread and the file when collapsed, and gives the diff the focus
 (`crates/detente-gui/tests/pulls.rs`). NextComment and PreviousComment (f6, shift-f6, or the
 arrows by the header's Threads button) go to the unresolved threads in the panel's order, across
 files and around its ends, from the one last gone to or from the cursor once it moved, and only to
-those that wait for the user while they are listed (`DiffView::step_comment`). The timeline is REVIEW-2's. ReplyToThread (`r`) and ResolveThread
+those that wait for the user while only they are listed and there is one (`DiffView::step_comment`). The timeline is REVIEW-2's. ReplyToThread (`r`) and ResolveThread
 (`shift-r`, which unresolves a resolved one) act on the thread at the cursor: the first of those
 on its line, else the one last gone to while the cursor is where that left it. Their keys apply in
 the diff only while no box in it has the focus (`DIFF_ROWS_CONTEXT`). ResolveOutdatedThreads, or

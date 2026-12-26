@@ -6,8 +6,8 @@
 use std::time::Duration;
 
 use detente_core::github::{
-    About, Check, MergeMessage, MergeMethod, MergeState, Merging, PullRequest, PullState,
-    UpdateMethod,
+    About, AutoMerge, Check, MergeMessage, MergeMethod, MergeState, Merging, PullRequest,
+    PullState, UpdateMethod,
 };
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
@@ -113,6 +113,11 @@ impl PullAction {
             PullAction::Reopen => pull.state = PullState::Open,
             PullAction::Ready => pull.draft = false,
             PullAction::Draft => pull.draft = true,
+            PullAction::AutoMerge(method) => {
+                let by = pull.viewer.as_ref().map(|viewer| viewer.login.clone());
+                pull.auto_merge = Some(AutoMerge { method, by });
+            }
+            PullAction::DisableAutoMerge => pull.auto_merge = None,
             _ => {}
         }
     }
@@ -456,7 +461,7 @@ impl DiffView {
                     Ok(()) => {
                         this.pr.actions_open = false;
                         this.pr.unpushed = None;
-                        let _ = this.refresh_pull(window, cx);
+                        this.read_again(window, cx);
                         // After the refresh, which clears the notice.
                         this.say_done(format!("pushed {branch}"), cx);
                     }
@@ -689,7 +694,7 @@ impl DiffView {
                         this.pr.actions_open = false;
                         this.pr.merge_filled = None;
                         this.pr.delete_branch = false;
-                        let _ = this.refresh_pull(window, cx);
+                        this.read_again(window, cx);
                         let done = match merged {
                             Merging::Merged => action.done(),
                             Merging::Queued => PullAction::Enqueue.done(),
@@ -724,7 +729,7 @@ impl DiffView {
                     Err(error) => {
                         // What it is of may not be as shown: pushed to or merged meanwhile, or
                         // some of it done. Before the error, which this clears.
-                        let _ = this.refresh_pull(window, cx);
+                        this.read_again(window, cx);
                         this.pr.sync_error = Some(format!("could not {}: {error}", action.verb()));
                     }
                 }

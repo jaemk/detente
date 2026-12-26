@@ -125,14 +125,6 @@ impl ThreadsOf {
             ThreadsOf::Waiting => pull.waits_for_viewer(thread),
         }
     }
-
-    /// Those NextComment goes through while these are listed: never resolved ones.
-    fn stepped(self) -> Self {
-        match self {
-            ThreadsOf::Waiting => ThreadsOf::Waiting,
-            _ => ThreadsOf::Open,
-        }
-    }
 }
 
 /// A place in a pull request to go to once it is read.
@@ -375,7 +367,7 @@ impl DiffView {
                     });
                     match self.pr.refreshing || self.pr.partial {
                         true => Ok(()),
-                        false => self.refresh_pull(window, cx),
+                        false => self.refresh_asked(window, cx),
                     }
                 } else {
                     Err("it was deleted, or is not among those read".into())
@@ -436,6 +428,18 @@ impl DiffView {
         result
     }
 
+    /// Which threads of `pull` [`Self::step_comment`] goes through: those that wait for the user
+    /// while only they are listed and there is one, else every unresolved one.
+    fn stepped(&self, pull: &PullRequest, cx: &App) -> ThreadsOf {
+        let folded = crate::layout::folded(Section::Threads, cx);
+        let listed = self.pr.threads_open || self.pr.conversation && !folded;
+        let waits = |thread| ThreadsOf::Waiting.has(pull, thread);
+        match self.pr.threads_of {
+            ThreadsOf::Waiting if listed && pull.threads.iter().any(waits) => ThreadsOf::Waiting,
+            _ => ThreadsOf::Open,
+        }
+    }
+
     /// Goes to the unresolved thread `by` after the one last gone to, or after the cursor once
     /// it moved, in [`Self::threads_order`] across files and around its ends: of those that wait
     /// for the user while only they are listed (REVIEW-5).
@@ -444,14 +448,10 @@ impl DiffView {
             return;
         };
         let mut order = self.threads_order();
-        let stepped = self.pr.threads_of.stepped();
+        let stepped = self.stepped(pull, cx);
         order.retain(|&i| stepped.has(pull, &pull.threads[i]));
         if order.is_empty() {
-            let none = match stepped {
-                ThreadsOf::Waiting => "no comment waits for you",
-                _ => "no unresolved comments",
-            };
-            self.say_done(none, cx);
+            self.say_done("no unresolved comments", cx);
             return;
         }
         let shown = self.path().to_str().unwrap_or_default();
@@ -608,6 +608,15 @@ impl DiffView {
         h_flex().flex_none().gap_0p5().children(choices)
     }
 
+    /// Whether the panels list `thread`, number `i` of `pull`: one of those chosen, and one with
+    /// an open box in them, which would go with what is typed in it.
+    fn lists(&self, pull: &PullRequest, i: usize, thread: &ReviewThread) -> bool {
+        let replying = self.pr.reply_in_panel && self.pr.replying == Some(i);
+        let edited = (self.pr.editing.as_ref()).filter(|(_, in_panel)| *in_panel);
+        let editing = edited.is_some_and(|(id, _)| thread.comments.iter().any(|c| c.id == *id));
+        replying || editing || self.pr.threads_of.has(pull, thread)
+    }
+
     /// Thread `i` in the conversation panel's list: where it is, its state, and who started it,
     /// and while open there, its comments with Go to code, Reply, and Resolve.
     /// `under_file`: its file is named above it.
@@ -618,7 +627,7 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let pull = self.pull.as_ref()?;
-        let thread = (pull.threads.get(i)).filter(|t| self.pr.threads_of.has(pull, t))?;
+        let thread = (pull.threads.get(i)).filter(|t| self.lists(pull, i, t))?;
         let theme = cx.theme();
         let (muted, border, hover, warning, success, fg) = (
             theme.muted_foreground,
@@ -886,7 +895,7 @@ impl DiffView {
         pull: &PullRequest,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
-        let stepped = self.pr.threads_of.stepped();
+        let stepped = self.stepped(pull, cx);
         let any = pull.threads.iter().any(|t| stepped.has(pull, t));
         let context = Some(crate::DIFF_CONTEXT);
         let (previous, next) = match stepped {
@@ -954,11 +963,9 @@ impl DiffView {
             let path = pull.threads[i].path.as_str();
             if file != Some(path) {
                 file = Some(path);
-                let shown = pull
-                    .threads
-                    .iter()
-                    .filter(|t| t.path == path && of.has(pull, t))
-                    .count();
+                let listed = (pull.threads.iter().enumerate())
+                    .filter(|(i, t)| t.path == path && self.lists(pull, *i, t));
+                let shown = listed.count();
                 let theme = cx.theme();
                 rows.push(
                     h_flex()

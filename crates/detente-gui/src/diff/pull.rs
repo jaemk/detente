@@ -26,8 +26,32 @@ struct Asked {
     writes: u64,
     /// When it had seen the pull request change last.
     seen: Option<String>,
-    /// Whether reading it was held already ([`DiffView::holds_refresh`]): it was asked for.
-    held: bool,
+    /// What held reading it already: it was asked for all the same.
+    holding: Holding,
+}
+
+/// What a view is in the middle of that holds reading its pull request again: showing what was
+/// read would drop it, or may miss it.
+struct Holding {
+    /// The commits the diff is limited to, or is about to be.
+    range: Option<(String, Option<String>)>,
+    /// Whether a reply is written, a comment is, the title and description are, one of these is
+    /// being sent, and any write runs.
+    rest: [bool; 5],
+}
+
+impl Holding {
+    /// Whether something does.
+    fn any(&self) -> bool {
+        self.range.is_some() || self.rest.contains(&true)
+    }
+
+    /// Whether something does that did not `before`.
+    fn began_since(&self, before: &Holding) -> bool {
+        let limited = self.range.is_some() && self.range != before.range;
+        let mut rest = self.rest.iter().zip(before.rest);
+        limited || rest.any(|(now, before)| *now && !before)
+    }
 }
 
 /// What a [`DiffView`] keeps for its pull request; unused for other diffs.
@@ -523,7 +547,7 @@ impl DiffView {
     /// unless [`DiffView::holds_refresh`].
     pub(crate) fn read_finished_checks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pr.checks_told && !self.pr.refreshing && !self.holds_refresh() {
-            let _ = self.refresh_pull(window, cx);
+            self.read_again(window, cx);
         }
     }
 
@@ -584,37 +608,49 @@ impl DiffView {
             // A read that fails keeps the baseline from before this answer, so the next
             // check tries again.
             self.pr.updated_seen = Some(seen);
-            let _ = self.refresh_pull(window, cx);
+            self.read_again(window, cx);
+        }
+    }
+
+    /// What holds reading the pull request again now.
+    fn holding(&self) -> Holding {
+        let limiting = self.pr.limiting.as_ref().map(|to| to.range.clone());
+        let limited = self.pr.full_range.is_some();
+        Holding {
+            range: limiting.or_else(|| limited.then(|| (self.base.clone(), self.rev.clone()))),
+            rest: [
+                self.pr.replying.is_some(),
+                self.drafting.is_some(),
+                self.pr.editing_pull,
+                self.sending,
+                self.writing(),
+            ],
         }
     }
 
     /// Whether reading the pull request again now would drop something the user is in the
     /// middle of, or miss a write still running.
     pub(super) fn holds_refresh(&self) -> bool {
-        self.pr.full_range.is_some()
-            || self.pr.limiting.is_some()
-            || self.pr.replying.is_some()
-            || self.drafting.is_some()
-            || self.pr.editing_pull
-            || self.sending
-            || Rc::strong_count(&self.pr.writes) > 1
+        self.holding().any()
     }
 
-    /// Reads the pull request again, now or once nothing holds that.
+    /// Reads the pull request again, now or once nothing holds that: for all that changed it, or
+    /// found it changed.
     pub(super) fn read_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.holds_refresh() {
-            true => self.pr.held = true,
-            false => {
-                let _ = self.refresh_pull(window, cx);
-            }
+        if self.holds_refresh() {
+            self.pr.held = true;
+            // This drops nothing, and may be what changed: a merge queue, a deleted branch.
+            self.read_about(cx);
+            return;
         }
+        let _ = self.refresh_asked(window, cx);
     }
 
     /// Reads the pull request again when a held change (see [`DiffView::polled`]) is no
     /// longer held. Runs whenever the view changes.
     pub(super) fn release_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pr.held && !self.pr.refreshing && !self.holds_refresh() {
-            let _ = self.refresh_pull(window, cx);
+            self.read_again(window, cx);
         }
     }
 
@@ -623,7 +659,11 @@ impl DiffView {
     /// is read, while GitHub answers the rest, and one that is opening shows each as it comes:
     /// the overview, the diff, then the threads and timeline. When it cannot be read, the error
     /// is shown and the view stays as it was.
-    pub fn refresh_pull(
+    ///
+    /// Only for what the user does to have it read (Refresh, Try Again, a link to a comment that
+    /// is not among those read): it is read though something holds that, and a diff limited to
+    /// some commits then shows all the changes. Anything else calls [`DiffView::read_again`].
+    pub fn refresh_asked(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -636,7 +676,7 @@ impl DiffView {
         let named = format!("{}#{}", pull.repository, pull.number);
         self.pr.refreshing = true;
         self.pr.held = false;
-        let held = self.holds_refresh();
+        let holding = self.holding();
         let writes = self.pr.writes.get();
         // What this reads sets the baseline again (or, without it, the next check); a read
         // that fails keeps the old one, so the next check tries again.
@@ -712,8 +752,13 @@ impl DiffView {
                     Err(error)
                 }
             };
+            let asked = Asked {
+                writes,
+                seen,
+                holding,
+            };
             let _ = this.update_in(cx, |this, window, cx| {
-                this.refreshed(loaded, Asked { writes, seen, held }, window, cx)
+                this.refreshed(loaded, asked, window, cx)
             });
         })
         .detach();
@@ -725,7 +770,7 @@ impl DiffView {
     pub(crate) fn signed_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wanted = self.pr.sync_error.as_deref();
         if wanted.is_some_and(crate::sign_in::of_token) && !self.holds_refresh() {
-            let _ = self.refresh_pull(window, cx);
+            self.read_again(window, cx);
         }
         if let Some(card) = &self.pr.about {
             card.update(cx, |card, cx| card.signed_in(cx));
@@ -777,7 +822,7 @@ impl DiffView {
         .detach();
     }
 
-    /// Takes what [`DiffView::refresh_pull`] read, `asked` for when the view was so.
+    /// Takes what [`DiffView::refresh_asked`] read, `asked` for when the view was so.
     fn refreshed(
         &mut self,
         loaded: Result<(PullRequest, String, Read), String>,
@@ -785,7 +830,11 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Asked { writes, seen, held } = asked;
+        let Asked {
+            writes,
+            seen,
+            holding,
+        } = asked;
         self.pr.refreshing = false;
         cx.notify();
         let (pull, base, read) = match loaded {
@@ -814,9 +863,10 @@ impl DiffView {
         // A write ran meanwhile: what was read may be from before it, and would undo what the
         // view shows of it.
         let wrote = self.pr.writes.get() != writes;
+        // The user began something since, which showing it now would drop.
+        let began = self.pr.opening.is_none() && self.holding().began_since(&holding);
         if !wrote {
-            // The user began something since, which showing it now would drop.
-            if self.pr.opening.is_none() && !held && self.holds_refresh() {
+            if began {
                 self.pr.updated_seen = self.pr.updated_seen.take().or(seen);
                 self.pr.held = true;
                 if self.pull.as_ref() != Some(&pull) {
@@ -832,19 +882,19 @@ impl DiffView {
             let shown = (self.pull.clone()).filter(|shown| shown.head_oid == pull.head_oid);
             self.update_pull(shown.unwrap_or(pull), base, read, window, cx);
         }
-        // Read again once no write runs.
+        // Read again once no write runs, and what was begun since is done.
         self.pr.updated_seen = self.pr.updated_seen.take().or(seen);
-        match Rc::strong_count(&self.pr.writes) > 1 {
+        match began || self.writing() {
             true => self.pr.held = true,
             false => {
-                let _ = self.refresh_pull(window, cx);
+                let _ = self.refresh_asked(window, cx);
             }
         }
     }
 
     /// Shows `pull`, opened again in this view, diffed from `base` to its head, with what
     /// `read` read of that diff. When a write of this view still runs, it may be missing it:
-    /// the pull request is read again instead, or once nothing holds that (see
+    /// the pull request is read again instead, once nothing holds that (see
     /// [`DiffView::polled`]).
     pub fn reopen(
         &mut self,
@@ -854,14 +904,10 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if Rc::strong_count(&self.pr.writes) > 1 {
-            if self.holds_refresh() {
-                self.pr.held = true;
-                self.notice = Some(CHANGED.into());
-                cx.notify();
-            } else if !self.pr.refreshing {
-                self.refresh_pull(window, cx)?;
-            }
+        if self.writing() {
+            self.pr.held = true;
+            self.notice = Some(CHANGED.into());
+            cx.notify();
             return Ok(());
         }
         self.update_pull(pull, base, read, window, cx);
@@ -1900,7 +1946,7 @@ impl DiffView {
             .disabled(self.pr.refreshing)
             .tooltip("Read the pull request again (F5)")
             .on_click(cx.listener(|this, _, window, cx| {
-                let result = this.refresh_pull(window, cx);
+                let result = this.refresh_asked(window, cx);
                 this.report(result, cx);
             }));
         let edit = pull.can_edit.then(|| {

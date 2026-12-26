@@ -484,7 +484,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A comment, reply, or edit box of a diff that was scrolled out of view lost the keys, whose letters then ran
   as commands: `e` resolved a thread. So did one whose tab was left and come back to.
 - A comment box opened while a pull request was read again closed when that was done.
+- A pull request's diff limited to some commits, or to the changes since your review, went back to all the
+  changes when a label or a person was added or removed, a review dismissed, the branch pushed, or anything
+  in Actions done or refused. It stays, and what changed is read once all the changes show, or on Refresh.
 - Edit on a second comment dropped the unsaved edit of the first. It is refused until that is saved or canceled.
+- A thread resolved while only the unresolved ones are listed stays there until its reply or edit box closes.
+  The box went with it, and the pull request was not read again after.
 - Closing a tab with the last commit's message changed to amend it asks first.
 - A pull request is read again when merging it, or another of its actions, failed: the answer may have been lost.
 - Once a pull request was pushed to, the tab with its tests says so and runs them at the new head. Run again

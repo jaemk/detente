@@ -10,7 +10,7 @@ use super::{DiffView, changed};
 
 /// A range of a pull request's changes being read, to be shown ([`DiffView::limit`]).
 pub struct Limiting {
-    range: (String, Option<String>),
+    pub(super) range: (String, Option<String>),
     /// Dropped, it is given up.
     _reading: Task<()>,
 }

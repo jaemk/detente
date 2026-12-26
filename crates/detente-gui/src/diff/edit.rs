@@ -249,7 +249,11 @@ impl DiffView {
                 match result {
                     Ok(()) => {
                         this.pr.actions_open = false;
-                        let _ = this.refresh_pull(window, cx);
+                        // At once: reading it again takes a moment, and may be held.
+                        if let Some(pull) = this.pull.as_mut() {
+                            pull.base_ref.clone_from(&base);
+                        }
+                        this.read_again(window, cx);
                         // After the refresh, which clears the notice.
                         this.say_done(format!("the pull request's base is now {base}"), cx);
                     }

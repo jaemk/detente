@@ -135,9 +135,9 @@ impl Workspace {
         self.start_new_issue(window, cx)?;
         let form = self.new_issues.get(root).ok_or("no issue is written")?;
         let written = form.body.clone();
-        let by = author
-            .as_ref()
-            .map_or(String::new(), |by| format!(" by @{by}"));
+        let by = author.as_ref().map_or(String::new(), |by| {
+            format!(" by @{}", crate::chrome::login(by))
+        });
         let quoted = crate::comments::quoting(&written.read(cx).value(), body);
         let text = format!("{quoted}_Originally posted{by} in {url}_\n");
         crate::comments::fill(&written, text, window, cx);

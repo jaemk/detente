@@ -9,13 +9,14 @@ use std::time::Duration;
 use detente_core::command::{Command, Request, Target};
 use detente_core::diff::Row;
 use detente_core::github::{
-    Client, MergeMethod, MergeState, PullFile, PullRequest, PullState, Repository, RestMethod,
-    ReviewComment, ReviewThread, Side, Viewed,
+    Client, Event, MergeMethod, MergeState, PullFile, PullRequest, PullState, Repository,
+    RestMethod, ReviewComment, ReviewThread, Side, TimelineItem, Viewed,
 };
-use detente_gui::diff::{DiffView, Finish, GitHub, PullAction, Read};
+use detente_gui::diff::{DiffView, Finish, GitHub, PeopleChange, PullAction, Read};
 use detente_gui::instance::{self, Instance};
+use detente_gui::picker::Choice;
 use detente_gui::workspace::Workspace;
-use gpui::{Entity, Focusable as _, TestAppContext, VisualTestContext};
+use gpui::{Context, Entity, Focusable as _, TestAppContext, VisualTestContext, Window};
 use serde_json::{Value, json};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -747,7 +748,7 @@ fn what_is_begun_while_a_pull_request_is_read_again_is_not_dropped(cx: &mut Test
         diff.update(cx, |d, cx| {
             let a = d.files.iter().position(|f| f.path == Path::new("a.rs"));
             d.select(a.unwrap(), window, cx);
-            d.refresh_pull(window, cx).unwrap();
+            d.refresh_asked(window, cx).unwrap();
             d.scroll_to_line(2, window, cx).unwrap();
             d.open_draft(window, cx).unwrap();
         })
@@ -766,6 +767,146 @@ fn what_is_begun_while_a_pull_request_is_read_again_is_not_dropped(cx: &mut Test
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.close_draft(window, cx)));
     vcx.run_until_parked();
     assert_eq!(title(vcx), "Newer");
+}
+
+#[gpui::test]
+fn a_diff_limited_to_commits_stays_so_until_the_user_asks_for_more(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (mut pull, base) = repository(d);
+    let first = pull.head_oid.clone();
+    std::fs::write(d.join("b.rs"), "b3\n").unwrap();
+    git(d, &["commit", "-qam", "again"]);
+    pull.head_oid = git(d, &["rev-parse", "HEAD"]);
+    pull.can_edit = true;
+    pull.timeline = vec![TimelineItem {
+        at: "2026-12-01T00:00:00Z".into(),
+        actor: Some("them".into()),
+        event: Event::Review {
+            id: "R_1".into(),
+            state: "approved".into(),
+            body: String::new(),
+            url: String::new(),
+            can_edit: false,
+            hiding: Default::default(),
+            reactions: vec![],
+        },
+    }];
+    let (base_oid, head) = (base.clone(), pull.head_oid.clone());
+    github(cx, move |query, vars| {
+        if query.contains("mutation") {
+            let refused = query.contains("mergePullRequest") || vars["labels"] == json!(["L_no"]);
+            return refused.then(|| json!({"data": {}, "errors": [{"message": "no"}]}));
+        }
+        Some(json!({"data": {"repository": {"pullRequest": {
+            "id": "PR_12", "number": 12, "title": "Newer", "body": "", "url": "u",
+            "state": "OPEN", "isDraft": false, "author": {"login": "them"},
+            "baseRefName": "main", "headRefName": "fix", "updatedAt": "t",
+            "baseRefOid": base_oid, "headRefOid": head, "additions": 1, "deletions": 1,
+            "files": {"pageInfo": {"hasNextPage": false}, "nodes": [
+                {"path": "a.rs", "additions": 1, "deletions": 1, "viewerViewedState": "UNVIEWED"}]},
+        }}}}))
+    });
+    let part = (first, pull.head_oid.clone());
+    let (diff, vcx) = open(cx, d, pull, base);
+    // Does something to the view, then says whether the diff is limited, and the title shown.
+    type Does<'a> = &'a dyn Fn(&mut DiffView, &mut Window, &mut Context<DiffView>);
+    let after = |vcx: &mut VisualTestContext, does: Does| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| does(d, window, cx)));
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            let title = d.pull.as_ref().unwrap().title.clone();
+            (d.pr.full_range.is_some(), title)
+        })
+    };
+    let limit: Does = &|d, window, cx| d.limit(Some(part.clone()), window, cx).unwrap();
+    let all: Does = &|d, window, cx| d.limit(None, window, cx).unwrap();
+    let (limited, whole) = ((true, "Fix".to_owned()), (false, "Newer".to_owned()));
+    assert_eq!(after(vcx, limit), limited);
+
+    // What is done shows at once, and what is refused goes back, without a read that would drop
+    // the range.
+    let label = |id: &str| PeopleChange::Label {
+        label: Choice {
+            id: id.into(),
+            name: id.into(),
+            color: None,
+        },
+        add: true,
+    };
+    let labels = |vcx: &mut VisualTestContext| -> Vec<String> {
+        vcx.update(|_, cx| {
+            let labels = &diff.read(cx).pull.as_ref().unwrap().labels;
+            labels.iter().map(|label| label.id.clone()).collect()
+        })
+    };
+    let add = after(vcx, &|d, window, cx| {
+        d.change_people(label("L_1"), window, cx).unwrap()
+    });
+    assert_eq!((add, labels(vcx)), (limited.clone(), vec!["L_1".into()]));
+    let refused = after(vcx, &|d, window, cx| {
+        for id in ["L_no", "L_2"] {
+            d.change_people(label(id), window, cx).unwrap();
+        }
+    });
+    let two = vec!["L_1".to_owned(), "L_2".into()];
+    assert_eq!((refused, labels(vcx)), (limited.clone(), two));
+    let why = error(vcx, &diff).unwrap();
+    assert!(why.starts_with("could not change the labels"), "{why}");
+    let dismissed = after(vcx, &|d, window, cx| {
+        d.ask_dismiss(Some("R_1"), window, cx);
+        d.pr.dismiss_why.update(cx, |why, cx| {
+            why.set_value("Fixed since", window, cx);
+        });
+        d.dismiss_review(window, cx).unwrap();
+    });
+    assert_eq!(dismissed, limited);
+    let changed = after(vcx, &|d, window, cx| {
+        d.ask_base(Some("next".into()), cx);
+        d.change_base(window, cx).unwrap();
+    });
+    assert_eq!(changed, limited);
+    for action in [PullAction::Merge(MergeMethod::Squash), PullAction::Close] {
+        let acted = after(vcx, &|d, window, cx| {
+            d.pull_action(action, window, cx).unwrap()
+        });
+        assert_eq!(acted, limited, "{action:?}");
+    }
+    vcx.update(|_, cx| {
+        let pull = diff.read(cx).pull.as_ref().unwrap();
+        assert_eq!(
+            (&*pull.base_ref, pull.state),
+            ("next", PullState::Closed),
+            "shown at once"
+        );
+        let Event::Review { state, .. } = &pull.timeline[0].event else {
+            panic!("no review");
+        };
+        assert_eq!(state, "dismissed");
+    });
+    // All that is read once all the changes show, or once the user asks for it.
+    assert_eq!(after(vcx, all), whole);
+    assert!(after(vcx, limit).0);
+    assert_eq!(
+        after(vcx, &|d, window, cx| d.refresh_asked(window, cx).unwrap()),
+        whole
+    );
+
+    // Limited while it is read, with a write that has it read once more, it stays too.
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, _| {
+            d.pull.as_mut().unwrap().title = "Fix".into();
+        })
+    });
+    let meanwhile = after(vcx, &|d, window, cx| {
+        d.refresh_asked(window, cx).unwrap();
+        d.set_viewed(Path::new("a.rs"), true, cx).unwrap();
+        d.limit(Some(part.clone()), window, cx).unwrap();
+    });
+    assert_eq!(meanwhile, limited);
+    assert_eq!(after(vcx, all), whole);
 }
 
 #[gpui::test]

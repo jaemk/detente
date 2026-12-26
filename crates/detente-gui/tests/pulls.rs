@@ -14,7 +14,7 @@ use detente_core::github::{
 };
 use detente_core::resolution::{Choice, State};
 use detente_core::settings::Settings;
-use detente_gui::diff::{GitHub, Item, PeopleChange, PullAction, new_thread};
+use detente_gui::diff::{GitHub, Item, PeopleChange, PullAction, ThreadsOf, new_thread};
 use detente_gui::instance::{Instance, WorkspaceWindow};
 use detente_gui::picker;
 use gpui::{
@@ -2205,6 +2205,12 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
         id: "U_cy".into(),
         login: "cy".into(),
     }];
+    pull.reviewers = vec![Reviewer {
+        name: "ann (Ann Lee)".into(),
+        state: None,
+        user_id: Some("U_ann".into()),
+        still_against: false,
+    }];
     run(
         cx,
         Command::OpenPr {
@@ -2233,6 +2239,10 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
             body["variables"].clone(),
         )
     };
+
+    // GitHub takes the login alone of one who gave a name.
+    click(vcx, "unrequest-U_ann");
+    assert_eq!(last(&sent).1, json!({"reviewers": ["ann"]}));
 
     // The author is not offered as a reviewer, and those GitHub suggests are first; typing asks
     // GitHub for those who match.
@@ -4028,6 +4038,9 @@ fn a_review_is_dismissed_with_a_reason_by_those_who_can_write(cx: &mut TestAppCo
     let error =
         |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).pr.sync_error.clone());
     click(vcx, "dismiss-1");
+    click(vcx, "cancel-dismiss");
+    assert!(vcx.debug_bounds("dismiss-review").is_none());
+    click(vcx, "dismiss-1");
     let dismissed = vcx.update(|window, cx| diff.update(cx, |d, cx| d.dismiss_review(window, cx)));
     assert_eq!(dismissed, Err("say why the review is dismissed".into()));
 
@@ -4044,11 +4057,8 @@ fn a_review_is_dismissed_with_a_reason_by_those_who_can_write(cx: &mut TestAppCo
     assert!(vcx.debug_bounds("dismiss-review").is_none());
     let one = json!({"review": "R_1", "why": "Fixed since"});
     assert_eq!(*sent.lock().unwrap(), [one.clone(), one]);
-
-    click(vcx, "dismiss-1");
-    click(vcx, "cancel-dismiss");
-    assert!(vcx.debug_bounds("dismiss-review").is_none());
-    assert_eq!(sent.lock().unwrap().len(), 2);
+    let again = vcx.debug_bounds("dismiss-1");
+    assert!(again.is_none(), "it is dismissed, also before it is read");
 }
 
 #[gpui::test]
@@ -6628,7 +6638,7 @@ fn a_comment_is_linked_to_and_quoted_in_a_new_issue(cx: &mut TestAppContext) {
     let said = "https://github.com/o/n/pull/1#issuecomment-3";
     pull.timeline = vec![TimelineItem {
         at: "2026-12-01T00:00:00Z".into(),
-        actor: Some("ann".into()),
+        actor: Some("ann (Ann Lee)".into()),
         event: Event::Comment {
             id: "IC_1".into(),
             body: "It fails\n\ntwice".into(),
@@ -6684,7 +6694,7 @@ fn a_comment_is_linked_to_and_quoted_in_a_new_issue(cx: &mut TestAppContext) {
     menu(vcx, "comment-0-0", "down enter");
     assert_eq!(copied(vcx).as_deref(), Some(asked));
 
-    // The new issue quotes it, and its title has the keys.
+    // The new issue quotes it over the login of who wrote it, and its title has the keys.
     menu(vcx, "timeline-item-0", "down down enter");
     let quoted = format!("> It fails\n>\n> twice\n\n_Originally posted by @ann in {said}_\n");
     vcx.simulate_input("Twice");
@@ -6754,8 +6764,15 @@ fn threads_that_wait_for_the_user_are_listed_and_stepped_through(cx: &mut TestAp
     click(vcx, "conversation-waiting");
     assert_eq!(listed(vcx), [0]);
     vcx.update(|window, cx| diff.read(cx).focus_handle(cx).focus(window, cx));
-    // Only b.rs has one: F6 stays there.
+    // Only b.rs has one: F6 stays there, until they are no longer listed.
     assert_eq!([step(vcx), step(vcx)], ["b.rs", "b.rs"]);
+    let show = |vcx: &mut VisualTestContext, open: bool| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(open, window, cx)))
+    };
+    show(vcx, false);
+    assert_eq!([step(vcx), step(vcx), step(vcx)], ["a.rs", "a.rs", "b.rs"]);
+    show(vcx, true);
+    vcx.run_until_parked();
     click(vcx, "conversation-open");
     assert_eq!(listed(vcx), [0, 1, 2]);
     assert_eq!([step(vcx), step(vcx)], ["a.rs", "a.rs"]);
@@ -6765,21 +6782,51 @@ fn threads_that_wait_for_the_user_are_listed_and_stepped_through(cx: &mut TestAp
         vcx.update(|window, cx| diff.read(cx).focus_handle(cx).focus(window, cx));
         vcx.dispatch_action(detente_gui::ToggleWaitingThreads);
     };
-    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(false, window, cx)));
+    show(vcx, false);
     toggle(vcx);
     assert_eq!(listed(vcx), [0]);
     assert!(vcx.debug_bounds("threads").is_some());
-    // Answered, none waits any more, and it says so.
-    let notice = vcx.update(|window, cx| {
-        diff.update(cx, |d, cx| {
-            let threads = &mut d.pull.as_mut().unwrap().threads;
-            threads[0].comments[1].author = Some("me".into());
-            d.step_comment(1, window, cx);
-            d.notice.clone()
+    // Answered, none waits any more: F6 goes through the unresolved ones.
+    let change = |vcx: &mut VisualTestContext, what: &dyn Fn(&mut Vec<ReviewThread>)| {
+        vcx.update(|_, cx| {
+            diff.update(cx, |d, cx| {
+                what(&mut d.pull.as_mut().unwrap().threads);
+                cx.notify();
+            })
         })
+    };
+    change(vcx, &|threads| {
+        threads[0].comments[1].author = Some("me".into())
     });
-    assert_eq!(notice.as_deref(), Some("no comment waits for you"));
     assert_eq!(listed(vcx), [0; 0]);
+    assert_eq!([step(vcx), step(vcx)], ["b.rs", "a.rs"]);
     toggle(vcx);
     assert_eq!(listed(vcx), [0, 1, 2, 3]);
+
+    // One with a reply or an edit typed in the list stays there, whatever is listed.
+    let reply = |vcx: &mut VisualTestContext, to: Option<usize>| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_panel_reply(to, window, cx)))
+            .unwrap();
+        vcx.run_until_parked();
+    };
+    reply(vcx, Some(1));
+    vcx.simulate_input("fixed");
+    click(vcx, "threads-open");
+    change(vcx, &|threads| threads[1].resolved = true);
+    assert_eq!(listed(vcx), [0, 1, 2]);
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.list_threads_of(ThreadsOf::Waiting, cx)));
+    assert_eq!(listed(vcx), [1]);
+    vcx.simulate_input(" it");
+    let written = vcx.update(|_, cx| diff.read(cx).reply_text(cx));
+    assert_eq!(written, "fixed it");
+    reply(vcx, None);
+    assert_eq!(listed(vcx), [0; 0]);
+    let edit = |vcx: &mut VisualTestContext, id: Option<&str>| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.edit_comment(id, true, window, cx)))
+            .unwrap();
+    };
+    edit(vcx, Some("C_done"));
+    assert_eq!(listed(vcx), [3]);
+    edit(vcx, None);
+    assert_eq!(listed(vcx), [0; 0]);
 }

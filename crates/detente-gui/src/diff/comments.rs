@@ -359,8 +359,16 @@ impl DiffView {
                         if this.pr.dismissing.as_ref() == Some(&id) {
                             this.ask_dismiss(None, window, cx);
                         }
-                        let result = this.refresh_pull(window, cx);
-                        this.report(result, cx);
+                        // At once: reading it again takes a moment, and may be held.
+                        let timeline = this.pull.iter_mut().flat_map(|pull| &mut pull.timeline);
+                        for item in timeline {
+                            if let Event::Review { id: of, state, .. } = &mut item.event
+                                && *of == id
+                            {
+                                *state = "dismissed".into();
+                            }
+                        }
+                        this.read_again(window, cx);
                     }
                     Err(error) => {
                         this.pr.sync_error = Some(format!("could not dismiss the review: {error}"));

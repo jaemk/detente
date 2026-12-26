@@ -53,7 +53,7 @@ impl DiffView {
             Some(base) => view.show_copy(base, window, cx),
             None => view.find_copy(window, cx),
         }
-        let _ = view.refresh_pull(window, cx);
+        view.read_again(window, cx);
         // After the refresh, which clears the notice.
         view.take_unsent(window, cx);
         view
@@ -93,7 +93,7 @@ impl DiffView {
             record_viewed(pull, cx);
         }
         if !self.pr.refreshing && !self.holds_refresh() {
-            let _ = self.refresh_pull(window, cx);
+            self.read_again(window, cx);
         }
     }
 
@@ -237,7 +237,7 @@ impl DiffView {
                 .small()
                 .label("Try Again")
                 .on_click(cx.listener(|this, _, window, cx| {
-                    let result = this.refresh_pull(window, cx);
+                    let result = this.refresh_asked(window, cx);
                     this.report(result, cx);
                 }));
             return Some(
