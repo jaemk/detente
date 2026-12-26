@@ -205,6 +205,13 @@ pub fn language_of(path: &Path) -> Option<(&'static Language, &'static str)> {
     })
 }
 
+/// The name of the program `command` runs, without its directory.
+pub fn program(command: &[String]) -> String {
+    let program = command.first().map_or("", String::as_str);
+    (Path::new(program).file_name())
+        .map_or(program.into(), |name| name.to_string_lossy().into_owned())
+}
+
 /// Whether `program` can be run: a path to a file, or a name found in a `PATH` directory.
 pub fn on_path(program: &str) -> bool {
     if Path::new(program).components().count() > 1 {
@@ -221,7 +228,27 @@ const START_TIMEOUT: Duration = Duration::from_secs(20);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// What a request is answered with: its result, or the error the server answered with.
-type Reply = Result<Value, String>;
+type Reply = Result<Value, Refused>;
+
+/// An error a server answers a request with.
+struct Refused {
+    code: i64,
+    message: String,
+}
+
+impl From<String> for Refused {
+    /// An error of this side's, which has no code.
+    fn from(message: String) -> Self {
+        Refused { code: 0, message }
+    }
+}
+
+/// The code of the error that says a file changed while the server worked on the answer: it has
+/// one when it is asked again.
+const CONTENT_MODIFIED: i64 = -32801;
+
+/// How long a request answered with [`CONTENT_MODIFIED`] waits before each time it is made again.
+const ASK_AGAIN: [Duration; 2] = [Duration::from_millis(50), Duration::from_millis(250)];
 
 /// What is to be written to a server. One thread writes it, so that nobody who sends something
 /// waits for a server that does not read.
@@ -250,6 +277,8 @@ struct Shared {
     closed: AtomicBool,
     /// The last line of the server's log (its standard error).
     logged: Mutex<String>,
+    /// The last line of its log that is an error of a program it ran, as cargo writes them.
+    error: Mutex<Option<String>>,
     /// The workspace folders, for `workspace/workspaceFolders`.
     folders: Value,
     /// The diagnostics the server last published for each file, by its path as published.
@@ -260,6 +289,30 @@ struct Shared {
     settings: Value,
     /// The work the server said it began and has not ended, oldest first.
     progress: Mutex<Vec<Work>>,
+    status: Mutex<Status>,
+}
+
+/// What a server last said of itself as a whole (`experimental/serverStatus`), which few do.
+#[derive(Default)]
+struct Status {
+    trouble: Option<Trouble>,
+    /// Whether it has not read the whole work tree yet.
+    loading: bool,
+}
+
+/// Why a server that runs can not do its work, or not all of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Trouble {
+    /// Whether it is an error, else a warning.
+    pub error: bool,
+    pub message: String,
+}
+
+impl Trouble {
+    /// The first line of the message.
+    pub fn line(&self) -> &str {
+        self.message.lines().next().unwrap_or_default()
+    }
 }
 
 /// Work a server reports the progress of.
@@ -318,7 +371,7 @@ impl Shared {
         self.closed.store(true, Ordering::SeqCst);
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         for (_, waiting) in pending.drain() {
-            let _ = waiting.send(Err(STOPPED.into()));
+            let _ = waiting.send(Err(STOPPED.to_owned().into()));
         }
         drop(pending);
         let mut outbox = self.outbox.lock().unwrap_or_else(|e| e.into_inner());
@@ -336,8 +389,25 @@ impl Shared {
         }
     }
 
-    /// Sends request `method` and waits up to `timeout` for its result.
+    /// Sends request `method` and waits up to `timeout` for its result. One that a file changed
+    /// under is made again.
     fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        let until = Instant::now() + timeout;
+        let mut again = ASK_AGAIN.into_iter();
+        loop {
+            let refused = match self.ask(method, params.clone(), until - Instant::now()) {
+                Ok(result) => return Ok(result),
+                Err(refused) => refused,
+            };
+            match again.next().filter(|_| refused.code == CONTENT_MODIFIED) {
+                Some(wait) if Instant::now() + wait < until => std::thread::sleep(wait),
+                _ => return Err(refused.message),
+            }
+        }
+    }
+
+    /// Sends request `method` once and waits up to `timeout` for its answer.
+    fn ask(&self, method: &str, params: Value, timeout: Duration) -> Reply {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = mpsc::channel();
         let pending = || self.pending.lock().unwrap_or_else(|e| e.into_inner());
@@ -345,23 +415,22 @@ impl Shared {
         // Checked after waiting is noted, so a server stopping meanwhile is not missed.
         let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
         let sent = match self.closed.load(Ordering::SeqCst) {
-            true => Err(STOPPED.into()),
+            true => Err(STOPPED.to_owned()),
             false => self.send(message),
         };
         if let Err(error) = sent {
             pending().remove(&id);
-            return Err(error);
+            return Err(error.into());
         }
         match rx.recv_timeout(timeout) {
             Ok(reply) => reply,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 pending().remove(&id);
                 let _ = self.notify("$/cancelRequest", json!({"id": id}));
-                Err(format!(
-                    "the language server did not answer {method} in time"
-                ))
+                let error = format!("the language server did not answer {method} in time");
+                Err(error.into())
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(STOPPED.into()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(STOPPED.to_owned().into()),
         }
     }
 
@@ -392,6 +461,24 @@ impl Shared {
             Some("end") => progress.retain(|w| w.token != *token),
             _ => {}
         }
+    }
+
+    /// Keeps what an `experimental/serverStatus` notification says of the server.
+    fn say_status(&self, params: &Value) {
+        let text = |key| params.get(key).and_then(Value::as_str);
+        let error = match text("health") {
+            Some("error") => Some(true),
+            Some("warning") => Some(false),
+            _ => None,
+        };
+        let message = text("message").unwrap_or("something is wrong, it does not say what");
+        *self.status.lock().unwrap_or_else(|e| e.into_inner()) = Status {
+            trouble: error.map(|error| Trouble {
+                error,
+                message: message.trim().to_owned(),
+            }),
+            loading: params.get("quiescent") == Some(&Value::Bool(false)),
+        };
     }
 
     /// Answers a request the server made of the client.
@@ -459,9 +546,13 @@ fn read_message(reader: &mut impl BufRead) -> Option<Value> {
 /// How long the end of a stopped server's log is waited for.
 const LOG_TIMEOUT: Duration = Duration::from_millis(100);
 
-/// Reads the server's log so that its pipe never fills, keeping the last line.
+/// Reads the server's log so that its pipe never fills, keeping the last line and the last error.
 fn log_loop(log: impl Read, shared: &Shared) {
     for line in BufReader::new(log).lines().map_while(Result::ok) {
+        if line.starts_with("error") {
+            let mut error = shared.error.lock().unwrap_or_else(|e| e.into_inner());
+            *error = Some(line.trim().to_owned());
+        }
         if !line.trim().is_empty() {
             let mut logged = shared.logged.lock().unwrap_or_else(|e| e.into_inner());
             *logged = line.trim().to_owned();
@@ -484,11 +575,12 @@ fn read_loop(reader: impl Read, shared: Arc<Shared>, logging: mpsc::Receiver<()>
                 });
                 if let Some(waiting) = waiting {
                     let reply = match message.get("error") {
-                        Some(error) => Err(error
-                            .get("message")
-                            .and_then(Value::as_str)
-                            .unwrap_or("the language server answered with an error")
-                            .to_owned()),
+                        Some(error) => Err(Refused {
+                            code: error.get("code").and_then(Value::as_i64).unwrap_or(0),
+                            message: (error.get("message").and_then(Value::as_str))
+                                .unwrap_or("the language server answered with an error")
+                                .to_owned(),
+                        }),
                         None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
                     };
                     let _ = waiting.send(reply);
@@ -512,6 +604,11 @@ fn read_loop(reader: impl Read, shared: Arc<Shared>, logging: mpsc::Receiver<()>
             (None, Some("$/progress")) => {
                 if let Some(params) = message.get("params") {
                     shared.progress(params);
+                }
+            }
+            (None, Some("experimental/serverStatus")) => {
+                if let Some(params) = message.get("params") {
+                    shared.say_status(params);
                 }
             }
             // Other notifications (log messages) are not shown.
@@ -656,11 +753,13 @@ impl Client {
             pending: Mutex::default(),
             closed: AtomicBool::new(false),
             logged: Mutex::default(),
+            error: Mutex::default(),
             folders: folders.clone(),
             diagnostics: Mutex::default(),
             published: AtomicU64::new(0),
             settings: settings.clone(),
             progress: Mutex::default(),
+            status: Mutex::default(),
         });
         let log = child.as_mut().and_then(|child| child.stderr.take());
         let mut client = Client {
@@ -725,6 +824,7 @@ impl Client {
                     // declares it does. Changes are sent all the same, for those that do not.
                 },
                 "window": {"workDoneProgress": true},
+                "experimental": {"serverStatusNotification": true},
             },
         });
         if !settings.is_null() {
@@ -874,14 +974,29 @@ impl Client {
         self.work(|work| !work.title.starts_with("cargo "))
     }
 
-    /// The oldest work not finished that is `of`.
+    /// The oldest work not finished that is `of`, else that the server says it is not ready.
     fn work(&self, of: impl Fn(&&Work) -> bool) -> Option<String> {
         let progress = self.shared.progress.lock();
         let progress = progress.unwrap_or_else(|e| e.into_inner());
-        progress.iter().find(of).map(|work| match &work.message {
+        let work = progress.iter().find(of).map(|work| match &work.message {
             Some(message) => format!("{}: {message}", work.title),
             None => work.title.clone(),
-        })
+        });
+        let status = self.shared.status.lock();
+        let loading = status.unwrap_or_else(|e| e.into_inner()).loading;
+        work.or_else(|| loading.then(|| "loading".into()))
+    }
+
+    /// What the server says is wrong with it. An error has under it what the program it ran
+    /// wrote, which rust-analyzer names in its log alone.
+    pub fn trouble(&self) -> Option<Trouble> {
+        let status = self.shared.status.lock();
+        let mut trouble = (status.unwrap_or_else(|e| e.into_inner()).trouble).clone()?;
+        let error = self.shared.error.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(error) = error.as_ref().filter(|_| trouble.error) {
+            trouble.message += &format!("\n{error}");
+        }
+        Some(trouble)
     }
 
     /// Sends request `method` and waits up to `timeout` for its result.
@@ -1691,6 +1806,8 @@ pub enum State {
     /// Running, and reporting work it has not finished, as it names it.
     Busy(String),
     Ready,
+    /// Running, and not able to do all of its work.
+    Troubled(Trouble),
     /// It did not start, and why.
     Failed(String),
     /// It ran, and stopped, with the last line of its log.
@@ -1940,7 +2057,11 @@ impl Servers {
                     false => State::Stopped(logged),
                 }
             }
-            Some(Ok(client)) => client.busy().map_or(State::Ready, State::Busy),
+            Some(Ok(client)) => match (client.busy(), client.trouble()) {
+                (Some(work), _) => State::Busy(work),
+                (None, Some(trouble)) => State::Troubled(trouble),
+                (None, None) => State::Ready,
+            },
         }
     }
 
@@ -1996,12 +2117,18 @@ impl Servers {
 
     /// The running servers of the work tree at `root`.
     pub fn clients(&self, root: &Path) -> Vec<Arc<Client>> {
+        let named = self.named_clients(root).into_iter();
+        named.map(|(_, client)| client).collect()
+    }
+
+    /// [`Servers::clients`], each with the name of its program.
+    pub fn named_clients(&self, root: &Path) -> Vec<(String, Arc<Client>)> {
         let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
-        running
-            .iter()
-            .filter(|((r, _), _)| r == root)
-            .filter_map(|(_, slot)| slot.get()?.as_ref().ok().cloned())
-            .filter(|client| !client.stopped())
+        (running.iter().filter(|((r, _), _)| r == root))
+            .filter_map(|((_, command), slot)| {
+                let client = slot.get()?.as_ref().ok().filter(|c| !c.stopped())?;
+                Some((program(command), client.clone()))
+            })
             .collect()
     }
 

@@ -208,7 +208,7 @@ Problems (errors and warnings) are underlined as you edit, in files and in work 
 | `f8`, `shift-f8` | go to the next or previous problem, across files (in a diff `alt-f8`, `alt-shift-f8`) |
 | `secondary-shift-m` | list the problems of the work tree, by file |
 
-The status bar names the server and says whether it is starting, busy (e.g. indexing), running, failed, or stopped. Click it, or View > Restart Language Server, to start another. While a server starts or indexes, or when it has found nothing within 5 seconds, definitions and references are searched for by name. One that stops is started again, at most 3 times in 5 minutes. Servers run until the app quits and see unsaved edits.
+The status bar names the server and says whether it is starting, busy (e.g. indexing), running, in trouble (e.g. rust-analyzer could not load the project), failed, or stopped. Click it, or View > Restart Language Server, to start another. While a server starts or indexes, or when it has found nothing within 5 seconds, definitions and references are searched for by name. One that stops is started again, at most 3 times in 5 minutes. Servers run until the app quits and see unsaved edits.
 
 ## Highlights and annotations
 

@@ -21,11 +21,19 @@ pub(crate) fn state_chip(program: &str, state: &State, cx: &App) -> Option<State
         State::Starting => (color, format!("{program} starting")),
         State::Busy(what) => (color, format!("{program}: {what}")),
         State::Ready => (color, program.to_owned()),
+        State::Troubled(trouble) => {
+            let color = match trouble.error {
+                true => theme.danger,
+                false => theme.warning,
+            };
+            (color, format!("{program}: {}", trouble.line()))
+        }
         State::Failed(_) => (theme.warning, format!("{program} failed")),
         State::Stopped(_) => (theme.warning, format!("{program} stopped")),
     };
     let whole = match state {
         State::Failed(why) | State::Stopped(why) if !why.is_empty() => why.clone(),
+        State::Troubled(trouble) => trouble.message.clone(),
         _ => text.clone(),
     };
     let chip = div()

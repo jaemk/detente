@@ -33,9 +33,10 @@ impl Received {
 /// `encoding` (`utf-8` or `utf-16`). The fake answers `initialize` (with what `answer` gives
 /// for it, when that names `capabilities`), asks the client for its
 /// configuration once initialized, and answers other requests with `answer` given the method
-/// and parameters, or not at all when it gives `None`; `exit` or a closed pipe ends it. It
-/// gives `answer` the client's notifications too: an answer to one that names a `method` is
-/// sent as a notification of the server's (`publishDiagnostics`).
+/// and parameters: with an `error` when that names one, or not at all when it gives `None`.
+/// `exit` or a closed pipe ends it. It gives `answer` the client's notifications too: an answer
+/// to one that names a `method` is sent as a notification of the server's
+/// (`publishDiagnostics`).
 pub fn client(
     root: &Path,
     encoding: &'static str,
@@ -95,7 +96,10 @@ pub fn configured(
                     }
                     (method, Some(id)) if !method.is_empty() => {
                         if let Some(result) = answer(method, &params) {
-                            send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+                            send(match result.get("error") {
+                                Some(error) => json!({"jsonrpc": "2.0", "id": id, "error": error}),
+                                None => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+                            });
                         }
                     }
                     (method, None) if !method.is_empty() => {

@@ -2885,7 +2885,10 @@ impl DiffView {
         match next {
             Some(&row) => self.jump_to(row..row + 1, window, cx),
             None => {
-                self.status = Some("no problems in this file".into());
+                self.status = Some(match self.server_root(cx) {
+                    Some(root) => crate::lsp::no_problems(&root, " in this file", cx),
+                    None => crate::lsp::NONE_READS.into(),
+                });
                 cx.notify();
             }
         }

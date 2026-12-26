@@ -2384,9 +2384,8 @@ impl Workspace {
             None => (repo.root().to_owned(), None),
         };
         let status = match crate::lsp::problems(&root, cx) {
-            None => "no language server is running".to_owned(),
-            Some(problems) if problems.is_empty() => "no problems".to_owned(),
-            Some(problems) => {
+            Err(why) => why,
+            Ok(problems) => {
                 let first = problems[0].location.clone();
                 match self.show(repo, rev, first, None, window, cx) {
                     Ok(view) => {

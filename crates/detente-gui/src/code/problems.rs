@@ -163,33 +163,36 @@ impl CodeView {
         }
     }
 
-    /// The problems of the job's log shown, else those the revision's language servers published.
-    fn problems_here(&self, cx: &App) -> Result<Vec<Problem>, &'static str> {
+    /// The problems of the job's log shown, else those the revision's language servers published,
+    /// with what is wrong with one of the servers. Or why there are none.
+    fn problems_here(&self, cx: &App) -> Result<(Vec<Problem>, Option<String>), String> {
         if let Some(problems) = self.log_problems(cx) {
-            return Ok(problems);
+            return match problems.is_empty() {
+                true => Err("no problems".into()),
+                false => Ok((problems, None)),
+            };
         }
-        let root = (self.server_root(cx)).ok_or("no language server reads this revision")?;
-        crate::lsp::problems(&root, cx).ok_or("no language server is running")
+        let root = (self.server_root(cx)).ok_or(crate::lsp::NONE_READS)?;
+        let problems = crate::lsp::problems(&root, cx)?;
+        Ok((problems, crate::lsp::trouble(&root, cx)))
     }
 
     /// Lists the diagnostics the revision's language servers published in the picker, each
     /// with its severity and message (NAVIGA-10).
     pub fn show_problems(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let problems = match self.problems_here(cx) {
-            Ok(problems) => problems,
+        let (problems, trouble) = match self.problems_here(cx) {
+            Ok(found) => found,
             Err(why) => {
-                self.status = why.into();
+                self.status = why;
                 cx.notify();
                 return;
             }
         };
-        if problems.is_empty() {
-            self.status = "no problems".into();
-            cx.notify();
-            return;
-        }
         let labels: Vec<String> = problems.iter().map(crate::lsp::problem_label).collect();
-        let title = crate::lsp::problem_counts(&problems);
+        let mut title = crate::lsp::problem_counts(&problems);
+        if let Some(trouble) = trouble {
+            title += &format!(" ({trouble})");
+        }
         self.close_find();
         self.found_query.clear();
         let severities = problems.iter().map(|p| p.severity).collect();
@@ -207,9 +210,9 @@ impl CodeView {
     /// what else they published.
     pub fn step_problem(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let problems = match self.problems_here(cx) {
-            Ok(problems) => problems,
+            Ok((problems, _)) => problems,
             Err(why) => {
-                self.status = why.into();
+                self.status = why;
                 cx.notify();
                 return;
             }
@@ -217,8 +220,6 @@ impl CodeView {
         let here = self.here(cx);
         let places: Vec<&Location> = worst(&problems).iter().map(|p| &p.location).collect();
         let Some(to) = step(&places, &here, forward) else {
-            self.status = "no problems".into();
-            cx.notify();
             return;
         };
         let (at, of, to) = (to + 1, places.len(), places[to].clone());

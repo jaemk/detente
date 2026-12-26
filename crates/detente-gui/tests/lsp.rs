@@ -1723,6 +1723,70 @@ fn problems_need_a_running_server(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn a_server_in_trouble_is_said_and_not_that_there_are_no_problems(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let (servers, _) = fakes(|root, method| {
+        let says = |health: &str, quiescent: bool| {
+            json!({
+                "method": "experimental/serverStatus",
+                "params": {"health": health, "quiescent": quiescent, "message": "It broke.\nHere."},
+            })
+        };
+        match method {
+            "a/load" => says("ok", false),
+            "a/break" => says("error", true),
+            "a/mend" => says("ok", true),
+            "a/check" => json!({
+                "method": "textDocument/publishDiagnostics",
+                "params": {"uri": file_uri(&root.join("main.rs")),
+                           "diagnostics": [diagnostic(1, 4, 10, 1, "no `helper`")]},
+            }),
+            _ => Value::Null,
+        }
+    });
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 0, 0));
+    wait_running(&servers, &root, "main.rs");
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    let list = format!("{}-shift-m", detente_gui::SECONDARY);
+    // What the list and the key to the next problem say once `method` is told and `done` is so.
+    let said = |cx: &mut VisualTestContext, method: &str, done: &dyn Fn() -> bool| {
+        client.notify(method, Value::Null).unwrap();
+        wait_until(method, done);
+        ["f8", list.as_str()].map(|key| {
+            view.update(cx, |v, _| v.status.clear());
+            cx.simulate_keystrokes(key);
+            view.read_with(cx, |v, _| v.status.clone())
+        })
+    };
+    let loading = "no problems so far (rust-analyzer: loading)";
+    assert_eq!(
+        said(cx, "a/load", &|| client.busy().is_some()),
+        [loading; 2]
+    );
+    let broke = "rust-analyzer: It broke.";
+    assert_eq!(
+        said(cx, "a/break", &|| client.trouble().is_some()),
+        [broke; 2]
+    );
+    // It is named beside the file too, where the mouse has all of it.
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| match v.server_state() {
+        Some((_, State::Troubled(trouble))) => assert_eq!(trouble.message, "It broke.\nHere."),
+        state => panic!("{state:?}"),
+    });
+    assert!(cx.debug_bounds("language-server").is_some(), "drawn");
+
+    // The problems it knows are fewer than there are.
+    let [_, listed] = said(cx, "a/check", &|| client.published() == 1);
+    assert_eq!(listed, "1 problem: 1 error (rust-analyzer: It broke.)");
+    cx.simulate_keystrokes("escape");
+    let [_, listed] = said(cx, "a/mend", &|| client.trouble().is_none());
+    assert_eq!(listed, "1 problem: 1 error");
+}
+
 fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
     let request = Request {
         id: 1,

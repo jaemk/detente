@@ -234,7 +234,11 @@ own to write, and it is ended on another, killed when it does not shut down with
 waits for one that hangs (`Client::stop`). One that stops is started again while a view shows a file of its
 language, at most 3 times in 5 minutes (`lsp::revive`, `Servers::starts_again`). The status says so with the
 last line of its standard error, and the status bar names it as stopped once it is not started again. Restart
-Language Server starts it in any case. Definitions (NAVIGA-1, NAVIGA-4)
+Language Server starts it in any case. A server that tells how it is as a whole
+(`experimental/serverStatus`, rust-analyzer's) is named as loading until it is done, and with the first line
+of what is wrong when something is, the rest in the tooltip, and for an error the last one of its log
+(`State::Troubled`). A request it answers with "content modified" is made up to twice more.
+Definitions (NAVIGA-1, NAVIGA-4)
 and references (NAVIGA-2) ask the running server first (in a diff of the work tree too, REVIEW-8), sending the shown text (unsaved edits
 included) when it changed; an empty answer, an error, or none within 5 seconds falls back to the
 search, as does a server still starting. References outside the work tree (a dependency's, the
@@ -280,9 +284,10 @@ warning is marked beside the scrollbar, in a lane of its own
 Secondary-shift-m (`Problems`, View > Problems) lists every diagnostic the work tree's running
 servers published, in the definition picker by file and place, each as its severity and the
 first line of its message, the severity in its color, titled with how many there are of each
-(`3 problems: 1 error, 1 warning, 1 hint`); enter goes to one. From a diff view it opens a code view at the first with the list. Without a
-running server, or with nothing published, the status bar says so (`detente_core::lsp::Client::problems`,
-`crates/detente-gui/tests/lsp.rs`).
+(`3 problems: 1 error, 1 warning, 1 hint`) and what is wrong with a server; enter goes to one. From a diff view it opens a code view at the first with the list. Without a
+running server, or with nothing published, the status bar says so: `no problems`, with `so far` and what a
+server that is not done is busy with, or in their place what is wrong with one (`lsp::no_problems`,
+`detente_core::lsp::Client::problems`, `crates/detente-gui/tests/lsp.rs`).
 
 F8 and shift-F8 (`NextProblem`, `PreviousProblem`, also in the Go menu; `] d` and `[ d` in vim mode)
 go to the next and the previous error or warning the servers published, by file and place, going
