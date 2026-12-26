@@ -684,6 +684,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   waiting while only the window showed the error.
 - In a file tab restored from the last run, Preview of Replace Everywhere and a click on a test's mark did
   nothing.
+- Enter in the box for a new file's path, before its name or with one that is taken, closed the box, and what
+  was typed next went into the file in front. The box stays and says why, as do those for a folder, a copy, and
+  another name, and every list stays open while nothing in it can be chosen.
 - Back and Forward go past places in files that are gone since, naming the file. They stopped at the first.
 - Find Everywhere, Replace Everywhere, Go to Symbol, and definitions and references found by name look in
   files not in git yet, but for ignored ones. New files were left out until they were added.

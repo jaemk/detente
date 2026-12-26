@@ -148,6 +148,16 @@ impl Shown<'_> {
         self.vcx.run_until_parked();
     }
 
+    /// What the palette, which is open, offers for what is typed.
+    fn offered(&mut self) -> Vec<String> {
+        self.vcx.run_until_parked();
+        self.vcx.update(|_, cx| {
+            let palette = self.ws.read(cx).palette.as_ref().expect("it stays open");
+            let shown = palette.shown.iter();
+            shown.map(|&at| palette.entries[at].title.clone()).collect()
+        })
+    }
+
     fn typed(&mut self) -> String {
         self.vcx.run_until_parked();
         self.vcx.update(|_, cx| {
@@ -185,11 +195,43 @@ fn files_and_folders_are_made_where_the_tree_is(cx: &mut TestAppContext) {
     assert_eq!(s.rows()[0], "[empty]");
     s.vcx.dispatch_action(detente_gui::NewFolder);
     s.answer("empty");
-    assert_eq!(s.notice(), "empty is there already");
+    assert_eq!(s.offered(), ["empty is there already"]);
+    s.vcx.simulate_keystrokes("escape");
     std::fs::remove_dir(s.dir.path().join("empty")).unwrap();
     s.vcx
         .update(|_, cx| s.ws.update(cx, |ws, cx| ws.refresh_file_tree(cx)));
     assert_eq!(s.rows()[0], "src");
+}
+
+#[gpui::test]
+fn the_box_for_a_path_stays_until_it_has_one(cx: &mut TestAppContext) {
+    let mut s = shown(cx, false);
+    s.on("src");
+    s.vcx.dispatch_action(detente_gui::NewFile);
+    // Enter before the name: the rest of it is typed into the box still.
+    assert_eq!(s.typed(), "src/");
+    assert!(s.offered().is_empty());
+    s.vcx.simulate_keystrokes("enter");
+    s.vcx.simulate_input("lib.rs");
+    s.vcx.simulate_keystrokes("enter");
+    assert_eq!(s.typed(), "src/lib.rs");
+    for (path, why) in [
+        ("src/lib.rs", "src/lib.rs is there already"),
+        ("a.rs/b.rs", "a.rs is not a folder"),
+        ("../b.rs", "../b.rs: not a path in the repository"),
+        (".git/b.rs", "git's own files are not changed here"),
+    ] {
+        s.answer(path);
+        assert_eq!(s.offered(), [why]);
+    }
+    s.answer("src/new.rs");
+    assert_eq!(s.notice(), "made src/new.rs");
+
+    // So does the box for a name of anything else.
+    s.vcx.dispatch_action(detente_gui::NewBranch);
+    s.vcx.run_until_parked();
+    s.vcx.simulate_keystrokes("enter");
+    assert!(s.offered().is_empty());
 }
 
 #[gpui::test]
@@ -252,7 +294,7 @@ fn a_renamed_file_is_followed_by_its_view(cx: &mut TestAppContext) {
     s.on("README.md");
     s.vcx.simulate_keystrokes("f2");
     s.answer("lib/b.rs");
-    assert_eq!(s.notice(), "lib/b.rs is there already");
+    assert_eq!(s.offered(), ["lib/b.rs is there already"]);
     assert!(s.dir.path().join("README.md").exists());
 }
 
