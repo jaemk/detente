@@ -118,7 +118,7 @@ The other places of the name at the cursor are filled in the file. The path over
 1. the files whose path has every word, then those with each word's letters in order (`lxr` finds `lexer.rs`)
 2. the lines that contain the text, by file, from the shown file and those nearest to it first
 
-Each list stops at 500. Lines are listed for the first 8 files, and Show all lists the rest. Case is ignored unless you type a capital.
+Each list stops at 500. Lines are listed for the first 8 files, and Show all lists the rest. Case is ignored unless you type a capital. From a diff, `escape` goes back to it.
 
 | Keys | Match |
 |------|-------|

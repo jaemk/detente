@@ -137,7 +137,9 @@ only. It searches the view's revision, or the work tree's tracked and untracked 
 (`Repo::grep_in`), with 500 results of each kind at most (`Repo::find`, `git grep -F`). Searching starts 150 ms after typing pauses, off the UI thread;
 a search another replaced is dropped. Up and down choose, enter goes there and closes the
 picker, clicking a row goes there and keeps it open, escape or Close closes it. In a diff view
-the key first shows the cursor's line in a code view of the focused pane. Elsewhere (the file
+the key first shows the cursor's line (of a removed one, the next line of the new version) in a code view of the
+focused pane, and escape goes back to the diff, closing the tab if it was opened for the search
+(`CodeView::search_from`, `Workspace::leave_search`). Elsewhere (the file
 tree, the conflict view, an empty pane) it opens a code view on the shown repository's
 `README.md`, else the tree's cursor file, else its first text file, and searches from there;
 with no repository shown it says so. `GoToSymbol` (NAVIGA-6) is reached the same way.

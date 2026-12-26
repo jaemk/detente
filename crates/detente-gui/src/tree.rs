@@ -493,17 +493,19 @@ impl Workspace {
                 if this.active_tab() != asked {
                     return;
                 }
+                let first_new = this.next_view();
                 let opened = read.and_then(|(repo, rev, path, text)| {
                     let location = Location {
                         path,
                         line: 0,
                         column: 0,
                     };
-                    let id = this.show_text(repo, rev, location, Some(text), None, window, cx)?;
-                    this.code_view(id)
+                    this.show_text(repo, rev, location, Some(text), None, window, cx)
                 });
                 match opened {
-                    Ok(view) => view.update(cx, |view, cx| view.search_start(&search, window, cx)),
+                    Ok(id) => {
+                        this.search_from(id, asked, id >= first_new, search, window, cx);
+                    }
                     Err(error) => this.tell(error, cx),
                 }
             });

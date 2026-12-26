@@ -562,6 +562,45 @@ fn going_back_leaves_a_diff(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_search_from_a_diff_is_of_its_new_side_and_goes_back(cx: &mut TestAppContext) {
+    let mut s = changed(cx, "");
+    // On the removed line.
+    let diff = s.diff();
+    assert_eq!(s.row(), "one two");
+    s.keys("secondary-p");
+    let code = s.code();
+    let rev = (s.vcx).update(|_, cx| code.read(cx).rev.clone());
+    assert_eq!(rev, None, "the work tree's");
+    // It was open already, and stays.
+    s.keys("escape");
+    assert_eq!(s.diff(), diff);
+    assert_eq!(s.panes().len(), 1);
+    let tabs = |s: &mut Shown| {
+        let ws = s.ws.clone();
+        (s.vcx).update(|_, cx| ws.read(cx).panes()[0].tabs.len())
+    };
+    assert_eq!(tabs(&mut s), 2);
+    // One opened for the search goes with it.
+    s.vcx.dispatch_action(detente_gui::PreviousTab);
+    s.vcx.dispatch_action(detente_gui::CloseTab);
+    s.vcx.run_until_parked();
+    assert_eq!((tabs(&mut s), s.diff()), (1, diff.clone()));
+    s.keys("secondary-p");
+    assert_eq!(tabs(&mut s), 2);
+    s.keys("escape");
+    assert_eq!((tabs(&mut s), s.diff()), (1, diff.clone()));
+    // Going to what it found keeps it.
+    s.keys("secondary-p");
+    s.keys("secondary-a");
+    s.vcx.simulate_input("lib.rs");
+    s.vcx
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    s.keys("enter");
+    assert_eq!((tabs(&mut s), s.at().0), (2, "src/lib.rs".into()));
+}
+
+#[gpui::test]
 fn the_commit_graph_is_walked_and_searched(cx: &mut TestAppContext) {
     let mut s = shown(cx, VIM);
     for n in 0..4 {

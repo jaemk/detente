@@ -50,9 +50,9 @@ pub mod replace;
 pub(crate) mod results;
 pub(crate) mod server;
 mod symbols;
-pub(crate) use place::GoBeside;
 use place::Landing;
 pub use place::Visited;
+pub(crate) use place::{GoBeside, SearchLeft};
 pub use symbols::RunTestAt;
 
 use crate::lsp::{Ask, ByName, found_by};
@@ -560,6 +560,8 @@ pub struct CodeView {
     listed: choices::Listed,
     /// What the choices are, shown over them.
     pub choices_title: String,
+    /// What to say when the search is closed, when it was begun from another view.
+    pub(crate) search_from: Option<SearchLeft>,
     /// The name being searched for, while a search runs.
     pub searching: Option<String>,
     /// Which search `searching` and its result belong to: a search that is not the latest
@@ -920,6 +922,7 @@ impl CodeView {
             previews: Vec::new(),
             listed: Default::default(),
             choices_title: String::new(),
+            search_from: None,
             searching: None,
             search_id: 0,
             picker: cx.focus_handle(),
@@ -1683,6 +1686,7 @@ impl CodeView {
         let Some(to) = self.choices.get(ix).cloned() else {
             return;
         };
+        self.search_from = None;
         let named = self.names_file(ix);
         self.keep_results(Some(ix), cx);
         self.clear_choices();
@@ -1703,6 +1707,7 @@ impl CodeView {
         let Some(to) = self.choices.get(ix).cloned() else {
             return;
         };
+        self.search_from = None;
         self.keep_results(Some(ix), cx);
         self.chosen = ix;
         if self.names_file(ix) {
@@ -1721,6 +1726,9 @@ impl CodeView {
         self.status.clear();
         let editor = self.editor.focus_handle(cx);
         window.focus(&editor, cx);
+        if let Some(left) = self.search_from.take() {
+            cx.emit(left);
+        }
     }
 
     /// Highlights `lines` of the shown file, with `note` drawn below them.

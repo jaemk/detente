@@ -2322,7 +2322,7 @@ impl Workspace {
             Some(View::Code(code)) => {
                 code.update(cx, |code, cx| code.search_start(&search, window, cx));
             }
-            Some(View::Diff(diff)) if diff.update(cx, |diff, cx| diff.open_in_code(cx)) => {
+            Some(View::Diff(diff)) if diff.update(cx, |diff, cx| diff.open_to_search(cx)) => {
                 // Read when the diff's request for the code view arrives.
                 self.search_on_open = Some(search);
             }
@@ -2346,18 +2346,61 @@ impl Workspace {
             column: 0,
         };
         let search = self.search_on_open.take();
+        let (from, first_new) = (self.active_tab(), self.next_view());
         match self.show(repo, event.rev.clone(), to, None, window, cx) {
-            Ok(_) => {
-                if let Some(search) = search
-                    && let Some(View::Code(code)) = self.active_view().cloned()
-                {
-                    code.update(cx, |code, cx| code.search_start(&search, window, cx));
+            Ok(id) => {
+                if let Some(search) = search {
+                    self.search_from(id, from, id >= first_new, search, window, cx);
                 }
             }
             Err(error) => diff.update(cx, |diff, cx| {
                 diff.status = Some(error);
                 cx.notify();
             }),
+        }
+    }
+
+    /// Begins `search` in code view `id`, which `opened` for it, to go back to view `from` when it
+    /// is closed without going anywhere.
+    pub(crate) fn search_from(
+        &mut self,
+        id: u64,
+        from: Option<u64>,
+        opened: bool,
+        search: crate::code::Search,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(code) = self.code_view(id) else {
+            return;
+        };
+        code.update(cx, |code, cx| {
+            code.search_from = from
+                .filter(|from| *from != id)
+                .map(|from| crate::code::SearchLeft { from, opened });
+            code.search_start(&search, window, cx);
+        });
+    }
+
+    /// Shows the view again that a search was begun from, closing the one opened for it.
+    fn leave_search(
+        &mut self,
+        code: &Entity<CodeView>,
+        left: &crate::code::SearchLeft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = |view: &View| view.code() == Some(code);
+        let id = self.tabs().find(|tab| shown(&tab.view)).map(|tab| tab.id);
+        let Some((pane, index)) = self.place_of(left.from) else {
+            return;
+        };
+        self.activate(pane, index, window, cx);
+        // It holds nothing: what was searched for is kept by the search.
+        if let Some(id) = id.filter(|_| left.opened)
+            && self.close(id, window, cx).is_ok()
+        {
+            self.closed.pop();
         }
     }
 
@@ -3413,6 +3456,7 @@ impl Workspace {
         })
         .detach();
         cx.subscribe_in(view, window, Self::go_beside).detach();
+        cx.subscribe_in(view, window, Self::leave_search).detach();
     }
 
     /// Goes to a place asked for in `view` in the tab that keeps its file's unsaved edits.

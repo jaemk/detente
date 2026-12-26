@@ -3064,6 +3064,24 @@ impl DiffView {
         true
     }
 
+    /// Asks for the shown file as the diff's new side has it, to search from: at the cursor's
+    /// line, or at a removed one's the next that is there. False when that side has no line of it.
+    pub fn open_to_search(&mut self, cx: &mut Context<Self>) -> bool {
+        let new = |row: &Row| match row {
+            Row::Same { new, .. } | Row::Added { new } => Some(*new),
+            Row::Removed { .. } => None,
+        };
+        let at = self.cursor.min(self.diff.rows.len());
+        let (before, after) = self.diff.rows.split_at(at);
+        let line = (after.iter().find_map(new)).or_else(|| before.iter().rev().find_map(new));
+        let (Some(file), Some(line)) = (self.files.get(self.selected), line) else {
+            return false;
+        };
+        let (rev, path) = (self.rev.clone(), file.path.clone());
+        cx.emit(OpenFile { rev, path, line });
+        true
+    }
+
     /// `base..rev`, with the work tree named, or the commit's hash and subject when it shows
     /// one.
     pub fn revs(&self) -> String {
