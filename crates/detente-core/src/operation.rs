@@ -495,6 +495,23 @@ impl Repo {
         Ok(self.root().join(String::from_utf8_lossy(&out).trim_end()))
     }
 
+    /// The commit the branch was at when `op`, in progress, began, to go back to with
+    /// `git reset --hard` once it is done. `None` for one that only adds commits.
+    pub fn began_at(&self, op: Operation) -> Option<String> {
+        let oid = match op {
+            Operation::Merge => {
+                let head = self.git(&["rev-parse", "--verify", "HEAD"]).ok()?;
+                String::from_utf8_lossy(&head).into_owned()
+            }
+            Operation::Rebase => ["rebase-merge", "rebase-apply"].iter().find_map(|folder| {
+                let noted = self.git_path(&format!("{folder}/orig-head")).ok()?;
+                std::fs::read_to_string(noted).ok()
+            })?,
+            _ => return None,
+        };
+        Some(oid.trim().to_owned()).filter(|oid| oid.len() >= 8)
+    }
+
     /// Ends the operation and restores the branch as it was before it.
     pub fn abort_operation(&self, op: Operation) -> Result<(), Error> {
         self.git(&[op.command(), "--abort"]).map(drop)
