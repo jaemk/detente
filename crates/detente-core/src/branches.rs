@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::git::{Error, Repo};
+use crate::stash_out::Laid;
 
 /// A branch, as [`Repo::branch_list`] lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -485,12 +486,51 @@ impl Repo {
         if !message.is_empty() {
             args.extend(["--message", message]);
         }
-        self.git(&args)
-            .map_err(|e| format!("could not stash: {}", plain(e)))?;
+        let done = self.git(&args);
         let made = self
             .stash_tip()
             .filter(|made| before.as_ref() != Some(made));
-        made.ok_or_else(|| "there is nothing to stash".into())
+        match (done, made) {
+            (Ok(_), Some(made)) => Ok(made),
+            (Ok(_), None) => Err("there is nothing to stash".into()),
+            // It is made before the untracked files are deleted, which not all may be.
+            (Err(error), Some(made)) if self.unmake_stash(&made).is_err() => Err(format!(
+                "could not take all of the changes away: {}. They are in the stash (Git > \
+                 Stashes...)",
+                plain(error)
+            )),
+            (Err(error), _) => Err(format!("could not stash: {}", plain(error))),
+        }
+    }
+
+    /// Drops stash `oid`, which git stopped at once it was made, when the tracked files still have
+    /// their changes, and puts the untracked ones back that are gone.
+    fn unmake_stash(&self, oid: &str) -> Result<(), String> {
+        self.git(&["diff", "--quiet", oid, "--"]).map_err(plain)?;
+        self.untracked_back(oid, &self.there_again(oid)?)?;
+        self.drop_stash(oid).map(drop)
+    }
+
+    /// Writes the untracked files of stash `oid` but for `these`.
+    fn untracked_back(&self, oid: &str, these: &[String]) -> Result<(), String> {
+        let files = (self.untracked_of(oid)?.into_iter())
+            .filter(|path| !these.contains(path))
+            .map(PathBuf::from)
+            .collect::<Vec<_>>();
+        if files.is_empty() {
+            return Ok(());
+        }
+        let source = format!("--source={oid}^3");
+        let args = [
+            "--literal-pathspecs",
+            "restore",
+            &source,
+            "--worktree",
+            "--pathspec-from-file=-",
+            "--pathspec-file-nul",
+        ];
+        let paths = crate::staging::ended_by_nul(files.iter().map(PathBuf::as_path));
+        self.git_with(&args, &[], &paths).map(drop).map_err(plain)
     }
 
     fn stash_tip(&self) -> Option<String> {
@@ -502,6 +542,25 @@ impl Repo {
     /// git applies none while files are unmerged, and of one whose untracked files are there
     /// already all but those.
     pub fn apply_stash(&self, oid: &str, drop: bool) -> Result<Applied, String> {
+        match self.lay(oid)? {
+            Laid::Conflicts => return Ok(Applied::Conflicts),
+            // As git does, for what that got wrong to be seen.
+            Laid::Resolved => {
+                let how = "its conflicts resolved as before, and kept it";
+                return Ok(Applied::Done(format!("applied the stash, {how}")));
+            }
+            Laid::Clean if drop => {
+                self.drop_stash(oid)?;
+            }
+            Laid::Clean => {}
+        }
+        Ok(Applied::Done(match drop {
+            true => "applied the stash and dropped it".into(),
+            false => "applied the stash".into(),
+        }))
+    }
+
+    fn lay(&self, oid: &str) -> Result<Laid, String> {
         let failed = |why: &str| Err(format!("could not apply the stash: {why}"));
         if self.has_unmerged() {
             return failed("there are conflicts to resolve first");
@@ -515,40 +574,81 @@ impl Repo {
             return failed(&why);
         }
         match self.apply_keeping(&[], oid) {
-            Ok(false) => {}
-            Ok(true) => return Ok(Applied::Conflicts),
-            Err(error) if error.of_changes_in_the_way() => {
-                return failed(&format!(
-                    "your changes{} are in its way: commit, stash, or discard them first",
-                    in_files(&error.message)
-                ));
-            }
-            Err(error) => return failed(&plain(error)),
+            Err(error) if error.of_changes_in_the_way() => failed(&format!(
+                "your changes{} are in its way: commit, stash, or discard them first",
+                in_files(&error.message)
+            )),
+            Err(error) => failed(&plain(error)),
+            Ok(laid) => Ok(laid),
         }
-        if drop {
-            self.drop_stash(oid)?;
-        }
-        Ok(Applied::Done(match drop {
-            true => "applied the stash and dropped it".into(),
-            false => "applied the stash".into(),
-        }))
     }
 
     /// Makes the changes of stash `oid` again where they were made, those staged staged, and
     /// drops it. Where only that conflicts, they come back as [`Self::apply_stash`] has them.
+    /// What was done is said as what follows `and`. Untracked files that are there again, as when
+    /// a pull brought them, are left as they are, and the stash is kept for them.
     pub(crate) fn put_back(&self, oid: &str) -> Result<Applied, String> {
-        if self.there_again(oid)?.is_empty() {
-            match self.apply_keeping(&["--index"], oid) {
-                Ok(false) => return self.drop_stash(oid).map(Applied::Done),
-                Ok(true) => return Ok(Applied::Conflicts),
-                Err(_) => {}
-            }
+        let there = self.there_again(oid)?;
+        let tracked = match there.is_empty() {
+            true => oid.to_owned(),
+            false => self.without_untracked(oid)?,
+        };
+        let laid = match self.apply_keeping(&["--index"], &tracked) {
+            Ok(laid) => laid,
+            Err(_) => self.lay(&tracked)?,
+        };
+        if laid != Laid::Conflicts && !there.is_empty() {
+            self.untracked_back(oid, &there)?;
         }
-        self.apply_stash(oid, true)
+        let back = "put your changes back";
+        let other = self.other_than_in(oid, there);
+        Ok(match (laid, &*other) {
+            (Laid::Conflicts, _) => Applied::Conflicts,
+            (Laid::Clean, []) => {
+                self.drop_stash(oid)?;
+                Applied::Done(back.into())
+            }
+            (Laid::Resolved, []) => Applied::Done(format!(
+                "{back}, their conflicts resolved as before: they are in the stash too"
+            )),
+            (_, [first, rest @ ..]) => {
+                let (these, are) = match rest.len() {
+                    0 => (first.clone(), "is"),
+                    n => (format!("{first} and {n} more"), "are"),
+                };
+                Applied::Done(format!(
+                    "{back}, but for {these}, which {are} there already: yours {are} in the \
+                     stash (Git > Stashes...)"
+                ))
+            }
+        })
     }
 
-    /// The untracked files stash `oid` has that are in the work tree again.
-    fn there_again(&self, oid: &str) -> Result<Vec<String>, String> {
+    /// A stash like `oid` of the tracked files alone.
+    fn without_untracked(&self, oid: &str) -> Result<String, String> {
+        let [tree, on, index] = [":", "^1", "^2"].map(|of| format!("{oid}{of}"));
+        let args = ["commit-tree", &tree, "-p", &on, "-p", &index, "-m", "stash"];
+        // As git makes a stash without one configured.
+        let who = ["-c", "user.name=git stash", "-c", "user.email=git@stash"];
+        self.git(&[&who[..], &args].concat())
+            .map(text)
+            .map_err(plain)
+    }
+
+    /// Which of the untracked `files` of stash `oid`, that are in the work tree, have something
+    /// else there.
+    fn other_than_in(&self, oid: &str, mut files: Vec<String>) -> Vec<String> {
+        let hash = |args: &[&str]| self.git(args).map(text);
+        files.retain(|path| {
+            let here = hash(&["hash-object", "--", path]);
+            let kept = hash(&["rev-parse", "--verify", &format!("{oid}^3:{path}")]);
+            here.is_err() || here != kept
+        });
+        files
+    }
+
+    /// The untracked files stash `oid` has.
+    fn untracked_of(&self, oid: &str) -> Result<Vec<String>, String> {
         let untracked = format!("{oid}^3");
         if !self.has_commit(&untracked) {
             return Ok(Vec::new());
@@ -556,10 +656,14 @@ impl Repo {
         let args = ["ls-tree", "-r", "-z", "--name-only", "--full-tree"];
         let out = self.git(&[&args[..], &[&untracked]].concat());
         let out = text(out.map_err(plain)?);
-        let there = |path: &&str| self.root().join(path).symlink_metadata().is_ok();
-        Ok((out.split_terminator('\0').filter(there))
-            .map(str::to_owned)
-            .collect())
+        Ok(out.split_terminator('\0').map(str::to_owned).collect())
+    }
+
+    /// The untracked files stash `oid` has that are in the work tree again.
+    fn there_again(&self, oid: &str) -> Result<Vec<String>, String> {
+        let mut files = self.untracked_of(oid)?;
+        files.retain(|path| self.root().join(path).symlink_metadata().is_ok());
+        Ok(files)
     }
 
     /// Drops stash `oid`.
@@ -938,6 +1042,133 @@ mod tests {
         assert!(repo.stash_applied().is_some());
         repo.drop_stash(&oid).unwrap();
         assert_eq!(repo.stash_applied(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stash_git_stops_at_leaves_the_changes_where_they_were() {
+        use std::os::unix::fs::PermissionsExt as _;
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        let (dir, repo) = repo();
+        let d = dir.path();
+        std::fs::write(d.join("a"), "mine\n").unwrap();
+        std::fs::write(d.join("new"), "n\n").unwrap();
+        std::fs::create_dir(d.join("held")).unwrap();
+        std::fs::write(d.join("held/one"), "1\n").unwrap();
+        let may = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(d.join("held"), mode).unwrap();
+        };
+        may(0o555);
+        let refused = repo.stash("");
+        may(0o755);
+        assert!(refused.unwrap_err().starts_with("could not stash: "));
+        assert_eq!(repo.stashes().unwrap(), []);
+        for (file, text) in [("a", "mine\n"), ("new", "n\n"), ("held/one", "1\n")] {
+            assert_eq!(std::fs::read_to_string(d.join(file)).unwrap(), text);
+        }
+        assert_eq!(git(d, &["status", "--short"]), "M a\n?? held/\n?? new");
+    }
+
+    #[test]
+    fn what_is_there_already_is_left_in_the_stash_when_the_rest_is_put_back() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        let write = |file: &str, text: &str| std::fs::write(d.join(file), text).unwrap();
+        let changed = || {
+            write("a", "mine\n");
+            write("new", "mine\n");
+            write("other", "o\n");
+            repo.set_aside("").unwrap()
+        };
+        let read = |file: &str| std::fs::read_to_string(d.join(file)).unwrap();
+        let oid = changed();
+        write("new", "theirs\n");
+        let said = "put your changes back, but for new, which is there already: yours is in the \
+                    stash (Git > Stashes...)";
+        assert_eq!(repo.put_back(&oid), Ok(Applied::Done(said.into())));
+        let files = || ["a", "new", "other"].map(read);
+        assert_eq!(files(), ["mine\n", "theirs\n", "o\n"]);
+        assert_eq!(repo.stashes().unwrap().remove(0).oid, oid);
+        repo.drop_stash(&oid).unwrap();
+
+        // The same text is not lost.
+        let oid = changed();
+        write("new", "mine\n");
+        let said = "put your changes back";
+        assert_eq!(repo.put_back(&oid), Ok(Applied::Done(said.into())));
+        assert_eq!(files(), ["mine\n", "mine\n", "o\n"]);
+        assert_eq!(repo.stashes().unwrap(), []);
+    }
+
+    #[test]
+    fn a_stash_whose_conflicts_git_resolves_as_before_is_applied() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        for key in ["rerere.enabled", "rerere.autoupdate"] {
+            git(d, &["config", key, "true"]);
+        }
+        std::fs::write(d.join("a"), "stashed\n").unwrap();
+        std::fs::write(d.join("new"), "n\n").unwrap();
+        let oid = repo.set_aside("").unwrap();
+        commit(d, "two\n");
+        assert_eq!(repo.apply_stash(&oid, true), Ok(Applied::Conflicts));
+        std::fs::write(d.join("a"), "both\n").unwrap();
+        git(d, &["rerere"]);
+        for back in [false, true] {
+            git(d, &["reset", "-q", "--hard"]);
+            let _ = std::fs::remove_file(d.join("new"));
+            let (done, said) = match back {
+                true => (
+                    repo.put_back(&oid),
+                    "put your changes back, their conflicts resolved as before: they are in the \
+                     stash too",
+                ),
+                false => (
+                    repo.apply_stash(&oid, true),
+                    "applied the stash, its conflicts resolved as before, and kept it",
+                ),
+            };
+            assert_eq!(done, Ok(Applied::Done(said.into())));
+            assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "both\n");
+            assert!(d.join("new").exists());
+            assert_eq!(repo.stashes().unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn another_stash_applied_since_is_not_taken_for_the_one_applied_here() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        let lines = "1\n2\n3\n4\n5\n6\n7\n8\n";
+        std::fs::write(d.join("a"), lines).unwrap();
+        git(d, &["commit", "-qam", "lines"]);
+        let stash = |line: &str| {
+            std::fs::write(d.join("a"), lines.replace('4', line)).unwrap();
+            repo.stash(line).unwrap();
+            repo.stashes().unwrap().remove(0).oid
+        };
+        let (first, second) = (stash("first"), stash("second"));
+        std::fs::write(d.join("a"), lines.replace('4', "mine")).unwrap();
+        git(d, &["commit", "-qam", "mine"]);
+        let oid = || repo.stash_applied().map(|applied| applied.oid);
+        assert_eq!(repo.apply_stash(&first, true), Ok(Applied::Conflicts));
+        assert_eq!(oid(), Some(first.clone()));
+        // Once that is dealt with, the other one in a terminal.
+        git(d, &["reset", "-q", "--hard"]);
+        assert!(repo.git(&["stash", "apply", &second]).is_err());
+        assert!(!repo.unmerged().unwrap().is_empty());
+        assert_eq!(oid(), None);
+
+        // In a file renamed since, which the stash has under its old name.
+        git(d, &["reset", "-q", "--hard"]);
+        git(d, &["mv", "a", "b"]);
+        git(d, &["commit", "-qm", "rename"]);
+        assert_eq!(repo.apply_stash(&first, true), Ok(Applied::Conflicts));
+        assert_eq!(repo.unmerged().unwrap(), [PathBuf::from("b")]);
+        assert_eq!(oid(), Some(first));
     }
 
     #[test]

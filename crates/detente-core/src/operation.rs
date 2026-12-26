@@ -194,9 +194,9 @@ impl Repo {
             };
         }
         let back = self.put_back(&stash);
-        if let Ok(Applied::Done(_)) = back {
+        if let Ok(Applied::Done(back)) = back {
             return done.map(|done| match done {
-                Started::Done(said) => Started::Done(format!("{said}, and put your changes back")),
+                Started::Done(said) => Started::Done(format!("{said}, and {back}")),
                 other => other,
             });
         }

@@ -279,7 +279,8 @@ asked twice in a row, puts the files the stash changed back as they were before 
 work tree, and deletes the untracked ones it brought unless they were changed since
 (`detente_core::stash_out`). What that needs is kept in the git directory when the stash is applied, and is
 used only until something is committed or the stash is dropped. None is applied while files are unmerged, nor one with an untracked
-file that is there again, which git would leave out: it is refused by name. One that git refuses for changes
+file that is there again, which git would leave out: it is refused by name. One whose conflicts `rerere`
+resolved says so and is kept. One that git refuses for changes
 in its way names their files, and the untracked files git had put back by then are taken away again. A stash is known by its
 commit, so one made or dropped meanwhile does not change which is meant.
 
