@@ -20,9 +20,8 @@ impl ConflictView {
             return;
         };
         if self.confirming != Some(Asked::TakeStashOut) {
-            self.confirming = Some(Asked::TakeStashOut);
             let what = "take the stash out of the files again? what you did to them since is lost";
-            self.status = format!("{what}, the stash is kept");
+            self.ask(Asked::TakeStashOut, format!("{what}, the stash is kept"));
             return;
         }
         self.confirming = None;

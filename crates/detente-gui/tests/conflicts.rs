@@ -56,6 +56,12 @@ fn at(file: usize, region: usize) -> Option<Cursor> {
     Some(Cursor { file, region })
 }
 
+/// What is said once `op` is done in `d`: the commit the branch was at before it too.
+fn finished(d: &Path, op: &str) -> String {
+    let was = git(d, &["rev-parse", "ORIG_HEAD"]);
+    format!("{op} finished, was at {}", &was[..8])
+}
+
 #[gpui::test]
 fn opens_at_the_first_conflict(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, session(), None);
@@ -868,6 +874,9 @@ fn an_edit_keeps_a_crlf_file_s_line_breaks(cx: &mut TestAppContext) {
         assert_eq!(taken, Ok(()));
     });
     assert_eq!(result(cx), "p\r\nq\r\nkeep\r\nr\r\ns\r\n");
+    // Which is still the agent's, to be changed by it.
+    let refused = view.read_with(cx, |v, _| v.check_not_users(Path::new("one"), 1));
+    assert_eq!(refused, Ok(()));
 
     cx.dispatch_action(EditWholeResult);
     retype(&view, "p\r\nkept\ns", cx);
@@ -1863,7 +1872,7 @@ fn continuing_keeps_a_file_edited_and_added_with_git(cx: &mut TestAppContext) {
 
     git(d, &["add", "file"]);
     go_on(cx);
-    view.read_with(cx, |v, _| assert_eq!(v.status, "merge finished"));
+    view.read_with(cx, |v, _| assert_eq!(v.status, finished(d, "merge")));
     assert_eq!(git(d, &["show", "HEAD:file"]), "x = 23\n");
 }
 
@@ -1940,7 +1949,7 @@ fn continuing_shows_the_message_to_edit(cx: &mut TestAppContext) {
     cx.update(|window, cx| input.update(cx, |state, cx| state.set_value(mine, window, cx)));
     cx.simulate_keystrokes("secondary-enter");
     cx.run_until_parked();
-    assert_eq!(status(&view, cx), "merge finished");
+    assert_eq!(status(&view, cx), finished(d, "merge"));
     assert_eq!(message(&view, cx), None);
     assert_eq!(git(d, &["log", "-1", "--format=%B"]).trim_end(), mine);
 }
@@ -2025,7 +2034,7 @@ fn rebase_continues_into_the_next_conflict(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("alt-right");
     go_on(cx);
-    assert_eq!(status(&view, cx), "rebase finished");
+    assert_eq!(status(&view, cx), finished(d, "rebase"));
     view.read_with(cx, |v, _| {
         assert_eq!(v.operation, None);
         assert!(v.session.files.is_empty());
@@ -2066,7 +2075,7 @@ fn conflicts_git_resolves_as_before_are_continued(cx: &mut TestAppContext) {
     );
     assert_eq!(marked(cx), [("g".into(), 'M')].into());
     go_on(cx);
-    assert_eq!(status(&view, cx), "rebase finished");
+    assert_eq!(status(&view, cx), finished(d, "rebase"));
     assert_eq!(marked(cx), [].into(), "the file tree says so too, at once");
     assert_eq!(git(d, &["show", "HEAD:g"]), "both\n");
 }
@@ -2085,8 +2094,8 @@ fn a_finished_rebase_shows_the_conflicts_of_stashed_changes(cx: &mut TestAppCont
     cx.simulate_keystrokes("alt-right");
     go_on(cx);
     let said = status(&view, cx);
-    let done = "rebase finished, but your uncommitted changes conflict with it";
-    assert!(said.starts_with(done), "{said}");
+    let done = finished(d, "rebase") + ", but your uncommitted changes conflict with it";
+    assert!(said.starts_with(&done), "{said}");
     assert!(said.ends_with("stash too; 1 conflict left"), "{said}");
     view.read_with(cx, |v, _| {
         assert_eq!(v.operation, None);
@@ -2258,7 +2267,18 @@ fn a_side_kept_of_a_non_text_conflict_can_be_undone_in_place(cx: &mut TestAppCon
     cx.simulate_keystrokes("secondary-z");
     assert_eq!(status(&view, cx), "f changed since: undo that first");
     assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "edited\n");
+    // It does not keep what was done before it from being undone.
+    view.update(cx, |v, _| v.keep_side(0, Keep::Ours)).unwrap();
+    std::fs::write(d.join("g"), "edited\n").unwrap();
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(status(&view, cx), "g changed since: undo that first");
     std::fs::write(d.join("f"), "topic\n").unwrap();
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(status(&view, cx), "put f back as it was");
+    std::fs::write(d.join("g"), "topic\n").unwrap();
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(status(&view, cx), "put g back as it was");
+    view.update(cx, |v, _| v.keep_side(0, Keep::Ours)).unwrap();
     cx.simulate_keystrokes("secondary-z");
     assert_eq!(status(&view, cx), "put f back as it was");
 
@@ -2433,7 +2453,7 @@ fn a_file_reopened_after_it_was_marked_stays(cx: &mut TestAppContext) {
     choose(cx, 0, State::Chosen(Choice::Theirs));
     choose(cx, 1, State::Chosen(Choice::Ours));
     go_on(cx);
-    assert_eq!(status(&view, cx), "merge finished");
+    assert_eq!(status(&view, cx), finished(d, "merge"));
     assert_eq!(git(d, &["show", "HEAD:f"]), "topic\n");
 
     // One that is added again with git leaves the list.
@@ -2567,6 +2587,27 @@ fn an_operation_ended_outside_the_view_is_noticed(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("conflict-files").is_some());
 }
 
+#[gpui::test]
+fn conflicts_after_the_operation_take_the_place_of_the_page_that_it_ended(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    std::fs::write(d.join("f"), "stashed\n").unwrap();
+    git(d, &["stash", "-q"]);
+    git(d, &["merge", "-q", "topic"]);
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.simulate_keystrokes("alt-right alt-right");
+    go_on(cx);
+    assert!(cx.debug_bounds("conflicts-ended").is_some());
+    view.read_with(cx, |v, _| assert!(v.label().starts_with("no conflicts")));
+
+    git(d, &["stash", "apply", "-q"]);
+    tick(cx);
+    assert_eq!(paths(&view, cx), ["f"]);
+    assert!(cx.debug_bounds("conflicts-ended").is_none());
+    assert!(cx.debug_bounds("conflict-files").is_some());
+}
+
 /// Asserts that the view says `said` in place of its columns, with no toolbar.
 fn assert_over(view: &Entity<ConflictView>, said: &str, cx: &mut VisualTestContext) {
     view.read_with(cx, |v, _| assert_eq!(v.ended.as_deref(), Some(said)));
@@ -2616,7 +2657,13 @@ fn a_finished_operation_s_page_closes_its_tab(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.simulate_keystrokes("alt-left");
     go_on(cx);
-    assert_over(&view, "The merge finished.", cx);
+    let said = view.read_with(cx, |v, _| v.ended.clone()).unwrap();
+    let was = git(dir.path(), &["rev-parse", "HEAD^1"]);
+    assert_eq!(
+        said,
+        format!("The merge finished. The branch was at {}.", &was[..8])
+    );
+    assert_over(&view, &said, cx);
     let tabs = workspace.read_with(cx, |ws, _| ws.tabs().count());
     let close = cx.debug_bounds("close-tab").unwrap().center();
     cx.simulate_click(close, gpui::Modifiers::none());
@@ -2798,7 +2845,7 @@ fn files_are_staged_off_the_ui_thread(cx: &mut TestAppContext) {
         assert_eq!((v.busy, v.status.as_str()), (true, "staging g..."));
     });
     cx.run_until_parked();
-    assert_eq!(status(&view, cx), "merge finished");
+    assert_eq!(status(&view, cx), finished(d, "merge"));
     assert_eq!(git(d, &["show", "HEAD:f", "HEAD:g"]), "topic\nmain\n");
 }
 
@@ -3169,7 +3216,7 @@ fn agents_mark_files_resolved_and_end_the_operation(cx: &mut TestAppContext) {
     };
     assert_eq!((operation, running), (None, false));
     assert!(files.is_empty());
-    assert_eq!(status, "merge finished");
+    assert_eq!(status, finished(d, "merge"));
     assert_eq!(
         git(d, &["log", "-1", "--format=%s"]).trim(),
         "Merge branch 'topic'"
@@ -3222,6 +3269,15 @@ fn agents_are_told_of_a_file_edited_by_hand(cx: &mut TestAppContext) {
         let refused = run(cx, command).unwrap_err();
         assert!(refused.starts_with("file was edited by hand"), "{refused}");
     }
+    // Another question takes the place of that one, with a button of its own.
+    let vcx = VisualTestContext::from_window(cx.windows()[0], cx).into_mut();
+    assert!(vcx.debug_bounds("confirm-overwrite").is_some());
+    vcx.dispatch_action(AbortOperation);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("confirm-overwrite").is_none());
+    assert!(vcx.debug_bounds("confirm-abort").is_some());
+    run(vcx, mark()).unwrap_err();
+    assert!(vcx.debug_bounds("confirm-abort").is_none());
     run(cx, mark()).unwrap();
     assert_eq!(git(d, &["diff", "--name-only", "--diff-filter=U"]), "");
     assert_eq!(std::fs::read_to_string(d.join("file")).unwrap(), "x = 2\n");
@@ -3403,6 +3459,14 @@ fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
     }
     run(vcx, replacing).unwrap();
     assert_eq!(by(vcx), [agents, agents]);
+    // The user's when they take the same.
+    vcx.update(|_, cx| {
+        view.update(cx, |v, _| {
+            v.select_region(2);
+            v.set(State::Chosen(Choice::Theirs));
+        })
+    });
+    assert_eq!(by(vcx), [agents, (Settled::Theirs, Some(Owner::User))]);
 }
 
 #[gpui::test]

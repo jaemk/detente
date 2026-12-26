@@ -173,7 +173,14 @@ impl ConflictView {
                 _ => {}
             }
         }
+        if !session.files.is_empty() || !session.other.is_empty() {
+            self.ended = None;
+        }
         self.forget_undo(|file| changed.contains(&file));
+        for i in &changed {
+            let path = &self.session.files[*i].path;
+            self.by_agent.retain(|(of, _), _| of != path);
+        }
         if !changed.is_empty() {
             self.changes.clear();
         }
