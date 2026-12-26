@@ -231,6 +231,7 @@ impl ConflictView {
                 !states.is_empty()
             }
             Undo::Regions(file, _) => !gone(*file),
+            Undo::Kept(_) => true,
         });
     }
 
@@ -248,6 +249,7 @@ impl ConflictView {
                     }
                 }
                 Undo::Regions(file, _) => *file = shift(*file),
+                Undo::Kept(_) => {}
             }
         }
         self.staged = (self.staged.iter())

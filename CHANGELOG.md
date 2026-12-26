@@ -363,6 +363,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A side kept of a file that is not a text merge (deleted on one side, binary, a link) can be undone with
+  Undo like other choices. Its row stays in place, marked, until then.
 - A commit that a hook or a passphrase window holds up can be cancelled. Once a hook refused a commit, Skip
   hooks is beside Sign off.
 - Cancel on a pull or fetch ends all that git started for it. The fetch of a pull went on. Once a pull

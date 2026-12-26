@@ -207,6 +207,11 @@ and deleted on theirs, only on one side, deleted on both, a binary file, a symbo
 submodule), and Ours and Theirs buttons. A button keeps that side's version as it is (its
 index entry, written to the work tree) or, when that side has none, deletes the file, and stages
 the result at once (`Repo::keep`); a rename/rename conflict is settled one path at a time.
+The choice is undone with the key and button of the others, in their order: the index stages
+and the work tree's file, or its absence, are put back as they were (`Repo::read_unmerged`,
+`Repo::restore_unmerged`). The row stays in its place, marked kept or deleted with no buttons,
+until it is undone or the list is read again after the view was closed, so nothing moves under
+the pointer.
 Continue waits until each has a side kept, and each counts as a conflict left in the view's tab,
 list, status, and `get_conflicts` (`Session::left`). An agent keeps a side with `resolve_conflict`
 (AGENT-8), taking `ours` or `theirs` for the file's one conflict, 0
