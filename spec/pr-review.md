@@ -414,7 +414,9 @@ gives the number of the file's unresolved threads, or of its resolved ones, mute
 a pull request's files, the files viewed of the files listed, the share viewed as a bar (its lines, and
 one more for each file, as a picture or a rename may change none: `Progress::share`), and
 icon toggles for Unviewed and the directory tree. A box over the list filters it, ignoring case, by words that must all match: `*.ext` by
-extension, `!word` excluding, anything else a substring of the path, and for
+extension, `@name` by a code owner, `!word` excluding, anything else a substring of the path (`!@`
+is the files without an owner). The owners, also in a file's tooltip, are those of `CODEOWNERS` at the
+diff's base (`detente_core::owners`), the file GitHub asks for reviews by. For
 a pull request Unviewed leaves out viewed files. t (`FilterFiles`) gives it the keys: up and down
 step through the files listed, enter gives them back to the diff, on the first file listed when the
 shown one is not, and escape does with the filter taken off. With no file listed it says why. F8 and shift-F8, and F7 and shift-F7 past a
