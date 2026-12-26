@@ -225,8 +225,6 @@ impl ConflictView {
                 State::Chosen(Choice::Custom(text))
             }
         };
-        self.by_agent
-            .insert((path.to_path_buf(), number), state.clone());
         if stay {
             self.settle(at, state);
             self.status = self.summary();
@@ -234,6 +232,11 @@ impl ConflictView {
             // Shown where it is settled, as a choice of the user's is.
             self.go(Some(at));
             self.set(state);
+        }
+        // As the file has it, whose line breaks a text takes.
+        if let Region::Conflict { state, .. } = &self.session.files[file].regions[region] {
+            let settled = state.clone();
+            self.by_agent.insert((path.to_path_buf(), number), settled);
         }
         cx.notify();
         Ok(())

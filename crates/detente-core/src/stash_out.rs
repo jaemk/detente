@@ -1,7 +1,7 @@
 //! Taking a stash that conflicts back out of the work tree (GITOPS-7): how the files it changed
 //! were is kept when it is applied.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::git::{Error, Repo};
@@ -84,8 +84,38 @@ impl Repo {
             && unmerged.iter().all(of_it)
             && self.operation().is_none()
             && self.head_id().as_ref() == Some(&applied.head)
-            && (self.stashes().ok()?.iter()).any(|stash| stash.oid == applied.oid);
+            && (self.stashes().ok()?.iter()).any(|stash| stash.oid == applied.oid)
+            && self.conflicts_with(&applied.oid).ok()?;
         still.then_some(applied)
+    }
+
+    /// Whether the other side of what conflicts is stash `oid`, not one applied after it: no file
+    /// has another version of it than the stash.
+    fn conflicts_with(&self, oid: &str) -> Result<bool, Error> {
+        let listed = self.git(&["ls-files", "--unmerged", "-z"])?;
+        let theirs: BTreeMap<String, String> = (names(listed).into_iter())
+            .filter_map(|entry| {
+                let (meta, path) = entry.split_once('\t')?;
+                let object = meta.strip_suffix(" 3")?.split(' ').nth(1)?;
+                Some((path.to_owned(), object.to_owned()))
+            })
+            .collect();
+        let args = [
+            "--literal-pathspecs",
+            "ls-tree",
+            "-z",
+            "--full-tree",
+            oid,
+            "--",
+        ];
+        let paths = theirs.keys().map(String::as_str);
+        let has = names(self.git(&args.into_iter().chain(paths).collect::<Vec<_>>())?);
+        // A file the stash does not have is one that was renamed here.
+        Ok(!theirs.is_empty()
+            && has.iter().all(|entry| {
+                let (meta, path) = entry.split_once('\t').unwrap_or_default();
+                (theirs.get(path)).is_none_or(|object| meta.ends_with(object.as_str()))
+            }))
     }
 
     /// Puts the files `applied` changed back as they were before it, in the index and the work
