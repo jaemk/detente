@@ -1,8 +1,9 @@
 //! Repository access through the `git` executable (ARCH-2).
 
 use std::fmt;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 
 use crate::wait::{CANCELLED, Wait, is_progress, transferred};
 
@@ -259,6 +260,11 @@ impl Repo {
 
     pub(crate) fn git(&self, args: &[&str]) -> Result<Vec<u8>, Error> {
         run(&self.root, args)
+    }
+
+    /// [`Self::git`] for a command that may take long, which the [`Wait`] it is part of can end.
+    pub(crate) fn git_long(&self, args: &[&str]) -> Result<Vec<u8>, Error> {
+        run_long(&self.root, args)
     }
 
     /// Runs `git grep`-like `args`, where exit status 1 means no matches.
@@ -992,18 +998,8 @@ fn transfer(dir: &Path, args: &[&str]) -> Result<(), Error> {
         Some(stderr) => read_progress(stderr, &said),
         None => String::new(),
     });
-    let status = loop {
-        if wait.is_cancelled() {
-            let _ = child.kill();
-            let _ = child.wait();
-            // The reader ends once what git started has, which is not waited for.
-            return Err(failed(CANCELLED.into()));
-        }
-        match child.try_wait().map_err(|e| failed(e.to_string()))? {
-            Some(status) => break status,
-            None => std::thread::sleep(std::time::Duration::from_millis(5)),
-        }
-    };
+    // The reader ends once what git started has, which is not waited for when it is killed.
+    let status = ended(&mut child, &wait).map_err(&failed)?;
     let message = reader.join().unwrap_or_default();
     match status.success() {
         true => Ok(()),
@@ -1078,6 +1074,63 @@ fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
     finish(command, out)
 }
 
+/// How `child` ended, or that it was killed as `wait` was cancelled.
+fn ended(child: &mut std::process::Child, wait: &Wait) -> Result<ExitStatus, String> {
+    loop {
+        if wait.is_cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(CANCELLED.into());
+        }
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(status) => return Ok(status),
+            None => std::thread::sleep(std::time::Duration::from_millis(5)),
+        }
+    }
+}
+
+/// [`run`] for a command that may take long: as part of a [`Wait`] it is killed when that is
+/// cancelled.
+fn run_long(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
+    let Some(wait) = Wait::current() else {
+        return run(dir, args);
+    };
+    /// All of `from`, read on its own thread, so that git never waits for it to be.
+    fn reader(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            if let Some(mut from) = from {
+                let _ = from.read_to_end(&mut out);
+            }
+            out
+        })
+    }
+    let command = args.join(" ");
+    let mut child = git_command()
+        .args(args)
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| not_run(dir, &command, &e))?;
+    let (stdout, stderr) = (reader(child.stdout.take()), reader(child.stderr.take()));
+    let status = match ended(&mut child, &wait) {
+        Ok(status) => status,
+        Err(message) => return Err(Error { command, message }),
+    };
+    let stdout = stdout.join().unwrap_or_default();
+    let stderr = stderr.join().unwrap_or_default();
+    finish(
+        command,
+        std::process::Output {
+            status,
+            stdout,
+            stderr,
+        },
+    )
+}
+
 /// The error for `git command`, which could not be started in `dir`: the folder may be gone, or
 /// git not installed.
 fn not_run(dir: &Path, command: &str, error: &std::io::Error) -> Error {
@@ -1143,6 +1196,30 @@ mod tests {
         // What git says of anything else stays, with the command.
         let error = said(repo.git(&["switch", "nope"]).unwrap_err());
         assert!(error.starts_with("git switch nope: fatal: "), "{error}");
+    }
+
+    #[test]
+    fn a_long_command_reads_as_any_other_and_ends_when_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        run(dir.path(), &["init", "-q"]).unwrap();
+        let repo = Repo::discover(dir.path()).unwrap();
+        let wait = Wait::default();
+        for args in [["rev-parse", "--git-dir"], ["rev-parse", "HEAD"]] {
+            assert_eq!(wait.during(|| repo.git_long(&args)), repo.git(&args));
+            assert_eq!(repo.git_long(&args), repo.git(&args));
+        }
+
+        let ends = wait.clone();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            ends.cancel();
+        });
+        let started = std::time::Instant::now();
+        let slow = ["-c", "alias.slow=!sleep 60", "slow"];
+        let error = wait.during(|| repo.git_long(&slow)).unwrap_err();
+        canceller.join().unwrap();
+        assert_eq!(error.message, "cancelled");
+        assert!(started.elapsed().as_secs() < 30);
     }
 
     #[test]
