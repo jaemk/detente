@@ -19,6 +19,8 @@ pub(crate) struct Upstream {
     pub remote: String,
     /// The full name of the branch there, or `refs/pull/N/head` when that may not be pushed to.
     pub name: String,
+    /// The other remote that `branch.NAME.pushRemote` has it pushed to, when set since.
+    pub pushed_to: Option<String>,
 }
 
 impl Upstream {
@@ -115,7 +117,12 @@ impl Repo {
             }
         };
         let (_, remote) = self.remote_of(&repository).ok()?;
-        Some(Upstream { remote, name })
+        let pushed_to = None;
+        Some(Upstream {
+            remote,
+            name,
+            pushed_to,
+        })
     }
 
     /// What `branch` follows, when it is as a pull request's branch does: at a URL, as a pull
@@ -131,8 +138,10 @@ impl Repo {
             all.rfind(|(name, _)| *name == key)
                 .map(|(_, value)| value.to_owned())
         };
+        let (remote, pushes) = (set("remote")?, set("pushremote"));
         let upstream = Upstream {
-            remote: set("remote")?,
+            pushed_to: pushes.filter(|pushes| *pushes != remote),
+            remote,
             name: set("merge")?,
         };
         let remote = &upstream.remote;
@@ -169,11 +178,10 @@ impl Repo {
         })
     }
 
-    /// Remembers that what `branch` follows is at the commit it is at, as it was pushed there.
-    pub(crate) fn pushed(&self, branch: &str) {
+    /// Remembers that what `branch` follows is at commit `at`, as it was pushed there.
+    pub(crate) fn pushed(&self, branch: &str, at: &str) {
         if self.tracking(branch).is_none() && self.pull_upstream(branch).is_some() {
-            let (seen, full) = (format!("{SEEN}{branch}"), format!("refs/heads/{branch}"));
-            let _ = self.git(&["update-ref", &seen, &full]);
+            let _ = self.git(&["update-ref", &format!("{SEEN}{branch}"), at]);
         }
     }
 
@@ -329,9 +337,38 @@ mod tests {
             if at == unseen && commits.len() == 1));
         assert_eq!(git(&fork, &["rev-parse", "fix"]), unseen);
 
+        // What was committed while it was pushed is not taken for pushed.
+        assert!(matches!(
+            repo.push_branch(Push::Over(unseen)),
+            Ok(Pushed::Done(_))
+        ));
+        write(&work, "again\n", "again");
+        let hook = work.join(".git/hooks/pre-push");
+        let commits = "#!/bin/sh\ngit commit -q --allow-empty -m later\nrm \"$0\"\n";
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, commits).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert_eq!(push(&repo, Push::Plain), "pushed 1 commit to them:fix");
+        assert_eq!(head(&repo), (upstream(), 1, 0));
+
+        // To another remote once that is set, which its upstream stays apart from.
+        git(&work, &["config", "branch.them/fix.pushRemote", "origin"]);
+        assert_eq!(
+            push(&repo, Push::Plain),
+            "pushed them/fix to origin/them/fix"
+        );
+        let there = git(&base, &["rev-parse", "them/fix"]);
+        assert_eq!(there, git(&work, &["rev-parse", "HEAD"]));
+        assert_eq!(head(&repo), (upstream(), 1, 0));
+        git(&work, &["config", "branch.them/fix.pushRemote", url]);
+
         // Where it was seen goes along with the branch.
         repo.rename_branch("them/fix", "them/other").unwrap();
-        assert_eq!(head(&repo), (upstream(), 1, 2));
+        assert_eq!(head(&repo), (upstream(), 1, 0));
         git(&work, &["switch", "-q", "main"]);
         repo.delete_branch("them/other", true).unwrap();
         assert_eq!(git(&work, &["for-each-ref", SEEN]), "");

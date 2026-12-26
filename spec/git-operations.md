@@ -116,7 +116,8 @@ it prunes the remote's branches that are gone there (`--prune`, not tags), unles
   another reason is taken back.
 - A push of a branch without an upstream, or made from another branch's (`fix` from
   `origin/main`), goes to a branch of its own name, which becomes its upstream. The remote is git's
-  configured one, `origin`, or the only one. With `push.default` set, git decides.
+  configured one, `origin`, or the only one. With `push.default` set, git decides. Where it goes is read once
+  (`Repo::pushes_to`), with `branch.NAME.pushRemote` and `remote.pushDefault`, and is what the questions name.
 - A pull request's branch (REVIEW-8) is fetched and pulled from, and pushed to, the branch it is from,
   whatever its name is here. A push of one whose fork may not be pushed to says so. Of one that was set up
   elsewhere (`gh pr checkout`), how far it is from the fork's is not known until it is fetched or pushed:
@@ -124,10 +125,13 @@ it prunes the remote's branches that are gone there (`--prune`, not tags), unles
   before, is asked about before it becomes a new branch of the remote (`Pushed::OfPull`).
 - A push that is refused for what the remote has (`Pushed::Refused`) asks to do what it needs: Pull, for
   commits the branch does not have; Push with Force, for those it had before it was amended, rebased, or
-  reset; Fetch, for a push with force over commits that were not seen here.
+  reset; Fetch, for a push with force over commits that were not seen here. When the branch it goes to is not
+  the upstream, Pull makes it that where there is none, and else Fetch reads it, to be merged by its name.
 - Push with Force asks first, naming the branch and the repository, and replaces only what was last seen
   here (`--force-with-lease=NAME:COMMIT`): it is refused when the remote has more. When it has commits the
-  branch never had, by its reflog (`Pushed::Replaces`), it says how many, names the first 5 with their authors, and offers
+  branch never had, by its reflog, or commits by others (not the name or address git gives yours) that are gone
+  from the branch, on no other branch of a remote, and not there as another commit with the same changes
+  (`Pushed::Replaces`), it says how many, names the first 5 with their authors, and offers
   Replace. The notice says the commit the remote's branch was at.
 - git never prompts: the app has no terminal, also when it was started from one (`detente serve --detached`),
   and ssh asks in the window of `SSH_ASKPASS` when there is one. Missing credentials, or a key with a passphrase
