@@ -5,6 +5,7 @@
 
 use std::time::Duration;
 
+use detente_core::branches::Switched;
 use detente_core::github::{
     About, AutoMerge, Check, MergeMessage, MergeMethod, MergeState, Merging, PullRequest,
     PullState, UpdateMethod,
@@ -14,7 +15,7 @@ use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{Input, Textarea};
 use gpui::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
-use gpui::{AnyElement, App, Context, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, PromptLevel, Window, div, prelude::*, px};
 
 use super::DiffView;
 
@@ -358,6 +359,23 @@ pub fn checkout_branch(pull: &PullRequest) -> String {
         }
         _ => pull.head_ref.clone(),
     }
+}
+
+/// Asks whether to stash the changes in the way of checking out `branch`, then does.
+fn ask_to_stash(branch: &str, window: &mut Window, cx: &mut Context<DiffView>) {
+    let title = format!("Stash your changes and switch to {branch}?");
+    let detail = Some(crate::branches::SWITCH_LOSES);
+    let answers = ["Stash and Switch", "Cancel"];
+    let answer = window.prompt(PromptLevel::Warning, &title, detail, &answers, cx);
+    cx.spawn_in(window, async move |this, cx| {
+        if answer.await == Ok(0) {
+            let _ = this.update_in(cx, |this, window, cx| {
+                let result = this.check_out_after(true, window, cx);
+                this.report(result, cx);
+            });
+        }
+    })
+    .detach();
 }
 
 impl DiffView {
@@ -741,23 +759,43 @@ impl DiffView {
     }
 
     /// Switches the work tree to the pull request's branch at its head ([`checkout_branch`],
-    /// `Repo::check_out`), off the UI thread; the notice says what was done, or the error why
-    /// not.
-    pub fn check_out_pull(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        let pull = self.pull.as_ref().ok_or("not a pull request")?;
-        let (branch, head) = (checkout_branch(pull), pull.head_oid.clone());
+    /// `Repo::check_out_pull`), off the UI thread; the notice says what was done, or the error why
+    /// not. When that would lose changes, it offers to stash them first.
+    pub fn check_out_pull(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.check_out_after(false, window, cx)
+    }
+
+    /// [`Self::check_out_pull`], with `stash` once the changes in the work tree are set aside.
+    fn check_out_after(
+        &mut self,
+        stash: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let pull = self.pull.clone().ok_or("not a pull request")?;
+        let branch = checkout_branch(&pull);
         let doing = self.begin(format!("Checking out {branch}..."), cx)?;
-        let repo = self.repo.clone();
-        let done = crate::busy::transfer(doing, cx, async move { repo.check_out(&branch, &head) });
-        cx.spawn(async move |this, cx| {
+        let (repo, to) = (self.repo.clone(), branch.clone());
+        let done = crate::busy::transfer(doing, cx, async move {
+            if stash {
+                repo.stash(&format!("before switching to {to}"))?;
+            }
+            repo.check_out_pull(&to, &pull)
+        });
+        cx.spawn_in(window, async move |this, cx| {
             let done = done.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.pr.acting = None;
                 match done {
-                    Ok(what) => {
+                    Ok(Switched::Done(what)) => {
                         this.pr.actions_open = false;
                         this.say_done(what, cx);
                     }
+                    Ok(Switched::WouldLose) => ask_to_stash(&branch, window, cx),
                     Err(error) => {
                         this.pr.sync_error = Some(format!("could not check out: {error}"))
                     }
@@ -770,18 +808,15 @@ impl DiffView {
     }
 
     /// Checks the pull request's branch out in a folder of its own beside the repository's
-    /// (`Repo::check_out_beside`), off the UI thread, and shows that in a window.
+    /// (`Repo::check_out_pull_beside`), off the UI thread, and shows that in a window.
     pub fn check_out_beside(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        let pull = self.pull.as_ref().ok_or("not a pull request")?;
-        let (branch, head) = (checkout_branch(pull), pull.head_oid.clone());
+        let pull = self.pull.clone().ok_or("not a pull request")?;
+        let branch = checkout_branch(&pull);
         let doing = self.begin(format!("Checking out {branch} in a new folder..."), cx)?;
         let repo = self.repo.clone();
-        let done =
-            crate::busy::transfer(
-                doing,
-                cx,
-                async move { repo.check_out_beside(&branch, &head) },
-            );
+        let done = crate::busy::transfer(doing, cx, async move {
+            repo.check_out_pull_beside(&branch, &pull)
+        });
         cx.spawn(async move |this, cx| {
             let done = done.await;
             let folder = this.update(cx, |this, cx| {
@@ -1347,9 +1382,12 @@ impl DiffView {
             .small()
             .icon(IconName::GitBranch)
             .label(format!("Check out {branch}"))
-            .tooltip("Switch the work tree to the pull request's branch at its head")
-            .on_click(cx.listener(|this, _, _, cx| {
-                let result = this.check_out_pull(cx);
+            .tooltip(
+                "Switch the work tree to the pull request's branch, moved forward to its newest \
+                 commit",
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                let result = this.check_out_pull(window, cx);
                 this.report(result, cx);
             }));
         let beside = Button::new("check-out-beside")

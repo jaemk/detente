@@ -3,6 +3,7 @@
 
 use detente_core::git::{Head, Repo};
 use detente_core::operation::Started;
+use detente_core::remotes::{Push, Pushed};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::{Disableable as _, Sizable as _};
@@ -11,31 +12,35 @@ use gpui::{Context, PromptLevel, Window, prelude::*};
 use crate::workspace::Workspace;
 
 /// What to do with the branch and its remote.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sync {
     Fetch,
     Pull,
-    Push,
-    /// A push replacing what the remote's branch had.
-    Force,
+    Push(Push),
+}
+
+/// What it came to.
+enum Synced {
+    /// A fetch or a pull.
+    Started(Started),
+    Pushed(Pushed),
 }
 
 impl Sync {
     /// What is said while it lasts.
-    fn label(self) -> &'static str {
+    fn label(&self) -> &'static str {
         match self {
             Sync::Fetch => "Fetching...",
             Sync::Pull => "Pulling...",
-            Sync::Push | Sync::Force => "Pushing...",
+            Sync::Push(_) => "Pushing...",
         }
     }
 
-    fn run(self, repo: &Repo) -> Result<Started, String> {
+    fn run(self, repo: &Repo) -> Result<Synced, String> {
         match self {
-            Sync::Fetch => repo.fetch().map(Started::Done),
-            Sync::Pull => repo.pull(),
-            Sync::Push => repo.push_branch(false).map(Started::Done),
-            Sync::Force => repo.push_branch(true).map(Started::Done),
+            Sync::Fetch => repo.fetch().map(Started::Done).map(Synced::Started),
+            Sync::Pull => repo.pull().map(Synced::Started),
+            Sync::Push(how) => repo.push_branch(how).map(Synced::Pushed),
         }
     }
 }
@@ -72,21 +77,26 @@ impl Workspace {
                     .disabled(self.syncing)
                     .debug_selector(move || id.into())
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.sync_of(repo.clone(), what, window, cx)
+                        this.sync_of(repo.clone(), what.clone(), window, cx)
                     })),
             )
         };
         let up = IconName::ArrowUp;
         if head.ahead > 0 {
             let tip = format!("Push {}: ahead of {upstream}", commits(head.ahead));
-            button("tree-push", head.ahead, up, tip, Sync::Push);
+            button("tree-push", head.ahead, up, tip, Sync::Push(Push::Plain));
         } else if checkout.unpublished {
-            let why = match &head.upstream {
-                Some(upstream) => format!("whose upstream {upstream} is gone"),
-                None => "which has no upstream".into(),
+            let branch = checkout.label();
+            let tip = match &head.upstream {
+                Some(upstream) if head.gone => {
+                    format!("Push {branch}, whose upstream {upstream} is gone")
+                }
+                Some(upstream) => {
+                    format!("Push {branch} to {upstream}: how far apart they are is not known")
+                }
+                None => format!("Push {branch}, which has no upstream"),
             };
-            let tip = format!("Push {}, {why}", checkout.label());
-            button("tree-push", 0, up, tip, Sync::Push);
+            button("tree-push", 0, up, tip, Sync::Push(Push::Plain));
         }
         if head.behind > 0 {
             let tip = format!("Pull {}: behind {upstream}", commits(head.behind));
@@ -122,7 +132,8 @@ impl Workspace {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.syncing = false;
                 match done {
-                    Ok(done) => this.started(done, shown, window, cx),
+                    Ok(Synced::Started(done)) => this.started(done, shown, window, cx),
+                    Ok(Synced::Pushed(done)) => this.pushed(done, shown, window, cx),
                     Err(error) => {
                         this.read_marks_now(cx);
                         this.tell_failed(error, cx)
@@ -132,6 +143,22 @@ impl Workspace {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Says what a push did, or asks about what kept it from being done.
+    fn pushed(&mut self, done: Pushed, repo: Repo, window: &mut Window, cx: &mut Context<Self>) {
+        match done {
+            Pushed::Done(said) => self.did(said, repo, window, cx),
+            Pushed::OfPull { branch, to, pull } => {
+                let title = format!("Push {branch} to {to} as a new branch?");
+                let detail = format!(
+                    "It was made at the head of {pull}, and nothing says where that is from. Check \
+                     Out in the pull request's Actions sets it, and a push then goes there."
+                );
+                let ask = (title, detail, "Push as New Branch");
+                ask_sync(ask, Sync::Push(Push::New), repo, window, cx)
+            }
+        }
     }
 
     /// Asks whether to replace what the remote's branch has, then pushes.
@@ -159,18 +186,24 @@ fn ask_force(
         "It replaces the remote's branch with {branch} of {name}. Commits there that yours does \
          not have are lost to others. It is refused when there are some you have not fetched."
     );
-    let answer = window.prompt(
-        PromptLevel::Warning,
-        &format!("Push {branch} with force?"),
-        Some(&detail),
-        &["Push with Force", "Cancel"],
-        cx,
-    );
+    let title = format!("Push {branch} with force?");
+    let ask = (title, detail, "Push with Force");
+    ask_sync(ask, Sync::Push(Push::Force), repo, window, cx)
+}
+
+/// Asks a question, with more of it, and does `what` in `repo` when `yes` is the answer.
+fn ask_sync(
+    (title, detail, yes): (String, String, &'static str),
+    what: Sync,
+    repo: Repo,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let answers = [yes, "Cancel"];
+    let answer = window.prompt(PromptLevel::Warning, &title, Some(&detail), &answers, cx);
     cx.spawn_in(window, async move |this, cx| {
         if answer.await == Ok(0) {
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.sync_of(repo, Sync::Force, window, cx)
-            });
+            let _ = this.update_in(cx, |this, window, cx| this.sync_of(repo, what, window, cx));
         }
     })
     .detach();

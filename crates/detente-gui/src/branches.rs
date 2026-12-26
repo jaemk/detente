@@ -70,6 +70,10 @@ fn entry(repo: &Repo, choice: Choice, title: impl Into<String>, doc: impl Into<S
 /// What is said while changes are set aside.
 const STASHING: &str = "Stashing the changes...";
 
+/// What is said over the offer to stash the changes a switch would lose.
+pub(crate) const SWITCH_LOSES: &str =
+    "Switching would overwrite some of them. Git > Stashes... brings them back.";
+
 fn about(branch: &Branch) -> String {
     let place = match &branch.folder {
         Some(folder) => format!("in {}, ", crate::start::home_relative(folder)),
@@ -621,7 +625,7 @@ impl Workspace {
     }
 
     /// Says what was done, and reads what is checked out again.
-    fn did(&mut self, said: String, _: Repo, _: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn did(&mut self, said: String, _: Repo, _: &mut Window, cx: &mut Context<Self>) {
         self.read_marks_now(cx);
         self.tell_done(said, cx);
     }
@@ -649,8 +653,7 @@ impl Workspace {
                 };
                 self.ask_choice(
                     format!("Stash your changes and switch to {to}?"),
-                    "Switching would overwrite some of them. Git > Stashes... brings them back."
-                        .into(),
+                    SWITCH_LOSES.into(),
                     "Stash and Switch",
                     (
                         Choice::StashThen(format!("before switching to {to}"), Box::new(choice)),

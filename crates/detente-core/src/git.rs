@@ -5,6 +5,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
+use crate::branches::Switched;
+use crate::remotes::commits;
 use crate::wait::{CANCELLED, Wait, is_progress, transferred};
 
 /// A failed `git` command, or a file that was not read.
@@ -112,6 +114,9 @@ pub struct Head {
     /// Commits on the branch and not its upstream, and the other way.
     pub ahead: usize,
     pub behind: usize,
+    /// Whether those are not known: it is a pull request's branch, which nothing here fetched or
+    /// pushed yet.
+    pub uncounted: bool,
 }
 
 impl Head {
@@ -136,9 +141,11 @@ impl Head {
             None => (line, ""),
         };
         let (branch, upstream) = match refs.split_once("...") {
-            Some((branch, upstream)) => (branch, Some(upstream.to_owned())),
+            Some((branch, upstream)) => (branch, Some(upstream)),
             None => (refs, None),
         };
+        // Said so when there is a branch here of the same name: `them/fix`, of remote `them`.
+        let upstream = upstream.map(|name| name.strip_prefix("remotes/").unwrap_or(name));
         let count = |word: &str| {
             counts
                 .split(", ")
@@ -148,12 +155,28 @@ impl Head {
         Head {
             branch: Some(branch.to_owned()),
             commit: None,
-            upstream,
+            upstream: upstream.map(str::to_owned),
             gone: counts == "gone",
             ahead: count("ahead "),
             behind: count("behind "),
+            uncounted: false,
         }
     }
+}
+
+/// Where a branch stands beside the commit it is to be checked out at ([`Repo::stands`]).
+pub(crate) enum Stands {
+    /// There is no such branch.
+    Missing,
+    /// It has the commit, and this many over it.
+    Has(usize),
+    /// It can move forward to the commit, by this many, from this one.
+    Behind(usize, String),
+}
+
+/// The start of a whole hash.
+pub(crate) fn short(oid: &str) -> &str {
+    oid.get(..7).unwrap_or(oid)
 }
 
 /// A commit, as [`Repo::commit`] reads it.
@@ -204,7 +227,7 @@ pub struct Revision {
 }
 
 /// Revisions from `out`, one per line as `NAME NUL SUBJECT`.
-fn revisions(out: &[u8]) -> Vec<Revision> {
+pub(crate) fn revisions(out: &[u8]) -> Vec<Revision> {
     String::from_utf8_lossy(out)
         .lines()
         .filter_map(|line| {
@@ -438,52 +461,89 @@ impl Repo {
         Ok(tree.map(|tree| (tree, parts.map(str::to_owned).collect())))
     }
 
-    /// Switches the work tree to branch `branch` at commit `oid` (e.g. a pull request's head),
-    /// making the branch there when there is none. A branch of that name at another commit is
-    /// left alone and the switch refused. Changes in the work tree carry over as `git switch`
-    /// carries them, and it refuses when they would be lost. Returns what was done, in a line.
-    pub fn check_out(&self, branch: &str, oid: &str) -> Result<String, Error> {
-        let (there, oid) = self.branch_at(branch, oid)?;
-        if !there {
-            self.git(&["switch", "-c", branch, &oid])?;
-            let short = oid.get(..7).unwrap_or(&oid);
-            return Ok(format!(
-                "made branch {branch} at {short} and switched to it"
-            ));
+    /// Switches the work tree to branch `branch` at commit `oid`, a pull request's head: one made
+    /// there when there is none, and one that is behind it moved forward to it. A branch with
+    /// commits over it stays where it is, and one that lacks some of its commits too is left
+    /// alone and the switch refused. Changes in the work tree carry over, unless that would lose
+    /// some.
+    pub fn check_out(&self, branch: &str, oid: &str) -> Result<Switched, Error> {
+        let (stands, oid) = self.stands(branch, oid)?;
+        let on = self.on_branch(&format!("refs/heads/{branch}"));
+        if let Some(folder) = self.elsewhere(branch).filter(|_| !on) {
+            return Err(Error {
+                command: String::new(),
+                message: format!("{branch} is checked out in {}", folder.display()),
+            });
         }
-        let head = self.git(&["symbolic-ref", "-q", "HEAD"]).ok();
-        let full = format!("refs/heads/{branch}");
-        if head.is_some_and(|h| String::from_utf8_lossy(&h).trim() == full) {
-            return Ok(format!("already on branch {branch}"));
-        }
-        self.git(&["switch", branch])?;
-        Ok(format!("switched to branch {branch}"))
+        let done = match (&stands, on) {
+            (Stands::Missing, _) => self.git(&["switch", "--create", branch, &oid]),
+            (Stands::Has(_), true) => Ok(Vec::new()),
+            (Stands::Has(_), false) => self.git(&["switch", "--no-guess", branch]),
+            // The branch and the work tree move together, or neither does.
+            (Stands::Behind(..), true) => {
+                self.git(&["merge", "--quiet", "--ff-only", "--no-autostash", &oid])
+            }
+            (Stands::Behind(..), false) => self.git(&["switch", "--force-create", branch, &oid]),
+        };
+        match done {
+            Err(error) if error.message.contains("would be overwritten") => {
+                return Ok(Switched::WouldLose);
+            }
+            done => done?,
+        };
+        let to = short(&oid);
+        Ok(Switched::Done(match stands {
+            Stands::Missing => format!("made branch {branch} at {to} and switched to it"),
+            Stands::Has(0) if on => format!("already on branch {branch}"),
+            Stands::Has(0) => format!("switched to branch {branch}"),
+            Stands::Has(over) => {
+                let at = if on { "on" } else { "switched to" };
+                let over = commits(over);
+                format!("{at} branch {branch}, which has {over} the pull request does not")
+            }
+            Stands::Behind(by, was) => {
+                let (by, was) = (commits(by), short(&was));
+                let moved = match on {
+                    true => format!("moved {branch}"),
+                    false => format!("switched to branch {branch} and moved it"),
+                };
+                format!("{moved} forward {by} to {to}: it was at {was}")
+            }
+        }))
     }
 
-    /// Whether there is a branch `branch`, which is then at commit `oid`, and that commit's full
-    /// id. An error when it is at another, and for what git does not take as a branch's name.
-    pub(crate) fn branch_at(&self, branch: &str, oid: &str) -> Result<(bool, String), Error> {
+    /// Where `branch` stands beside commit `oid`, and that commit's full id. An error when each has
+    /// commits the other does not, and for what git does not take as a branch's name.
+    pub(crate) fn stands(&self, branch: &str, oid: &str) -> Result<(Stands, String), Error> {
         let branch = self.revision("switch", branch)?;
         let oid = self.revision("switch", oid)?;
         self.git(&["check-ref-format", "--branch", branch])?;
         let full = format!("refs/heads/{branch}");
-        let at = self
-            .git(&["rev-parse", "--verify", "-q", "--end-of-options", &full])
-            .ok()
-            .map(|out| String::from_utf8_lossy(&out).trim().to_owned());
-        let wanted = self.git(&["rev-parse", "--verify", "--end-of-options", oid])?;
-        let wanted = String::from_utf8_lossy(&wanted).trim().to_owned();
-        let short = |oid: &str| oid.get(..7).unwrap_or(oid).to_owned();
-        match at {
-            Some(at) if at != wanted => Err(Error {
-                command: format!("switch {branch}"),
+        let text = |out: Vec<u8>| String::from_utf8_lossy(&out).trim().to_owned();
+        let at = ["rev-parse", "--verify", "-q", "--end-of-options", &full];
+        let at = self.git(&at).ok().map(text);
+        let wanted = text(self.git(&["rev-parse", "--verify", "--end-of-options", oid])?);
+        let Some(at) = at else {
+            return Ok((Stands::Missing, wanted));
+        };
+        let range = format!("{at}...{wanted}");
+        let out = text(self.git(&["rev-list", "--left-right", "--count", &range, "--"])?);
+        let mut counts = out.split_whitespace().map(|n| n.parse().unwrap_or(0));
+        let (own, lacks) = (counts.next().unwrap_or(0), counts.next().unwrap_or(0));
+        match (own, lacks) {
+            (own, 0) => Ok((Stands::Has(own), wanted)),
+            (0, lacks) => Ok((Stands::Behind(lacks, at), wanted)),
+            (own, lacks) => Err(Error {
+                command: String::new(),
                 message: format!(
-                    "branch {branch} is at {}, not {}: switch to it or move it yourself",
-                    short(&at),
-                    short(&wanted)
+                    "branch {branch} has {} the pull request does not, yours or ones its author \
+                     replaced since, and lacks {} of it. It is left at {}: rename or delete it to \
+                     check the pull request out anew",
+                    commits(own),
+                    commits(lacks),
+                    short(&at)
                 ),
             }),
-            at => Ok((at.is_some(), wanted)),
         }
     }
 
@@ -590,6 +650,7 @@ impl Repo {
                 mark,
             );
         }
+        self.add_pull_upstream(&mut head);
         Ok((marks, head))
     }
 
@@ -1607,36 +1668,66 @@ mod tests {
         let repo = Repo::at(d);
         let branch = || git(&["branch", "--show-current"]);
 
+        let said = |oid: &str| match repo.check_out("fix", oid).unwrap() {
+            Switched::Done(said) => said,
+            Switched::WouldLose => "would lose changes".into(),
+        };
+        let (one, two) = (&first[..7], &second[..7]);
         assert_eq!(
-            repo.check_out("fix", &first).unwrap(),
-            format!("made branch fix at {} and switched to it", &first[..7])
+            said(&first),
+            format!("made branch fix at {one} and switched to it")
         );
         assert_eq!(
             (branch(), git(&["rev-parse", "HEAD"])),
             ("fix".into(), first.clone())
         );
-        assert_eq!(
-            repo.check_out("fix", &first).unwrap(),
-            "already on branch fix"
-        );
+        assert_eq!(said(&first), "already on branch fix");
         git(&["switch", "-q", "main"]);
-        assert_eq!(
-            repo.check_out("fix", &first).unwrap(),
-            "switched to branch fix"
-        );
+        assert_eq!(said(&first), "switched to branch fix");
         assert_eq!(branch(), "fix");
 
-        // A branch elsewhere is left alone.
-        let moved = repo.check_out("fix", &second).unwrap_err();
-        assert_eq!(
-            moved.message,
-            format!(
-                "branch fix is at {}, not {}: switch to it or move it yourself",
-                &first[..7],
-                &second[..7]
-            )
-        );
+        // One behind moves forward, unless that would lose changes, then neither moves.
+        let forward = format!("forward 1 commit to {two}: it was at {one}");
+        std::fs::write(d.join("a"), "mine\n").unwrap();
+        assert_eq!(said(&second), "would lose changes");
         assert_eq!(git(&["rev-parse", "fix"]), first);
+        git(&["checkout", "-q", "a"]);
+        std::fs::write(d.join("new"), "mine\n").unwrap();
+        assert_eq!(said(&second), format!("moved fix {forward}"));
+        assert_eq!(git(&["rev-parse", "HEAD"]), second);
+        assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "b\n");
+        for from in ["main", "one"] {
+            git(&["switch", "-q", "-C", from, &second]);
+            git(&["branch", "-f", "fix", &first]);
+            if from == "one" {
+                git(&["reset", "-q", "--hard", &first]);
+                git(&["commit", "-q", "--allow-empty", "-m", "c"]);
+                std::fs::write(d.join("a"), "mine\n").unwrap();
+                assert_eq!(said(&second), "would lose changes");
+                assert_eq!(
+                    (branch(), git(&["rev-parse", "fix"])),
+                    (from.into(), first.clone())
+                );
+                git(&["checkout", "-q", "a"]);
+            }
+            let moved = format!("switched to branch fix and moved it {forward}");
+            assert_eq!(said(&second), moved);
+            assert_eq!(branch(), "fix");
+        }
+        assert!(d.join("new").exists());
+
+        // One with commits over it stays. One that has some of its own is left alone.
+        git(&["switch", "-q", "main"]);
+        let over = "switched to branch fix, which has 1 commit the pull request does not";
+        assert_eq!(said(&first), over);
+        assert_eq!(git(&["rev-parse", "HEAD"]), second);
+        git(&["switch", "-q", "main"]);
+        let refused = repo.check_out("one", &second).unwrap_err().to_string();
+        assert!(refused.starts_with("branch one has 1 commit the pull request does not"));
+        assert!(refused.contains("lacks 1 commit of it"), "{refused}");
+        assert_eq!(branch(), "main");
+        git(&["switch", "-q", "fix"]);
+        git(&["reset", "-q", "--keep", &first]);
         assert!(repo.check_out("-f", &second).is_err());
         assert!(
             repo.check_out("a..b", &second).is_err(),
@@ -1645,7 +1736,7 @@ mod tests {
 
         // Changes that would be lost refuse the switch.
         std::fs::write(d.join("a"), "mine\n").unwrap();
-        assert!(repo.check_out("other", &second).is_err());
+        assert_eq!(repo.check_out("other", &second), Ok(Switched::WouldLose));
         assert_eq!(branch(), "fix");
         assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "mine\n");
     }

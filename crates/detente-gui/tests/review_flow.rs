@@ -322,10 +322,10 @@ fn what_is_approved_is_merged_when_github_says_it_can_be(cx: &mut TestAppContext
     };
     let approved = Some("Approved. Rebasing it onto main...".to_owned());
     assert_eq!(doing(vcx), approved);
-    let refused = vcx.update(|_, cx| {
+    let refused = vcx.update(|window, cx| {
         diff.update(cx, |d, cx| {
             d.show_actions(true, cx);
-            d.check_out_pull(cx)
+            d.check_out_pull(window, cx)
         })
     });
     assert!(refused.is_err());

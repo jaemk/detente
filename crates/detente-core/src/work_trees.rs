@@ -3,7 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::git::{Error, Repo};
+use crate::branches::Switched;
+use crate::git::{Error, Repo, Stands, short};
+use crate::remotes::commits;
 
 /// A folder that has a commit of the repository checked out.
 struct WorkTree {
@@ -12,6 +14,12 @@ struct WorkTree {
     branch: Option<String>,
     /// Whether it has no files, but the repository's own.
     bare: bool,
+}
+
+/// Whether `a` and `b` are the same folder.
+fn same(a: &Path, b: &Path) -> bool {
+    let real = |path: &Path| std::fs::canonicalize(path).ok();
+    real(a) == real(b)
 }
 
 impl Repo {
@@ -38,10 +46,19 @@ impl Repo {
             .find(|folder| folder.is_dir())
     }
 
+    /// The other folder that has `branch` checked out, when it is still there.
+    pub(crate) fn elsewhere(&self, branch: &str) -> Option<PathBuf> {
+        let trees = self.work_trees().ok()?.into_iter();
+        (trees.filter(|tree| tree.branch.as_deref() == Some(branch)))
+            .map(|tree| tree.folder)
+            .find(|folder| folder.is_dir() && !same(folder, self.root()))
+    }
+
     /// Checks out `branch` at commit `oid` in a folder of its own, making the branch when there is
-    /// none, as [`Repo::check_out`] does, and leaving this work tree alone. The folder is beside the
-    /// repository's: `NAME-BRANCH`, or `BRANCH` when that one is bare. One that has the branch
-    /// already is left as it is. Returns the folder, and what was done, in a line.
+    /// none or moving it forward, as [`Repo::check_out`] does, and leaving this work tree alone.
+    /// The folder is beside the repository's: `NAME-BRANCH`, or `BRANCH` when that one is bare. One
+    /// that has the branch already is taken, and the branch moved forward there when nothing is
+    /// in the way. Returns the folder, and what was done, in a line.
     pub fn check_out_beside(&self, branch: &str, oid: &str) -> Result<(PathBuf, String), Error> {
         let failed = |message: String| Error {
             command: format!("worktree add {branch}"),
@@ -50,14 +67,16 @@ impl Repo {
         let trees = self.work_trees()?;
         let has = |tree: &&WorkTree| tree.branch.as_deref() == Some(branch) && tree.folder.is_dir();
         if let Some(WorkTree { folder, .. }) = trees.iter().find(has) {
-            let real = |path: &Path| std::fs::canonicalize(path).ok();
-            if real(folder) == real(self.root()) {
+            if same(folder, self.root()) {
                 return Err(failed("it is checked out here".into()));
             }
             let said = format!("{branch} is checked out in {}", folder.display());
-            return Ok((folder.clone(), said));
+            return Ok((
+                folder.clone(),
+                said + &Repo::at(folder).forward(branch, oid),
+            ));
         }
-        let (there, oid) = self.branch_at(branch, oid)?;
+        let (stands, oid) = self.stands(branch, oid)?;
         let first = trees.first();
         let of = first.map_or(self.root(), |tree| &tree.folder);
         let bare = first.is_some_and(|tree| tree.bare);
@@ -73,13 +92,35 @@ impl Repo {
         let path = (folder.to_str()).ok_or_else(|| failed("its path is not UTF-8".into()))?;
         // Forced: git may know the branch or the folder as those of a work tree that is gone.
         let mut args = vec!["worktree", "add", "--quiet", "--force"];
-        match there {
-            true => args.extend(["--", path, branch]),
-            false => args.extend(["-b", branch, "--", path, &oid]),
+        match stands {
+            Stands::Missing => args.extend(["-b", branch, "--", path, &oid]),
+            Stands::Has(_) => args.extend(["--", path, branch]),
+            Stands::Behind(..) => args.extend(["-B", branch, "--", path, &oid]),
         }
         self.git(&args)?;
-        let said = format!("checked out {branch} in {}", folder.display());
+        let mut said = format!("checked out {branch} in {}", folder.display());
+        if let Stands::Behind(by, was) = stands {
+            let (by, was) = (commits(by), short(&was));
+            said += &format!(", moved forward {by}: it was at {was}");
+        }
         Ok((folder, said))
+    }
+
+    /// Moves `branch`, checked out here, forward to commit `oid` when it is behind it. Returns what
+    /// to say of that after where it is checked out.
+    fn forward(&self, branch: &str, oid: &str) -> String {
+        match self.stands(branch, oid) {
+            Ok((Stands::Behind(by, _), _)) => match self.check_out(branch, oid) {
+                Ok(Switched::Done(said)) => format!(": {said}"),
+                Ok(Switched::WouldLose) => format!(
+                    ", {} behind the pull request: changes there are in the way",
+                    commits(by)
+                ),
+                Err(error) => format!(", {} behind the pull request: {error}", commits(by)),
+            },
+            Ok(_) => String::new(),
+            Err(error) => format!(": {}", error.message),
+        }
     }
 
     /// Removes `folder`, a work tree added to the repository, with the files git ignores in it. One
@@ -164,9 +205,14 @@ mod tests {
         std::fs::create_dir(d.with_file_name("repo-taken")).unwrap();
         let refused = repo.check_out_beside("taken", &first).unwrap_err();
         assert!(refused.message.ends_with("repo-taken is there already"));
-        git(&d, &["branch", "moved", "main"]);
-        let refused = repo.check_out_beside("moved", &first).unwrap_err();
-        assert!(refused.message.contains("branch moved is at"));
+        git(&d, &["branch", "own", "main"]);
+        let own = git(
+            &d,
+            &["commit-tree", "-p", &first, "-m", "own", "main^{tree}"],
+        );
+        git(&d, &["branch", "-f", "own", &own]);
+        let refused = repo.check_out_beside("own", "main").unwrap_err();
+        assert!(refused.message.starts_with("branch own has 1 commit "));
         for name in ["main", "-b", "a..b"] {
             assert!(repo.check_out_beside(name, "main").is_err(), "{name}");
         }
@@ -178,6 +224,35 @@ mod tests {
         assert_eq!(repo.folder_of("o/fix"), None);
         assert_eq!(repo.check_out_beside("o/fix", &first).unwrap().0, folder);
         assert!(folder.join("a").exists());
+    }
+
+    #[test]
+    fn a_branch_in_a_folder_moves_forward_there() {
+        let (_dir, d, first) = repo();
+        let repo = Repo::at(&d);
+        let (one, two) = (&first[..7], &git(&d, &["rev-parse", "main"])[..7]);
+        git(&d, &["branch", "fix", &first]);
+        let (folder, said) = repo.check_out_beside("fix", "main").unwrap();
+        let made = format!("checked out fix in {}", folder.display());
+        let forward = format!("{made}, moved forward 1 commit: it was at {one}");
+        assert_eq!(said, forward);
+        assert_eq!(std::fs::read_to_string(folder.join("a")).unwrap(), "two\n");
+
+        // Not over changes there, which are kept.
+        let there = format!("fix is checked out in {}", folder.display());
+        git(&folder, &["reset", "-q", "--hard", &first]);
+        std::fs::write(folder.join("a"), "mine\n").unwrap();
+        let (_, said) = repo.check_out_beside("fix", "main").unwrap();
+        let behind = "1 commit behind the pull request: changes there are in the way";
+        assert_eq!(said, format!("{there}, {behind}"));
+        assert_eq!(std::fs::read_to_string(folder.join("a")).unwrap(), "mine\n");
+        git(&folder, &["checkout", "-q", "a"]);
+        let (_, said) = repo.check_out_beside("fix", "main").unwrap();
+        let moved = format!("moved fix forward 1 commit to {two}: it was at {one}");
+        assert_eq!(said, format!("{there}: {moved}"));
+        assert_eq!(std::fs::read_to_string(folder.join("a")).unwrap(), "two\n");
+        let refused = repo.check_out("fix", "main").unwrap_err().to_string();
+        assert_eq!(refused, there);
     }
 
     #[test]

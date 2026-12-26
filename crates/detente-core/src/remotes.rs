@@ -2,12 +2,38 @@
 //! configuration has it, reports its progress to the [`crate::wait::Wait`] it is part of, and
 //! says what it did in a line.
 
-use crate::git::{Error, Head, Repo};
+use crate::git::{Error, Head, Repo, Revision, revisions};
+use crate::github::Upstream;
 use crate::operation::Started;
 use crate::wait::CANCELLED;
 
+/// How to push the branch checked out ([`Repo::push_branch`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Push {
+    /// What it has over its upstream.
+    Plain,
+    /// [`Push::Plain`], also for one that may be of a pull request ([`Pushed::OfPull`]).
+    New,
+    /// Replacing the commits its upstream has, when they were seen here.
+    Force,
+}
+
+/// What a push came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pushed {
+    /// It went through; said in a line.
+    Done(String),
+    /// It is not pushed: nothing says where to, and `branch` was made at the head of pull request
+    /// `pull`, whose branch may be another repository's. [`Push::New`] makes it one of remote `to`.
+    OfPull {
+        branch: String,
+        to: String,
+        pull: String,
+    },
+}
+
 /// `1 commit`, `2 commits`.
-fn commits(count: usize) -> String {
+pub(crate) fn commits(count: usize) -> String {
     match count {
         1 => "1 commit".into(),
         count => format!("{count} commits"),
@@ -43,7 +69,7 @@ impl Repo {
     }
 
     /// The value of configuration `key`, when it has one.
-    fn config(&self, key: &str) -> Option<String> {
+    pub(crate) fn config(&self, key: &str) -> Option<String> {
         let out = self.git(&["config", "--get", key]).ok()?;
         Some(String::from_utf8_lossy(&out).trim_end().to_owned())
     }
@@ -70,7 +96,7 @@ impl Repo {
     /// Fetches from the branch's remote (`git fetch`), and says how far the branch is from its
     /// upstream then.
     pub fn fetch(&self) -> Result<String, String> {
-        self.git_transfer(&["fetch", "--quiet"])
+        self.fetching("fetch")
             .map_err(|e| format!("could not fetch: {}", said(&e)))?;
         let head = self.head()?;
         let (Some(branch), Some(upstream)) = (&head.branch, &head.upstream) else {
@@ -96,6 +122,20 @@ impl Repo {
         })
     }
 
+    /// Runs `git COMMAND`, a `fetch` or `pull`, for the branch checked out: from its remote, or from
+    /// where its pull request is.
+    fn fetching(&self, command: &str) -> Result<(), Error> {
+        let from = self.checked_out().ok().and_then(|branch| {
+            let upstream = self.pull_upstream(&branch)?;
+            self.fetch_source(&branch, &upstream)
+        });
+        let mut args = vec![command, "--quiet"];
+        if let Some([remote, spec]) = &from {
+            args.extend(["--no-tags", "--", remote, spec]);
+        }
+        self.git_transfer(&args)
+    }
+
     /// Brings the branch up to its upstream (`git pull`), by a merge or a rebase as git is
     /// configured. A branch that has commits of its own, with neither configured, is left as it
     /// is.
@@ -108,7 +148,7 @@ impl Repo {
             return Err(format!("could not pull: {branch} has no upstream"));
         };
         let before = self.head_id();
-        if let Err(error) = self.git_transfer(&["pull", "--quiet"]) {
+        if let Err(error) = self.fetching("pull") {
             // What git says of conflicts is not on its standard error.
             if (self.operation()).is_some_and(|op| self.conflicted(op, &error)) {
                 return Ok(Started::Conflicts);
@@ -130,7 +170,7 @@ impl Repo {
             return Err(format!("could not pull: {}", said(&error)));
         }
         let new = before.map_or(0, |before| {
-            let range = format!("{before}..@{{upstream}}");
+            let range = format!("{before}..{}", self.seen(&branch));
             let out = self.git(&["rev-list", "--count", &range]);
             out.ok()
                 .and_then(|out| String::from_utf8_lossy(&out).trim().parse().ok())
@@ -169,10 +209,11 @@ impl Repo {
     }
 
     /// Pushes the branch checked out to its upstream (`git push`). One without an upstream, or
-    /// made from another branch's, goes to a branch of its own name, its upstream from then on.
-    /// `force` replaces commits there that were seen here (`--force-with-lease`), not ones
-    /// pushed since.
-    pub fn push_branch(&self, force: bool) -> Result<String, String> {
+    /// made from another branch's, goes to a branch of its own name, its upstream from then on. A
+    /// pull request's goes to the branch that is from. [`Push::Force`] replaces commits there that
+    /// were seen here (`--force-with-lease`), not ones pushed since.
+    pub fn push_branch(&self, how: Push) -> Result<Pushed, String> {
+        let force = how == Push::Force;
         let failed = |why: String| format!("could not push: {why}");
         let head = self.head()?;
         let Some(branch) = head.branch else {
@@ -181,26 +222,45 @@ impl Repo {
         if self.head_id().is_none() {
             return Err(failed(format!("{branch} has no commits")));
         }
+        let mut args = vec!["push".to_owned(), "--quiet".into()];
+        let pull = self.pull_upstream(&branch);
         let own = head.upstream.filter(|upstream| {
-            upstream
-                .split_once('/')
-                .is_some_and(|(_, name)| name == branch)
+            pull.is_some()
+                || (upstream.split_once('/')).is_some_and(|(_, name)| name == branch)
                 || self.config("push.default").is_some()
         });
-        let mut args = vec!["push", "--quiet"];
         // Of one that is gone no commits were seen that a lease could name.
         if force && !head.gone {
-            args.extend(["--force-with-lease", "--force-if-includes"]);
+            args.extend(self.leases(&branch, pull.as_ref()).map_err(failed)?);
         }
-        let remote;
-        let to = match &own {
-            Some(upstream) => upstream.clone(),
-            None => {
-                remote = self.push_remote(&branch).map_err(failed)?;
-                args.extend(["--set-upstream", &remote, &branch]);
-                format!("{remote}/{branch}")
+        let to = match (&pull, &own) {
+            (Some(upstream), _) => {
+                let there = upstream.branch().ok_or_else(|| {
+                    failed(format!(
+                        "{branch} is of {}, whose branch you may not push to. Git > New \
+                         Branch... makes one of your own from it",
+                        upstream.shown()
+                    ))
+                })?;
+                let spec = format!("refs/heads/{branch}:refs/heads/{there}");
+                args.extend(["--".into(), upstream.remote.clone(), spec]);
+                upstream.shown()
+            }
+            (None, Some(upstream)) => upstream.clone(),
+            (None, None) => {
+                let remote = self.push_remote(&branch).map_err(failed)?;
+                if how != Push::New
+                    && let Some(pull) = self.made_at_pull(&branch)
+                {
+                    let to = remote;
+                    return Ok(Pushed::OfPull { branch, to, pull });
+                }
+                let to = format!("{remote}/{branch}");
+                args.extend(["--set-upstream".into(), remote, branch.clone()]);
+                to
             }
         };
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
         self.git_transfer(&args).map_err(|error| {
             let message = &error.message;
             let behind = ["(non-fast-forward)", "(fetch first)"];
@@ -214,20 +274,54 @@ impl Repo {
                 .iter()
                 .any(|why| message.contains(why))
             {
-                return failed(format!(
-                    "{to} has commits that were not seen here. Fetch, and look at them first"
-                ));
+                return failed(not_seen(&to));
             }
             failed(said(&error))
         })?;
-        Ok(match (own, force, head.ahead) {
+        self.pushed(&branch);
+        Ok(Pushed::Done(match (own, force, head.ahead) {
             (None, ..) => format!("pushed {branch} to {to}, its upstream now"),
             (Some(_), ..) if head.gone => format!("pushed {branch} to {to}, which was gone"),
             (Some(_), true, _) => format!("pushed {branch} to {to}, replacing what it had"),
+            (Some(_), false, _) if head.uncounted => format!("pushed {branch} to {to}"),
             (Some(_), false, 0) => format!("{to} is up to date with {branch}"),
             (Some(_), false, ahead) => format!("pushed {} to {to}", commits(ahead)),
-        })
+        }))
     }
+
+    /// The options of a push that replaces only commits seen here, of `branch`, which follows
+    /// `pull` when it is a pull request's.
+    fn leases(&self, branch: &str, pull: Option<&Upstream>) -> Result<Vec<String>, String> {
+        let Some(upstream) = pull else {
+            return Ok(["--force-with-lease", "--force-if-includes"]
+                .map(String::from)
+                .to_vec());
+        };
+        // git looks at the branch here of the name it has there, which is another.
+        let seen = self.commit_hash(&self.seen(branch)).ok();
+        let seen = seen.filter(|seen| self.not_once_in(branch, seen).is_ok_and(|c| c.is_empty()));
+        let seen = seen.ok_or_else(|| not_seen(&upstream.shown()))?;
+        Ok(vec![format!("--force-with-lease={}:{seen}", upstream.name)])
+    }
+
+    /// The commits up to `tip`, newest first, that `branch` does not have and never had, as far
+    /// back as its log goes: they are someone else's.
+    pub(crate) fn not_once_in(&self, branch: &str, tip: &str) -> Result<Vec<Revision>, Error> {
+        let full = format!("refs/heads/{branch}");
+        let log = self.git(&["reflog", "show", "--format=%H", &full]);
+        let log = String::from_utf8_lossy(&log.unwrap_or_default()).into_owned();
+        let known = log.lines().chain([full.as_str()]);
+        let input = known.fold(format!("{tip}\n"), |all, rev| all + "^" + rev + "\n");
+        let args = ["log", "--no-show-signature", "--format=%h%x00%s"];
+        let args = [&args[..], &["--ignore-missing", "--stdin"]].concat();
+        let out = self.git_with(&args, &[], input.as_bytes())?;
+        Ok(revisions(&out))
+    }
+}
+
+/// What is said when `to`, the remote's branch, has what would be replaced without a look at it.
+fn not_seen(to: &str) -> String {
+    format!("{to} has commits that were not seen here. Fetch, and look at them first")
 }
 
 #[cfg(test)]
@@ -277,6 +371,14 @@ mod tests {
         (dir, Repo::discover(&ours).unwrap(), theirs)
     }
 
+    /// What a push that goes through says.
+    fn pushed(repo: &Repo, how: Push) -> String {
+        match repo.push_branch(how).unwrap() {
+            Pushed::Done(said) => said,
+            other => panic!("not pushed: {other:?}"),
+        }
+    }
+
     #[test]
     fn fetch_pull_and_push_say_what_they_did() {
         let (_dir, ours, theirs) = clones();
@@ -305,12 +407,9 @@ mod tests {
             ours.fetch().unwrap(),
             "fetched: main is 1 commit ahead of origin/main"
         );
+        assert_eq!(pushed(&ours, Push::Plain), "pushed 1 commit to origin/main");
         assert_eq!(
-            ours.push_branch(false).unwrap(),
-            "pushed 1 commit to origin/main"
-        );
-        assert_eq!(
-            ours.push_branch(false).unwrap(),
+            pushed(&ours, Push::Plain),
             "origin/main is up to date with main"
         );
     }
@@ -325,7 +424,7 @@ mod tests {
             Err("could not pull: fix has no upstream".into())
         );
         let said = "pushed fix to origin/fix, its upstream now";
-        assert_eq!(ours.push_branch(false).unwrap(), said);
+        assert_eq!(pushed(&ours, Push::Plain), said);
         assert_eq!(
             git(d, &["rev-parse", "--abbrev-ref", "@{upstream}"]),
             "origin/fix"
@@ -334,16 +433,17 @@ mod tests {
         git(d, &["switch", "-qc", "other", "--track", "origin/main"]);
         commit(d, "a", "other\n");
         let said = "pushed other to origin/other, its upstream now";
-        assert_eq!(ours.push_branch(false).unwrap(), said);
+        assert_eq!(pushed(&ours, Push::Plain), said);
 
         git(d, &["switch", "-q", "--detach"]);
-        for said in [ours.push_branch(false), ours.pull().map(|_| String::new())] {
+        let push = ours.push_branch(Push::Plain).map(drop);
+        for said in [push, ours.pull().map(drop)] {
             assert!(said.unwrap_err().ends_with("no branch is checked out"));
         }
         git(d, &["switch", "-qc", "alone"]);
         git(d, &["remote", "remove", "origin"]);
         assert_eq!(
-            ours.push_branch(false),
+            ours.push_branch(Push::Plain),
             Err("could not push: there is no remote to push to".into())
         );
     }
@@ -355,8 +455,8 @@ mod tests {
         git(d, &["config", "fetch.prune", "true"]);
         git(d, &["switch", "-qc", "fix"]);
         commit(d, "a", "fix\n");
-        ours.push_branch(false).unwrap();
-        for force in [false, true] {
+        pushed(&ours, Push::Plain);
+        for how in [Push::Plain, Push::Force] {
             git(&theirs, &["push", "-q", "origin", ":fix"]);
             assert_eq!(
                 ours.fetch().unwrap(),
@@ -364,7 +464,7 @@ mod tests {
             );
             assert!(ours.head().unwrap().gone);
             let said = "pushed fix to origin/fix, which was gone";
-            assert_eq!(ours.push_branch(force).unwrap(), said);
+            assert_eq!(pushed(&ours, how), said);
             assert!(!ours.head().unwrap().gone);
         }
     }
@@ -376,20 +476,20 @@ mod tests {
         commit(&theirs, "b", "theirs\n");
         git(&theirs, &["push", "-q"]);
         commit(d, "b", "ours\n");
-        let refused = ours.push_branch(false).unwrap_err();
+        let refused = ours.push_branch(Push::Plain).unwrap_err();
         assert!(refused.contains("Pull them first"), "{refused}");
-        let refused = ours.push_branch(true).unwrap_err();
+        let refused = ours.push_branch(Push::Force).unwrap_err();
         assert!(refused.contains("not seen here"), "{refused}");
 
         // An amended commit replaces the one pushed.
         git(d, &["reset", "-q", "--hard", "origin/main"]);
         ours.pull().unwrap();
         commit(d, "a", "two\n");
-        ours.push_branch(false).unwrap();
+        pushed(&ours, Push::Plain);
         git(d, &["commit", "-q", "--amend", "-m", "better"]);
-        assert!(ours.push_branch(false).is_err());
+        assert!(ours.push_branch(Push::Plain).is_err());
         assert_eq!(
-            ours.push_branch(true).unwrap(),
+            pushed(&ours, Push::Force),
             "pushed main to origin/main, replacing what it had"
         );
         assert_eq!(
@@ -489,7 +589,7 @@ mod tests {
         git(&d, &["switch", "-q", "-c", "next", "--track", "main"]);
         commit(&d, "b", "1\n");
         assert_eq!(
-            ours.push_branch(false).unwrap(),
+            pushed(&ours, Push::Plain),
             "pushed next to origin/next, its upstream now"
         );
         let hub = d.parent().unwrap().join("hub");

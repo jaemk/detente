@@ -4975,8 +4975,8 @@ impl Render for DiffView {
                         this.toggle_waiting_threads(window, cx)
                     }),
                 )
-                .on_action(cx.listener(|this, _: &crate::CheckOutPull, _, cx| {
-                    let result = this.check_out_pull(cx);
+                .on_action(cx.listener(|this, _: &crate::CheckOutPull, window, cx| {
+                    let result = this.check_out_pull(window, cx);
                     this.report(result, cx);
                 }))
                 .on_action(cx.listener(|this, _: &crate::CheckOutPullBeside, _, cx| {

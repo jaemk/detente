@@ -2,13 +2,17 @@
 //! out, the base merged into it, and the result pushed to where the branch is from.
 
 use super::{PullRequest, Repository, named_repository};
+use crate::branches::Switched;
 use crate::git::Repo;
 use crate::operation::Operation;
 
 impl Repo {
     /// The remote whose URL names `repository`, [`Repo::github`]'s first. With none, a URL of
     /// it made from the URL of that one, so it is reached the same way (ssh or https).
-    fn remote_of(&self, repository: &Repository) -> Result<(Option<String>, String), String> {
+    pub(super) fn remote_of(
+        &self,
+        repository: &Repository,
+    ) -> Result<(Option<String>, String), String> {
         let (first, own) = self.github()?;
         if own.same(repository) {
             return Ok((Some(first.clone()), first));
@@ -87,11 +91,9 @@ impl Repo {
         };
 
         // With commits over the head (an earlier merge not pushed) it is switched to as it is.
-        let at = match self.unpushed(branch, &pull.head_oid) {
-            Some(_) => full.as_str(),
-            None => &pull.head_oid,
-        };
-        self.check_out(branch, at).map_err(|e| e.message)?;
+        if self.check_out_pull(branch, pull)? == Switched::WouldLose {
+            return Err("files that are not in git are in the way: move them first".into());
+        }
         let message = format!("Merge branch '{base}' into {branch}");
         // `--ff` over a `merge.ff = only`, which refuses to merge.
         let merge = ["merge", "--quiet", "--ff", "-m", &message, &fetched];
@@ -120,7 +122,9 @@ impl Repo {
         let head = (pull.head()).ok_or("the repository the branch is from was deleted")?;
         let (_, to) = self.remote_of(&head)?;
         let spec = format!("refs/heads/{branch}:refs/heads/{}", pull.head_ref);
-        self.push(&to, &spec, branch, false)
+        self.push(&to, &spec, branch, false)?;
+        self.pushed(branch);
+        Ok(())
     }
 
     /// Pushes `spec` to `to`, a remote or URL; `branch` names it in an error.
@@ -145,19 +149,19 @@ impl Repo {
     }
 
     /// Whether the branch of full name `full` is checked out.
-    fn on_branch(&self, full: &str) -> bool {
+    pub(crate) fn on_branch(&self, full: &str) -> bool {
         let head = self.git(&["symbolic-ref", "-q", "HEAD"]);
         head.is_ok_and(|head| String::from_utf8_lossy(&head).trim() == full)
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::path::Path;
     use std::process::Command as Std;
 
-    fn git(dir: &Path, args: &[&str]) -> String {
+    pub fn git(dir: &Path, args: &[&str]) -> String {
         let out = Std::new("git")
             .args(args)
             .current_dir(dir)
@@ -173,7 +177,7 @@ mod tests {
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
 
-    fn write(dir: &Path, text: &str, message: &str) -> String {
+    pub fn write(dir: &Path, text: &str, message: &str) -> String {
         std::fs::write(dir.join("f"), text).unwrap();
         git(dir, &["add", "f"]);
         git(dir, &["commit", "-q", "-m", message]);
@@ -183,7 +187,7 @@ mod tests {
     /// A work tree on `main` whose `origin` is `o/n` on a GitHub reached by ssh, which a
     /// script stands in for: `o/n.git` and the fork `them/n.git` are bare repositories in
     /// `dir`. `fix`, on both, changes `f` as `main` there does since, otherwise.
-    fn work_tree(dir: &Path) -> (Repo, PullRequest) {
+    pub fn work_tree(dir: &Path) -> (Repo, PullRequest) {
         let work = dir.join("work");
         std::fs::create_dir_all(&work).unwrap();
         for name in ["o/n.git", "them/n.git"] {
@@ -280,9 +284,11 @@ mod tests {
 
         // A branch of that name that is something else is left alone.
         git(&work, &["switch", "-q", "main"]);
+        let other = write(&work, "other\n", "other");
         git(&work, &["branch", "-q", "-f", "fix", "main"]);
         let error = repo.merge_pull_base("fix", &pull).unwrap_err();
-        assert!(error.starts_with("branch fix is at "), "{error}");
+        assert!(error.starts_with("branch fix has 1 commit "), "{error}");
+        assert_eq!(git(&work, &["rev-parse", "fix"]), other);
     }
 
     #[test]

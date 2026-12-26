@@ -116,6 +116,7 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         permission: String::new(),
         viewer: None,
         commits: 0,
+        can_push: None,
     }
 }
 
@@ -1667,7 +1668,7 @@ fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppC
 
     // Checking out switches the work tree to the head branch.
     assert_eq!(git(d, &["branch", "--show-current"]), "main");
-    vcx.update(|_, cx| diff.update(cx, |d, cx| d.check_out_pull(cx)))
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.check_out_pull(window, cx)))
         .unwrap();
     vcx.run_until_parked();
     assert_eq!(shown(vcx).1.as_deref(), Some("switched to branch fix"));
@@ -1708,6 +1709,53 @@ fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppC
     assert_eq!(git(&folder, &["branch", "--show-current"]), "fix");
     assert_eq!(git(d, &["branch", "--show-current"]), "main");
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[gpui::test]
+fn a_branch_checked_out_moves_to_the_newest_commit(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    git(d, &["branch", "-f", "fix", &fork]);
+    for (name, value) in [("user.name", "t"), ("user.email", "t@example.com")] {
+        git(d, &["config", name, value]);
+    }
+    let open = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull(&base_tip, &head, "Fix")),
+        base: fork.clone(),
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let at = |rev: &str| git(d, &["rev-parse", rev]);
+
+    // Changes that would be lost are stashed first, when asked to.
+    std::fs::write(d.join("a.rs"), "mine\n").unwrap();
+    for (answer, moved) in [("Cancel", &fork), ("Stash and Switch", &head)] {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.check_out_pull(window, cx)))
+            .unwrap();
+        vcx.run_until_parked();
+        let (title, _) = vcx.pending_prompt().expect("a question");
+        assert_eq!(title, "Stash your changes and switch to fix?");
+        vcx.simulate_prompt_answer(answer);
+        vcx.run_until_parked();
+        assert_eq!(&at("fix"), moved);
+    }
+    let said = vcx.update(|_, cx| diff.read(cx).notice.clone()).unwrap();
+    let forward = format!(
+        "switched to branch fix and moved it forward 1 commit to {}: it was at {}",
+        &head[..7],
+        &fork[..7]
+    );
+    assert_eq!(said, forward);
+    assert_eq!(git(d, &["branch", "--show-current"]), "fix");
+    let kept = git(d, &["stash", "list", "--format=%gs"]);
+    assert_eq!(kept, "On main: before switching to fix");
 }
 
 #[gpui::test]

@@ -174,6 +174,55 @@ fn a_forced_push_is_asked_about(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_fork_s_branch_goes_to_the_fork(cx: &mut TestAppContext) {
+    let (_dir, ours, _) = clones();
+    let fork = ours.with_file_name("fork");
+    git(&ours, &["clone", "-q", "--bare", "../hub", "../fork"]);
+    git(&fork, &["branch", "fix", "main"]);
+    let url = fork.to_str().unwrap();
+    git(&ours, &["switch", "-qc", "them/fix"]);
+    for (name, value) in [("remote", url), ("merge", "refs/heads/fix")] {
+        git(
+            &ours,
+            &["config", &format!("branch.them/fix.{name}"), value],
+        );
+    }
+    commit(&ours, "more\n");
+    let (ws, vcx) = open(cx, &ours);
+    // As `gh` left it, nothing says how far the two are apart until it is fetched or pushed.
+    ws.read_with(vcx, |ws, _| {
+        let head = ws.tree.checkout.clone().unwrap().head;
+        assert!(head.uncounted && head.ahead == 0);
+    });
+    click(vcx, "tree-push");
+    assert_eq!(notice(vcx, &ws), format!("pushed them/fix to {url}/fix"));
+    assert!(vcx.debug_bounds("tree-push").is_none());
+    let at = |rev: &str| git(&ours, &["rev-parse", rev]);
+    assert_eq!(git(&fork, &["rev-parse", "fix"]), at("HEAD"));
+
+    // One checked out before that was set asks where to.
+    git(&ours, &["switch", "-q", "--detach"]);
+    commit(&ours, "theirs\n");
+    let head = at("HEAD");
+    git(
+        &ours,
+        &["update-ref", "refs/detente/pull/o/n/7/head", &head],
+    );
+    git(&ours, &["switch", "-q", "-c", "them/other", &head]);
+    for (answer, there) in [("Cancel", ""), ("Push as New Branch", "origin/them/other")] {
+        vcx.dispatch_action(detente_gui::PushBranch);
+        vcx.run_until_parked();
+        let (title, detail) = vcx.pending_prompt().expect("a question");
+        assert_eq!(title, "Push them/other to origin as a new branch?");
+        assert!(detail.contains("the head of o/n#7"), "{detail}");
+        vcx.simulate_prompt_answer(answer);
+        vcx.run_until_parked();
+        let pushed = ["branch", "-r", "--list", "origin/them/*"];
+        assert_eq!(git(&ours, &pushed), there);
+    }
+}
+
+#[gpui::test]
 fn conflicts_in_front_are_of_the_repository_pushed(cx: &mut TestAppContext) {
     let ((_dir, first, _), (_other, second, _)) = (clones(), clones());
     let (ws, vcx) = open(cx, &first);

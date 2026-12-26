@@ -193,6 +193,12 @@ impl Repo {
         let branch = self.checked_out()?;
         let oid = text(&["rev-parse", "--verify", "-q", "HEAD^{commit}"])
             .ok_or_else(|| format!("{branch} has no commits"))?;
+        if let Some(upstream) = self.pull_upstream(&branch) {
+            let of = upstream.shown();
+            return Err(format!(
+                "{branch} is the branch of a pull request, {of}: make one of your own from it"
+            ));
+        }
         // As `git push` picks it, except that a branch tracking no remote goes to `origin`, a
         // fork's when there is an `upstream`.
         let has_remote = |name: &String| {

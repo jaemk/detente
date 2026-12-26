@@ -152,6 +152,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Checking out a pull request asks to stash the changes in the way first, as Switch Branch does.
 - While a pull request is merged, closed, or checked out, or anything else of it is changed, its header
   says so with a spinner in place of the panel with the buttons, and it shows as merged as soon as GitHub
   has merged it.
@@ -308,6 +309,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The arrows beside a branch checked out from a fork's pull request push to the fork and pull from it, as
+  after `gh pr checkout`. The up arrow made a branch `OWNER/BRANCH` in the base repository and said that it
+  was pushed. It asks first for a branch an earlier version checked out, and says so where you may not push.
+- Check Out brings a pull request's branch that is here already up to its newest commit, and says the commit
+  it was at. It refused once the author had pushed. A branch that has commits of its own and lacks some of the
+  pull request's is left alone, saying how many.
 - `detente link` gives the web app's pages for a repository, its files, commits, branches, issues,
   runs, and releases, where it kept GitHub's links. GitHub's own pages, as
   `github.com/settings/tokens`, are not taken for a repository.
