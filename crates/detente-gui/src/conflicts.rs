@@ -2537,7 +2537,16 @@ impl Render for ConflictView {
                 cx.notify();
             }))
             .when_some(self.ended.clone(), |d, said| {
-                d.child(self.ended_page(said, cx).track_focus(&self.focus))
+                let page = self.ended_page(said, cx).track_focus(&self.focus);
+                d.child(
+                    page.key_context(crate::CONFLICTS_ENDED_CONTEXT)
+                        .on_action(cx.listener(|this, _: &crate::Confirm, window, cx| {
+                            match crate::chrome::on_button(&this.focus, window) {
+                                true => cx.propagate(),
+                                false => window.dispatch_action(Box::new(CloseTab), cx),
+                            }
+                        })),
+                )
             })
             .when(self.ended.is_none(), |d| {
                 d.child(

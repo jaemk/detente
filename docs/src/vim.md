@@ -242,7 +242,7 @@ With the tree focused (`secondary-shift-e`): `j k` move, `l` opens a directory t
 
 ## Conflict view
 
-Outside the result editor: `] x [ x` (or `] c [ c`) go to the next and previous open conflict, `co` takes ours, `ct` theirs, `cb` both (ours first), `cB` both (theirs first), `ca` the base, `u` reopens the conflict, `i` edits its result, and `I` the whole file's. `/` finds text, and `n` and `N` go to the next and previous match (without a search `N` goes to the next conflict, settled ones too). `j k`, `ctrl-d ctrl-u`, and `gg G` scroll.
+Outside the result editor: `] x [ x` (or `] c [ c`) go to the next and previous open conflict, `co` takes ours, `ct` theirs, `cb` both (ours first), `cB` both (theirs first), `ca` the base, `u` takes back the last choice, `i` edits its result, and `I` the whole file's. `/` finds text, and `n` and `N` go to the next and previous match (without a search `N` goes to the next conflict, settled ones too). `j k`, `ctrl-d ctrl-u`, and `gg G` scroll.
 
 The result editor is modal like a code view: escape goes to normal mode and keeps the editor open, `:w` (or `:x`, `:wq`, `secondary-s`) applies the result, and `:q` closes the editor without a change; when its text was edited, `:q!` does.
 

@@ -21,8 +21,9 @@ else is staged for it. When the operation, or a side's commit, changed, the file
 the status says the operation ended or moved on outside the view, or, when there was none
 before, names what was started (`merge of price-rework: 9 conflicts left`). An operation that
 ended (continued, skipped, aborted, or outside the view) with no file left to resolve replaces
-the columns, list, and toolbar with a page saying how, with Close tab and Commit Graph
-(`ConflictView::ended`). A file whose result is being
+the columns, list, and toolbar with a page saying how, with Close tab, which enter does too, and Commit Graph
+(`ConflictView::ended`). ShowConflicts (Conflicts menu) shows the tab, or opens it, for the repository shown, and
+says so when nothing is in conflict; ReopenTab (WORKSP-2) opens it again too. A file whose result is being
 edited is left until the edit ends (`crates/detente-gui/tests/conflicts.rs`).
 
 ## CONFLI-2 Three-way view
@@ -136,10 +137,10 @@ The last three rows scroll the shown file's regions; the current conflict stays 
 These bindings apply in the `Conflicts` key context only, so keys typed in the result editor
 never resolve a conflict. With vim mode on that context also has `VimConflicts`, which adds
 `] x [ x` and `] c [ c` (NextConflict, PreviousConflict), `co ct cb cB ca` (AcceptOurs,
-AcceptTheirs, AcceptOursThenTheirs, AcceptTheirsThenOurs, AcceptBase), `u` (Reopen), `i`
+AcceptTheirs, AcceptOursThenTheirs, AcceptTheirsThenOurs, AcceptBase), `u` (UndoChoice), `i`
 (EditResult), `shift-i` (EditWholeResult), `g d` (GoToDefinition), `/` and `n` (FindInConflicts, FindNext),
-`j k`, `ctrl-d ctrl-u`, and `gg G` (a line, a page, and the ends, as the keys above), and
-`ctrl-i` (GoForward) (`crates/detente-gui/tests/conflicts.rs`).
+`j k`, `ctrl-d ctrl-u`, and `gg G` (a line, a page, and the ends, as the keys above)
+(`crates/detente-gui/tests/conflicts.rs`, `crates/detente-gui/tests/vim.rs`). Enter in the find bar gives the view the keys.
 
 EditResult opens a code editor (gpui-component `EditorState`, highlighted by the file's
 extension) below the rows on the current conflict's result, or ours when it is open. ApplyEdit

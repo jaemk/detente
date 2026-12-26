@@ -3636,11 +3636,37 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_conflicts_read(repo, |_| None, window, cx);
+    }
+
+    /// Shows the conflicts of the repository shown, or says that it has none and no operation is
+    /// in progress in it.
+    fn show_conflicts_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.tree_repository(cx) else {
+            return self.tell("no repository is shown", cx);
+        };
+        let none = |(session, repo): &(detente_core::resolution::Session, Repo)| {
+            let none = session.files.is_empty() && session.other.is_empty();
+            (none && repo.operation().is_none()).then_some("nothing is in conflict")
+        };
+        self.show_conflicts_read(Repo::at(root), none, window, cx);
+    }
+
+    /// Shows the conflicts of `repo`, unless `refused` says why not once they are read.
+    fn show_conflicts_read(
+        &mut self,
+        repo: Repo,
+        refused: fn(&(detente_core::resolution::Session, Repo)) -> Option<&'static str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let loading = cx.background_spawn(async move {
             let session = detente_core::resolution::Session::load(&repo);
-            session
-                .map(|session| (session, repo))
-                .map_err(|e| e.to_string())
+            let loaded = (session.map_err(|e| e.to_string())?, repo);
+            match refused(&loaded) {
+                Some(why) => Err(why.to_owned()),
+                None => Ok(loaded),
+            }
         });
         cx.spawn_in(window, async move |this, cx| {
             let loaded = loading.await;
@@ -4381,7 +4407,7 @@ impl Workspace {
             });
         }
         let was_shown = index == p.active;
-        let what = crate::reopen::of(&p.tabs[index].view, cx);
+        let what = crate::reopen::Kept::of(&p.tabs[index].view, cx);
         p.tabs.remove(index);
         // Closing the shown tab goes back to the pane's tab used last, else to its neighbor.
         let used = was_shown
@@ -6141,6 +6167,9 @@ impl Render for Workspace {
                     true => cx.notify(),
                     false => cx.propagate(),
                 }
+            }))
+            .on_action(cx.listener(|this, _: &crate::ShowConflicts, window, cx| {
+                this.show_conflicts_here(window, cx)
             }))
             .on_action(
                 cx.listener(|this, _: &crate::NextReview, window, cx| this.next_review(window, cx)),

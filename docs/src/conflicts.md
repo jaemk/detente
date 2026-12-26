@@ -1,6 +1,6 @@
 # Merge conflicts
 
-When a merge, rebase, cherry-pick, revert, or `git am` stops at conflicts, run `detente` in the repository. They open in a tab, read from git itself, so there is nothing to set as a `git mergetool`. File > Open Folder... opens them too, as do a [pull or a rebase](git.md#fetch-pull-and-push) in detente that stops, and [Resolve conflicts](review.md#resolve-its-conflicts) of a pull request.
+When a merge, rebase, cherry-pick, revert, or `git am` stops at conflicts, run `detente` in the repository. They open in a tab, read from git itself, so there is nothing to set as a `git mergetool`. File > Open Folder... opens them too, as do a [pull or a rebase](git.md#fetch-pull-and-push) in detente that stops, and [Resolve conflicts](review.md#resolve-its-conflicts) of a pull request. Conflicts > Show Conflicts shows them again after the tab was closed, as Reopen Closed Tab does.
 
 1. Press `secondary-shift-m` for the [magic wand](#the-magic-wand), which settles the obvious ones.
 2. Go through the rest with `f7`, and take a side with `alt-left` or `alt-right`, or edit the result with `enter`.
@@ -44,7 +44,7 @@ Continue stages the files not yet marked resolved and shows the commit's message
 
 A file you edited outside the view since git wrote it is overwritten only when you mark it resolved again. To keep your edits, `git add` it instead. A result with a conflict marker left in it is written only the second time too.
 
-The view follows git: a file staged elsewhere leaves the list, and a merge continued or aborted in a terminal shows its new state. Files you settled keep their choices. Once it is over, the tab says how it ended.
+The view follows git: a file staged elsewhere leaves the list, and a merge continued or aborted in a terminal shows its new state. Files you settled keep their choices. Once it is over, the tab says how it ended, and `enter` closes it.
 
 **A conflict that is not of text** (a file deleted on one side, a binary file, a symbolic link, or a submodule) is listed after the others with a warning icon. A click on its row shows the file. Ours or Theirs on its row keeps that side, and deletes the file when that side did. `secondary-z` takes it back.
 

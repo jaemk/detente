@@ -654,7 +654,7 @@ pub fn bindings() -> Vec<KeyBinding> {
             Some(CONFLICTS_CONTEXT),
         ),
         KeyBinding::new("c a", crate::AcceptBase, Some(CONFLICTS_CONTEXT)),
-        KeyBinding::new("u", crate::Reopen, Some(CONFLICTS_CONTEXT)),
+        KeyBinding::new("u", crate::UndoChoice, Some(CONFLICTS_CONTEXT)),
         KeyBinding::new("i", crate::EditResult, Some(CONFLICTS_CONTEXT)),
         KeyBinding::new("shift-i", crate::EditWholeResult, Some(CONFLICTS_CONTEXT)),
         KeyBinding::new("j", crate::LineDown, Some(CONFLICTS_CONTEXT)),

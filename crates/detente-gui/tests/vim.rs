@@ -375,3 +375,58 @@ fn escape_dismisses_a_notice(cx: &mut TestAppContext) {
     s.keys("escape");
     assert_eq!(s.notice(), None);
 }
+
+/// `a.rs` with two conflicts of a merge, shown.
+fn conflicted<'a>(cx: &'a mut TestAppContext) -> Shown<'a> {
+    let mut s = shown(cx, VIM);
+    let d = s.dir.path().to_path_buf();
+    let write = |first: &str, last: &str| {
+        let text = format!("{first}\nb\nc\nd\ne\n{last}\n");
+        std::fs::write(d.join("a.rs"), text).unwrap();
+        assert!(git(&d, &["commit", "-qam", first]));
+    };
+    write("base", "base");
+    assert!(git(&d, &["switch", "-qc", "other"]));
+    write("theirs", "theirs");
+    assert!(git(&d, &["switch", "-q", "main"]));
+    write("ours", "ours");
+    s.vcx.dispatch_action(detente_gui::ShowConflicts);
+    s.vcx.run_until_parked();
+    assert_eq!(s.notice().as_deref(), Some("nothing is in conflict"));
+    assert!(!git(&d, &["merge", "-q", "other"]));
+    s.vcx.dispatch_action(detente_gui::ShowConflicts);
+    s.vcx.run_until_parked();
+    assert!(s.view().conflicts().is_some());
+    s
+}
+
+#[gpui::test]
+fn u_takes_back_the_last_choice_in_a_conflict(cx: &mut TestAppContext) {
+    let mut s = conflicted(cx);
+    let view = s.view().conflicts().unwrap().clone();
+    let open = |s: &mut Shown| (s.vcx).update(|_, cx| view.read(cx).session.open_count());
+    assert_eq!(open(&mut s), 2);
+    s.keys("c t");
+    assert_eq!(open(&mut s), 1);
+    s.keys("u");
+    assert_eq!(open(&mut s), 2);
+}
+
+#[gpui::test]
+fn a_closed_tab_of_conflicts_is_opened_again(cx: &mut TestAppContext) {
+    let mut s = conflicted(cx);
+    s.keys("ctrl-w c");
+    assert!(s.view().conflicts().is_none());
+    s.vcx.dispatch_action(detente_gui::ReopenTab);
+    s.vcx.run_until_parked();
+    assert!(s.view().conflicts().is_some());
+    // Once the merge is over, enter closes it.
+    assert!(git(s.dir.path(), &["merge", "--abort"]));
+    s.vcx
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(5));
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds("conflicts-ended").is_some());
+    s.keys("enter");
+    assert!(s.view().conflicts().is_none());
+}

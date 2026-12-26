@@ -142,6 +142,8 @@ actions!(
         ToggleBase,
         /// Reopen the current conflict.
         Reopen,
+        /// Show the conflicts of the repository shown (CONFLI-7).
+        ShowConflicts,
         /// Write and stage the shown file when it has no open conflicts.
         MarkResolved,
         /// Edit the current conflict's result.
@@ -1004,6 +1006,9 @@ const DIFF_FIND_INPUT_CONTEXT: &str = "DiffFind > Input";
 
 /// Key context of the conflict view, outside the result editor.
 pub const CONFLICTS_CONTEXT: &str = "Conflicts";
+
+/// Key context of a conflict view once the operation it was for is over.
+pub const CONFLICTS_ENDED_CONTEXT: &str = "ConflictsEnded";
 /// Key context of the result editor panel.
 pub const RESULT_EDITOR_CONTEXT: &str = "ResultEditor";
 
@@ -1048,6 +1053,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-]", "ctrl-]"), GoForward, c),
         KeyBinding::new(secondary("cmd-alt-right", "ctrl-alt-right"), GoForward, c),
         KeyBinding::new("enter", EditResult, c),
+        KeyBinding::new("enter", Confirm, Some(CONFLICTS_ENDED_CONTEXT)),
         KeyBinding::new("shift-enter", EditWholeResult, c),
         KeyBinding::new("down", LineDown, c),
         KeyBinding::new("up", LineUp, c),
@@ -1872,6 +1878,8 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
         menu(
             "Conflicts",
             vec![
+                MenuItem::action("Show Conflicts", ShowConflicts),
+                MenuItem::separator(),
                 MenuItem::action("Magic Wand", MagicWand),
                 MenuItem::action("Next Conflict", NextConflict),
                 MenuItem::action("Previous Conflict", PreviousConflict),

@@ -113,8 +113,8 @@ A tab's label is as wide as its text, up to 72 characters. When the tabs do not 
 more than 30 are cut down to 250 px, and then the strip scrolls.
 
 The last 20 closed tabs can be opened again, the latest first, each in its pane and place when
-the pane is still there: a file at its revision and line, a diff, or a pull request. Conflict
-views and diffs of patches are not kept.
+the pane is still there: a file at its revision and line, a diff, or a pull request. So can the conflicts of a
+repository, in the focused pane, while it has some. Diffs of patches are not kept.
 
 `GoToRecent` (Go > Go to Recent...) lists in the palette's place the last 50 files, diffs, pull
 requests, issues, and runs the window showed (`used::Used`), the latest first, without the one

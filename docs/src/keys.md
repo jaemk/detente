@@ -52,6 +52,12 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `f3` | `FindNext` | Go to the next match of what was found last in the shown file or diff, wrapping. |
 | `shift-f3` | `FindPrevious` | Go to the previous match of what was found last in the shown file or diff, wrapping. |
 
+## `ConflictsEnded`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
+
 ## `ResultEditor`
 
 | Keys | Action | Does |
@@ -703,7 +709,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `c b` | `AcceptOursThenTheirs` | Resolve the current conflict with our side, then theirs. |
 | `c shift-b` | `AcceptTheirsThenOurs` | Resolve the current conflict with their side, then ours. |
 | `c a` | `AcceptBase` | Resolve the current conflict with the merge base. |
-| `u` | `Reopen` | Reopen the current conflict. |
+| `u` | `UndoChoice` | Undo the last choice made in the conflict view. |
 | `i` | `EditResult` | Edit the current conflict's result. |
 | `shift-i` | `EditWholeResult` | Edit the shown file's whole result, open conflicts with their markers. |
 | `j` | `LineDown` | Move a diff's cursor down a line, or scroll the conflicts. |
@@ -861,6 +867,7 @@ These are in the menus or the command palette, and can be given keys.
 | `RunFailedTests` | Run again only the tests that failed in the run shown. |
 | `RunTests` | Run the tests of the pull request in front, else of the shown repository's work tree, in a tab. |
 | `ShowCallers` | List the callers of the function at the cursor. |
+| `ShowConflicts` | Show the conflicts of the repository shown. |
 | `ShowConversation` | Show a pull request's conversation in the side panel. |
 | `ShowGitHubSettings` | Show the GitHub account, where the token is from, and the hosts in the settings tab. |
 | `ShowHistory` | List the commits of the checked out branch, newest first; choosing one shows what it changed. |
