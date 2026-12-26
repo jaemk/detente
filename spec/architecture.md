@@ -43,7 +43,8 @@ Built so far (`detente_core::github`; tests there): the repository from the `ups
 `HOST/OWNER/NAME#N`, or a URL; the token (below); and a GraphQL client (`ureq`
 with rustls on ring) reading a pull request's overview and every page of its changed files
 with their viewed state; and fetching a pull request's base and head commits into the work
-tree (by commit, else by `refs/pull/N/head` and the base branch) and finding the merge base.
+tree (by commit, else by `refs/pull/N/head` and the base branch) and finding the merge base,
+which a shallow clone is given more history for (`--deepen=200`, then `--unshallow`).
 `cargo run -p detente-core --example pull -- OWNER/NAME#N` prints one. The client also reads
 review threads, the pending review, checks, reviewers, labels, and the timeline, lists the
 pull requests asking for review and the viewer's own, and writes: viewed files, replies,

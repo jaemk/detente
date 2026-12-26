@@ -103,7 +103,7 @@ impl Repo {
     }
 
     /// The commits a shallow clone's history starts at; none in a whole clone.
-    fn shallow(&self) -> Vec<String> {
+    pub(crate) fn shallow(&self) -> Vec<String> {
         let file = self.git(&["rev-parse", "--git-path", "shallow"]).ok();
         let file = file.map(|out| String::from_utf8_lossy(&out).trim_end().to_owned());
         file.and_then(|file| std::fs::read_to_string(self.root().join(file)).ok())

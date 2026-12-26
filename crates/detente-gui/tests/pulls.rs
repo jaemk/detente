@@ -4771,6 +4771,7 @@ fn diffs_are_limited_to_commits_or_the_changes_since_a_review(cx: &mut TestAppCo
     vcx.run_until_parked();
     let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
     let state = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
         vcx.update(|_, cx| {
             let d = diff.read(cx);
             let files: Vec<String> = d
@@ -4942,6 +4943,80 @@ fn diffs_are_limited_to_commits_or_the_changes_since_a_review(cx: &mut TestAppCo
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
     assert_eq!(state(vcx), all);
+}
+
+#[gpui::test]
+fn commits_are_stepped_through_quickly_past_an_empty_one(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, c1, base_tip) = forked(d);
+    git(d, &["checkout", "-q", "fix"]);
+    git(d, &["commit", "-q", "--allow-empty", "-m", "start again"]);
+    let c2 = git(d, &["rev-parse", "HEAD"]);
+    std::fs::write(d.join("a.rs"), "three\n").unwrap();
+    git(d, &["commit", "-qam", "again"]);
+    let c3 = git(d, &["rev-parse", "HEAD"]);
+    let mut pull = pull(&base_tip, &c3, "Fix");
+    let commits = [(&c1, "c1"), (&c2, "c2"), (&c3, "c3")];
+    let commits = commits.map(|(oid, headline)| TimelineItem {
+        at: "2026-12-01T00:00:00Z".into(),
+        actor: Some("me".into()),
+        event: Event::Commit {
+            oid: oid.clone(),
+            headline: headline.into(),
+        },
+    });
+    pull.timeline = commits.to_vec();
+    let open = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: fork,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let step = |vcx: &mut VisualTestContext, by: &[isize]| {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| {
+                for by in by {
+                    d.step_commit(*by, window, cx).unwrap();
+                }
+            })
+        });
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            (d.rev.clone().unwrap(), d.files.len())
+        })
+    };
+
+    // What was written is kept, and said to be.
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.open_file_draft(window, cx).unwrap();
+            d.set_draft_text("why", window, cx);
+        })
+    });
+    assert_eq!(step(vcx, &[1]), (c1.clone(), 2));
+    let (kept, notice) = vcx.update(|_, cx| {
+        let d = diff.read(cx);
+        (d.draft_text(cx), d.notice.clone())
+    });
+    assert_eq!(kept, "why");
+    assert!(notice.unwrap().contains("kept"));
+
+    // One that changes nothing shows as that, and is not in the way.
+    assert_eq!(step(vcx, &[1]), (c2.clone(), 0));
+    let shown = vcx.update(|_, cx| diff.read(cx).limited_to());
+    assert_eq!(shown, format!("commit 2 of 3: {} c2", &c2[..7]));
+    assert_eq!(step(vcx, &[1]), (c3.clone(), 1));
+    // Each press counts, also before what the last one led to shows.
+    assert_eq!(step(vcx, &[-1, -1]), (c1, 2));
+    assert_eq!(step(vcx, &[1, 1]), (c3, 1));
 }
 
 #[gpui::test]

@@ -113,6 +113,8 @@ pub struct PullViewState {
     pub unviewed_only: bool,
     /// The pull request's full range, while the diff is limited to part of it (REVIEW-7).
     pub full_range: Option<(String, Option<String>)>,
+    /// The part of it being read, to be shown.
+    pub limiting: Option<super::range::Limiting>,
     /// The first commit of the commits the diff is limited to, when it is.
     pub range_start: Option<String>,
     /// The comment (node id) the edit box is open on, and whether in the conversation panel.
@@ -265,6 +267,7 @@ impl PullViewState {
             led_to: None,
             unviewed_only: false,
             full_range: None,
+            limiting: None,
             range_start: None,
             editing: None,
             edit: cx.new(|cx| TextareaState::new(window, cx).rows(4)),
@@ -375,7 +378,7 @@ impl DiffView {
         self.take_merge_state(state, window, cx);
         self.show_waiting(cx);
         self.pr.checks_told = false;
-        self.pr.full_range = None;
+        (self.pr.full_range, self.pr.limiting) = (None, None);
         self.pr.range_start = None;
         self.commit = None;
         self.take_read_marks(cx);
@@ -561,6 +564,7 @@ impl DiffView {
     /// middle of, or miss a write still running.
     pub(super) fn holds_refresh(&self) -> bool {
         self.pr.full_range.is_some()
+            || self.pr.limiting.is_some()
             || self.pr.replying.is_some()
             || self.drafting.is_some()
             || self.pr.editing_pull

@@ -222,6 +222,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Showing one commit of a pull request, or the changes since a review, does not hold up the window, a
+  commit that changed nothing shows as that, and a comment being written is kept.
+- A pull request opens in a shallow clone (`git clone --depth 1`), which is given the history it needs.
 - A pull request opens with a token that may not read its checks, as a fine-grained personal access token,
   and says so in their place. It failed with `Resource not accessible by personal access token`.
 - Comments GitHub does not take into a review are named with their lines and why, e.g. that lines far from
