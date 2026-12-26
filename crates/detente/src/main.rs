@@ -10,10 +10,12 @@
     )
 )]
 
+#[macro_use]
+mod say;
+
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod desktop;
 
-use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -518,19 +520,18 @@ fn keep(
         );
         failed = true;
     }
-    let mut out = std::io::stdout().lock();
     for (path, _) in &session.other {
         let shown = path.display();
         if dry_run {
-            let _ = writeln!(out, "{shown}: would keep {whose} side");
+            println!("{shown}: would keep {whose} side");
             continue;
         }
         match repo.keep(path, side) {
             Ok(true) => {
-                let _ = writeln!(out, "{shown}: kept {whose} version");
+                println!("{shown}: kept {whose} version");
             }
             Ok(false) => {
-                let _ = writeln!(out, "{shown}: deleted, as {as_it} did");
+                println!("{shown}: deleted, as {as_it} did");
             }
             Err(error) => {
                 eprintln!("error: {shown}: {error}");
@@ -604,7 +605,6 @@ fn resolve(files: &[PathBuf], dry_run: bool, force: bool, side: Option<KeepSide>
         );
         failed = true;
     }
-    let mut out = std::io::stdout().lock();
     let mut remaining = false;
     for file in &mut session.files {
         let edited = if force {
@@ -648,12 +648,12 @@ fn resolve(files: &[PathBuf], dry_run: bool, force: bool, side: Option<KeepSide>
         };
         match result {
             Ok(0) => {
-                let _ = writeln!(out, "{}: resolved", path.display());
+                println!("{}: resolved", path.display());
             }
             Ok(left) => {
                 remaining = true;
                 let s = if left == 1 { "" } else { "s" };
-                let _ = writeln!(out, "{}: {left} conflict{s} left", path.display());
+                println!("{}: {left} conflict{s} left", path.display());
             }
             Err(error) => {
                 eprintln!("error: {}: {error}", path.display());
@@ -689,7 +689,6 @@ fn unmerged_texts() -> Result<(Vec<(PathBuf, PathBuf)>, bool), detente_core::git
 }
 
 fn conflicts(files: &[PathBuf]) -> ExitCode {
-    let mut out = std::io::stdout().lock();
     let mut any = false;
     let mut failed = false;
     let named = |path: &PathBuf| (path.clone(), path.clone());
@@ -717,8 +716,7 @@ fn conflicts(files: &[PathBuf]) -> ExitCode {
         match parsed {
             Ok(found) => {
                 for c in &found {
-                    let _ = writeln!(
-                        out,
+                    println!(
                         "{shown}:{}-{}: {} <-> {}",
                         c.start, c.end, c.ours_label, c.theirs_label
                     );

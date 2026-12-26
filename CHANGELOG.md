@@ -419,6 +419,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `/dev/zero` took all of the memory.
 - The preview of a Markdown file shows pictures of the repository only, also behind a symbolic link, and of
   20 MB at most.
+- What `detente` prints of a title, a path, or a branch's name has its control characters escaped, so that
+  none of it drives the terminal. Ending what reads it (`detente config keys | head`) is no panic.
 
 ## [0.16.0] - 2026-12-24
 
