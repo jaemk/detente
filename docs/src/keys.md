@@ -39,6 +39,12 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-cmd-right / ctrl-alt-right` | `GoForward` | Go forward to the location gone back from. |
 | `enter` | `EditResult` | Edit the current conflict's result. |
 | `shift-enter` | `EditWholeResult` | Edit the shown file's whole result, open conflicts with their markers. |
+| `down` | `LineDown` | Move a diff's cursor down a line, or scroll the conflicts. |
+| `up` | `LineUp` | Move a diff's cursor up a line, or scroll the conflicts. |
+| `pagedown` | `PageDown` | Move a diff's cursor down a page, or scroll the conflicts. |
+| `pageup` | `PageUp` | Move a diff's cursor up a page, or scroll the conflicts. |
+| `home` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
+| `end` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
 | `f12` | `input::GoToDefinition` |  |
 | `shift-f12` | `FindReferences` | List the references to the identifier at the cursor. |
 | `alt-f12` | `PeekDefinition` | Show the definition of the identifier at the cursor below its line, without leaving the view. |
@@ -176,10 +182,10 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `shift-f6` | `PreviousComment` | Go to a pull request's previous unresolved thread, across files. |
 | `f4` | `NextCommit` | Go to the next commit from a commit's diff, or a pull request's to its next one. |
 | `shift-f4` | `PreviousCommit` | Go to the previous commit from a commit's diff, or a pull request's to its last one. |
-| `down` | `LineDown` | Move a diff's cursor down a line. |
-| `up` | `LineUp` | Move a diff's cursor up a line. |
-| `pagedown` | `PageDown` | Move a diff's cursor down a page. |
-| `pageup` | `PageUp` | Move a diff's cursor up a page. |
+| `down` | `LineDown` | Move a diff's cursor down a line, or scroll the conflicts. |
+| `up` | `LineUp` | Move a diff's cursor up a line, or scroll the conflicts. |
+| `pagedown` | `PageDown` | Move a diff's cursor down a page, or scroll the conflicts. |
+| `pageup` | `PageUp` | Move a diff's cursor up a page, or scroll the conflicts. |
 | `f8` | `NextFile` | Show the next file of a diff. |
 | `shift-f8` | `PreviousFile` | Show the previous file of a diff. |
 | `alt-f8` | `NextProblem` | Go to the next error or warning the language servers reported, across the work tree's files, or in a diff, on the shown file's rows. |
@@ -490,16 +496,16 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 
 | Keys | Action | Does |
 |------|--------|------|
-| `ctrl-f` | `PageDown` | Move a diff's cursor down a page. |
-| `ctrl-b` | `PageUp` | Move a diff's cursor up a page. |
-| `j` | `LineDown` | Move a diff's cursor down a line. |
-| `k` | `LineUp` | Move a diff's cursor up a line. |
+| `ctrl-f` | `PageDown` | Move a diff's cursor down a page, or scroll the conflicts. |
+| `ctrl-b` | `PageUp` | Move a diff's cursor up a page, or scroll the conflicts. |
+| `j` | `LineDown` | Move a diff's cursor down a line, or scroll the conflicts. |
+| `k` | `LineUp` | Move a diff's cursor up a line, or scroll the conflicts. |
 | `h` | `CaretLeft` | Move a diff's caret a character left in the cursor's line. |
 | `l` | `CaretRight` | Move a diff's caret a character right in the cursor's line. |
 | `shift-j` | `ExtendDown` | Move a diff's cursor down a line, selecting the lines it passes. |
 | `shift-k` | `ExtendUp` | Move a diff's cursor up a line, selecting the lines it passes. |
-| `ctrl-d` | `PageDown` | Move a diff's cursor down a page. |
-| `ctrl-u` | `PageUp` | Move a diff's cursor up a page. |
+| `ctrl-d` | `PageDown` | Move a diff's cursor down a page, or scroll the conflicts. |
+| `ctrl-u` | `PageUp` | Move a diff's cursor up a page, or scroll the conflicts. |
 | `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
 | `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
 | `] c` | `NextChange` | Go to the next change: of a diff, across files, or in a work tree file, of its changes from HEAD. |
@@ -598,6 +604,12 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `u` | `Reopen` | Reopen the current conflict. |
 | `i` | `EditResult` | Edit the current conflict's result. |
 | `shift-i` | `EditWholeResult` | Edit the shown file's whole result, open conflicts with their markers. |
+| `j` | `LineDown` | Move a diff's cursor down a line, or scroll the conflicts. |
+| `k` | `LineUp` | Move a diff's cursor up a line, or scroll the conflicts. |
+| `ctrl-d` | `PageDown` | Move a diff's cursor down a page, or scroll the conflicts. |
+| `ctrl-u` | `PageUp` | Move a diff's cursor up a page, or scroll the conflicts. |
+| `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
+| `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
 | `ctrl-i` | `GoForward` | Go forward to the location gone back from. |
 | `g d` | `input::GoToDefinition` |  |
 | `/` | `FindInConflicts` | Find text in the shown file across the conflict view's columns. |

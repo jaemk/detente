@@ -24,7 +24,9 @@ A file opens as three panes: ours, the result, and theirs, with changes against 
 highlighted in each. The base can be shown as a fourth pane. The result pane is editable
 (NAVIGA-9). Conflicting regions are linked across panes and scroll together.
 
-Built as three aligned columns of one scrolling list, a row per region (CONFLI-4), with each
+Built as three aligned columns of one scrolling list, a row per region (CONFLI-4), or per 40 lines
+of a changed one, so that only what is near the view is laid out (ARCH-5,
+`crates/detente-gui/src/conflicts/rows.rs`), with each
 conflict's result editable (EditResult). The ours and theirs headings name their side
 (`Repo::side_names`): the branch checked out, or the commit when detached as in a rebase; and
 the branch at the commit being merged, picked, reverted, or replayed, or else that commit's short
@@ -35,7 +37,8 @@ changes; `conflicts::display_styles` keeps the styles of the lines collapsed unc
 shows). In each region that is not unchanged text, what ours and theirs changed from the base
 is filled, ours in green and theirs in blue, over the syntax colors: the words that differ in
 each line that replaced a line of the base, and lines added whole (`Diff::changed_from`, read
-once per region, `ConflictView::side_changes`). ToggleBase (alt-shift-b, the toolbar's Base,
+once per region, `ConflictView::side_changes`); where the base has nothing, what differs between
+the two. ToggleBase (alt-shift-b, the toolbar's Base,
 or Conflicts > Show Base) shows the merge base as a column left of ours, highlighted and
 numbered as the others, its conflict rows a lighter fill; a definition opened from it is
 looked up in the base's revision (a merge's merge base, the commit a revert undoes, else the
@@ -48,7 +51,15 @@ side changed takes that side; a region both sides changed identically takes the 
 region both changed differently is a conflict. Changes from different sides that touch (no
 unchanged line between them) are one region, as in git.
 
-`Merge::magic_wand` then re-merges each conflict by words (runs of word characters, runs of
+Text both sides added in one place, such as a whole file, has nothing in the base to compare with.
+It is split as `git merge-file` splits it: lines both have are taken, and each place they differ is
+a conflict with an empty base. Lines both have between two such conflicts stay in one with them
+when they are 3 or fewer, or have no letter or digit (test
+`text_both_sides_added_conflicts_where_it_differs`). A conflict with text in its base is not split,
+as which of the base's lines go with each part is not known.
+
+`Merge::magic_wand` then re-merges each conflict, except text only one side has where the base has
+none, by words (runs of word characters, runs of
 whitespace, and single other characters) and settles it when the finer merge has no conflicts,
 e.g. ours changes a parameter's type and theirs changes the return type on the same line.
 
@@ -104,13 +115,20 @@ that conflict current and take the side, as the toolbar does.
 | GoToDefinition / PeekDefinition / FindReferences | f12 / alt-f12 / shift-f12 |
 | FindInConflicts | secondary-f |
 | FindNext / FindPrevious | f3 / shift-f3 |
+| LineDown / LineUp | down / up |
+| PageDown / PageUp | pagedown / pageup |
+| vim::FileStart / vim::FileEnd | home / end |
+
+The last three rows scroll the shown file's regions; the current conflict stays (test
+`keys_scroll_the_conflicts`).
 
 These bindings apply in the `Conflicts` key context only, so keys typed in the result editor
 never resolve a conflict. With vim mode on that context also has `VimConflicts`, which adds
 `] x [ x` and `] c [ c` (NextConflict, PreviousConflict), `co ct cb cB ca` (AcceptOurs,
 AcceptTheirs, AcceptOursThenTheirs, AcceptTheirsThenOurs, AcceptBase), `u` (Reopen), `i`
 (EditResult), `shift-i` (EditWholeResult), `g d` (GoToDefinition), `/` and `n` (FindInConflicts, FindNext),
-and `ctrl-i` (GoForward) (`crates/detente-gui/tests/conflicts.rs`).
+`j k`, `ctrl-d ctrl-u`, and `gg G` (a line, a page, and the ends, as the keys above), and
+`ctrl-i` (GoForward) (`crates/detente-gui/tests/conflicts.rs`).
 
 EditResult opens a code editor (gpui-component `EditorState`, highlighted by the file's
 extension) below the rows on the current conflict's result, or ours when it is open. ApplyEdit

@@ -215,7 +215,7 @@ When a merge, rebase, cherry-pick, or revert stops on conflicts, show them to th
 detente's conflict window rather than editing the markers yourself:
 
 - `get_conflicts` opens the repository's conflict window and reads each file's conflicts: ours,
-  base, theirs, and what settled each.
+  base, theirs, and what settled each. A file both sides added has one for each place they differ.
 - `resolve_conflict`: `{"path": "src/lib.rs", "conflict": 0, "take": "theirs"}` settles one in
   the window for the user to review; `"text"` gives the result instead. A file under `other`
   (not a text merge: deleted on one side, binary, a link) has one conflict, 0: `ours` or

@@ -103,17 +103,23 @@ fn cells_are_highlighted_by_the_file_s_language(cx: &mut TestAppContext) {
 fn each_side_s_changes_from_the_base_are_found(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, session(), None);
     view.update(cx, |v, _| {
-        let changed = |v: &mut ConflictView, region: usize| {
-            let (ours, theirs) = v.side_changes(0, region);
-            let r = &v.session.files[0].regions[region];
+        let changed = |v: &mut ConflictView, file: usize, region: usize| {
+            let (ours, theirs) = v.side_changes(file, region);
+            let r = &v.session.files[file].regions[region];
             let words = |text: &str, ranges: Vec<std::ops::Range<usize>>| -> Vec<String> {
                 ranges.into_iter().map(|r| text[r].to_owned()).collect()
             };
             (words(r.ours(), ours), words(r.theirs(), theirs))
         };
-        assert_eq!(changed(v, 0), (vec!["A".into()], vec!["C".into()]));
-        assert_eq!(changed(v, 1), (vec![], vec![]), "unchanged");
-        assert_eq!(changed(v, 2), (vec!["2".into()], vec!["3".into()]));
+        assert_eq!(changed(v, 0, 0), (vec!["A".into()], vec!["C".into()]));
+        assert_eq!(changed(v, 0, 1), (vec![], vec![]), "unchanged");
+        assert_eq!(changed(v, 0, 2), (vec!["2".into()], vec!["3".into()]));
+
+        // In a file both added, what differs between them.
+        v.session.files[1] =
+            FileResolution::new("two".into(), "", "same\nx = 2\n", "same\nx = 3\n");
+        assert_eq!(changed(v, 1, 0), (vec![], vec![]));
+        assert_eq!(changed(v, 1, 1), (vec!["2".into()], vec!["3".into()]));
     });
 }
 
@@ -165,6 +171,27 @@ fn collapsed_text_numbers_the_lines_it_shows() {
         [Some(1), Some(2), Some(3), None, Some(8), Some(9), Some(10)]
     );
     assert_eq!(display(&text, Show::Ends).lines().count(), 7);
+}
+
+#[test]
+fn a_part_of_a_text_is_shown_as_it_is_in_the_whole() {
+    let count = conflicts::ROW_LINES + 2;
+    let text: String = (0..count).map(|i| format!("{i}\n")).collect();
+    let part = Show::Part(1);
+    let lines = [count - 2, count - 1].map(|i| i.to_string());
+    assert_eq!(display(&text, part), lines.join("\n"));
+    assert_eq!(
+        display_numbers(&text, part, 5),
+        [Some(count + 4), Some(count + 5)]
+    );
+    let last = text.rfind(&lines[1]).unwrap();
+    let styles = [(0..1), (last..last + 2)].map(|r| (r, gpui::HighlightStyle::default()));
+    assert_eq!(display_styles(&text, part, 0, &styles)[0].0, 3..5);
+    assert_eq!(&text[part.bytes(&text)], format!("{}\n", lines.join("\n")));
+    // Past its end there is nothing.
+    let past = Show::Part(2);
+    assert_eq!(display(&text, past), "");
+    assert_eq!(display_numbers(&text, past, 5), [None]);
 }
 
 #[test]
@@ -994,20 +1021,114 @@ fn edit_needs_a_conflict(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn large_files_build_only_rows_in_view(cx: &mut TestAppContext) {
-    let n = 2000;
+fn a_long_conflict_is_laid_out_near_the_view_only(cx: &mut TestAppContext) {
+    let lines =
+        |side: &str, n: usize| -> String { (0..n).map(|i| format!("{side} {i}\n")).collect() };
+    let (ours, theirs) = (lines("ours", 3000), lines("theirs", 1000));
+    let session = Session {
+        files: vec![FileResolution::new("big".into(), "base\n", &ours, &theirs)],
+        other: Vec::new(),
+    };
+    let (view, cx) = open(cx, session, None);
+    let drawn = |cx: &mut VisualTestContext, line: &'static str| {
+        cx.run_until_parked();
+        cx.debug_bounds(line).is_some()
+    };
+    assert!(drawn(cx, "Ours-0-0") && drawn(cx, "Theirs-0-0") && drawn(cx, "take-ours-0"));
+    assert!(!drawn(cx, "Ours-0-200"), "far below the view");
+    view.read_with(cx, |v, _| assert!(v.rows_built < 20, "{}", v.rows_built));
+
+    // Its last lines are ours alone, and its buttons stay at its top.
+    cx.simulate_keystrokes("end");
+    assert!(drawn(cx, "Ours-0-2999"));
+    for line in ["Ours-0-0", "Theirs-0-999", "take-ours-0"] {
+        assert!(!drawn(cx, line), "{line}");
+    }
+
+    // A match is gone to in the row it is in.
+    cx.simulate_keystrokes("secondary-f");
+    cx.simulate_input("theirs 777");
+    cx.run_until_parked();
+    assert!(drawn(cx, "Theirs-0-777"));
+    cx.simulate_keystrokes("escape");
+
+    // A longer result has more rows, and taking it back fewer again.
+    cx.simulate_keystrokes("alt-shift-left end");
+    assert!(drawn(cx, "Result-0-3999"));
+    assert!(!drawn(cx, "Ours-0-2999"));
+    cx.simulate_keystrokes("secondary-z end");
+    assert!(drawn(cx, "Ours-0-2999"));
+    view.read_with(cx, |v, _| assert!(v.rows_built < 200, "{}", v.rows_built));
+}
+
+/// `n` conflicts of a line, each after an unchanged one.
+fn many_conflicts(n: usize) -> Session {
     let text = |side: &str| -> String {
         (0..n)
             .map(|i| format!("keep {i}\nx{i} = {side}\n"))
             .collect()
     };
     let file = FileResolution::new("big".into(), &text("1"), &text("2"), &text("3"));
-    let regions = file.regions.len();
-    assert_eq!(regions, 2 * n);
-    let session = Session {
+    assert_eq!(file.regions.len(), 2 * n);
+    Session {
         files: vec![file],
         other: Vec::new(),
+    }
+}
+
+#[gpui::test]
+fn keys_scroll_the_conflicts(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, many_conflicts(500), None);
+    let press = |cx: &mut VisualTestContext, keys: &str| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| v.scroll_top())
     };
+    let pages = |cx: &mut VisualTestContext, down: &str, up: &str| {
+        let page = press(cx, down);
+        assert!((10..100).contains(&page), "{page}");
+        assert!(press(cx, down) > page);
+        assert_eq!(press(cx, &format!("{up} {up}")), 0);
+    };
+    let lines = |cx: &mut VisualTestContext, down: &str, up: &str| {
+        let four = press(cx, &[down; 4].join(" "));
+        assert!((2..8).contains(&four), "{four}");
+        assert_eq!(press(cx, &[up; 4].join(" ")), 0);
+    };
+    pages(cx, "pagedown", "pageup");
+    lines(cx, "down", "up");
+    let last = press(cx, "end");
+    assert!(last > 900, "{last}");
+    // Over rows not laid out before, a page is still about a page.
+    let above = press(cx, "pageup");
+    assert!((last - 100..last).contains(&above), "{above} of {last}");
+    assert_eq!(press(cx, "home"), 0);
+    view.read_with(cx, |v, _| assert_eq!(v.cursor, at(0, 1), "it stays"));
+    // Several before a frame stop at rows not laid out yet.
+    cx.update(|window, cx| {
+        for _ in 0..5 {
+            window.dispatch_action(Box::new(detente_gui::PageDown), cx);
+        }
+    });
+    let some = view.read_with(cx, |v, _| v.scroll_top());
+    assert!((40..200).contains(&some), "{some} of {last}");
+    assert_eq!(press(cx, "home"), 0);
+
+    cx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    cx.run_until_parked();
+    pages(cx, "ctrl-d", "ctrl-u");
+    lines(cx, "j", "k");
+    assert_eq!(press(cx, "shift-g"), last);
+    assert_eq!(press(cx, "g g"), 0);
+}
+
+#[gpui::test]
+fn large_files_build_only_rows_in_view(cx: &mut TestAppContext) {
+    let session = many_conflicts(2000);
+    let regions = session.files[0].regions.len();
     let (view, cx) = open(cx, session, None);
     view.read_with(cx, |v, _| {
         assert!(v.rows_built > 0);

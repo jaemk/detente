@@ -9,17 +9,45 @@ use gpui::HighlightStyle;
 pub const COLLAPSE_LINES: usize = 8;
 /// Lines kept at each end of collapsed unchanged text, and around a line shown in it.
 const CONTEXT_LINES: usize = 3;
+/// A longer changed text is shown this many lines at a time, each in a row of its own.
+pub const ROW_LINES: usize = 40;
 
-/// How much of a text longer than [`COLLAPSE_LINES`] is shown.
+/// How much of a text is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Show {
     All,
+    /// This [`ROW_LINES`] lines of it, counted from 0.
+    Part(usize),
+    /// Its ends, when it is longer than [`COLLAPSE_LINES`].
     Ends,
     /// The ends, and the lines around this one (from 0).
     Around(usize),
 }
 
+/// The part of `text` a [`Show::Part`] shows, its first byte and line, and how that is shown.
+/// The rest are of the whole text.
+fn part(text: &str, show: Show) -> (&str, usize, usize, Show) {
+    let Show::Part(part) = show else {
+        return (text, 0, 0, show);
+    };
+    // Where the line after `n` more of them starts in `text`.
+    let past = |text: &str, n: usize| match n {
+        0 => 0,
+        n => (text.match_indices('\n').nth(n - 1)).map_or(text.len(), |(at, _)| at + 1),
+    };
+    let line = part * ROW_LINES;
+    let at = past(text, line);
+    let text = &text[at..];
+    (&text[..past(text, ROW_LINES)], at, line, Show::All)
+}
+
 impl Show {
+    /// The bytes of `text` a [`Show::Part`] shows, all of it for the rest.
+    pub fn bytes(self, text: &str) -> Range<usize> {
+        let (shown, at, ..) = part(text, self);
+        at..at + shown.len()
+    }
+
     /// The lines shown of `count`, in runs.
     fn lines(self, count: usize) -> Vec<Range<usize>> {
         if self == Show::All || count <= COLLAPSE_LINES {
@@ -61,6 +89,7 @@ fn lines_of(text: &str) -> (&str, Vec<&str>) {
 /// `text` for display: without its final line break, the lines `show` leaves out counted in
 /// their place.
 pub fn display(text: &str, show: Show) -> String {
+    let (text, _, _, show) = part(text, show);
     let (_, lines) = lines_of(text);
     let mut out = String::new();
     let mut end = 0;
@@ -76,14 +105,18 @@ pub fn display(text: &str, show: Show) -> String {
 }
 
 /// The line number of each line of `display(text, show)` for a text starting on line `first`
-/// (from 0), from 1: `None` for the count of the lines hidden.
+/// (from 0), from 1: `None` for the count of the lines hidden, and for a part past its end.
 pub fn display_numbers(text: &str, show: Show, first: usize) -> Vec<Option<usize>> {
+    let (text, _, before, show) = part(text, show);
+    if before > 0 && text.is_empty() {
+        return vec![None];
+    }
     let mut numbers = Vec::new();
     for run in show.lines(lines_of(text).1.len()) {
         if run.start > 0 {
             numbers.push(None);
         }
-        numbers.extend(run.map(|line| Some(first + line + 1)));
+        numbers.extend(run.map(|line| Some(first + before + line + 1)));
     }
     numbers
 }
@@ -96,6 +129,8 @@ pub fn display_styles(
     start: usize,
     styles: &[(Range<usize>, HighlightStyle)],
 ) -> Vec<(Range<usize>, HighlightStyle)> {
+    let (text, at, _, show) = part(text, show);
+    let start = start + at;
     let (_, lines) = lines_of(text);
     let length = |lines: &[&str]| lines.iter().map(|l| l.len() + 1).sum::<usize>();
     let mut out = Vec::new();

@@ -42,8 +42,13 @@ pub struct Conflict {
 }
 
 impl Conflict {
-    /// The word-level merge of the three versions, when it has no conflicts (CONFLI-3).
+    /// The word-level merge of the three versions, when it has no conflicts (CONFLI-3). Text
+    /// only one side has, where the base has none, is not merged: these are the lines that
+    /// differ in text both sides added, and may have been left out of the other on purpose.
     pub fn combine(&self) -> Option<String> {
+        if self.base.is_empty() && self.ours.is_empty() != self.theirs.is_empty() {
+            return None;
+        }
         merge(&words(&self.base), &words(&self.ours), &words(&self.theirs)).text()
     }
 }
@@ -55,9 +60,19 @@ pub struct Merge {
 }
 
 impl Merge {
-    /// Merges by lines; regions both sides changed differently are conflicts.
+    /// Merges by lines; regions both sides changed differently are conflicts. Where both added
+    /// text, only what differs in it is.
     pub fn lines(base: &str, ours: &str, theirs: &str) -> Merge {
-        merge(&lines(base), &lines(ours), &lines(theirs))
+        let merged = merge(&lines(base), &lines(ours), &lines(theirs));
+        let chunks = (merged.chunks.into_iter())
+            .flat_map(|chunk| match chunk {
+                Chunk::Conflict(c) if c.base.is_empty() => {
+                    added(&lines(&c.ours), &lines(&c.theirs))
+                }
+                chunk => vec![chunk],
+            })
+            .collect();
+        Merge { chunks }
     }
 
     /// Settles every conflict that merges cleanly word by word (CONFLI-3).
@@ -284,6 +299,50 @@ fn merge(base: &[&str], ours: &[&str], theirs: &[&str]) -> Merge {
     Merge { chunks }
 }
 
+/// As many lines between two conflicts, or fewer, are part of one conflict when both sides added
+/// them, as `git merge-file` has it.
+const BETWEEN_CONFLICTS: usize = 3;
+
+/// The lines both sides added in one place, which differ: a conflict for each place they do, and
+/// the lines between, which both have, settled.
+fn added(ours: &[&str], theirs: &[&str]) -> Vec<Chunk> {
+    // The runs of lines both have: where each starts in ours and in theirs, and its length.
+    let mut runs: Vec<(usize, usize, usize)> = Vec::new();
+    for (i, j) in shared(Algorithm::Myers, ours, theirs) {
+        match runs.last_mut() {
+            Some((a, b, n)) if *a + *n == i && *b + *n == j => *n += 1,
+            _ => runs.push((i, j, 1)),
+        }
+    }
+    let ends = (ours.len(), theirs.len());
+    runs.retain(|&(i, j, n)| {
+        let words = |line: &&str| line.contains(char::is_alphanumeric);
+        (i, j) == (0, 0)
+            || (i + n, j + n) == ends
+            || n > BETWEEN_CONFLICTS && ours[i..i + n].iter().any(words)
+    });
+    let mut chunks = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    for (a, b, n) in runs.into_iter().chain([(ends.0, ends.1, 0)]) {
+        if a > i || b > j {
+            chunks.push(Chunk::Conflict(Conflict {
+                base: String::new(),
+                ours: ours[i..a].concat(),
+                theirs: theirs[j..b].concat(),
+            }));
+        }
+        if n > 0 {
+            chunks.push(Chunk::Resolved {
+                text: ours[a..a + n].concat(),
+                base: String::new(),
+                how: How::Both,
+            });
+        }
+        (i, j) = (a + n, b + n);
+    }
+    chunks
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,6 +445,93 @@ mod tests {
         assert_eq!(m.text().unwrap(), "a\nb\n");
     }
 
+    /// The conflicts of `git merge-file` over the texts, each as ours and theirs.
+    fn conflicts_of_git(base: &str, ours: &str, theirs: &str) -> Vec<(String, String)> {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in [("ours", ours), ("base", base), ("theirs", theirs)] {
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        let merged = std::process::Command::new("git")
+            .args(["merge-file", "-p", "ours", "base", "theirs"])
+            .current_dir(dir.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        let merged = String::from_utf8(merged.stdout).unwrap();
+        let hunks = crate::conflict::parse(&merged).unwrap();
+        hunks.into_iter().map(|h| (h.ours, h.theirs)).collect()
+    }
+
+    #[test]
+    fn text_both_sides_added_conflicts_where_it_differs() {
+        let file = |x: &str, y: &str, more: &str| {
+            format!("use a;\n\nfn f() {{\n    {x}\n}}\n\nfn g() {{\n    {y}\n}}\n{more}")
+        };
+        let same = |n: usize| "same\n".repeat(n);
+        let cases = [
+            // One line, the second function's, a line more at the end, and one side's alone.
+            ("", file("1", "2", ""), file("3", "2", "")),
+            ("", file("1", "2", ""), file("1", "3", "")),
+            ("", file("1", "2", ""), file("1", "2", "end\n")),
+            // Few lines between, or none with a word, are in one conflict.
+            (
+                "",
+                format!("a\n{}b\n", same(3)),
+                format!("c\n{}d\n", same(3)),
+            ),
+            (
+                "",
+                format!("a\n{}b\n", same(4)),
+                format!("c\n{}d\n", same(4)),
+            ),
+            (
+                "",
+                "a\n}\n\n}\n\n}\nb\n".into(),
+                "c\n}\n\n}\n\n}\nd\n".into(),
+            ),
+            // A block both added in one place of a file.
+            (
+                "top\nend\n",
+                format!("top\n{}end\n", file("1", "2", "")),
+                format!("top\n{}end\n", file("3", "2", "")),
+            ),
+            // Nothing alike.
+            ("", "a\nb\n".into(), "c\n".into()),
+        ];
+        for (base, ours, theirs) in &cases {
+            let merge = Merge::lines(base, ours, theirs);
+            let found: Vec<_> = (merge.conflicts())
+                .map(|c| (c.ours.clone(), c.theirs.clone()))
+                .collect();
+            assert_eq!(
+                found,
+                conflicts_of_git(base, ours, theirs),
+                "{ours}{theirs}"
+            );
+            assert_eq!(base_of(&merge), *base);
+        }
+
+        let merge = Merge::lines("", &file("1", "2", ""), &file("3", "2", ""));
+        assert_eq!(
+            merge.chunks[1],
+            Chunk::Conflict(Conflict {
+                base: String::new(),
+                ours: "    1\n".into(),
+                theirs: "    3\n".into(),
+            })
+        );
+        for i in [0, 2] {
+            let Chunk::Resolved { how, .. } = &merge.chunks[i] else {
+                panic!("{:?}", merge.chunks[i]);
+            };
+            assert_eq!(*how, How::Both);
+        }
+        // What only one side has is the user's to settle.
+        let more = Merge::lines("", "a\n", "a\nb\n").magic_wand();
+        assert_eq!(more.conflicts().count(), 1);
+    }
+
     #[test]
     fn the_wand_does_not_panic_on_changes_a_diff_reports_overlapping() {
         let m = Merge::lines("a b\nc\nb a\na b\n", "c\nb a\na\na\n", "a b\na\nb\na b\n");
@@ -479,6 +625,10 @@ mod tests {
                 theirs: theirs.clone(),
             };
             let combined = conflict.combine();
+            if base.is_empty() && ours.is_empty() != theirs.is_empty() {
+                assert_eq!(combined, None, "{case}");
+                continue;
+            }
             if ours == base {
                 assert_eq!(combined.as_ref(), Some(&theirs), "{case}");
             }

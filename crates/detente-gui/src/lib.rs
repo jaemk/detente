@@ -301,13 +301,13 @@ actions!(
         PreviousCommit,
         /// List a pull request's commits, to show what one of them changes (REVIEW-7).
         PullCommits,
-        /// Move a diff's cursor down a line.
+        /// Move a diff's cursor down a line, or scroll the conflicts.
         LineDown,
-        /// Move a diff's cursor up a line.
+        /// Move a diff's cursor up a line, or scroll the conflicts.
         LineUp,
-        /// Move a diff's cursor down a page.
+        /// Move a diff's cursor down a page, or scroll the conflicts.
         PageDown,
-        /// Move a diff's cursor up a page.
+        /// Move a diff's cursor up a page, or scroll the conflicts.
         PageUp,
         /// Show the next file of a diff.
         NextFile,
@@ -913,6 +913,12 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-right", "ctrl-alt-right"), GoForward, c),
         KeyBinding::new("enter", EditResult, c),
         KeyBinding::new("shift-enter", EditWholeResult, c),
+        KeyBinding::new("down", LineDown, c),
+        KeyBinding::new("up", LineUp, c),
+        KeyBinding::new("pagedown", PageDown, c),
+        KeyBinding::new("pageup", PageUp, c),
+        KeyBinding::new("home", vim::FileStart, c),
+        KeyBinding::new("end", vim::FileEnd, c),
         KeyBinding::new("f12", GoToDefinition, c),
         KeyBinding::new("shift-f12", FindReferences, c),
         KeyBinding::new("alt-f12", PeekDefinition, c),
