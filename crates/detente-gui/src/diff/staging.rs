@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use detente_core::history::is_empty_tree;
-use detente_core::staging::{ChangedLines, ChangedPath, Staged, StagedAndSubmodules, staged_of};
+use detente_core::staging::{
+    ChangedLines, ChangedPath, CommitAs, Staged, StagedAndSubmodules, staged_of,
+};
 use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{Escape, Textarea};
 use gpui::component::tooltip::Tooltip;
@@ -89,6 +91,8 @@ pub struct StagingState {
     amended: Option<String>,
     pub amends_pushed: bool,
     pub signoff: bool,
+    /// Whether to commit without the hooks, asked once one refused the commit.
+    pub skip_hooks: Option<bool>,
     /// Whether the index or the work tree is being changed, or a commit made.
     pub working: bool,
     /// How many times that was done: what was read of the index before the last is not taken.
@@ -136,6 +140,7 @@ impl StagingState {
             amended: None,
             amends_pushed: false,
             signoff: false,
+            skip_hooks: None,
             working: false,
             turn: 0,
             waiting: Vec::new(),
@@ -739,17 +744,24 @@ impl DiffView {
             return Err(why.into());
         }
         let message = self.staging.message.read(cx).value().to_string();
-        let (amend, signoff) = (self.staging.amend, self.staging.signoff);
+        let how = CommitAs {
+            amend: self.staging.amend,
+            signoff: self.staging.signoff,
+            skip_hooks: self.staging.skip_hooks == Some(true),
+        };
         self.staging.working = true;
         self.staging.error = None;
         self.pr.sync_error = None;
         cx.notify();
         let (repo, sent) = (self.repo.clone(), message.clone());
-        // A hook can take a while: the tests, a formatter.
-        let made = crate::busy::spawn("Committing...", cx, async move {
-            put(&repo, &again, true)?;
-            let commit = repo.commit_staged(&sent, amend, signoff)?;
-            Ok::<_, String>((repo.parent_or_empty(&commit), commit))
+        // A hook can take a while: the tests, a formatter. So can a window for a passphrase.
+        let made = crate::busy::transfer("Committing...", cx, async move {
+            put(&repo, &again, true).map_err(|error| (error, false))?;
+            let made = repo.commit_staged(&sent, how).map_err(|error| {
+                let by_hook = repo.refused_by_hook(&error);
+                (error, by_hook)
+            });
+            made.map(|commit| (repo.parent_or_empty(&commit), commit))
         });
         cx.spawn_in(window, async move |this, cx| {
             let made = made.await;
@@ -757,6 +769,7 @@ impl DiffView {
                 match made {
                     Ok((base, commit)) => {
                         this.staging.amend = false;
+                        this.staging.skip_hooks = None;
                         this.staging.discarded.clear();
                         this.staging.asking = None;
                         // Not text written since.
@@ -775,7 +788,10 @@ impl DiffView {
                         cx.emit(crate::activity::UserDid { path: None, did });
                         this.reload_committed(window, cx);
                     }
-                    Err(error) => this.staging.error = Some(error),
+                    Err((error, by_hook)) => {
+                        this.staging.error = Some(error);
+                        this.staging.skip_hooks = by_hook.then_some(false);
+                    }
                 }
                 this.worked(window, cx);
                 cx.notify();
@@ -1088,7 +1104,20 @@ impl DiffView {
                                 this.staging.signoff = *on;
                                 cx.notify();
                             })),
-                    ),
+                    )
+                    .children(self.staging.skip_hooks.map(|skip| {
+                        div().debug_selector(|| "skip-hooks".into()).child(
+                            Checkbox::new("skip-hooks")
+                                .label("Skip hooks")
+                                .xsmall()
+                                .checked(skip)
+                                .tooltip("Commit without `pre-commit` and `commit-msg`")
+                                .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                    this.staging.skip_hooks = Some(*on);
+                                    cx.notify();
+                                })),
+                        )
+                    })),
             )
             .child(
                 Button::new("commit")

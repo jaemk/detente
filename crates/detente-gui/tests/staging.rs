@@ -266,6 +266,7 @@ fn what_a_hook_says_shows_and_the_message_stays(cx: &mut TestAppContext) {
     let (diff, vcx) = open(cx, d);
     click(vcx, "stage-all");
     write(vcx, &diff, "change");
+    assert!(vcx.debug_bounds("skip-hooks").is_none());
     click(vcx, "commit");
     let said = vcx.update(|_, cx| {
         let staging = &diff.read(cx).staging;
@@ -276,6 +277,12 @@ fn what_a_hook_says_shows_and_the_message_stays(cx: &mut TestAppContext) {
     assert_eq!(said, (error, "change".into(), false));
     assert!(vcx.debug_bounds("commit-error").is_some());
     assert_eq!(git(d, &["log", "--format=%s"]), "one\n");
+
+    // Only then it can be left out, for this commit.
+    click(vcx, "skip-hooks");
+    click(vcx, "commit");
+    assert_eq!(git(d, &["log", "--format=%s"]), "change\none\n");
+    assert!(vcx.debug_bounds("skip-hooks").is_none());
 }
 
 /// Shows `path` of `d` in a tab of its own and types `text` at its start, without saving.

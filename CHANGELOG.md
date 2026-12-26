@@ -324,6 +324,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A commit that a hook or a passphrase window holds up can be cancelled. Once a hook refused a commit, Skip
+  hooks is beside Sign off.
 - Cancel on a pull or fetch ends all that git started for it. The fetch of a pull went on. Once a pull
   merges or rebases what it fetched, it finishes.
 - The arrows beside a branch checked out from a fork's pull request push to the fork and pull from it, as
