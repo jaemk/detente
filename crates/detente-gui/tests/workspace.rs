@@ -3595,6 +3595,100 @@ fn an_agent_s_moves_leave_the_keys_where_the_user_writes(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn the_messages_list_what_was_asked_until_its_result_is_read(cx: &mut TestAppContext) {
+    use detente_core::command::{AskedItem, AskedKind, Choice, Question};
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let option = |label: &str| Choice {
+        label: label.into(),
+        anchor: None,
+        patch: None,
+    };
+    let question = Question {
+        text: "Which one?\nThey differ.".into(),
+        options: vec![option("a"), option("b")],
+        multiple: false,
+        free_text: false,
+    };
+    run(cx, Target::Focused, Command::Ask { question }).unwrap();
+    let patch = "--- a/b.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-b\n+c\n";
+    let propose = Command::ProposePatch {
+        repo: d.to_path_buf(),
+        patch: patch.into(),
+        title: None,
+    };
+    run(cx, Target::Focused, propose).unwrap();
+    let asked = |cx: &mut TestAppContext, target| match run(cx, target, Command::GetMessages) {
+        Ok(Outcome::Messages { asked, .. }) => asked,
+        other => panic!("{other:?}"),
+    };
+    let item = |kind, title: &str, pending| AskedItem {
+        kind,
+        id: 1,
+        title: title.into(),
+        pending,
+    };
+    let patch = item(AskedKind::Patch, "b.rs", true);
+    assert_eq!(
+        asked(cx, Target::Window(1)),
+        [item(AskedKind::Question, "Which one?", true), patch.clone()]
+    );
+    assert_eq!(asked(cx, Target::Focused), [], "not of a window not named");
+
+    // Answered, it is listed until the agent reads the answer.
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.update(|window, cx| {
+        w.workspace.update(cx, |ws, cx| {
+            ws.choose(1, 1, window, cx).unwrap();
+            ws.submit(1, cx).unwrap();
+        })
+    });
+    assert_eq!(
+        asked(vcx, Target::Window(1)),
+        [
+            item(AskedKind::Question, "Which one?", false),
+            patch.clone()
+        ]
+    );
+    run(vcx, Target::Focused, Command::GetAnswer { question: 1 }).unwrap();
+    assert_eq!(asked(vcx, Target::Window(1)), [patch]);
+}
+
+#[gpui::test]
+fn calls_made_at_once_under_a_name_share_a_window(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let call = |cx: &mut TestAppContext, connection, path: &str, lines| {
+        let request = Request {
+            id: 1,
+            target: Target::New,
+            session: Some("fix".into()),
+            named: true,
+            command: open(d, path, None, lines),
+        };
+        cx.update(|cx| cx.spawn(async move |cx| instance::run(Some(connection), request, cx).await))
+    };
+    let calls = [call(cx, 1, "a.rs", None), call(cx, 2, "b.rs", None)];
+    let window = |outcome| match outcome {
+        Ok(Outcome::Opened { window, .. }) => window,
+        other => panic!("{other:?}"),
+    };
+    let windows = calls.map(|call| window(cx.foreground_executor().block_test(call)));
+    assert_eq!(windows, [1, 1]);
+    assert_eq!(cx.windows().len(), 1);
+    assert_eq!(tabs(cx)[0].0.len(), 2);
+
+    // An agent's lines are of a file as it read it: past the end it has changed since.
+    let past = call(cx, 1, "b.rs", Some(lines(2, 4)));
+    let refused = cx.foreground_executor().block_test(past);
+    let why = "line 2 is not in b.rs, which has 1 line";
+    assert_eq!(refused, Err(why.into()));
+}
+
+#[gpui::test]
 fn marks_read_for_a_repository_the_tree_moved_from_are_dropped(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let (first, second) = (repo(), repo());

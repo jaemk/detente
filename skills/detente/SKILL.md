@@ -16,9 +16,9 @@ When the skill is run with an argument (`/detente inbox`), do what it names, wit
 of the task in progress (else start one), then report briefly:
 
 - `inbox` (also `answers`, `answer`, `replies`): pick up what the user did in the window. Read
-  `get_messages`, then each question, tour, or patch you left pending with `await_answer`,
-  `await_tour`, or `await_patch` and `"timeout_seconds": 0`, which returns at once (still
-  `pending` when the user has not decided), and `list_findings`. Act on what they answered,
+  `get_messages`: its `asked` lists the questions, tours, and patches they have not decided
+  (`pending`), and those they decided and you have not read, with the call that reads each
+  (`read`). Make the calls for those not pending, and `list_findings`. Act on what they answered,
   sent, ticked, or noted.
 - `fix`: fix the findings the user ticked (`accepted` in `list_findings` and not yet in the review)
   or sent to you with "Ask the agent to fix" (`sent`) and you have not fixed yet, taking their
