@@ -13,7 +13,7 @@ use gpui::component::input::{Enter, Escape, Input, InputEvent, InputState};
 use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui::{
     AnyElement, App, AppContext, AsyncApp, Context, Div, ElementId, Entity, InteractiveElement,
-    SharedString, Stateful, Subscription, Task, Window, div, prelude::*, px,
+    MouseButton, SharedString, Stateful, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use crate::diff::GitHub;
@@ -39,6 +39,8 @@ pub(crate) fn pill(
         .text_color(fg)
         .cursor_pointer()
         .hover(move |d| d.bg(hover))
+        // The keys stay in the box that narrows the list.
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .child(SharedString::from(name.to_owned()))
         .child(Icon::new(icon).xsmall().text_color(muted))
         .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip).build(window, cx))
@@ -120,7 +122,7 @@ pub enum PeopleChange {
     Label { label: Choice, add: bool },
     /// Assigns or unassigns the user.
     Assignee { user: Choice, add: bool },
-    /// Requests the user's review.
+    /// Requests the review of the user, the bot, or the team.
     Reviewer { user: Choice },
     /// Takes that back for pull request `number` of `repository`.
     Unrequested {
@@ -223,7 +225,11 @@ impl PeopleChange {
                 user,
                 repository,
                 number,
-            } => client.unrequest_review(&repository, number, &user.name),
+            } => {
+                let named = user.id.contains('/') || user.id.ends_with("[bot]");
+                let login = if named { &user.id } else { &user.name };
+                client.unrequest_review(&repository, number, login)
+            }
         }
     }
 }
@@ -398,7 +404,11 @@ pub(crate) struct Picking {
     pub(crate) of: Pick,
     /// What is typed to narrow the list.
     filter: Entity<InputState>,
-    /// The repository's labels, or the users matching what is typed.
+    /// The number of the pull request it is for, once that is opened.
+    pub(crate) pull: Option<u64>,
+    /// The reviewers GitHub suggests, once read.
+    suggested: Option<Vec<Choice>>,
+    /// The repository's labels, or the users matching what is typed, those suggested first.
     found: Vec<Choice>,
     loading: bool,
     error: Option<String>,
@@ -407,10 +417,26 @@ pub(crate) struct Picking {
     _typed: Subscription,
 }
 
-/// What a read of the list finds.
-pub(crate) type Found = Result<Vec<Choice>, String>;
+/// What a read of the list finds: the reviewers GitHub suggests, and all there are for what was
+/// typed.
+pub(crate) type Found = Result<(Vec<Choice>, Vec<Choice>), String>;
 
-/// One that can be added: its node id, its name, and a label's color.
+/// The team `typed` names as `ORG/SLUG`. Listing the teams takes more access than asking one.
+fn team_named(typed: &str) -> Option<Choice> {
+    let plain = |part: &str| {
+        let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+        !part.is_empty() && part.chars().all(allowed)
+    };
+    let (org, slug) = typed.split_once('/')?;
+    (plain(org) && plain(slug)).then(|| Choice {
+        id: typed.to_owned(),
+        name: typed.to_owned(),
+        color: None,
+    })
+}
+
+/// One that can be added: its node id (for a reviewer, what
+/// [`request_review`](Client::request_review) takes), its name, and a label's color.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
     pub id: String,
@@ -468,7 +494,11 @@ impl Picking {
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> Self {
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter"));
+        let hint = match of {
+            Pick::Reviewer => "Filter, or a team as org/team",
+            Pick::Label | Pick::Assignee => "Filter",
+        };
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         let typed = cx.subscribe_in(&filter, window, move |this, _, event, _, cx| {
             if matches!(event, InputEvent::Change) {
                 if of != Pick::Label {
@@ -481,6 +511,8 @@ impl Picking {
         Picking {
             of,
             filter,
+            pull: None,
+            suggested: None,
             found: Vec::new(),
             loading: false,
             error: None,
@@ -497,10 +529,20 @@ impl Picking {
         self.read_id = crate::pulls::next_read();
         let of = self.of;
         let typed = self.filter.read(cx).value().trim().to_owned();
+        let (pull, suggested) = (self.pull, self.suggested.clone());
         let connect = cx.default_global::<GitHub>().clone();
         let read = crate::busy::read("Reading from GitHub...", cx, async move {
             let mut client = connect.0(&repository.host)?;
-            Ok(match of {
+            let suggested = match (of, suggested) {
+                (Pick::Reviewer, None) => {
+                    // A GitHub Enterprise server may not have them, and the list does without.
+                    let people = client.suggested_reviewers(&repository, pull);
+                    let people = people.unwrap_or_default().into_iter();
+                    people.map(Choice::from).collect()
+                }
+                (_, suggested) => suggested.unwrap_or_default(),
+            };
+            let all: Vec<Choice> = match of {
                 Pick::Label => (client.repo_labels(&repository)?.into_iter())
                     .map(Choice::from)
                     .collect(),
@@ -508,7 +550,14 @@ impl Picking {
                     let users = client.assignable_users(&repository, &typed)?;
                     users.into_iter().map(Choice::from).collect()
                 }
-            })
+            };
+            let typed = typed.to_lowercase();
+            let mut found = suggested.clone();
+            found.retain(|c| c.matches(&typed));
+            let others = all.into_iter().filter(|c| !found.contains(c));
+            let others: Vec<Choice> = others.collect();
+            found.extend(others);
+            Ok((suggested, found))
         });
         (self.read_id, read)
     }
@@ -520,14 +569,17 @@ impl Picking {
         }
         self.loading = false;
         match found {
-            Ok(found) => self.found = found,
+            Ok((suggested, found)) => {
+                self.suggested = Some(suggested);
+                self.found = found;
+            }
             Err(error) => self.error = Some(error),
         }
     }
 
     /// The filter box, and those found that are not `applied` (by id and name), each a pill
-    /// that `pick`s it. In the box, enter picks the first match of what is typed, and escape is
-    /// `close`.
+    /// that `pick`s it. A team typed for a reviewer is offered as it is. In the box, enter picks
+    /// the first match of what is typed, and escape is `close`.
     pub(crate) fn list<V: 'static>(
         &self,
         applied: impl Fn(&str, &str) -> bool,
@@ -537,9 +589,9 @@ impl Picking {
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let asked = self.filter.read(cx).value().trim().to_lowercase();
-        let left: Vec<Choice> = (self.found.iter())
+        let team = team_named(&asked).filter(|_| self.of == Pick::Reviewer);
+        let left: Vec<Choice> = (team.into_iter().chain(self.found.iter().cloned()))
             .filter(|c| !applied(&c.id, &c.name))
-            .cloned()
             .collect();
         let choices: Vec<&Choice> = (left.iter())
             .filter(|c| self.of != Pick::Label || c.matches(&asked))

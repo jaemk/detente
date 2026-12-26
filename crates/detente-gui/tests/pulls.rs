@@ -2169,6 +2169,11 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
                         .map(|(id, login)| json!({"id": id, "login": login}))
                         .collect();
                     json!({"data": {"repository": {"assignableUsers": {"nodes": nodes}}}})
+                } else if query.contains("pullRequest(number: 12) { suggestedReviewerActors(") {
+                    json!({"data": {"repository": {"pullRequest": {
+                        "suggestedReviewerActors": {"nodes": [
+                            {"reviewer": {"__typename": "User", "login": "cy", "id": "U_cy"}},
+                            {"reviewer": {"__typename": "Bot", "login": "scout"}}]}}}}})
                 } else if query.contains("labels(first: 100, after:") {
                     json!({"data": {"repository": {"labels": {
                         "pageInfo": {"hasNextPage": false, "endCursor": null},
@@ -2229,10 +2234,16 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
         )
     };
 
-    // The author is not offered as a reviewer; typing asks GitHub for those who match.
+    // The author is not offered as a reviewer, and those GitHub suggests are first; typing asks
+    // GitHub for those who match.
     click(vcx, "add-reviewer");
     assert!(vcx.debug_bounds("pick-U_me").is_none());
-    assert!(vcx.debug_bounds("pick-U_cy").is_some());
+    let at = |vcx: &mut VisualTestContext, name: &'static str| {
+        let origin = vcx.debug_bounds(name).unwrap().origin;
+        (origin.y, origin.x)
+    };
+    let (cy, scout) = (at(vcx, "pick-U_cy"), at(vcx, "pick-scout[bot]"));
+    assert!(cy < scout && scout < at(vcx, "pick-U_bob"));
     vcx.simulate_input("bo");
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("pick-U_cy").is_none());
@@ -2247,6 +2258,45 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
     assert_eq!(query, "DELETE /repos/o/n/pulls/12/requested_reviewers");
     assert_eq!(vars, json!({"reviewers": ["bob"]}));
     assert!(vcx.debug_bounds("unrequest-U_bob").is_none());
+
+    // A bot and a team are asked by name, and not offered while they are. A team is offered as it
+    // is typed.
+    for (typed, pick, back, body) in [
+        (
+            "scout",
+            "pick-scout[bot]",
+            "unrequest-scout[bot]",
+            json!({"reviewers": ["scout[bot]"]}),
+        ),
+        (
+            "acme/core",
+            "pick-acme/core",
+            "unrequest-acme/core",
+            json!({"reviewers": [], "team_reviewers": ["core"]}),
+        ),
+    ] {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| {
+                d.pick(None, window, cx).unwrap();
+                d.pick(Some(picker::Pick::Reviewer), window, cx).unwrap();
+            })
+        });
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds(back).is_none());
+        vcx.simulate_input(typed);
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds(pick).is_some());
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        let (query, vars) = last(&sent);
+        assert!(query.contains("requestReviewsByLogin("), "{query}");
+        let named = pick.trim_start_matches("pick-");
+        assert_eq!(vars, json!({"pull": "PR_12", "user": named}));
+        assert!(vcx.debug_bounds(pick).is_none(), "asked");
+        click(vcx, back);
+        assert_eq!(last(&sent).1, body);
+        assert!(vcx.debug_bounds(back).is_none());
+    }
 
     // One already assigned is not offered again, and a click on them unassigns.
     click(vcx, "add-assignee");

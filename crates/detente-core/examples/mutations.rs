@@ -70,6 +70,14 @@ fn main() -> Result<(), String> {
         ("ready_for_review", client.ready_for_review(missing)),
         ("request_review", client.request_review(missing, missing)),
         (
+            "request_review team",
+            client.request_review(missing, "probe/probe"),
+        ),
+        (
+            "request_review bot",
+            client.request_review(missing, "probe[bot]"),
+        ),
+        (
             "update_branch",
             client.update_branch(missing, NO_COMMIT, UpdateMethod::Rebase),
         ),

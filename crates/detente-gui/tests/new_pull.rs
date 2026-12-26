@@ -136,6 +136,11 @@ fn a_pull_request_is_opened_from_the_branch_checked_out(cx: &mut TestAppContext)
                         {"id": "U_me", "login": "Me"}, {"id": "U_al", "login": "al"}]}}}}),
                     );
                 }
+                if query.contains("suggestedReviewerActors") {
+                    let robot = json!({"reviewer": {"__typename": "Bot", "login": "robot"}});
+                    let last = json!([{"suggestedReviewerActors": {"nodes": [robot]}}]);
+                    return Ok(json!({"data": {"repository": {"pullRequests": {"nodes": last}}}}));
+                }
                 if query.contains("orderBy: {field: NAME") {
                     return Ok(json!({"data": {"repository": {"labels": {"nodes": [
                         {"id": "L_1", "name": "bug"}]}}}}));
@@ -330,6 +335,9 @@ fn a_pull_request_is_opened_from_the_branch_checked_out(cx: &mut TestAppContext)
     assert_eq!(vcx.debug_bounds("pick-U_me"), None);
     click(vcx, "pick-U_al");
     assert_eq!(vcx.debug_bounds("pick-U_al"), None, "chosen");
+    click(vcx, "pick-robot[bot]");
+    vcx.simulate_input("acme/core");
+    click(vcx, "pick-acme/core");
     click(vcx, "assign-yourself");
     assert_eq!(vcx.debug_bounds("assign-yourself"), None);
     click(vcx, "add-label");
@@ -345,7 +353,11 @@ fn a_pull_request_is_opened_from_the_branch_checked_out(cx: &mut TestAppContext)
     });
     assert_eq!(
         chosen,
-        (strings(&["al"]), strings(&["Me"]), strings(&["bug"]))
+        (
+            strings(&["al", "robot", "acme/core"]),
+            strings(&["Me"]),
+            strings(&["bug"])
+        )
     );
     click(vcx, "unpick-L_1");
     assert!(vcx.update(|_, cx| form(&ws, cx).chosen_people.labels.is_empty()));
@@ -372,6 +384,8 @@ fn a_pull_request_is_opened_from_the_branch_checked_out(cx: &mut TestAppContext)
         [
             json!({"to": "PR_12", "labels": ["L_1"]}),
             json!({"pull": "PR_12", "user": "U_al"}),
+            json!({"pull": "PR_12", "user": "robot[bot]"}),
+            json!({"pull": "PR_12", "user": "acme/core"}),
         ]
     );
     let told = vcx.update(|_, cx| ws.read(cx).notice.clone());

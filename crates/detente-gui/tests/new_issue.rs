@@ -231,7 +231,12 @@ fn an_issue_is_opened_from_a_template(cx: &mut TestAppContext) {
     assert_eq!(shown(vcx), texts("it fails", "## Want"));
     assert_eq!(vcx.debug_bounds("new-issue-replace"), None);
 
-    // Escape goes back to the list, and what is written is there again.
+    // Escape closes the list of labels, whose box has kept the keys, then goes back to the list
+    // of issues, and what is written is there again.
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(vcx.debug_bounds("pick-L_3"), None);
+    assert_eq!(writing(vcx), Some(true));
     vcx.simulate_keystrokes("escape");
     assert_eq!(writing(vcx), Some(false));
     assert!(unsaved(vcx));

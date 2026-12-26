@@ -151,6 +151,32 @@ fn a_certificate_authority_the_system_trusts_is_accepted() {
 }
 
 #[test]
+fn a_rest_delete_sends_its_body() {
+    if std::env::var_os(CLIENT).is_some() {
+        let connection = Connection::with_token(|_| Ok("secret".into()));
+        let mut client = connection.client("github.com").unwrap();
+        let body = json!({ "reviewers": ["bob"] });
+        let path = "/repos/o/r/pulls/7/requested_reviewers";
+        let done = client.rest(RestMethod::DeleteOf(body), path);
+        assert_eq!(done.as_deref(), Ok(b"{}".as_slice()));
+        return;
+    }
+    through_proxy(
+        "a_rest_delete_sends_its_body",
+        &["api.github.com"],
+        |listener, tls| {
+            let done = response("200 OK", "", "{}");
+            let asked = serve(listener, tls, "api.github.com", &done).unwrap();
+            assert!(asked[0].starts_with("delete /repos/o/r/pulls/7/requested_reviewers "));
+            let length = asked
+                .iter()
+                .find_map(|l| l.strip_prefix("content-length: "));
+            assert!(length.is_some_and(|length| length != "0"), "{asked:?}");
+        },
+    );
+}
+
+#[test]
 fn a_rest_redirect_is_followed_without_the_token() {
     if std::env::var_os(CLIENT).is_some() {
         let connection = Connection::with_token(|_| Ok("secret".into()));

@@ -33,7 +33,9 @@ pub struct Reviewer {
     /// (`approved`, `changes_requested`, `commented`, `dismissed`), or `None` while their review
     /// is requested.
     pub state: Option<String>,
-    /// A user's node id, to request their review again; `None` for a team.
+    /// What their review is requested by ([`Client::request_review`](super::Client::request_review)):
+    /// a user's node id, a bot's login with `[bot]`, or a team's `ORG/SLUG`. `None` for a bot that
+    /// reviewed and may not take requests.
     #[serde(default)]
     pub user_id: Option<String>,
     /// Whether their last review asked for changes and they were asked to review again since:
@@ -465,8 +467,8 @@ impl TimelineItem {
 pub(super) const OVERVIEW_FIELDS: &str = "
       labels(first: 100) { nodes { id name color } }
       assignees(first: 100) { nodes { id login } }
-      reviewRequests(first: 100) { nodes { requestedReviewer { ... on Actor { login } ... on User { id name } ... on Team { name } } } }
-      latestReviews(first: 100) { nodes { author { login ... on User { id name } } state } }
+      reviewRequests(first: 100) { nodes { requestedReviewer { __typename ... on Actor { login } ... on User { id name } ... on Team { name combinedSlug } } } }
+      latestReviews(first: 100) { nodes { author { __typename login ... on User { id name } } state } }
       latestOpinionatedReviews(first: 100) { nodes { author { login } state } }
       commits(last: 1) { totalCount nodes { commit { oid statusCheckRollup { state contexts(first: 100) {
         pageInfo { hasNextPage endCursor }
@@ -594,7 +596,7 @@ const TIMELINE_FIELDS: &str = "
         }
       }";
 
-fn nodes(value: &Value) -> impl Iterator<Item = &Value> {
+pub(super) fn nodes(value: &Value) -> impl Iterator<Item = &Value> {
     value["nodes"].as_array().into_iter().flatten()
 }
 
@@ -630,6 +632,31 @@ pub(super) fn reactions(node: &Value) -> Vec<Reaction> {
 
 fn reviewer_name(value: &Value) -> Option<String> {
     handle(value).or(value["name"].as_str().map(str::to_owned))
+}
+
+/// The bot that reviews with Copilot, by what its review is requested by.
+const COPILOT: &str = "copilot-pull-request-reviewer[bot]";
+
+/// See [`Reviewer::user_id`].
+fn requested_by(reviewer: &Value) -> Option<String> {
+    let login = reviewer["login"].as_str();
+    match reviewer["__typename"].as_str() {
+        Some("Bot") => login.map(|login| format!("{login}[bot]")),
+        Some("Team") => reviewer["combinedSlug"].as_str().map(str::to_owned),
+        _ => login.and(reviewer["id"].as_str()).map(str::to_owned),
+    }
+}
+
+/// Those GitHub suggests to review the pull request `node`.
+pub(super) fn suggested(node: &Value) -> Vec<Person> {
+    let people = nodes(&node["suggestedReviewerActors"]).filter_map(|suggested| {
+        let reviewer = &suggested["reviewer"];
+        Some(Person {
+            id: requested_by(reviewer)?,
+            login: reviewer["login"].as_str()?.to_owned(),
+        })
+    });
+    people.collect()
 }
 
 pub(super) fn labels(node: &Value) -> Vec<Label> {
@@ -668,7 +695,8 @@ pub(super) fn reviewers(node: &Value) -> Vec<Reviewer> {
         Some(Reviewer {
             name: handle(&r["author"])?,
             state: standing(&r["author"]).or(lower(&r["state"])),
-            user_id: r["author"]["id"].as_str().map(str::to_owned),
+            user_id: requested_by(&r["author"])
+                .filter(|by| !by.ends_with("[bot]") || by == COPILOT),
             still_against: false,
         })
     });
@@ -677,11 +705,7 @@ pub(super) fn reviewers(node: &Value) -> Vec<Reviewer> {
         Some(Reviewer {
             name: reviewer_name(reviewer)?,
             state: None,
-            // A team has no login.
-            user_id: reviewer["login"]
-                .as_str()
-                .and(reviewer["id"].as_str())
-                .map(str::to_owned),
+            user_id: requested_by(reviewer),
             still_against: standing(reviewer).as_deref() == Some("changes_requested"),
         })
     });

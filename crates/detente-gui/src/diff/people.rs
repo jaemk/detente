@@ -46,7 +46,10 @@ impl DiffView {
         if !pull.may_triage() {
             return Err("that takes triage access to the repository".into());
         }
-        self.pr.picking = Some(Picking::new(of, Self::read_picker, window, cx));
+        let number = pull.number;
+        let mut picking = Picking::new(of, Self::read_picker, window, cx);
+        picking.pull = Some(number);
+        self.pr.picking = Some(picking);
         self.read_picker(cx);
         Ok(())
     }
@@ -190,7 +193,8 @@ impl DiffView {
             };
             let said = SharedString::from(format!("{} {did}{asked}", reviewer.name));
             // A team's name can be another account's login, and have spaces.
-            let account = reviewer.state.is_some() || reviewer.user_id.is_some();
+            let user = reviewer.user_id.as_ref();
+            let account = reviewer.state.is_some() || user.is_some_and(|id| !id.contains('/'));
             let (badge, login) = match account {
                 true => (
                     self.badge(&reviewer.name),
