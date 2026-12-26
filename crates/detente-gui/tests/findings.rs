@@ -298,6 +298,12 @@ fn findings_stay_on_their_lines_as_their_file_is_edited(cx: &mut TestAppContext)
     );
     run(cx, update(3, 5)).unwrap();
     assert_eq!(at(cx), [line(2), Some((3, 5)), line(3), None]);
+
+    // Changes stashed and put back, with a look in between.
+    git(d, &["stash", "-q"]);
+    assert_eq!(at(cx), [line(1), line(2), line(2), None]);
+    git(d, &["stash", "pop", "-q"]);
+    assert_eq!(at(cx), [line(2), Some((3, 5)), line(3), None]);
 }
 
 #[gpui::test]
