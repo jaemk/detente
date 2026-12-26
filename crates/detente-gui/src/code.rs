@@ -633,7 +633,7 @@ pub struct CodeView {
     /// The vim mode and count, used while the `vim` setting is on (WORKSP-12).
     pub vim: crate::vim::Vim,
     /// Records the keys typed in the editor for `.` and `u`, before bindings act on them.
-    _vim_keys: [gpui::Subscription; 2],
+    _vim_keys: [gpui::Subscription; 3],
     /// The box a vim search is typed in.
     pub vim_search: Entity<gpui::component::input::InputState>,
     /// The box a line number is typed in (`GoToLine`).
@@ -849,6 +849,7 @@ impl CodeView {
         };
         // After each key, in any box of the view: `ctrl-o`'s command may be done.
         let vim_done = cx.observe_keystrokes(|this, _, _, cx| this.vim_key_done(cx));
+        let vim_waits = cx.observe_pending_input(window, Self::vim_wait);
         cx.subscribe(&editor, |this, _, event: &InputEvent, cx| {
             if !matches!(event, InputEvent::Change) {
                 return;
@@ -951,7 +952,7 @@ impl CodeView {
             decorations,
             notes,
             vim: Default::default(),
-            _vim_keys: [vim_keys, vim_done],
+            _vim_keys: [vim_keys, vim_done, vim_waits],
             vim_search,
             line_box: line_box(window, cx),
             going_to_line: false,

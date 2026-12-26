@@ -3268,16 +3268,58 @@ fn vim_keys_that_are_no_command_end_the_operator(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn vim_an_operator_ends_when_its_sequence_is_not_gone_on_with(cx: &mut TestAppContext) {
+fn vim_a_sequence_waits_for_the_rest_of_it(cx: &mut TestAppContext) {
     let source = "foo bar baz\n";
     let (_dir, view, cx) = vim_on_text(cx, source, 0);
+    let wait = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(20));
+        cx.run_until_parked();
+    };
     cx.simulate_keystrokes("d i");
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(2));
-    cx.run_until_parked();
+    wait(cx);
     cx.simulate_keystrokes("w");
-    assert_eq!(text(&view, cx), source, "not `dw`");
-    assert_eq!(cursor(&view, cx), (0, 4));
+    assert_eq!(text(&view, cx), " bar baz\n");
+    cx.simulate_keystrokes("$ g");
+    wait(cx);
+    cx.simulate_keystrokes("U");
+    wait(cx);
+    cx.simulate_keystrokes("i");
+    wait(cx);
+    cx.simulate_keystrokes("w");
+    assert_eq!(text(&view, cx), " bar BAZ\n");
+    // Escape ends it.
+    cx.simulate_keystrokes("d i");
+    wait(cx);
+    cx.simulate_keystrokes("escape w");
+    assert_eq!(text(&view, cx), " bar BAZ\n");
+    view.read_with(cx, |v, _| assert_eq!(v.vim.operator, None));
+}
+
+#[gpui::test]
+fn vim_keys_that_are_a_command_too_do_it_when_no_more_come(cx: &mut TestAppContext) {
+    let source = "foo\nbar\nbaz\n";
+    let (_dir, view, cx) = vim_on_text(cx, source, 0);
+    let wait = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    };
+    cx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse(
+            "vim = true\n[keys.VimNormal]\n\"z q\" = \"vim::DeleteToEnd\"\n\"z q q\" = \"vim::Right\"\n",
+        )
+        .unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("z");
+    wait(cx);
+    assert_eq!(text(&view, cx), source);
+    cx.simulate_keystrokes("q");
+    assert_eq!(text(&view, cx), source, "the longer one may come");
+    wait(cx);
+    assert_eq!(text(&view, cx), "\nbar\nbaz\n");
 }
 
 #[gpui::test]
