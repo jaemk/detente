@@ -28,9 +28,11 @@ Built as three aligned columns of one scrolling list, a row per region (CONFLI-4
 of a changed one, so that only what is near the view is laid out (ARCH-5,
 `crates/detente-gui/src/conflicts/rows.rs`), with each
 conflict's result editable (EditResult). The ours and theirs headings name their side
-(`Repo::side_names`): the branch checked out, or the commit when detached as in a rebase; and
-the branch at the commit being merged, picked, reverted, or replayed, or else that commit's short
-id and subject; named again after each step. Each column is highlighted by the file's language as
+(`Repo::side_names`): the branch checked out, or the commit when detached; and the branch (local,
+else remote, as a pull's `origin/main`) at the commit being merged, picked, or reverted, or else
+that commit's short id and subject; `your stash: MESSAGE` for a stash applied. In a rebase ours is
+`onto NAME` and theirs `your commit 2 of 4: SUBJECT`. Named again after each step; a name too long
+for its heading is cut, and its tooltip has it whole. Each column is highlighted by the file's language as
 one text, an open conflict's result taking our side, so each cell is parsed in the context of
 the whole file (`ConflictView::highlight`, again only when the column's text or the theme
 changes; `conflicts::display_styles` keeps the styles of the lines collapsed unchanged text

@@ -2036,15 +2036,22 @@ impl ConflictView {
                 .overflow_hidden()
                 .child(div().flex_none().child(label))
                 .when_some(name.cloned(), |d, name| {
+                    // The whole name, where the chip cuts it.
+                    let tip = name.clone();
                     d.child(
                         div()
+                            .id(label)
                             .min_w_0()
                             .truncate()
                             .px(px(6.))
                             .rounded_sm()
                             .text_xs()
                             .bg(muted.opacity(0.15))
-                            .child(name),
+                            .child(name)
+                            .tooltip(move |window, cx| {
+                                gpui::component::tooltip::Tooltip::new(tip.clone())
+                                    .build(window, cx)
+                            }),
                     )
                 })
         };

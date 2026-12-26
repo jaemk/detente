@@ -1899,8 +1899,8 @@ fn rebase_continues_into_the_next_conflict(cx: &mut TestAppContext) {
     };
     view.read_with(cx, |v, _| assert_eq!(v.operation, Some(Operation::Rebase)));
     let (ours, theirs) = sides(&view, cx);
-    assert_eq!(ours, "main", "the rebase starts on main");
-    assert!(theirs.ends_with(" topic f"), "{theirs}");
+    assert_eq!(ours, "onto main", "the rebase starts on main");
+    assert_eq!(theirs, "your commit 1 of 2: topic f");
 
     cx.dispatch_action(ContinueOperation);
     assert_eq!(
@@ -1921,8 +1921,8 @@ fn rebase_continues_into_the_next_conflict(cx: &mut TestAppContext) {
         assert!(v.staged.is_empty());
     });
     let (ours, theirs) = sides(&view, cx);
-    assert!(ours.ends_with(" topic f"), "the replayed commit: {ours}");
-    assert_eq!(theirs, "topic", "the commit replayed is topic's last");
+    assert_eq!(ours, "onto main", "the commit replayed does not name it");
+    assert_eq!(theirs, "your commit 2 of 2: topic g");
     assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "topic\n");
 
     cx.simulate_keystrokes("alt-right");
