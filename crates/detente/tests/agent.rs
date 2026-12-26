@@ -208,7 +208,9 @@ fn refusals_exit_1_and_bad_calls_exit_2() {
     agent(&socket, dir, &["highlight", r#"{"view":1,"start_line":1}"#])
         .assert()
         .code(1)
-        .stderr("error: nothing is open yet; call open first\n");
+        .stderr(predicates::str::starts_with(
+            "error: the session has no window; call open first",
+        ));
     agent(&socket, dir, &["open", r#"{"path":"a.rs"}"#])
         .assert()
         .success();

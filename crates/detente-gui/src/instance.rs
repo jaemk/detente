@@ -12,7 +12,7 @@ use gpui::{AnyWindowHandle, App, AsyncApp, Entity, Global, Window};
 
 use crate::activity::Did;
 use crate::notify::{Subject, notify};
-use crate::workspace::{Link, Workspace};
+use crate::workspace::{AgentSession, Link, Workspace};
 
 /// A workspace window.
 #[derive(Clone)]
@@ -327,7 +327,7 @@ fn execute_read_on(
     // A request that reached the window the user focused (e.g. reading the selection before
     // the session made a window) leaves it to the user.
     let claims = !matches!(target, Target::Focused);
-    if let (Some(label), Ok(outcome), true) = (session, &result, claims) {
+    if let (Some(name), Ok(outcome), true) = (session, &result, claims) {
         let id = outcome_window(outcome).or(match target {
             Target::Window(id) => Some(id),
             _ => None,
@@ -341,7 +341,7 @@ fn execute_read_on(
                         .find(|(id, _)| *id == ws.id)
                         .map_or(0, |b| b.1);
                     ws.mark_agent_views(from, cx);
-                    ws.attach(label, link, window, cx)
+                    ws.attach(name, link, window, cx)
                 })
             });
         }
@@ -1309,14 +1309,38 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .map_err(|e| e.to_string())??;
             Ok(layout(&target, cx))
         }
+        Command::DescribeSession { label, dir } => {
+            let name = (request.session).ok_or("the window is no session's to describe")?;
+            let target = window(request.target, false, cx)?;
+            let workspace = target.workspace.clone();
+            target
+                .handle
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |ws, cx| {
+                        ws.describe_session(name, label, dir, window, cx)
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            let window = Some(target.workspace.read(cx).id);
+            Ok(Outcome::Session { window })
+        }
+        Command::LeftWindow { dir } => {
+            let name = request.session.unwrap_or_default();
+            let window = match &session_windows(|held| held.left_by(&name, &dir), cx)[..] {
+                [left] => Some(left.workspace.read(cx).id),
+                _ => None,
+            };
+            Ok(Outcome::Session { window })
+        }
+        // The named session's windows (AGENT-10): the newest is its own.
         Command::SessionWindow { name } => Ok(Outcome::Session {
-            window: named_windows(&name, cx)
+            window: session_windows(|held| held.is_named(&name), cx)
                 .last()
                 .map(|w| w.workspace.read(cx).id),
         }),
         Command::EndSession { name } => {
             let mut ended = None;
-            for target in named_windows(&name, cx) {
+            for target in session_windows(|held| held.is_named(&name), cx) {
                 let workspace = target.workspace.clone();
                 let did = target.handle.update(cx, |_, window, cx| {
                     workspace.update(cx, |ws, cx| ws.end_named(&name, window, cx))
@@ -1330,18 +1354,17 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
     }
 }
 
-/// The labels of the sessions holding the windows but `except`'s, ended ones too.
+/// The names of the sessions holding the windows but `except`'s, ended ones too.
 pub(crate) fn sessions(except: gpui::EntityId, cx: &App) -> Vec<String> {
     let windows = cx.try_global::<Instance>().map(|i| i.windows.as_slice());
     (windows.unwrap_or_default().iter())
         .filter(|w| w.workspace.entity_id() != except)
-        .filter_map(|w| Some(w.workspace.read(cx).session.as_ref()?.label.clone()))
+        .filter_map(|w| Some(w.workspace.read(cx).session.as_ref()?.name.clone()))
         .collect()
 }
 
-/// The open windows named session `name` holds (AGENT-10), whether or not it ended, oldest
-/// first.
-fn named_windows(name: &str, cx: &App) -> Vec<WorkspaceWindow> {
+/// The open windows of the sessions that are `held`, whether or not they ended, oldest first.
+fn session_windows(held: impl Fn(&AgentSession) -> bool, cx: &App) -> Vec<WorkspaceWindow> {
     let alive = cx.windows();
     let Some(instance) = cx.try_global::<Instance>() else {
         return Vec::new();
@@ -1350,10 +1373,7 @@ fn named_windows(name: &str, cx: &App) -> Vec<WorkspaceWindow> {
         .windows
         .iter()
         .filter(|w| alive.contains(&w.handle))
-        .filter(|w| {
-            let session = &w.workspace.read(cx).session;
-            session.as_ref().is_some_and(|s| s.is_named(name))
-        })
+        .filter(|w| w.workspace.read(cx).session.as_ref().is_some_and(&held))
         .cloned()
         .collect()
 }

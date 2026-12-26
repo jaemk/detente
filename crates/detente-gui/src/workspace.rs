@@ -528,8 +528,12 @@ pub struct Workspace {
 /// An agent session's hold on a window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentSession {
-    /// Titles the window; a named session's name (AGENT-10).
+    /// What its requests call it.
+    pub name: String,
+    /// Titles the window: its name, unless the agent set another.
     pub label: String,
+    /// Where its agent works, once it said so.
+    pub dir: Option<std::path::PathBuf>,
     pub link: Link,
 }
 
@@ -546,9 +550,43 @@ pub enum Link {
 }
 
 impl AgentSession {
+    pub fn new(name: String, link: Link) -> Self {
+        AgentSession {
+            label: name.clone(),
+            name,
+            dir: None,
+            link,
+        }
+    }
+
     /// Whether this is named session `name`'s hold, whether or not it ended.
     pub fn is_named(&self, name: &str) -> bool {
-        self.label == name && matches!(self.link, Link::Named | Link::Ended { named: true })
+        self.name == name && matches!(self.link, Link::Named | Link::Ended { named: true })
+    }
+
+    /// Whether an MCP session called `name`, whose agent worked in `dir`, left the window
+    /// (AGENT-1).
+    pub(crate) fn left_by(&self, name: &str, dir: &std::path::Path) -> bool {
+        self.name == name
+            && self.dir.as_deref() == Some(dir)
+            && self.link == Link::Ended { named: false }
+    }
+
+    /// That the session ended and what takes its window back, once it did.
+    pub fn disconnected(&self) -> Option<String> {
+        let Link::Ended { named } = self.link else {
+            return None;
+        };
+        let back = match &self.dir {
+            _ if named => " Its next command reconnects this window.".to_owned(),
+            Some(dir) => format!(
+                " The next one started in {} takes this window back, unless it left others too.",
+                crate::start::home_relative(dir)
+            ),
+            None => String::new(),
+        };
+        let label = &self.label;
+        Some(format!("Agent session \"{label}\" disconnected.{back}"))
     }
 }
 
@@ -651,6 +689,7 @@ impl Workspace {
             Some(AgentSession {
                 label,
                 link: Link::Ended { .. },
+                ..
             }) => format!("{label} (disconnected) - {view}"),
             Some(AgentSession { label, .. }) => format!("{label} - {view}"),
         }
@@ -664,15 +703,42 @@ impl Workspace {
         }
     }
 
-    /// Gives the window to agent session `label` reaching it by `link`, titling it.
+    /// Gives the window to agent session `name` reaching it by `link`, titling it.
     pub fn attach(
         &mut self,
-        label: String,
+        name: String,
         link: Link,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let session = Some(AgentSession { label, link });
+        let held = self.session.clone().filter(|held| held.name == name);
+        let mut session = held.unwrap_or_else(|| AgentSession::new(name, link));
+        session.link = link;
+        self.hold(session, window, cx);
+    }
+
+    /// Titles the window with `label`, when there is one, for agent session `name`, whose agent
+    /// works in `dir` ([`detente_core::command::Command::DescribeSession`]).
+    pub(crate) fn describe_session(
+        &mut self,
+        name: String,
+        label: Option<String>,
+        dir: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let held = self.session.clone().filter(|held| held.name == name);
+        let mut session =
+            held.unwrap_or_else(|| AgentSession::new(name, Link::Ended { named: false }));
+        if let Some(label) = label {
+            session.label = label;
+        }
+        session.dir = Some(dir);
+        self.hold(session, window, cx);
+    }
+
+    fn hold(&mut self, session: AgentSession, window: &mut Window, cx: &mut Context<Self>) {
+        let session = Some(session);
         if self.session != session {
             self.session = session;
             self.refresh_title(window, cx);
@@ -696,7 +762,7 @@ impl Workspace {
     /// whether it did.
     pub fn end_named(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match &self.session {
-            Some(session) if session.label == name && session.link == Link::Named => {
+            Some(session) if session.name == name && session.link == Link::Named => {
                 self.end_session(true, window, cx);
                 true
             }
@@ -714,10 +780,7 @@ impl Workspace {
 
     /// The bar saying the window's agent session ended, when it did.
     fn disconnected_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let session = self
-            .session
-            .as_ref()
-            .filter(|s| matches!(s.link, Link::Ended { .. }))?;
+        let said = self.session.as_ref()?.disconnected()?;
         let theme = cx.theme();
         Some(
             div()
@@ -727,10 +790,7 @@ impl Workspace {
                 .bg(theme.warning.opacity(0.15))
                 .border_b_1()
                 .border_color(theme.border)
-                .child(format!(
-                    "Agent session \"{}\" disconnected; its next command reconnects this window.",
-                    session.label
-                ))
+                .child(said)
                 .into_any_element(),
         )
     }
@@ -1140,7 +1200,7 @@ impl Workspace {
     }
 
     /// What closing the window would lose: unsaved files; text not sent to GitHub or written
-    /// for the agent; and conflict choices not written.
+    /// for the agent; conflict choices not written; and the user's triage of findings.
     pub fn loss(&self, cx: &gpui::App) -> Loss {
         let code = |view: &View| view.code().is_some();
         let lost = self
@@ -1155,6 +1215,10 @@ impl Workspace {
                 || self.new_pulls.values().any(|form| form.written(cx))
                 || self.new_issues.values().any(|form| form.written(cx))
                 || self.has_unsent_to_agent(cx),
+            findings: self.finding_states(cx).iter().any(|found| {
+                let chosen = found.status == Triage::Accepted || found.comment.is_some();
+                chosen && !found.in_review && !found.sent
+            }),
         }
     }
 
@@ -3926,7 +3990,11 @@ impl Workspace {
                 .filter(|t| kept.contains(&t.id))
                 .filter_map(|t| t.view.code().cloned())
                 .collect();
-            let text = kept.len() > code.len();
+            let loss = Loss {
+                files: !code.is_empty(),
+                text: kept.len() > code.len(),
+                findings: false,
+            };
             let save = (!code.is_empty()).then(|| {
                 let this = this.clone();
                 Box::new(move |window: &mut Window, cx: &mut gpui::App| {
@@ -3934,7 +4002,7 @@ impl Workspace {
                         .map_or(Ok(()), |saved| saved.map(|_| ()))
                 }) as crate::guard::Save
             });
-            crate::guard::confirm_discard(window, cx, save, text, move |window, cx| {
+            crate::guard::confirm_discard(window, cx, save, loss, move |window, cx| {
                 let _ = this.update(cx, |this, cx| {
                     for id in kept {
                         if let Err(error) = this.close_view(id, true, window, cx) {

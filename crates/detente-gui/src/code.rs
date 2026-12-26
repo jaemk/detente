@@ -3723,7 +3723,7 @@ pub fn open_choices(
                 files: this
                     .read_with(cx, |code, cx| code.has_unsaved(cx))
                     .unwrap_or(false),
-                text: false,
+                ..crate::guard::Loss::default()
             },
             move |window, cx| {
                 saving

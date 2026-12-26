@@ -54,8 +54,10 @@ off.
 A window asks before it closes, or the app quits, over work that would be lost: unsaved files
 (NAVIGA-9), text written for GitHub and not sent, conflict choices not written, and what was
 written for the agent: a message being written, one not read while a session holds the window,
-an edit of a proposed patch, and a typed answer (`Workspace::loss`). Cancel in a proposal's edit
-box asks before it drops an edit.
+an edit of a proposed patch, a typed answer, and findings accepted or noted that neither the agent
+nor a review was sent (`Workspace::loss`). Cancel in a proposal's edit box asks before it drops an
+edit. The next command of the window's session is told that the window's findings, questions, and
+patches went with it.
 
 ## WORKSP-2 Panes and tabs
 
