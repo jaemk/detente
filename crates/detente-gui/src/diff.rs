@@ -1190,6 +1190,12 @@ impl DiffView {
             },
         )
         .detach();
+        // As do those that close or reopen the pull request with what is typed there.
+        cx.observe(&view.pr.comment, |this, comment, cx| {
+            this.pr.closing_with &= !comment.read(cx).value().trim().is_empty();
+            cx.notify();
+        })
+        .detach();
         cx.subscribe_in(&view.pr.edit, window, move |this, _, event, window, cx| {
             if sent(event) {
                 let result = this.save_edit(window, cx);

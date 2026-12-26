@@ -204,6 +204,8 @@ pub struct PullViewState {
     pub(super) people: Option<crate::picker::Changes>,
     /// Whether closing the pull request waits to be confirmed.
     pub closing: bool,
+    /// Whether closing it with the comment written does.
+    pub(super) closing_with: bool,
     /// Whether reverting it is asked about.
     pub reverting: bool,
     /// Whether rebasing its branch on GitHub is asked about.
@@ -355,6 +357,7 @@ impl PullViewState {
             picking: None,
             people: None,
             closing: false,
+            closing_with: false,
             reverting: false,
             rebasing_branch: false,
             unstacking: false,

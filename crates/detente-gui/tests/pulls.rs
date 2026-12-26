@@ -5068,6 +5068,126 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_pull_request_is_closed_and_reopened_with_what_is_written(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    // GitHub refuses the comment "refuse", and is not read again from here.
+    let sent = Arc::new(Mutex::new(Vec::<String>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let (query, text) = (body["query"].as_str().unwrap(), &body["variables"]["body"]);
+                let names = ["addComment", "closePullRequest", "reopenPullRequest"];
+                let Some(name) = names.iter().find(|n| query.contains(&format!("{n}("))) else {
+                    return Err("not faked".into());
+                };
+                record.lock().unwrap().push((*name).into());
+                Ok(match text == "refuse" {
+                    true => json!({"errors": [{"message": "no"}]}),
+                    false => json!({"data": {"addComment": {"commentEdge": {"node": {
+                        "__typename": "IssueComment", "id": "IC_9",
+                        "createdAt": "2026-12-07T00:00:00Z", "author": {"login": "me"},
+                        "body": text, "url": "u"}}}}}),
+                })
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.permission = "triage".into();
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    const END: &str = "end-with-comment";
+    const NOT_YET: &str = "not-end-with-comment";
+    let write = |vcx: &mut VisualTestContext, text: &str| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text(text, window, cx)));
+        vcx.run_until_parked();
+    };
+    let click = |vcx: &mut VisualTestContext, name: &'static str| {
+        let button = vcx.debug_bounds(name).expect(name);
+        vcx.simulate_click(button.center(), Modifiers::none());
+        vcx.run_until_parked();
+    };
+    // Its state, the box's text, and what the header says was done and why not.
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            let state = d.pull.as_ref().unwrap().state;
+            let said = (d.notice.clone(), d.pr.sync_error.clone());
+            (state, d.comment_text(cx), said)
+        })
+    };
+    let sent = || std::mem::take(&mut *sent.lock().unwrap());
+
+    // With nothing written there is nothing to close it with. It asks first, until the box is
+    // empty again.
+    assert_eq!(vcx.debug_bounds(END), None);
+    write(vcx, "Not needed.");
+    click(vcx, END);
+    assert!(vcx.debug_bounds(NOT_YET).is_some());
+    click(vcx, NOT_YET);
+    assert_eq!(vcx.debug_bounds(NOT_YET), None);
+    click(vcx, END);
+    write(vcx, "");
+    write(vcx, "refuse");
+    assert_eq!(vcx.debug_bounds(NOT_YET), None);
+    assert_eq!(sent(), [""; 0]);
+
+    // It stays open when GitHub does not take the comment.
+    click(vcx, END);
+    click(vcx, END);
+    assert_eq!(sent(), ["addComment"]);
+    let why = Some("could not comment: no".into());
+    assert_eq!(shown(vcx), (PullState::Open, "refuse".into(), (None, why)));
+
+    write(vcx, "Not needed.");
+    click(vcx, END);
+    click(vcx, END);
+    assert_eq!(sent(), ["addComment", "closePullRequest"]);
+    let (state, text, (done, _)) = shown(vcx);
+    assert_eq!((state, &*text), (PullState::Closed, ""));
+    assert_eq!(done.as_deref(), Some("the pull request was closed"));
+
+    // Reopening does not ask.
+    write(vcx, "It is.");
+    click(vcx, END);
+    assert_eq!(sent(), ["addComment", "reopenPullRequest"]);
+    assert_eq!(shown(vcx).0, PullState::Open);
+
+    // Only for those who may, while it is not merged.
+    write(vcx, "Hm.");
+    let offered = |vcx: &mut VisualTestContext, permission: &str, state: PullState| {
+        vcx.update(|_, cx| {
+            diff.update(cx, |d, cx| {
+                let pull = d.pull.as_mut().unwrap();
+                (pull.permission, pull.state) = (permission.into(), state);
+                cx.notify();
+            })
+        });
+        vcx.run_until_parked();
+        vcx.debug_bounds(END).is_some()
+    };
+    assert!(offered(vcx, "write", PullState::Open));
+    assert!(!offered(vcx, "write", PullState::Merged));
+    assert!(!offered(vcx, "read", PullState::Open));
+}
+
+#[gpui::test]
 fn comment_boxes_complete_names_and_numbers(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));

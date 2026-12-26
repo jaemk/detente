@@ -123,7 +123,7 @@ impl PullAction {
     }
 
     /// What it does, after "could not".
-    fn verb(self) -> &'static str {
+    pub(super) fn verb(self) -> &'static str {
         match self {
             PullAction::Merge(_) => "merge",
             PullAction::Close => "close",

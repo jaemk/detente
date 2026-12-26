@@ -2,7 +2,7 @@
 //! the timeline of events, with a box for a top-level comment (REVIEW-2).
 
 use crate::chrome::PathText;
-use detente_core::github::{Check, Event, PullRequest, ReviewThread, Reviewer};
+use detente_core::github::{Check, Event, PullRequest, PullState, ReviewThread, Reviewer};
 use detente_core::outbox::{Sending, Write};
 use detente_core::recent::Section;
 use gpui::assets::IconName;
@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{AnyElement, App, ClickEvent, Context, Hsla, SharedString, Window, div, prelude::*, px};
 
-use super::{DiffView, Item};
+use super::{DiffView, Item, PullAction};
 use crate::comments::Said;
 
 /// The color of check or review state `state`.
@@ -194,12 +194,24 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        self.post_comment_and(None, window, cx)
+    }
+
+    /// As [`Self::post_comment`], then closes or reopens the pull request, as `ending` says, once
+    /// GitHub has the comment.
+    fn post_comment_and(
+        &mut self,
+        ending: Option<PullAction>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let body = self.comment_text(cx).trim().to_owned();
         if body.is_empty() {
             return Err("the comment is empty".into());
         }
         let pull = self.review_target()?.pull;
         self.sending = true;
+        self.pr.closing_with = false;
         self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
@@ -218,6 +230,7 @@ impl DiffView {
             drop(writing);
             let _ = this.update_in(cx, |this, window, cx| {
                 this.sending = false;
+                let waits = result.is_err();
                 match this.taken(result, write, cx) {
                     Ok(item) => {
                         if let Some(pull) = this.pull.as_mut() {
@@ -237,6 +250,14 @@ impl DiffView {
                                 .update(cx, |state, cx| state.set_value("", window, cx));
                         }
                         this.pr.timeline_scroll.scroll_to_bottom();
+                        if let Some(ending) = ending {
+                            let why = "the comment is not sent yet";
+                            let ended = match waits {
+                                true => Err(format!("could not {}: {why}", ending.verb())),
+                                false => this.pull_action(ending, window, cx),
+                            };
+                            this.report(ended, cx);
+                        }
                     }
                     Err(error) => {
                         this.say_failed("comment", "the comment may have been posted", &error);
@@ -1575,6 +1596,7 @@ impl DiffView {
                 let result = this.post_comment(window, cx);
                 this.pressed("post-comment", result, cx);
             }));
+        let ending = self.end_with_comment(pull, cx);
         let rest = self.pr.partial.then(|| {
             let line = h_flex()
                 .debug_selector(|| "timeline-unread".into())
@@ -1627,14 +1649,60 @@ impl DiffView {
                         ))
                         .child(
                             h_flex()
+                                .flex_wrap()
                                 .gap_2()
                                 .items_center()
                                 .child(post)
+                                .children(ending)
                                 .child(crate::chrome::send_hint(cx)),
                         ),
                 )
                 .into_any_element(),
         )
+    }
+
+    /// The buttons that close `pull`, or reopen it, with what is written in the comment box:
+    /// where there is something, and the viewer may. Closing asks first.
+    fn end_with_comment(&self, pull: &PullRequest, cx: &Context<Self>) -> Vec<Button> {
+        let ending = match pull.state {
+            PullState::Open => PullAction::Close,
+            PullState::Closed => PullAction::Reopen,
+            PullState::Merged => return Vec::new(),
+        };
+        if !pull.may_close() || self.comment_text(cx).trim().is_empty() {
+            return Vec::new();
+        }
+        const END: &str = "end-with-comment";
+        let asks = ending == PullAction::Close && !self.pr.closing_with;
+        let button = Button::new(END)
+            .debug_selector(|| END.into())
+            .small()
+            .loading(self.pending(END))
+            .disabled(self.sending || self.pr.acting.is_some());
+        if asks {
+            let ask = cx.listener(|this, _, _, cx| {
+                this.pr.closing_with = true;
+                cx.notify();
+            });
+            return vec![button.ghost().label("Close with comment").on_click(ask)];
+        }
+        let end = button.on_click(cx.listener(move |this, _, window, cx| {
+            let result = this.post_comment_and(Some(ending), window, cx);
+            this.pressed(END, result, cx);
+        }));
+        if ending == PullAction::Reopen {
+            return vec![end.ghost().label("Reopen with comment")];
+        }
+        let not_yet = Button::new("not-end-with-comment")
+            .debug_selector(|| "not-end-with-comment".into())
+            .ghost()
+            .small()
+            .label("Not yet")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.pr.closing_with = false;
+                cx.notify();
+            }));
+        vec![end.danger().label("Confirm: comment and close"), not_yet]
     }
 }
 

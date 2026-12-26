@@ -262,7 +262,9 @@ resolve, a code owner's approval), or that a required review or check is missing
 be read; checks that are not required failing or running; or that it is still being worked out.
 Agents read the same as `missing` in `get_checks` and `get_pull_request`. The first three also show as a chip beside the
 header's state (conflicts, behind, blocked), which opens the row. The row also has Ready for review for a draft (`Client::ready_for_review`); Close
-for an open one and Reopen for a closed one (`Client::set_open`); Check out (REVIEW-8); and
+for an open one and Reopen for a closed one (`Client::set_open`), which are beside Comment in the conversation
+too, as Close with comment and Reopen with comment, while something is written there (it is posted first, and
+the pull request stays as it is when that fails or waits for a connection); Check out (REVIEW-8); and
 Resolve conflicts and Push (REVIEW-10). Update branch shows for an open one behind its base, or
 that the viewer can update (`PullRequest::can_update_branch`), without conflicts: GitHub merges
 the base into its branch, at the head shown (`Client::update_branch`). Rebase branch beside it, which
@@ -652,7 +654,7 @@ soon as GitHub has it, before it is read again. What GitHub refuses is not offer
 `submit_review` too: Comment with no summary and no pending comments, and Approve or Request
 changes on the viewer's own pull request (`PullRequest::viewer_is_author`; test:
 `a_review_github_would_refuse_is_not_sent_and_secondary_enter_comments` in
-`crates/detente-gui/tests/pulls.rs`). Discard and the actions' Close ask to confirm first. Once a
+`crates/detente-gui/tests/pulls.rs`). Discard, the actions' Close, and Close with comment ask to confirm first. Once a
 comment, reply, or review is sent, its box closes and the diff has the focus again, unless the user went on
 to type elsewhere, and after a review the pull request is read again.
 
