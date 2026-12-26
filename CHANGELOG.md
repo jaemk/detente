@@ -304,6 +304,15 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   then the language.
 - The names of the declarations around the cursor, over a file, were cut within a letter when it is narrow,
   while its folders had room. The file's name and the innermost one stay, and the others go first.
+- A pull, merge, or rebase with git's `autoStash` on, after which the changes you had not committed
+  conflict, was reported as done. The conflicts open, saying that the changes are kept in the stash too.
+- With conflicts, an issue, or the settings in front, the Git menu and the arrows beside the branch acted on
+  the repository of another tab. They act on the one the file tree shows. Push with Force names the branch.
+- A merge, rebase, cherry-pick, or pull whose conflicts git resolved as they were before (`rerere.autoupdate`)
+  was aborted, each time. It is left to look at and continue.
+- Lines that start with `#` in the message the conflict view's Continue shows were dropped, so a merge with the
+  subject `#12 fix the parser` lost it or was refused. All of what is typed is committed, and such lines of a
+  picked commit's own message are shown and kept.
 
 ## [0.16.0] - 2026-12-24
 

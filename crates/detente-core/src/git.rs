@@ -36,6 +36,13 @@ impl Error {
         Error::unread(file, message)
     }
 
+    /// Whether git, stopping for conflicts, resolved some as they were before and staged them
+    /// (`rerere.autoupdate`).
+    pub fn resolved_as_before(&self) -> bool {
+        (self.message.lines())
+            .any(|l| l.starts_with("Staged '") && l.ends_with("' using previous resolution."))
+    }
+
     /// The error `git show REV:FILE` gave, naming `file` and `rev` plainly when one is missing.
     pub(crate) fn unread_at(self, rev: &str, file: impl fmt::Display) -> Error {
         let is = |what: &str| self.message.contains(what);

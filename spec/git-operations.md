@@ -67,7 +67,8 @@ Fetch, pull (merge or rebase per config), and push, including setting upstream a
 force-with-lease. Progress shows while running.
 
 Built (`detente_core::remotes`, `crates/detente-gui/src/remotes.rs`): Fetch, Pull, Push, and Push
-with Force in the Git menu act on the shown repository's branch, one at a time, off the UI thread,
+with Force in the Git menu act on the branch of the repository the file tree lists, that of the view in
+front (also of conflicts and of an issue) or the last one's when it is of none. They run one at a time, off the UI thread,
 with git's progress and a Cancel in the activity indicator (WORKSP-15). What each did shows in
 the notice bar, a failure until it is dismissed. In the file tree's header, the count of commits the branch is ahead of its
 upstream is a button that pushes, and the count behind one that pulls. An up arrow without a count
@@ -75,11 +76,12 @@ is for a branch with no upstream.
 
 - A pull is `git pull`, so it merges or rebases as configured. A branch with commits its upstream
   does not have, with neither configured, is left as it is, saying how to choose. One that
-  conflicts opens the conflict view (GITOPS-6).
+  conflicts opens the conflict view (GITOPS-6), also when only the changes git stashed for it do
+  (GITOPS-5).
 - A push of a branch without an upstream, or made from another branch's (`fix` from
   `origin/main`), goes to a branch of its own name, which becomes its upstream. The remote is git's
   configured one, `origin`, or the only one. With `push.default` set, git decides.
-- Push with Force asks first, and uses `--force-with-lease --force-if-includes`: it is refused
+- Push with Force asks first, naming the branch and the repository, and uses `--force-with-lease --force-if-includes`: it is refused
   when the remote has commits not seen here.
 - git never prompts. Missing credentials fail with what to run.
 
@@ -125,6 +127,14 @@ cherry-pick that changes nothing, is aborted, so nothing is left in progress, an
 while another is. Of a merge commit, cherry-pick and revert take what it changed in the branch it
 was merged into.
 
+With `rerere.autoupdate` git resolves conflicts it saw before and stages them, and still stops. That is
+left in progress too, to be looked at and continued: the conflict view opens with no files and says so.
+
+With `rebase.autoStash` or `merge.autoStash` git stashes the changes that are not committed and puts
+them back at the end. When they conflict then, git says so only on its standard error and exits 0:
+the unmerged files tell (`Started::StashConflicts`). The conflict view opens on them, and the notice, or
+the view's status when the operation ended there, says that the stash is kept.
+
 Interactive rebase (`detente_core::rebase`, `crates/detente-gui/src/graph/rebase.rs`): InteractiveRebase
 (Git menu) lists the commits the branch's upstream does not have (without one, the remote's default
 branch), and a commit's menu in the graph those from it on. They are listed in the graph's tab in
@@ -160,10 +170,12 @@ A merge, rebase, cherry-pick, or revert that stops for conflicts opens the confl
 `rebase-merge` or `rebase-apply` directory, the others by `MERGE_HEAD`, `CHERRY_PICK_HEAD`, or
 `REVERT_HEAD`. `continue_operation`, `skip_operation`, and `abort_operation` run
 `git <op> --continue`, `--skip`, or `--abort` with `GIT_EDITOR=true`, so commits take the
-message git has prepared. `operation_message` reads that message without its comment lines and
-`set_operation_message` replaces it: `MERGE_MSG`, or for a rebase `rebase-merge/message`
-(`rebase-apply/final-commit` with the apply backend). `git am` takes each patch's own. Skip
-applies to rebase, cherry-pick, and revert.
+message git has prepared: `MERGE_MSG`, or for a rebase `rebase-merge/message`
+(`rebase-apply/final-commit` with the apply backend). `operation_message` reads it without the notes
+git added (the files that conflict, a tag's signature, what each message of joined commits is), and
+keeps a commit's own lines that start with `#`. `continue_with` replaces it. git takes lines that
+start with `core.commentChar` for comments: when the message has any, git is run with another one.
+`git am` takes each patch's own. Skip applies to rebase, cherry-pick, and revert.
 
 The conflict view's toolbar shows Continue, Skip, and Abort while an operation is in progress
 (tests: `crates/detente-gui/tests/conflicts.rs`). Continue needs no open conflicts; it writes
@@ -176,7 +188,7 @@ done in between (anything else drops the question). Closing the
 tab or its window, or quitting, while a conflict is settled in a file not yet written and staged, or the
 result editor is open, asks before discarding it (as NAVIGA-9 does for edits). The command runs off the UI thread, then the view reads the unmerged files again: a
 rebase or sequence that stops on a later commit shows its conflicts, otherwise the status says
-the operation finished or was aborted.
+the operation finished or was aborted, and shows any conflicts of the changes git had stashed for it.
 
 A work tree diff marks its files that conflict in place of their stage box, and says over the commit
 message how many there are, with Resolve. Either, or the operation's name beside the branch in the file

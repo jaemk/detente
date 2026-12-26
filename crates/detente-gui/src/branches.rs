@@ -142,7 +142,7 @@ impl Workspace {
 
     /// Runs `work` on `repo` off the UI thread, saying `label` while it lasts, then `done` with
     /// what it made.
-    fn with_repo<T: Send + 'static>(
+    pub(crate) fn with_repo<T: Send + 'static>(
         &mut self,
         repo: Repo,
         label: impl Into<SharedString>,
@@ -547,7 +547,8 @@ impl Workspace {
         .detach();
     }
 
-    /// Says what starting an operation came to, or shows the conflicts it stopped for.
+    /// Says what starting an operation or a pull came to, or shows the conflicts it stopped for,
+    /// or left in the changes that were not committed.
     pub(crate) fn started(
         &mut self,
         done: Started,
@@ -560,6 +561,11 @@ impl Workspace {
             Started::Conflicts => {
                 self.read_marks_now(cx);
                 self.show_conflicts_of(repo, window, cx)
+            }
+            Started::StashConflicts(said) => {
+                self.read_marks_now(cx);
+                self.show_conflicts_of(repo, window, cx);
+                self.tell_failed(said, cx)
             }
         }
     }

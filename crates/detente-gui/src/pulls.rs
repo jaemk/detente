@@ -478,28 +478,24 @@ impl PullList {
 }
 
 impl Workspace {
-    /// The work tree of the focused pane's view, else of the first view of one, else the
-    /// window's own: the settings, an issue, and a tab not read yet are of none.
+    /// The work tree the file tree is of, else that of the first view of one, else the window's
+    /// own.
     pub(crate) fn shown_repo(&self, cx: &gpui::App) -> Option<Repo> {
         (self.view_repo(cx)).or_else(|| self.repository().map(Repo::at))
     }
 
-    /// The work tree of the focused pane's view, else of the first view of one.
+    /// The work tree the file tree is of (the shown view's, or the last one's when the view is of
+    /// none, as the settings are), else that of the first view of one.
     fn view_repo(&self, cx: &gpui::App) -> Option<Repo> {
-        use crate::workspace::View;
-        let repo = |view: &View| match view {
-            View::Code(code) => Some(code.read(cx).repo().clone()),
-            View::Diff(diff) => Some(diff.read(cx).repo().clone()),
-            View::Graph(graph) => Some(graph.read(cx).repo().clone()),
-            View::TestRun(run) => Some(run.read(cx).repo().clone()),
-            View::Run(run) => Some(run.read(cx).repo().clone()),
-            View::Conflicts(_) | View::Issue(_) | View::Settings(_) | View::Waiting(_) => None,
+        let of = |tab: &crate::workspace::Tab| {
+            let root = self.info(tab, cx).repo;
+            let repo = (!root.as_os_str().is_empty()).then(|| Repo::at(root))?;
+            // An issue or a run of a repository not on disk is of none.
+            (!detente_core::stand_in::is(&repo)).then_some(repo)
         };
-        // A run of a repository not on disk, or a log of one, is of none.
-        let repo = |view: &View| repo(view).filter(|repo| !detente_core::stand_in::is(repo));
-        self.active_view()
-            .and_then(repo)
-            .or_else(|| self.tabs().find_map(|tab| repo(&tab.view)))
+        self.tree_repository(cx)
+            .map(Repo::at)
+            .or_else(|| self.tabs().find_map(of))
     }
 
     /// Lists the pull requests of the shown view's repository in the side panel, reading them

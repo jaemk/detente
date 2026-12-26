@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use detente_core::diff::Diff;
 use detente_core::git::{self, Keep, Repo};
-use detente_core::operation::Operation;
+use detente_core::operation::{Operation, STASH_CONFLICTS};
 use detente_core::resolution::{Choice, Cursor, FileResolution, Region, Session, State};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
@@ -350,12 +350,16 @@ impl ConflictView {
             })
     }
 
-    /// Conflicts left, across files ([`Session::left`]).
+    /// Conflicts left, across files ([`Session::left`]). With no files, as when git resolved them
+    /// as they were before, the operation is only to be continued.
     pub fn summary(&self) -> String {
-        match self.session.left() {
-            0 => "no conflicts left".into(),
-            1 => "1 conflict left".into(),
-            n => format!("{n} conflicts left"),
+        match (self.session.left(), self.operation) {
+            (0, Some(op)) if self.session.files.is_empty() => {
+                format!("no conflicts left: continue the {op}")
+            }
+            (0, _) => "no conflicts left".into(),
+            (1, _) => "1 conflict left".into(),
+            (n, _) => format!("{n} conflicts left"),
         }
     }
 
@@ -1136,9 +1140,10 @@ impl ConflictView {
         self.status = format!("{op}: running...");
         let task = cx.background_spawn(async move {
             let done = match step {
-                Step::Continue => message
-                    .map_or(Ok(()), |m| repo.set_operation_message(op, &m))
-                    .and_then(|()| repo.continue_operation(op)),
+                Step::Continue => match message {
+                    Some(message) => repo.continue_with(op, &message),
+                    None => repo.continue_operation(op),
+                },
                 Step::Skip => repo.skip_operation(op),
                 Step::Abort => repo.abort_operation(op),
             };
@@ -1178,16 +1183,24 @@ impl ConflictView {
         };
         let conflicts = !session.files.is_empty() || !session.other.is_empty();
         self.replace(session);
+        let ended = match step {
+            Step::Abort => "aborted",
+            _ => "finished",
+        };
         self.status = match (done, now) {
-            (Err(_), Some(_)) | (Ok(()), _) if conflicts && moved => {
+            (Err(error), Some(_)) if conflicts && moved || error.resolved_as_before() => {
                 format!("the {op} stopped again; {}", self.summary())
             }
             // Where it was: git refused, and says why.
             (Err(error), _) => error.to_string(),
-            _ if conflicts => format!("the {op} stopped again; {}", self.summary()),
+            (Ok(()), Some(_)) if conflicts => {
+                format!("the {op} stopped again; {}", self.summary())
+            }
             (Ok(()), Some(now)) => format!("the {now} stopped without conflicts"),
-            (Ok(()), None) if step == Step::Abort => format!("{op} aborted"),
-            (Ok(()), None) => format!("{op} finished"),
+            (Ok(()), None) if conflicts => {
+                format!("{op} {ended}, {STASH_CONFLICTS}; {}", self.summary())
+            }
+            (Ok(()), None) => format!("{op} {ended}"),
         };
     }
 
@@ -2188,7 +2201,7 @@ impl Render for ConflictView {
 }
 
 /// The name of `repo`'s directory.
-fn repo_name(repo: &Repo) -> String {
+pub(crate) fn repo_name(repo: &Repo) -> String {
     let root = repo.root();
     root.file_name().map_or_else(
         || root.display().to_string(),

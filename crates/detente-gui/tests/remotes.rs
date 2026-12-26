@@ -6,6 +6,8 @@ use std::process::Command as Std;
 use std::time::Duration;
 
 use detente_core::command::{Command, Outcome, Request, Target};
+use detente_core::git::Repo;
+use detente_core::resolution::Session;
 use detente_gui::instance::Instance;
 use detente_gui::workspace::Workspace;
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -142,14 +144,53 @@ fn a_forced_push_is_asked_about(cx: &mut TestAppContext) {
     let there = || git(&ours, &["log", "-1", "--format=%s", "origin/main"]);
 
     vcx.dispatch_action(detente_gui::ForcePush);
-    assert!(vcx.has_pending_prompt());
+    vcx.run_until_parked();
+    let (title, detail) = vcx.pending_prompt().expect("a question");
+    assert_eq!(title, "Push main with force?");
+    assert!(detail.contains("with main of ours."), "{detail}");
     vcx.simulate_prompt_answer("Cancel");
     vcx.run_until_parked();
     assert_eq!(there(), "one");
     vcx.dispatch_action(detente_gui::ForcePush);
+    vcx.run_until_parked();
     vcx.simulate_prompt_answer("Push with Force");
     vcx.run_until_parked();
     assert_eq!(there(), "better");
+}
+
+#[gpui::test]
+fn conflicts_in_front_are_of_the_repository_pushed(cx: &mut TestAppContext) {
+    let ((_dir, first, _), (_other, second, _)) = (clones(), clones());
+    let (ws, vcx) = open(cx, &first);
+    commit(&first, "first\n");
+    commit(&second, "second\n");
+    let repo = Repo::discover(&second).unwrap();
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_conflicts(Session::default(), Some(repo), window, cx)
+        })
+    })
+    .unwrap();
+    vcx.run_until_parked();
+    vcx.dispatch_action(detente_gui::PushBranch);
+    vcx.run_until_parked();
+    assert_eq!(notice(vcx, &ws), "pushed 1 commit to origin/main");
+    let there = |clone: &Path| git(clone, &["log", "-1", "--format=%s", "origin/main"]);
+    assert_eq!(
+        (there(&first), there(&second)),
+        ("one".into(), "second".into())
+    );
+
+    // The settings are of no repository: the tree still lists that one.
+    commit(&second, "third\n");
+    vcx.dispatch_action(detente_gui::ShowSettings);
+    vcx.run_until_parked();
+    vcx.dispatch_action(detente_gui::PushBranch);
+    vcx.run_until_parked();
+    assert_eq!(
+        (there(&first), there(&second)),
+        ("one".into(), "third".into())
+    );
 }
 
 #[gpui::test]
@@ -161,7 +202,25 @@ fn a_pull_that_conflicts_shows_the_conflicts(cx: &mut TestAppContext) {
     let (ws, vcx) = open(cx, &ours);
     vcx.dispatch_action(detente_gui::PullBranch);
     vcx.run_until_parked();
-    let conflicts =
-        vcx.update(|_, cx| (ws.read(cx).active_view()).is_some_and(|v| v.conflicts().is_some()));
-    assert!(conflicts, "{}", notice(vcx, &ws));
+    assert!(shows_conflicts(vcx, &ws), "{}", notice(vcx, &ws));
+}
+
+fn shows_conflicts(vcx: &mut VisualTestContext, ws: &Entity<Workspace>) -> bool {
+    vcx.update(|_, cx| (ws.read(cx).active_view()).is_some_and(|v| v.conflicts().is_some()))
+}
+
+#[gpui::test]
+fn a_pull_that_conflicts_with_stashed_changes_says_so(cx: &mut TestAppContext) {
+    let (_dir, ours, theirs) = clones();
+    git(&ours, &["config", "merge.autoStash", "true"]);
+    commit(&theirs, "theirs\n");
+    git(&theirs, &["push", "-q"]);
+    std::fs::write(ours.join("a.rs"), "mine\n").unwrap();
+    let (ws, vcx) = open(cx, &ours);
+    vcx.dispatch_action(detente_gui::PullBranch);
+    vcx.run_until_parked();
+    assert!(shows_conflicts(vcx, &ws));
+    let said = notice(vcx, &ws);
+    assert!(said.starts_with("pulled 1 commit from origin/main into main, but your uncommitted"));
+    assert!(!vcx.update(|_, cx| ws.read(cx).notice_is_good()));
 }
