@@ -156,6 +156,51 @@ impl gpui::RenderOnce for Said {
     }
 }
 
+/// A line that says something in [`over_foot`], tinted in `color`.
+pub(crate) fn said_bar(color: gpui::Hsla) -> gpui::Div {
+    h_flex()
+        // The buttons of one with many lines are at its top.
+        .items_start()
+        .gap_2()
+        .px_3()
+        .py_1()
+        .text_sm()
+        .bg(color.opacity(0.15))
+}
+
+/// `bars` over the foot of the view they are put in, clear of its status line: what is under them
+/// stays where it is as they come and go.
+pub(crate) fn over_foot(bars: Vec<gpui::AnyElement>, cx: &App) -> Option<gpui::AnyElement> {
+    if bars.is_empty() {
+        return None;
+    }
+    let theme = cx.theme();
+    let (border, bg, fg) = (theme.border, theme.background, theme.foreground);
+    let bars = bars.into_iter().map(|bar| {
+        div()
+            .occlude()
+            .max_w(px(760.))
+            .rounded_md()
+            .border_1()
+            .border_color(border)
+            .bg(bg)
+            .text_color(fg)
+            .shadow_md()
+            .overflow_hidden()
+            .child(bar)
+    });
+    let stack = v_flex()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom(px(36.))
+        .px_4()
+        .gap_2()
+        .items_center()
+        .children(bars);
+    Some(gpui::deferred(stack).into_any_element())
+}
+
 /// One part of a breadcrumb: clicked, it shows `to` in the file tree.
 fn crumb(at: usize, name: String, to: PathBuf, dir: bool) -> gpui::Stateful<gpui::Div> {
     div()

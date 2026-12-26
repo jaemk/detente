@@ -453,8 +453,10 @@ fn discards_are_confirmed_and_put_back_with_the_keys(cx: &mut TestAppContext) {
     assert_eq!(["a.rs", "new.rs"].map(read), was);
     // On the button for no, it is no.
     press(vcx, "alt-backspace");
-    press(vcx, "tab");
-    press(vcx, "tab");
+    // It is the last button of the window.
+    vcx.update(|window, cx| window.blur(cx));
+    vcx.run_until_parked();
+    press(vcx, "shift-tab");
     press(vcx, "enter");
     // A button is pressed once the key is up.
     vcx.simulate_event(gpui::KeyUpEvent {
