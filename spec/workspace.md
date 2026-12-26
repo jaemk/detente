@@ -278,7 +278,9 @@ move), with Go there (`GoToAgent`, alt-g, and in the Agent menu) and Dismiss; th
 that is not held drops it. The outcome of a held command has `held: true`
 (`crates/detente-gui/tests/workspace.rs`). A held question or tour still shows its panel: the
 question's text box does not take the focus, and the tour's first step waits behind the bar
-(`crates/detente-gui/tests/tours.rs`).
+(`crates/detente-gui/tests/tours.rs`). Nor does it with the setting on, while the user is typing: a text
+box or an editor has the focus, and a key or button was pressed within those 5 seconds
+(`crates/detente-gui/tests/questions.rs`).
 
 In a conflict tab the user's next key settles the current conflict, so while the user is at work in
 its window an agent's `resolve_conflict`, `mark_resolved`, and `step_operation` leave the conflict
@@ -336,7 +338,7 @@ highlight was cleared; those stay listed, dimmed (`crates/detente-gui/tests/work
 list is virtualized, follows what is added unless scrolled up, scrolls to the entry shown, keeps the
 latest 1,000 entries (`ACTIVITY_LIMIT`), and is drawn again every
 30 seconds while it has entries, so the ages move. It also lists the user's own actions, marked
-"you": a highlight made with alt-h, and, in a pull request once GitHub has taken them, a comment
+"you": a highlight made with alt-h, marking the work tree reviewed, and, in a pull request once GitHub has taken them, a comment
 (on lines, in the pending review, or in the conversation), a reply, resolving or unresolving a
 thread, marking a file viewed or unviewed, and submitting or discarding the pending review
 (`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/pulls.rs`). An entry on a

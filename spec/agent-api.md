@@ -112,7 +112,8 @@ and the text), `dismissed` by the user, `cancelled` by the agent, or `pending`
 (`crates/detente-gui/tests/questions.rs`, `crates/detente-core/src/mcp.rs`). An option's anchor
 is a place as for a tour step (AGENT-5): with `diff`, choosing it shows the file's changes at
 its line. Alt-1 to alt-9 choose the open question's options and secondary-enter answers it
-(also from its text box); once a question closes, the focus moves to the next one's text box,
+(also from its text box). The text box of a question asked with none open takes the focus, unless the
+user is typing in another box or an editor (WORKSP-7); once a question closes, the focus moves to the next one's text box,
 else the focused pane's view, else the window. An option may instead carry a `patch`, a unified
 diff checked against the work tree as for `propose_patch` (AGENT-7): choosing it shows the patch
 as a diff in a tab named `option: LABEL` without applying it, again in the same tab when that is

@@ -167,7 +167,7 @@ impl Results {
                     format!("test(={name})")
                 });
                 let any = each.collect::<Vec<_>>().join(" | ");
-                Some(format!("{command} -E {}", quoted(&any)))
+                Some(with_filter_set(&words, &quoted(&any)))
             }
             Runner::Go => {
                 let mut tops: Vec<&str> =
@@ -189,6 +189,27 @@ impl Results {
     }
 }
 
+/// The command of cargo-nextest that `words` are, running the tests of `set` in place of those
+/// of its own filter sets: a test in any one set is run. After `--` none is read.
+fn with_filter_set(words: &[&str], set: &str) -> String {
+    let end = words.iter().position(|word| *word == "--");
+    let (options, rest) = words.split_at(end.unwrap_or(words.len()));
+    let mut kept = Vec::new();
+    let mut options = options.iter();
+    while let Some(word) = options.next() {
+        match *word {
+            "-E" | "--filterset" | "--filter-expr" => {
+                options.next();
+            }
+            _ if word.starts_with("--filterset=") || word.starts_with("--filter-expr=") => {}
+            _ => kept.push(*word),
+        }
+    }
+    kept.extend(["-E", set]);
+    kept.extend(rest);
+    kept.join(" ")
+}
+
 /// A program that runs tests and can be told which.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Runner {
@@ -203,7 +224,7 @@ pub(crate) enum Runner {
 /// What `command` runs tests with. `None` when it is not known, and for several commands: there
 /// is no telling which to narrow.
 pub(crate) fn runner(command: &str) -> Option<Runner> {
-    if command.contains(['&', '|', ';', '<', '>', '\n']) {
+    if has_operator(command) {
         return None;
     }
     let words = words(command);
@@ -230,6 +251,22 @@ pub(crate) fn runner(command: &str) -> Option<Runner> {
     ];
     let known = known.into_iter().find(|(is, _)| *is);
     known.map(|(_, runner)| runner)
+}
+
+/// Whether a shell reads `command` as several, or with its input or output elsewhere: it has an
+/// operator outside quotes. Quotes left open are taken for one, as what they hold is not known.
+fn has_operator(command: &str) -> bool {
+    let mut quote = None;
+    for c in command.chars() {
+        match quote {
+            Some(open) if open == c => quote = None,
+            Some(_) => {}
+            None if matches!(c, '\'' | '"') => quote = Some(c),
+            None if matches!(c, '&' | '|' | ';' | '<' | '>' | '\n') => return true,
+            None => {}
+        }
+    }
+    quote.is_some()
 }
 
 /// The words of a shell's `command` as they are written, quotes and all.
@@ -695,7 +732,14 @@ not ok 3 - later # TODO
         ] {
             assert_eq!(cargo.again(command), Some(expected), "{command}");
         }
-        for command in ["cargo test && echo done", "npm test", "cargo build", "make"] {
+        for command in [
+            "cargo test && echo done",
+            "cargo test 'a|b' | wc",
+            "cargo test 'a",
+            "npm test",
+            "cargo build",
+            "make",
+        ] {
             assert_eq!(cargo.again(command), None, "{command}");
         }
         assert_eq!(read("test a ... ok").again("cargo test"), None);
@@ -704,12 +748,33 @@ not ok 3 - later # TODO
         assert_eq!(doc.again("cargo test"), None);
 
         let next = read("  FAIL [   0.1s] sums tests::b\n  FAIL [   0.1s] sums tests::c\n");
-        let expected = "cargo nextest run -E 'test(=tests::b) | test(=tests::c)'";
-        assert_eq!(next.again("cargo nextest run").as_deref(), Some(expected));
+        let set = "-E 'test(=tests::b) | test(=tests::c)'";
+        for (command, expected) in [
+            ("cargo nextest run", format!("cargo nextest run {set}")),
+            (
+                "cargo nextest run --lib -- tests::",
+                format!("cargo nextest run --lib {set} -- tests::"),
+            ),
+            // The command of the last time, or one with a set of its own.
+            (
+                "cargo nextest run -E 'test(=tests::a) | test(=tests::b)' --lib",
+                format!("cargo nextest run --lib {set}"),
+            ),
+            (
+                "cargo nextest run --filterset='not test(slow)'",
+                format!("cargo nextest run {set}"),
+            ),
+        ] {
+            assert_eq!(next.again(command), Some(expected), "{command}");
+        }
         let go =
             read("--- FAIL: TestA (0s)\n    --- FAIL: TestA/x (0s)\n    --- FAIL: TestA/y (0s)");
         let expected = "go test ./... -run '^(TestA)$'";
         assert_eq!(go.again("go test ./...").as_deref(), Some(expected));
+        // The last pattern given is the one that counts.
+        let before = "go test ./... -run '^(TestA|TestB)$'";
+        let expected = format!("{before} -run '^(TestA)$'");
+        assert_eq!(go.again(before), Some(expected));
         assert_eq!(quoted("it's"), r"'it'\''s'");
     }
 
