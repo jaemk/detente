@@ -1,10 +1,12 @@
 //! What GitHub makes of the text of Markdown written there: `#N`, `@name`, and commits are links,
-//! an address on it is shown by its name, and `:name:` is an emoji.
+//! an address on it is shown by its name, and `:name:` is an emoji. Tickets of other trackers are
+//! links too, as the user's settings say.
 
 use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::pictures::themed;
+use crate::tickets::Tickets;
 
 /// HTML elements whose text is left as it is.
 const VERBATIM: [&str; 3] = ["a", "code", "pre"];
@@ -79,12 +81,13 @@ const BLOCKS: &[&str] = &[
 /// `markdown` from `page` (a pull request's or an issue's URL) with each `#N` linked to issue
 /// or pull request N of its repository, `OWNER/NAME#N` to that one's, each `@name` to the user's
 /// page, and each whole commit hash to the commit. The address of any of these on the page's host
-/// is shown as GitHub names it, and `:tada:` is its emoji. Code, links, other URLs, and HTML tags
-/// are left as they are, as is all of it when `page` is not a URL of those.
-pub fn link_references(markdown: &str, page: &str) -> String {
-    let Some((repository, host)) = page_parts(page) else {
+/// is shown as GitHub names it, and `:tada:` is its emoji. Only the `tickets` it names are linked
+/// when `page` is not a URL of those. Code, links, other URLs, and HTML tags are left as they are.
+pub fn link_references(markdown: &str, page: &str, tickets: &Tickets) -> String {
+    let on = page_parts(page);
+    if on.is_none() && tickets.is_empty() {
         return markdown.to_owned();
-    };
+    }
     let mut out = String::with_capacity(markdown.len());
     // The fence of the code block the lines are in: its character and length.
     let mut fence: Option<(char, usize)> = None;
@@ -108,7 +111,7 @@ pub fn link_references(markdown: &str, page: &str) -> String {
         let code = indented && blank && !list;
         let empty = line.trim().is_empty();
         if run.is_some() || code || empty || definition(inner) {
-            link_paragraph(&mut paragraph, repository, host, &mut out);
+            link_paragraph(&mut paragraph, on, tickets, &mut out);
             out.push_str(line);
             fence = run;
             blank = empty || code;
@@ -120,7 +123,7 @@ pub fn link_references(markdown: &str, page: &str) -> String {
         blank = false;
         paragraph.push_str(line);
     }
-    link_paragraph(&mut paragraph, repository, host, &mut out);
+    link_paragraph(&mut paragraph, on, tickets, &mut out);
     out
 }
 
@@ -171,8 +174,12 @@ pub fn with_dark_pictures(markdown: &str) -> String {
 
 /// Where plain `text`, as a commit's message, names a page, and the page: web addresses, and with
 /// the URL of a `repository` on GitHub also `#N` and whole commit hashes of it, `OWNER/NAME#N`, and
-/// `OWNER/NAME@HASH`.
-pub fn plain_links(text: &str, repository: Option<&str>) -> Vec<(Range<usize>, String)> {
+/// `OWNER/NAME@HASH`. The `tickets` it names too.
+pub fn plain_links(
+    text: &str,
+    repository: Option<&str>,
+    tickets: &Tickets,
+) -> Vec<(Range<usize>, String)> {
     let addresses = crate::links::addresses(text);
     let mut addresses = addresses.into_iter().peekable();
     let host = repository.and_then(|url| url.rsplitn(3, '/').nth(2));
@@ -196,7 +203,7 @@ pub fn plain_links(text: &str, repository: Option<&str>) -> Vec<(Range<usize>, S
             }
             _ => None,
         });
-        match named {
+        match named.or_else(|| tickets.starting(rest, before)) {
             Some((length, url)) => {
                 found.push((at..at + length, url));
                 at += length;
@@ -290,8 +297,14 @@ fn as_html(link: &str) -> String {
     format!("<a href=\"{url}\">{shown}</a>")
 }
 
-/// Appends `paragraph` to `out` with its references linked, and empties it.
-fn link_paragraph(paragraph: &mut String, repository: &str, host: &str, out: &mut String) {
+/// Appends `paragraph` to `out` with the `tickets` it names linked, and, `on` a repository and host
+/// ([`page_parts`]), what GitHub links. Empties it.
+fn link_paragraph(
+    paragraph: &mut String,
+    on: Option<(&str, &str)>,
+    tickets: &Tickets,
+    out: &mut String,
+) {
     let text = paragraph.as_str();
     let block = html_block(text).unwrap_or(text.len());
     // Up to where `text` is in `out`.
@@ -309,7 +322,9 @@ fn link_paragraph(paragraph: &mut String, repository: &str, host: &str, out: &mu
             '\\' => 1 + rest[1..].chars().next().map_or(0, char::len_utf8),
             '`' => code_span(rest),
             '[' => link(rest),
-            '<' if let Some((length, drawn, target)) = picture(rest) => {
+            '<' if on.is_some()
+                && let Some((length, drawn, target)) = picture(rest) =>
+            {
                 out.push_str(&text[copied..at]);
                 out.push_str(&linked(&drawn, target));
                 at += length;
@@ -317,6 +332,7 @@ fn link_paragraph(paragraph: &mut String, repository: &str, host: &str, out: &mu
                 continue;
             }
             '!' | '<' => match image(rest).filter(|_| c == '<' || at < block) {
+                Some((length, _)) if on.is_none() => length,
                 Some((length, target)) => {
                     out.push_str(&text[copied..at]);
                     out.push_str(&linked(&rest[..length], target));
@@ -327,7 +343,7 @@ fn link_paragraph(paragraph: &mut String, repository: &str, host: &str, out: &mu
                 None if c == '<' => html(rest),
                 None => 1,
             },
-            ':' => match named_emoji(rest, before) {
+            ':' => match on.and_then(|_| named_emoji(rest, before)) {
                 Some((length, emoji)) => {
                     out.push_str(&text[copied..at]);
                     out.push_str(emoji);
@@ -339,10 +355,15 @@ fn link_paragraph(paragraph: &mut String, repository: &str, host: &str, out: &mu
             },
             c if c.is_ascii_alphanumeric() && starts_word(before) => {
                 let address = url(rest);
-                let named = match address {
+                let named = on.and_then(|(repository, host)| match address {
                     0 => word(rest, repository, host),
                     length => shown_address(&rest[..length], repository, host),
+                });
+                let ticket = || {
+                    let (length, page) = tickets.starting(rest, before)?;
+                    Some((length, format!("[{}]({page})", &rest[..length])))
                 };
+                let named = named.or_else(|| ticket().filter(|_| address == 0));
                 if let Some((length, link)) = named {
                     out.push_str(&text[copied..at]);
                     match at < block {
@@ -356,7 +377,9 @@ fn link_paragraph(paragraph: &mut String, repository: &str, host: &str, out: &mu
                 address.max(1)
             }
             '#' | '@' => {
-                if let Some((length, target)) = reference(rest, before, repository, host) {
+                let named =
+                    on.and_then(|(repository, host)| reference(rest, before, repository, host));
+                if let Some((length, target)) = named {
                     out.push_str(&text[copied..at]);
                     out.push_str(&linked(&rest[..length], &target));
                     at += length;
@@ -749,7 +772,7 @@ mod tests {
             "é (#12), a/b#3, a/b@{hash}. Reverts {hash}\nhttps://x.y/#4 and `#5`, not a#6, @who, #0, or 0123456"
         );
         let found = |repository: Option<&str>| -> Vec<(String, String)> {
-            (plain_links(&text, repository).into_iter())
+            (plain_links(&text, repository, &Tickets::default()).into_iter())
                 .map(|(range, url)| (text[range].to_owned(), url))
                 .collect()
         };
@@ -769,13 +792,42 @@ mod tests {
         assert_eq!(found(None), [is("https://x.y/#4", "https://x.y/#4".into())]);
     }
 
+    #[test]
+    fn tickets_are_links_with_and_without_a_page() {
+        let setting = [("AB-".to_owned(), "https://a.b/AB-<num>".to_owned())];
+        let tickets = Tickets::new(&setting.into_iter().collect());
+        let text = "AB-1, (AB-2) `AB-3` [AB-4](u) https://x.y/AB-5 #6 :tada:\n\n    AB-7\n\n\
+                    <p>AB-8</p>\n";
+        let ab = |n: u64| format!("[AB-{n}](https://a.b/AB-{n})");
+        let linked = |page: &str| link_references(text, page, &tickets);
+        let kept = "`AB-3` [AB-4](u) https://x.y/AB-5";
+        let end = "    AB-7\n\n<p><a href=\"https://a.b/AB-8\">AB-8</a></p>\n";
+        assert_eq!(
+            linked(PAGE),
+            format!(
+                "{}, ({}) {kept} {} \u{1f389}\n\n{end}",
+                ab(1),
+                ab(2),
+                issue(6)
+            )
+        );
+        let elsewhere = format!("{}, ({}) {kept} #6 :tada:\n\n{end}", ab(1), ab(2));
+        assert_eq!(linked(""), elsewhere);
+        let picture = "![AB-1](https://x.y/AB-1.png)";
+        assert_eq!(link_references(picture, "", &tickets), picture);
+
+        let plain = plain_links("fix/AB-1 of #2 https://x.y/AB-3", None, &tickets);
+        let urls: Vec<_> = plain.into_iter().map(|(_, url)| url).collect();
+        assert_eq!(urls, ["https://a.b/AB-1", "https://x.y/AB-3"]);
+    }
+
     fn issue(n: u64) -> String {
         format!("[#{n}](https://github.com/o/n/issues/{n})")
     }
 
     #[test]
     fn numbers_and_names_are_linked() {
-        let linked = |markdown: &str| link_references(markdown, PAGE);
+        let linked = |markdown: &str| link_references(markdown, PAGE, &Tickets::default());
         assert_eq!(linked("#12 is it"), format!("{} is it", issue(12)));
         assert_eq!(
             linked("(#3), #4."),
@@ -792,14 +844,14 @@ mod tests {
             format!("- a\n\n    {}\n", issue(6))
         );
         assert_eq!(
-            link_references("#1", "https://github.com/o/n/issues/2"),
+            link_references("#1", "https://github.com/o/n/issues/2", &Tickets::default()),
             issue(1)
         );
     }
 
     #[test]
     fn commits_and_other_repositories_are_linked() {
-        let linked = |markdown: &str| link_references(markdown, PAGE);
+        let linked = |markdown: &str| link_references(markdown, PAGE, &Tickets::default());
         let hash = "6aa34bb1f0f0a7a9d1c1b3b3c3d3e3f3a3b3c3d3";
         for (markdown, shown) in [
             (
@@ -828,7 +880,7 @@ mod tests {
 
     #[test]
     fn addresses_on_the_host_are_shown_by_name() {
-        let linked = |markdown: &str| link_references(markdown, PAGE);
+        let linked = |markdown: &str| link_references(markdown, PAGE, &Tickets::default());
         let hash = "6aa34bb1f0f0a7a9d1c1b3b3c3d3e3f3a3b3c3d3";
         let commit = format!("commit/{hash}");
         for (path, shown) in [
@@ -861,7 +913,7 @@ mod tests {
 
     #[test]
     fn named_emoji_are_shown() {
-        let linked = |markdown: &str| link_references(markdown, PAGE);
+        let linked = |markdown: &str| link_references(markdown, PAGE, &Tickets::default());
         assert_eq!(linked(":tada: done (:+1:)"), "\u{1f389} done (\u{1f44d})");
         assert_eq!(with_emoji(":bug: fix"), "\u{1f41b} fix");
         for text in ["std::bug::x", "10:30:45", ":no-such:", "a :bug", "`:bug:`"] {
@@ -915,13 +967,13 @@ mod tests {
             "<\u{1f916}",
         ] {
             assert_eq!(with_dark_pictures(text), text);
-            assert_eq!(link_references(text, PAGE), text);
+            assert_eq!(link_references(text, PAGE, &Tickets::default()), text);
         }
     }
 
     #[test]
     fn a_picture_names_its_version_for_dark_themes() {
-        let linked = |markdown: &str| link_references(markdown, PAGE);
+        let linked = |markdown: &str| link_references(markdown, PAGE, &Tickets::default());
         let source = |theme: &str, set: &str| {
             format!("<source media=\"(prefers-color-scheme: {theme})\" srcset=\"{set}\">")
         };
@@ -967,7 +1019,7 @@ mod tests {
 
     #[test]
     fn images_link_to_themselves() {
-        let linked = |markdown: &str| link_references(markdown, PAGE);
+        let linked = |markdown: &str| link_references(markdown, PAGE, &Tickets::default());
         let image = "![a #1](https://x.y/a.png \"t\")";
         assert_eq!(
             linked(&format!("see {image} #2")),
@@ -990,7 +1042,7 @@ mod tests {
 
     #[test]
     fn html_blocks_are_linked_in_html() {
-        let linked = |markdown: &str| link_references(markdown, PAGE);
+        let linked = |markdown: &str| link_references(markdown, PAGE, &Tickets::default());
         let tag = "<img src=\"https://x.y/a.png\" width=\"9\">";
         let shown = format!("<a href=\"https://x.y/a.png\">{tag}</a>");
         let one = "<a href=\"https://github.com/o/n/issues/1\">#1</a>";
@@ -1056,12 +1108,19 @@ mod tests {
             "<!-- #1\n@a -->",
             "\\#1 &#123; @types/node @a.b",
         ] {
-            assert_eq!(link_references(markdown, PAGE), markdown, "{markdown}");
+            assert_eq!(
+                link_references(markdown, PAGE, &Tickets::default()),
+                markdown,
+                "{markdown}"
+            );
         }
-        assert_eq!(link_references("#1 @a", "not a page"), "#1 @a");
+        assert_eq!(
+            link_references("#1 @a", "not a page", &Tickets::default()),
+            "#1 @a"
+        );
         // What follows each is linked as usual.
         assert_eq!(
-            link_references("`x` #1 [y](u) #2 <br> #3 ` #4", PAGE),
+            link_references("`x` #1 [y](u) #2 <br> #3 ` #4", PAGE, &Tickets::default()),
             format!(
                 "`x` {} [y](u) {} <br> {} ` {}",
                 issue(1),

@@ -4441,4 +4441,15 @@ fn an_address_in_a_file_opens_its_page(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| {
         assert_eq!(v.location, at("lib.rs", 0, 7), "a name beside it is one")
     });
+
+    // So is a ticket that has a page, once it has one.
+    std::fs::write(dir.path().join("main.rs"), "// AB-12\n").unwrap();
+    go(cx, 5);
+    view.read_with(cx, |v, _| assert_ne!(v.status, "", "no such name"));
+    let mut settings = detente_core::settings::Settings::default();
+    let page = "https://example.com/<num>".to_owned();
+    settings.tickets.insert("AB-".into(), page);
+    cx.update(|_, cx| detente_gui::settings::set(settings, cx));
+    go(cx, 5);
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/12"));
 }

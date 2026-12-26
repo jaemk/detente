@@ -915,3 +915,16 @@ names the package's manifest, the target the file is part of, and the test's who
 `--exact`, but for tests that run as several and files that are parts of others, which go by the end
 or the start of their name. Elixir's and RSpec's go by their line. Tests of Node, Mocha, Java, and
 others cannot be run by themselves here.
+
+## REVIEW-17 Tickets of other trackers
+
+A team that keeps its tickets elsewhere (Jira, Linear) names them in titles, branches, and commits.
+
+Built: the setting `[tickets]` has the page of each kind by what it starts with, `<num>` in place of
+the number, as GitHub's autolinks have. GitHub gives a repository's own only to who administers it.
+A ticket is that start with digits, not in the middle of a word (`detente_core::tickets::Tickets`).
+It is a link in what is written on GitHub (`github::link_references`), in a commit's message
+(`github::plain_links`), and in files, job logs, and diffs (NAVIGA-1). The card of a pull request
+lists those its title and branch name, and that of an issue those of its title, in a Tickets row
+(`links::tickets_row`). A page opens in the browser, or here when it is one of GitHub's that the app
+shows (WORKSP-17). The settings tab adds, changes, and removes them.

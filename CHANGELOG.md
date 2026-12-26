@@ -120,6 +120,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Open in Your Editor (`ctrl-k e`, `cmd-k e` on macOS) opens the shown file at the cursor's line in the
   editor of the setting `editor`, else of `$VISUAL` or `$EDITOR`. Open Terminal Here (`ctrl-k t`, `cmd-k t`)
   opens a terminal at the repository. Both are in the file tree's right-click menu too.
+- Tickets of another tracker (`PROJ-12`) are links in comments, commit messages, files, and diffs, and a pull
+  request lists those its title and branch name, once the setting `[tickets]` has their page.
 
 ### Changed
 

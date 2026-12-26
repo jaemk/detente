@@ -2,14 +2,19 @@
 //! typed or pasted in the palette. What a link is to opens from the folder on disk that has its
 //! repository, which can be cloned when there is none. An issue and a run open without one.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use detente_core::git::Repo;
 use detente_core::github::{PullRequest, Repository};
 use detente_core::links::{self, Link, Place};
+use detente_core::settings::Settings;
 use detente_core::stand_in;
+use detente_core::tickets::Tickets;
+use gpui::assets::IconName;
 use gpui::component::ActiveTheme;
-use gpui::{App, AsyncApp, Context, Global, Window};
+use gpui::{AnyElement, App, AsyncApp, Context, Global, Window, prelude::*};
 
 use crate::diff::GoTo;
 use crate::palette::Entry;
@@ -31,6 +36,45 @@ pub struct OpenPage {
     pub url: String,
 }
 
+thread_local! {
+    static TICKETS: RefCell<Rc<Tickets>> = RefCell::default();
+}
+
+/// The tickets of other trackers that are links in what the windows show, as the settings say.
+pub(crate) fn tickets() -> Rc<Tickets> {
+    TICKETS.with_borrow(Rc::clone)
+}
+
+/// Has [`tickets`] be those of `settings`.
+pub(crate) fn set_tickets(settings: &Settings) {
+    TICKETS.set(Rc::new(Tickets::new(&settings.tickets)));
+}
+
+/// The tickets that `texts` name, once each, a click opening the page of one; `None` without any.
+pub(crate) fn tickets_row(texts: &[&str], cx: &App) -> Option<AnyElement> {
+    let tickets = tickets();
+    let mut named: Vec<(&str, String)> = Vec::new();
+    for text in texts {
+        for (range, page) in tickets.named_in(text) {
+            if !named.iter().any(|(_, known)| *known == page) {
+                named.push((&text[range], page));
+            }
+        }
+    }
+    if named.is_empty() {
+        return None;
+    }
+    let pills = named.into_iter().enumerate().map(|(i, (name, page))| {
+        let id = ("ticket", i);
+        crate::picker::pill(id, name, IconName::ExternalLink, "Open its page", cx)
+            .debug_selector(move || format!("ticket-{i}"))
+            .on_click(move |_, window, cx| go_to(page.clone(), window, cx))
+            .into_any_element()
+    });
+    let row = crate::chrome::field("Tickets", pills.collect(), cx);
+    Some(row.into_any_element())
+}
+
 /// Opens `url`, which a text links to: in the app when it shows what is there, else in the
 /// browser.
 pub(crate) fn go_to(url: String, window: &mut Window, cx: &mut App) {
@@ -50,7 +94,7 @@ pub(crate) fn linked(
     cx: &App,
 ) -> gpui::InteractiveText {
     let (ranges, urls): (Vec<_>, Vec<_>) =
-        (detente_core::github::plain_links(&text, repository).into_iter()).unzip();
+        (detente_core::github::plain_links(&text, repository, &tickets()).into_iter()).unzip();
     let color = cx.theme().link;
     let style = gpui::HighlightStyle {
         color: Some(color),

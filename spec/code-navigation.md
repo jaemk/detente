@@ -47,7 +47,7 @@ asked from it go to the same server. Definitions in the work tree win when there
 that is no file says `NAME is defined outside the work tree`. Agents' `open` still refuses paths
 outside the repository (`crates/detente-gui/tests/lsp.rs`).
 
-A web address (`links::address_at`) is followed the same way, in files, job logs, and diffs: it opens in the
+A web address, or a ticket of REVIEW-17 (`links::page_at`), is followed the same way, in files, job logs, and diffs: it opens in the
 app when that shows what is there (WORKSP-17), else in the browser. The right-click menu then has Open Link in
 place of Go to Definition. What ends the sentence an address is in, or shuts the brackets, is not of it.
 

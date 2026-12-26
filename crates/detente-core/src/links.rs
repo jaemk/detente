@@ -10,6 +10,7 @@ use crate::git::Repo;
 use crate::github::{self, Repository};
 use crate::markdown::unescape;
 use crate::settings::{LinksTo, Settings};
+use crate::tickets::Tickets;
 
 /// What a link is to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -469,15 +470,16 @@ pub fn addresses(text: &str) -> Vec<Range<usize>> {
     found
 }
 
-/// The web address in `text` that the byte at `offset` is in or right after.
-pub fn address_at(text: &str, offset: usize) -> Option<Range<usize>> {
+/// Where `text` has the web address, or names the one of `tickets`, that the byte at `offset` is in
+/// or right after, and its page.
+pub fn page_at(text: &str, offset: usize, tickets: &Tickets) -> Option<(Range<usize>, String)> {
     let before = text.get(..offset)?;
     let start = before.rfind('\n').map_or(0, |at| at + 1);
     let end = text[offset..].find('\n').map_or(text.len(), |n| offset + n);
-    addresses(&text[start..end])
+    crate::github::plain_links(&text[start..end], None, tickets)
         .into_iter()
-        .map(|range| start + range.start..start + range.end)
-        .find(|range| range.start <= offset && offset <= range.end)
+        .map(|(range, page)| (start + range.start..start + range.end, page))
+        .find(|(range, _)| range.start <= offset && offset <= range.end)
 }
 
 /// The link to give the user for `url`, a page on GitHub, as they chose (AGENT-12): `url`
@@ -888,7 +890,9 @@ mod tests {
         assert_eq!(found(&shut), ["https://a"]);
         assert!(found(&"https://.".repeat(100_000)).is_empty());
         let text = "é\nat https://a.b/c, https://d.e\nhttps://f.g";
-        let at = |offset: usize| address_at(text, offset).map(|range| &text[range]);
+        let setting = [("AB-".to_owned(), "https://a.b/<num>".to_owned())];
+        let tickets = Tickets::new(&setting.into_iter().collect());
+        let at = |offset: usize| page_at(text, offset, &tickets).map(|(range, _)| &text[range]);
         let start = text.find("https").unwrap();
         assert_eq!(at(start), Some("https://a.b/c"));
         assert_eq!(at(start + 13), Some("https://a.b/c"), "right after it");
@@ -899,6 +903,8 @@ mod tests {
             (None, None),
             "not at a character"
         );
+        let found = page_at("é\n// see AB-12: https://c.d", 13, &tickets);
+        assert_eq!(found, Some((10..15, "https://a.b/12".into())));
     }
 
     #[test]

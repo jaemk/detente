@@ -63,6 +63,7 @@ pub mod stand_in;
 pub mod terminal;
 pub mod test_here;
 pub mod threads;
+pub mod tickets;
 pub mod ui_thread;
 pub mod unsent;
 pub mod update;

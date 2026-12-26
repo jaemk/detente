@@ -142,7 +142,8 @@ fn linked(markdown: &str, page: &str) -> SharedString {
     thread_local! {
         static LINKED: RefCell<HashMap<u64, SharedString>> = RefCell::default();
     }
-    let key = hash((markdown, page));
+    let tickets = crate::links::tickets();
+    let key = hash((markdown, page, &tickets));
     LINKED.with_borrow_mut(|kept| {
         if let Some(text) = kept.get(&key) {
             return text.clone();
@@ -150,7 +151,8 @@ fn linked(markdown: &str, page: &str) -> SharedString {
         if kept.len() >= KEPT {
             kept.clear();
         }
-        let text: SharedString = link_references(&fold_details(markdown, page), page).into();
+        let text: SharedString =
+            link_references(&fold_details(markdown, page), page, &tickets).into();
         kept.insert(key, text.clone());
         text
     })

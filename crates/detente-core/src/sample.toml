@@ -54,6 +54,9 @@
 # [tests.repositories] # a repository's own, by its name on GitHub or its directory's
 # "owner/name" = "make test"
 
+[tickets]              # links to another tracker's tickets: what one starts with, and its page
+# "PROJ-" = "https://example.atlassian.net/browse/PROJ-<num>"
+
 [github]
 # token = "auto"       # where the token comes from: "gh", "env", or "keychain"
 # token_env = "GITHUB_TOKEN"
