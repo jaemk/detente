@@ -816,6 +816,13 @@ fn open_findings_are_toured_and_triaged_by_the_tour(cx: &mut TestAppContext) {
         ]
     );
 
+    // The agent reads which finding each reaction is about.
+    let Ok(Outcome::Tour { reactions, .. }) = run(vcx, Command::GetTour { tour: 1 }) else {
+        panic!("no tour");
+    };
+    let of: Vec<_> = reactions.iter().map(|r| (r.finding, r.seen)).collect();
+    assert_eq!(of, [(Some(2), true), (Some(1), true)]);
+
     // Only the one still open is toured next; with none open there is no tour.
     run(vcx, Command::TourFindings).unwrap();
     assert_eq!(

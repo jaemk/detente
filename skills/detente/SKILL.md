@@ -198,8 +198,8 @@ The first pending result repeats this in its `next` field.
 - `tour`: `{"steps": [{"note": "Where the token is read.", "path": "src/auth.rs", "start_line":
   10}]}` walks the user through places. With `"diff": true` a step shows the file's changes not
   committed yet, and with `"base"` (a commit or branch) those since that. The result has the user's
-  reaction to each step. The user can end a tour early: `step` is the one shown when it ended, and
-  a step without a reaction may not have been seen.
+  reaction to each step, with `seen` on those they were shown. The user can end a tour early: its
+  status is `ended` then, not `done`, and `step` is the one shown when it ended.
 - `propose_patch`: `{"title": "Handle the empty list", "edits": [{"path": "src/list.rs", "old":
   "items[0]", "new": "items.first()"}]}` shows changes to files, those of one file made in turn.
   The file must have `old` exactly once: give more of what is around it otherwise. To make,

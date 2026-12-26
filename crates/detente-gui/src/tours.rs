@@ -35,6 +35,8 @@ pub struct Touring {
     /// The reaction each step's finding was last given, or started from: a step not changed
     /// since leaves its finding as the findings list has it.
     synced: Vec<Reaction>,
+    /// Whether each step was shown.
+    seen: Vec<bool>,
     /// Whether the agent cancelled it while the user wrote a comment: it stays in the panel until
     /// they leave it, as [`crate::questions::Asked::kept`] does.
     kept: bool,
@@ -79,6 +81,7 @@ impl Workspace {
         self.tours.push(Touring {
             id,
             reactions: vec![Reaction::default(); steps.len()],
+            seen: vec![false; steps.len()],
             steps,
             current: 0,
             listed: false,
@@ -197,6 +200,10 @@ impl Workspace {
         if tour.status == TourStatus::Pending {
             reactions[tour.current].comment = written(&tour.comment, cx);
         }
+        for (i, reaction) in reactions.iter_mut().enumerate() {
+            reaction.finding = tour.findings.get(i).copied();
+            reaction.seen = tour.seen[i];
+        }
         Ok((tour.status, tour.current, reactions))
     }
 
@@ -275,9 +282,13 @@ impl Workspace {
         Ok(())
     }
 
-    /// Ends tour `id` as the user finishing it.
+    /// Ends tour `id` for the user: finished when they saw its last step, else ended early.
     pub fn finish_tour(&mut self, id: u64, cx: &mut Context<Self>) -> Result<(), String> {
-        self.end_tour(id, TourStatus::Done, cx)
+        let status = match self.pending_tour(id)?.seen.last() {
+            Some(true) => TourStatus::Done,
+            _ => TourStatus::Ended,
+        };
+        self.end_tour(id, status, cx)
     }
 
     /// Cancels tour `id` if it is still under way.
@@ -355,14 +366,12 @@ impl Workspace {
     /// step's.
     fn show_step(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_step_marks(id, cx);
-        let Some((at, step)) = self
-            .tours
-            .iter()
-            .find(|t| t.id == id)
-            .and_then(|t| Some((t.current, t.steps.get(t.current).cloned()?)))
-        else {
+        let Some(tour) = self.tours.iter_mut().find(|t| t.id == id) else {
             return;
         };
+        let at = tour.current;
+        tour.seen[at] = true;
+        let step = tour.steps[at].clone();
         let place = step.place.clone();
         self.show_place(place, window, cx, move |this, shown, _, cx| match shown {
             Ok(view) => this.mark_step(id, at, view, step, cx),

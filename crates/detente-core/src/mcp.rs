@@ -2586,7 +2586,7 @@ pub fn tools() -> Value {
         {
             "name": "tour",
             "title": "Walk the user through code",
-            "description": "Walk the user through ordered steps in this session's window, e.g. to present a review or explain a code path. Each step shows a file at lines, or with diff the file's changes (in the list of all changed files) at those lines, beside a Markdown note. The user moves with next and back, may agree with or dismiss each step and comment on it, and finishes the tour. Returns at once, pending, with the tour id and `wait`, a shell command: run it in the background, never in the foreground and without polling, so that the user can keep talking to you. It prints the result as JSON when they are done. If they answer in the chat instead, call cancel_tour. The result has the status (pending, done, cancelled), the step shown (0-based), and each step's reaction (verdict agree or dismiss, comment).",
+            "description": "Walk the user through ordered steps in this session's window, e.g. to present a review or explain a code path. Each step shows a file at lines, or with diff the file's changes (in the list of all changed files) at those lines, beside a Markdown note. The user moves with next and back, may agree with or dismiss each step and comment on it, and finishes the tour. Returns at once, pending, with the tour id and `wait`, a shell command: run it in the background, never in the foreground and without polling, so that the user can keep talking to you. It prints the result as JSON when they are done. If they answer in the chat instead, call cancel_tour. The result has the status (pending, done, ended: the user ended it before the last step, cancelled), the step shown (0-based), and each step's reaction (seen, when the user was shown it, verdict agree or dismiss, comment).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2641,7 +2641,7 @@ pub fn tools() -> Value {
         {
             "name": "tour_findings",
             "title": "Walk the user through the findings",
-            "description": "Start a tour of this session's open findings, but for those sent to you to fix, most severe first: each step shows a finding's code beside its title and body. Agreeing with a step accepts its finding, dismissing it dismisses the finding, and the step's comment is the finding's comment, so list_findings reads the triage afterwards. Returns as tour does, at once with `wait` to run in the background; await_tour and cancel_tour take the tour id.",
+            "description": "Start a tour of this session's open findings, but for those sent to you to fix, most severe first: each step shows a finding's code beside its title and body. Agreeing with a step accepts its finding, dismissing it dismisses the finding, and the step's comment is the finding's comment, so list_findings reads the triage afterwards. Each reaction in the result names its finding. Returns as tour does, at once with `wait` to run in the background; await_tour and cancel_tour take the tour id.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -3198,6 +3198,8 @@ mod tests {
                         step: 1,
                         reactions: vec![
                             command::Reaction {
+                                finding: Some(4),
+                                seen: true,
                                 verdict: Some(command::Verdict::Agree),
                                 comment: None,
                             },
@@ -6007,7 +6009,9 @@ mod tests {
         let done = call(&mut server, 4, "await_tour", json!({"tour": 3}));
         assert_eq!(
             done["structuredContent"],
-            json!({"outcome": "tour", "tour": 3, "status": "done", "step": 1, "reactions": [{"verdict": "agree"}, {}]})
+            json!({"outcome": "tour", "tour": 3, "status": "done", "step": 1, "reactions": [
+                {"finding": 4, "seen": true, "verdict": "agree"}, {}
+            ]})
         );
         let cancelled = call(&mut server, 5, "cancel_tour", json!({"tour": 3}));
         assert_eq!(cancelled["structuredContent"]["status"], "cancelled");

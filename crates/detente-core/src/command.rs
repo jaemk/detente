@@ -697,9 +697,15 @@ pub enum Verdict {
     Dismiss,
 }
 
-/// How the user reacted to a tour step; empty when they did not.
+/// How the user reacted to a tour step; empty when they were not shown it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reaction {
+    /// The finding it is about, in a tour of findings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finding: Option<u64>,
+    /// Whether the step was shown.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub seen: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<Verdict>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -731,6 +737,8 @@ pub enum TourStatus {
     Pending,
     /// The user finished it.
     Done,
+    /// The user ended it before its last step.
+    Ended,
     /// The agent cancelled it.
     Cancelled,
 }

@@ -47,6 +47,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Resolve over the commit message and `merge` beside the branch in the file tree.
 - `detente config check` exits 1 with what is wrong in the settings file.
 - A click on a severity's count over the findings chooses every finding of it, or none.
+- The result of a tour says which steps you saw (`seen`), names the `finding` of each in a tour of findings, and
+  has status `ended`, rather than `done`, when you ended it before the last step.
 - An agent marks a finding as fixed (`update_finding` with `"status": "fixed"` and a `note`). It stays in the
   list, struck through, and you can tick it again.
 - A patch of several files has All and None over its files.

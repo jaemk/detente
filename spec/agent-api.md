@@ -181,8 +181,10 @@ note, or its place, and what the user made of it, and clicking one shows it. End
 what was judged so far.
 When that tour ends, the next open one's step is shown. One the agent cancels while the user is at
 its comment box stays, as a question does (AGENT-4), until they press Close or leave the empty box.
-The result is the status (`pending`, `done`, or `cancelled`), the current step, and each step's
-verdict and comment (`crates/detente-gui/tests/tours.rs`, `crates/detente-core/src/mcp.rs`).
+The result is the status (`pending`, `done`, `ended` when the user ended it without having seen its
+last step, or `cancelled`), the current step, and each step's
+verdict and comment, with `seen` when it was shown and, in a tour of findings, the id of its `finding`
+(`crates/detente-gui/tests/tours.rs`, `crates/detente-core/src/mcp.rs`).
 A file step may list `highlights` (lines, a style defaulting to `info`, and a Markdown note
 making it an annotation, WORKSP-4) placed while the step is shown and cleared when it is left or
 the tour ends. A diff step's `highlights` are lines of the file's new version: their rows are

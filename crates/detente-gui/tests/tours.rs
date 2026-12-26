@@ -80,6 +80,14 @@ fn state(cx: &mut TestAppContext, tour: u64) -> (TourStatus, usize, Vec<Reaction
     }
 }
 
+/// The reaction to a step seen without a word.
+fn seen() -> Reaction {
+    Reaction {
+        seen: true,
+        ..Reaction::default()
+    }
+}
+
 fn window(cx: &mut TestAppContext) -> WorkspaceWindow {
     cx.update(|cx| cx.global::<Instance>().windows[0].clone())
 }
@@ -148,7 +156,7 @@ fn tours_walk_through_files_and_diffs(cx: &mut TestAppContext) {
     assert_eq!(shown(vcx), ("b.rs".into(), None), "the first step shows");
     assert_eq!(
         state(vcx, 1),
-        (TourStatus::Pending, 0, vec![Reaction::default(); 2])
+        (TourStatus::Pending, 0, vec![seen(), Reaction::default()])
     );
 
     vcx.update(|_, cx| {
@@ -167,14 +175,11 @@ fn tours_walk_through_files_and_diffs(cx: &mut TestAppContext) {
     let agreed = Reaction {
         verdict: Some(Verdict::Agree),
         comment: Some("fine".into()),
+        ..seen()
     };
     assert_eq!(
         state(vcx, 1),
-        (
-            TourStatus::Pending,
-            1,
-            vec![agreed.clone(), Reaction::default()]
-        )
+        (TourStatus::Pending, 1, vec![agreed.clone(), seen()])
     );
 
     // Back restores the step's comment; the verdict toggles off when chosen again.
@@ -424,14 +429,14 @@ fn a_tour_lists_its_steps_and_is_ended_early(cx: &mut TestAppContext) {
     click(vcx, "end-tour");
     let dismissed = Reaction {
         verdict: Some(Verdict::Dismiss),
-        comment: None,
+        ..seen()
     };
     assert_eq!(
         state(vcx, 1),
         (
-            TourStatus::Done,
+            TourStatus::Ended,
             1,
-            vec![Reaction::default(), dismissed, Reaction::default()]
+            vec![seen(), dismissed, Reaction::default()]
         )
     );
 }
@@ -490,10 +495,7 @@ fn the_next_tour_shows_when_one_ends(cx: &mut TestAppContext) {
     run(vcx, Command::Tour { steps: third }).unwrap();
     run(vcx, Command::CancelTour { tour: 3 }).unwrap();
     assert_eq!(shown(vcx), Path::new("b.rs"));
-    assert_eq!(
-        state(vcx, 2),
-        (TourStatus::Pending, 1, vec![Reaction::default(); 2])
-    );
+    assert_eq!(state(vcx, 2), (TourStatus::Pending, 1, vec![seen(); 2]));
 }
 
 #[gpui::test]
