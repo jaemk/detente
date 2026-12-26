@@ -174,8 +174,8 @@ impl Workspace {
                             None => "nothing to replace".into(),
                         });
                     };
-                    if let Some(path) = this.unsaved_among(repo.root(), &patched.paths, cx) {
-                        return Err(crate::files::unsaved(&path));
+                    if let Some(why) = this.unsaved_among(repo.root(), &patched.paths, cx) {
+                        return Err(why);
                     }
                     this.propose(repo, made.patch, Some(title), patched, window, cx)?;
                     Ok(left)

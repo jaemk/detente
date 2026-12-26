@@ -508,8 +508,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - With several patches of an agent waiting, Accept applied the oldest one also while the diff of another was in
   front. The side panel is about the one in front, its arrows go to the others' diffs, and only a patch whose
   diff is in view can be accepted. A click on a notification goes to the patch or question it was about.
-- An agent's patch is not applied to a file with unsaved edits, nor taken back from one: either the edits or
-  what the patch changed was lost.
+- An agent's patch is not applied to a file with unsaved edits in any window, nor taken back from one: either
+  the edits or what the patch changed was lost. The same goes for a file it renames.
 - An agent that starts again in the same directory takes back the window it left, with its findings and
   questions. It opened another, though the bar over the window said otherwise.
 - Closing a window, quitting, and updating ask first when you ticked or noted an agent's findings and sent

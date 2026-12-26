@@ -226,8 +226,8 @@ lists them with checkboxes, all ticked, and All and None over them; Accept appli
 all. Reject opens a box for a note; Enter, or Reject again, rejects with what it holds, which
 may be nothing, and the result carries it as `note`. Checking,
 reading, and applying run off the UI thread (ARCH-5): the buttons wait meanwhile, and a command
-that would decide a patch being applied is refused. Accept is refused while a file it would change
-has unsaved edits in the window, by name, as is Undo below. The
+that would decide a patch being applied is refused. Accept is refused while a file it would change,
+or rename, has unsaved edits in any window, by name, as is Undo below. The
 result is the status (`pending`, `accepted`, `rejected`, or `cancelled`) and any error; the diff
 view closes once the patch is decided (`crates/detente-core/src/patch.rs`,
 `crates/detente-gui/tests/workspace.rs`, `crates/detente-core/src/mcp.rs`). Edit opens the

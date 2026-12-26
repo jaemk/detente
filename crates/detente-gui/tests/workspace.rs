@@ -226,6 +226,8 @@ fn new_windows_and_window_ids(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| cx.global::<Instance>().windows.len()), 2);
 }
 
+}
+
 #[gpui::test]
 fn window_ids_continue_from_the_last_run(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
@@ -1818,6 +1820,79 @@ fn a_patch_is_not_applied_over_unsaved_edits(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_patch_that_renames_a_file_waits_for_its_edits_in_another_window(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let propose = Command::ProposePatch {
+        repo: d.to_path_buf(),
+        patch: "\
+diff --git a/a.rs b/c.rs
+similarity index 80%
+rename from a.rs
+rename to c.rs
+--- a/a.rs
++++ b/c.rs
+@@ -1,4 +1,4 @@
+ one
+-two
++TWO
+ three
+ four
+"
+        .into(),
+        title: None,
+    };
+    run(cx, Target::New, propose).unwrap();
+    run(cx, Target::New, open(d, "a.rs", None, None)).unwrap();
+    // Sets what the first tab of the second window holds.
+    let edit = |cx: &mut TestAppContext, text: &str| {
+        let w = cx.update(|cx| cx.global::<Instance>().windows[1].clone());
+        let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+        vcx.update(|window, cx| {
+            let view = w.workspace.read(cx).panes()[0].tabs[0].view.clone();
+            let editor = view.code().unwrap().read(cx).editor.clone();
+            editor.update(cx, |editor, cx| {
+                editor.set_value(text.to_owned(), window, cx)
+            });
+        });
+        vcx.run_until_parked();
+    };
+    let click = |cx: &mut TestAppContext, selector: &'static str| {
+        let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+        let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+        vcx.run_until_parked();
+        let at = vcx.debug_bounds(selector).expect(selector).center();
+        vcx.simulate_click(at, gpui::Modifiers::none());
+        vcx.run_until_parked();
+        let told = vcx.update(|_, cx| {
+            // The bar goes, and the buttons are where they were.
+            w.workspace.update(cx, |ws, cx| {
+                cx.notify();
+                ws.notice.take()
+            })
+        });
+        vcx.run_until_parked();
+        told
+    };
+    let why = Some("a.rs has unsaved edits in another window: save it first".to_owned());
+
+    edit(cx, "mine\n");
+    assert_eq!(click(cx, "accept-patch"), why);
+    assert!(d.join("a.rs").exists());
+    edit(cx, "one\ntwo\nthree\nfour\n");
+    assert_eq!(click(cx, "accept-patch"), None);
+    assert!(!d.join("a.rs").exists());
+
+    // Taking it back writes the old file again.
+    edit(cx, "mine\n");
+    assert_eq!(click(cx, "undo-patch"), why);
+    edit(cx, "one\ntwo\nthree\nfour\n");
+    assert_eq!(click(cx, "undo-patch"), None);
+    assert!(d.join("a.rs").exists() && !d.join("c.rs").exists());
+}
+
+#[gpui::test]
 fn proposed_patches_are_edited_before_they_are_accepted(cx: &mut TestAppContext) {
     use detente_core::command::ProposalStatus;
     cx.update(detente_gui::init);
@@ -2261,13 +2336,15 @@ fn the_window_a_session_left_is_found_by_its_name_and_directory(cx: &mut TestApp
         label: label.map(str::to_owned),
         dir: d.into(),
     };
-    let left = |cx: &mut TestAppContext, dir: &Path| {
-        let left = Command::LeftWindow { dir: dir.into() };
-        match on(cx, 9, Target::Focused, left) {
+    // What a server that has run for `running` ms is told.
+    let left_to = |cx: &mut TestAppContext, dir: &Path, running| {
+        let dir = dir.into();
+        match on(cx, 9, Target::Focused, Command::LeftWindow { dir, running }) {
             Ok(Outcome::Session { window }) => window,
             other => panic!("{other:?}"),
         }
     };
+    let left = |cx: &mut TestAppContext, dir: &Path| left_to(cx, dir, 0);
     let said = |cx: &mut TestAppContext, window: usize| {
         cx.update(|cx| {
             let windows = &cx.global::<Instance>().windows;
@@ -2284,6 +2361,7 @@ fn the_window_a_session_left_is_found_by_its_name_and_directory(cx: &mut TestApp
     cx.update(|cx| instance::connection_closed(1, cx));
     assert_eq!(left(cx, d), Some(1));
     assert_eq!(left(cx, &d.join("other")), None);
+    assert_eq!(left_to(cx, d, 60_000), None, "one that ran beside it");
     let bar = said(cx, 0).unwrap();
     assert!(bar.starts_with("Agent session \"fix\" disconnected. The next one started in "));
 

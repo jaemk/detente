@@ -314,13 +314,20 @@ struct Views(Vec<WeakEntity<CodeView>>);
 
 impl gpui::Global for Views {}
 
+/// The code views of every window.
+pub(crate) fn views(cx: &App) -> Vec<Entity<CodeView>> {
+    let views = cx.try_global::<Views>().map(|views| views.0.iter());
+    (views.into_iter().flatten())
+        .filter_map(WeakEntity::upgrade)
+        .collect()
+}
+
 /// Saves the files of the work tree at `root` with unsaved edits, in every window, as
 /// [`CodeView::save_files`] does those of a view: what runs there reads the disk. Files deleted
 /// there stay so. Returns the first refusal, after trying them all.
 pub(crate) fn save_work_tree(root: &Path, window: &mut Window, cx: &mut App) -> Result<(), String> {
-    let views = (cx.try_global::<Views>()).map_or_else(Vec::new, |views| views.0.clone());
     let mut saved = Ok(());
-    for view in views.iter().filter_map(WeakEntity::upgrade) {
+    for view in views(cx) {
         if view.read(cx).repo.root() == root {
             let written = view.update(cx, |view, cx| view.save_files(false, window, cx));
             saved = saved.and(written.map(|_| ()));
@@ -2474,16 +2481,12 @@ impl CodeView {
     /// Whether another view of the work tree, in any window, has unsaved edits of `path`.
     fn unsaved_elsewhere(&self, path: &Path, cx: &Context<Self>) -> bool {
         let this = cx.entity_id();
-        (cx.try_global::<Views>().into_iter())
-            .flat_map(|views| &views.0)
-            .filter(|view| view.entity_id() != this)
-            .filter_map(WeakEntity::upgrade)
-            .any(|view| {
-                let view = view.read(cx);
-                view.rev.is_none()
-                    && view.repo.root() == self.repo.root()
-                    && view.unsaved_in(path, cx).is_some()
-            })
+        (views(cx).iter().filter(|view| view.entity_id() != this)).any(|view| {
+            let view = view.read(cx);
+            view.rev.is_none()
+                && view.repo.root() == self.repo.root()
+                && view.unsaved_in(path, cx).is_some()
+        })
     }
 
     /// Gives each lone `\n` of the editor's text, `typed`, its `\r`, as [`keep_crlf`] wrote the

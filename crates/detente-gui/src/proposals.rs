@@ -29,6 +29,7 @@ pub struct Proposing {
     pub view: u64,
     /// The files it changes, a renamed one by its new name.
     pub paths: Vec<PathBuf>,
+    renamed: Renamed,
     /// The files of it to apply, or applied, when not all of them.
     pub files: Option<Vec<PathBuf>>,
     /// What the user said rejecting it.
@@ -50,12 +51,22 @@ pub struct Proposing {
     pub deciding: bool,
 }
 
+/// The files a patch renames, each by its new name and its old one.
+type Renamed = Vec<(PathBuf, PathBuf)>;
+
+/// `files` of a patch, and those it renames by their old names too.
+fn both_names(files: &[PathBuf], renamed: &Renamed) -> Vec<PathBuf> {
+    let old = renamed.iter().filter(|(new, _)| files.contains(new));
+    (files.iter().chain(old.map(|(_, old)| old)).cloned()).collect()
+}
+
 /// What proposing a patch reads from git: the trees before and after it, the files it changes,
 /// and their diff.
 pub struct Patched {
     base: String,
     proposed: String,
     pub(crate) paths: Vec<PathBuf>,
+    renamed: Renamed,
     /// As [`Proposing::replaces`].
     replaces: Option<usize>,
     read: crate::diff::Read,
@@ -71,12 +82,15 @@ impl Patched {
         if base == proposed {
             return Err("the patch changes nothing".into());
         }
-        let paths = repo.patch_paths(patch).map_err(|e| e.to_string())?;
+        let mut renamed = repo.patch_names(patch).map_err(|e| e.to_string())?;
+        let paths = renamed.iter().map(|(new, _)| new.clone()).collect();
+        renamed.retain(|(new, old)| new != old);
         let read = crate::diff::Read::new(repo, &base, Some(&proposed), None)?;
         Ok(Self {
             base,
             proposed,
             paths,
+            renamed,
             replaces: None,
             read,
         })
@@ -109,6 +123,7 @@ pub struct Taken {
     pub patch: String,
     /// The files of it applied and not taken back.
     pub files: Vec<PathBuf>,
+    renamed: Renamed,
     /// Whether they are all of its files.
     whole: bool,
     pub title: Option<String>,
@@ -143,6 +158,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<(u64, u64), String> {
         let (paths, replaces) = (patched.paths.clone(), patched.replaces);
+        let renamed = patched.renamed.clone();
         let writing = |p: &Proposing| {
             p.status == ProposalStatus::Pending && (p.editor.is_some() || p.rejecting.is_some())
         };
@@ -160,6 +176,7 @@ impl Workspace {
             replaces,
             view,
             paths,
+            renamed,
             files: None,
             note: None,
             rejecting: None,
@@ -413,6 +430,7 @@ impl Workspace {
             p.paths = patched.paths;
             p.files = None;
         }
+        p.renamed = patched.renamed;
         p.error = None;
         p.failed = false;
         p.cancelling = false;
@@ -455,10 +473,10 @@ impl Workspace {
         if p.files.as_ref().is_some_and(Vec::is_empty) {
             return Err(format!("no files of proposal {id} are chosen"));
         }
-        let files = p.files.clone().unwrap_or_else(|| p.paths.clone());
+        let files = both_names(p.files.as_ref().unwrap_or(&p.paths), &p.renamed);
         let root = p.repo.root().to_path_buf();
-        if let Some(path) = self.unsaved_among(&root, &files, cx) {
-            return Err(crate::files::unsaved(&path));
+        if let Some(why) = self.unsaved_among(&root, &files, cx) {
+            return Err(why);
         }
         let p = self.proposing(id)?;
         p.deciding = true;
@@ -642,6 +660,7 @@ impl Workspace {
                 repo: p.repo.clone(),
                 patch: p.patch.clone(),
                 files: p.files.clone().unwrap_or_else(|| p.paths.clone()),
+                renamed: p.renamed.clone(),
                 whole: p.files.is_none(),
                 title: p.title.clone(),
                 own: p.replaces.is_some(),
@@ -692,8 +711,9 @@ impl Workspace {
             return Err("the patch is being taken back".into());
         }
         let files = file.as_ref().map_or(&taken.files[..], std::slice::from_ref);
-        if let Some(path) = self.unsaved_among(taken.repo.root(), files, cx) {
-            return Err(crate::files::unsaved(&path));
+        let files = both_names(files, &taken.renamed);
+        if let Some(why) = self.unsaved_among(taken.repo.root(), &files, cx) {
+            return Err(why);
         }
         let taken = self.taken.as_mut().ok_or("no patch was accepted")?;
         taken.undoing = true;
