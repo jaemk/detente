@@ -378,6 +378,8 @@ pub struct Workspace {
     pub(crate) next_highlight: u64,
     /// The focus highlight `open` placed in each view, by view id; the next open replaces it.
     opened_at: HashMap<u64, u64>,
+    /// The decided questions, tours, and patches whose result the agent has read.
+    pub(crate) told: HashSet<(command::AskedKind, u64)>,
     pub(crate) followed: crate::findings::Followed,
     /// Questions asked in the window (AGENT-4), oldest first, answered ones included.
     pub questions: Vec<Asked>,
@@ -620,6 +622,7 @@ impl Workspace {
             agent_views: Default::default(),
             next_highlight: 1,
             opened_at: HashMap::new(),
+            told: HashSet::new(),
             followed: Default::default(),
             questions: Vec::new(),
             next_question: 1,

@@ -1,12 +1,13 @@
 //! The app instance (ARCH-6): executes [`Command`]s against workspace windows, and serves them
 //! on the user's socket.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use detente_core::command::{
-    Command, FindingState, Lines, OperationStep, Outcome, Place, ProposalStatus, Request, Style,
-    Target,
+    AskedKind, Command, FindingState, Lines, OperationStep, Outcome, Place, ProposalStatus,
+    Request, Style, Target,
 };
 use detente_core::git::Repo;
 use gpui::{AnyWindowHandle, App, AsyncApp, Entity, Global, Window};
@@ -36,9 +37,14 @@ pub struct Instance {
     last_focused: Option<AnyWindowHandle>,
     /// What the first window says went wrong before there was one.
     warning: Option<String>,
+    /// The named sessions a window is being opened for, while the [`Turn`] is held.
+    opening: HashMap<String, std::rc::Weak<()>>,
 }
 
 impl Global for Instance {}
+
+/// Held while a command opens the window of a named session, until the session has it.
+type Turn = std::rc::Rc<()>;
 
 /// Runs `request` as [`execute_on`] does (as [`execute`] without a connection), first opening
 /// the window it runs in when it needs a new one: windows open on a later turn of the app's
@@ -141,6 +147,8 @@ async fn run_once(
         // An agent's are from a file that changed since. A user's open it all the same.
         lines.check_start(text, &path.display().to_string())?;
     }
+    // Calls made at once under one name share the window the first of them opens.
+    let turn = take_turn(&mut request, cx).await;
     if let Read::Conflicts(repo) = &read {
         let repo = repo.clone();
         let shows = shows.then_some(request.session.is_some());
@@ -174,6 +182,7 @@ async fn run_once(
         Some(connection) => execute_read_on(connection, request, read, cx),
         None => execute_read(request, read, cx),
     });
+    drop(turn);
     if let (true, Ok(Outcome::Findings { window, .. })) = (adds, &result) {
         follow_findings(Target::Window(*window), cx).await;
     }
@@ -202,6 +211,41 @@ async fn follow_findings(target: Target, cx: &mut AsyncApp) {
     });
     if let Some(following) = following {
         following.await;
+    }
+}
+
+/// Waits until no window is being opened for the named session of `request`, when it is to run in
+/// a new one, and has it run in the window the session has by then. Else the turn to open one is
+/// this request's, for as long as what is returned is kept.
+async fn take_turn(request: &mut Request, cx: &mut AsyncApp) -> Option<Turn> {
+    let name = (request.session.clone()).filter(|_| request.named)?;
+    let clock = cx.background_executor().clone();
+    loop {
+        if request.target != Target::New {
+            return None;
+        }
+        let turn = cx.update(|cx| {
+            let opening = &mut cx.default_global::<Instance>().opening;
+            opening.retain(|_, turn| turn.strong_count() > 0);
+            if opening.contains_key(&name) {
+                return None;
+            }
+            let own = session_windows(|held| held.is_named(&name), cx);
+            if let Some(own) = own.last() {
+                request.target = Target::Window(own.workspace.read(cx).id);
+                return None;
+            }
+            let turn = Turn::new(());
+            let opening = &mut cx.default_global::<Instance>().opening;
+            opening.insert(name.clone(), std::rc::Rc::downgrade(&turn));
+            Some(turn)
+        });
+        if turn.is_some() {
+            return turn;
+        }
+        if request.target == Target::New {
+            clock.timer(AWAIT_EVERY).await;
+        }
     }
 }
 
@@ -1299,6 +1343,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         Command::GetAnswer { question } => {
             let target = window(request.target, false, cx)?;
             let answer = target.workspace.read(cx).answer(question)?;
+            told(&target, AskedKind::Question, question, cx);
             Ok(Outcome::Answer { question, answer })
         }
         Command::CancelQuestion { question } => {
@@ -1325,6 +1370,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                     })
                 })
                 .map_err(|e| e.to_string())??;
+            told(&target, AskedKind::Question, question, cx);
             Ok(Outcome::Answer { question, answer })
         }
         Command::GetSelection { view } => {
@@ -1397,12 +1443,14 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         }
         Command::GetProposal { proposal } => {
             let target = window(request.target, false, cx)?;
-            (target.workspace).update(cx, |ws, _| ws.told_proposal(proposal))
+            let outcome = (target.workspace).update(cx, |ws, _| ws.told_proposal(proposal))?;
+            told(&target, AskedKind::Patch, proposal, cx);
+            Ok(outcome)
         }
         Command::CancelProposal { proposal } => {
             let target = window(request.target, false, cx)?;
             let workspace = target.workspace.clone();
-            target
+            let outcome = target
                 .handle
                 .update(cx, |_, window, cx| {
                     workspace.update(cx, |ws, cx| {
@@ -1411,16 +1459,25 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                         })
                     })
                 })
-                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())??;
+            told(&target, AskedKind::Patch, proposal, cx);
+            Ok(outcome)
         }
         Command::GetMessages => {
             let windows = message_windows(request.session.is_some(), request.target, cx)?;
             let messages = (windows.iter())
                 .flat_map(|w| w.workspace.update(cx, |ws, cx| ws.take_messages(cx)))
                 .collect();
+            // The focused window is not the agent's, so neither is what is asked there.
+            let own = matches!(request.target, Target::Window(_));
+            let first = windows[0].workspace.read(cx);
             Ok(Outcome::Messages {
-                window: windows[0].workspace.read(cx).id,
+                window: first.id,
                 messages,
+                asked: match own {
+                    true => first.asked(),
+                    false => Vec::new(),
+                },
             })
         }
         Command::CountMessages => {
@@ -1704,8 +1761,14 @@ fn marked(
     }
 }
 
-fn tour_outcome(target: &WorkspaceWindow, tour: u64, cx: &App) -> Result<Outcome, String> {
+/// Notes that the agent was given the result of `kind` `id`, unless it has none yet.
+fn told(target: &WorkspaceWindow, kind: AskedKind, id: u64, cx: &mut App) {
+    (target.workspace).update(cx, |ws, _| ws.told_result(kind, id));
+}
+
+fn tour_outcome(target: &WorkspaceWindow, tour: u64, cx: &mut App) -> Result<Outcome, String> {
     let (status, step, reactions) = target.workspace.read(cx).tour_state(tour, cx)?;
+    told(target, AskedKind::Tour, tour, cx);
     Ok(Outcome::Tour {
         tour,
         status,

@@ -110,7 +110,7 @@ Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
 | `get_conflicts`, `resolve_conflict`, `mark_resolved`, `step_operation` | Read a repository's merge conflicts in its conflict tab, settle them there for the user to review, mark files resolved, and continue, skip, or abort the operation. |
 | `mark_reviewed` | Record a review snapshot of the work tree. |
 | `get_status`, `stage`, `commit` | Read what is changed and staged, stage files or the changes at given lines, and commit. The commit is listed in the window's activity, where a click shows what it changed. |
-| `get_messages` | Read what you sent from the window. |
+| `get_messages` | Read what you sent from the window, and what the agent asked that waits for you or that it has not read the result of. |
 
 `list_pull_requests` lists the open pull requests that ask for your review and your own, and those
 opened in detente lately. With `query` or `state` it searches them all instead, with

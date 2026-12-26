@@ -51,7 +51,8 @@ puts `LABEL - ` before its title, and when that connection closes, `LABEL (disco
 with a bar saying so, until the session's next command
 (`crates/detente-gui/tests/workspace.rs`). The label is the session's name until `set_label` sets
 another, which leaves the name as it is. The command `describe_session` gives a window its label and
-the server's directory, and `left_window(DIR, RUNNING)` reads the one window that a session of the
+the server's directory. Requests of one named session that come while its window is being opened wait
+for that window (`instance::take_turn`). `left_window(DIR, RUNNING)` reads the one window that a session of the
 name left in that directory before the asking server started, `RUNNING` ms ago.
 
 ## AGENT-2 Showing
@@ -345,7 +346,10 @@ The user can send the selection with a note to the agent's queue from the window
 resource `detente://selection` and notifies subscribers when it changes, for clients that
 support resource subscriptions.
 
-Built: the command `get_messages` and the MCP tool of the same name, which reads the session's
+Built: the command `get_messages` and the MCP tool of the same name, which also lists in `asked` the
+questions, tours, and patches of the session's window that the user has not decided, and those decided
+whose result the agent has not read, each with the call that reads it
+(`crates/detente-gui/tests/workspace.rs`). It reads the session's
 window and, while no other agent session holds one and is connected, the windows no session holds
 (`message_windows`). With several connected, or none, those are nobody's to read, which their panel
 says over the message (`Workspace::reader`). A window of a session that ended is only its own to

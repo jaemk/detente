@@ -40,7 +40,9 @@ pub struct Proposing {
     /// Why accepting it last failed, or the last edit was refused.
     pub error: Option<String>,
     /// Whether accepting it failed since the agent last read where it stands.
-    failed: bool,
+    pub(crate) failed: bool,
+    /// Whether `error` is git's, of applying it.
+    unapplied: bool,
     /// Whether the user changed the patch.
     pub edited: bool,
     /// The box editing the patch, while it is open.
@@ -106,6 +108,17 @@ impl Patched {
 }
 
 impl Proposing {
+    /// What went wrong, for the user: the agent is told what git said.
+    fn said(&self) -> Option<String> {
+        let error = self.error.clone()?;
+        let stale = "it does not apply to its files as they are now";
+        Some(match (self.unapplied, self.replaces.is_some()) {
+            (false, _) => error,
+            (true, true) => stale.into(),
+            (true, false) => format!("{stale}: the agent was told, and can propose it again"),
+        })
+    }
+
     /// Whether the box editing the patch holds a change not saved.
     pub(crate) fn has_unsaved_edit(&self, cx: &gpui::App) -> bool {
         self.editor
@@ -183,6 +196,7 @@ impl Workspace {
             status: ProposalStatus::Pending,
             error: None,
             failed: false,
+            unapplied: false,
             edited: false,
             editor: None,
             cancelling: false,
@@ -419,6 +433,7 @@ impl Workspace {
             Ok(read) => read,
             Err(error) => {
                 p.error = Some(error.clone());
+                p.unapplied = false;
                 return Err(error);
             }
         };
@@ -481,6 +496,7 @@ impl Workspace {
         let p = self.proposing(id)?;
         p.deciding = true;
         p.failed = false;
+        p.unapplied = false;
         p.rejecting = None;
         let (repo, patch, files) = (p.repo.clone(), p.patch.clone(), p.files.clone());
         let applying =
@@ -501,6 +517,7 @@ impl Workspace {
                     Err(error) => {
                         p.error = Some(error.to_string());
                         p.failed = true;
+                        p.unapplied = true;
                     }
                 }
                 cx.notify();
@@ -1028,8 +1045,7 @@ impl Workspace {
                             .text_xs(),
                     )
                     .children(
-                        p.error
-                            .clone()
+                        p.said()
                             .map(|e| div().text_xs().text_color(danger).child(e)),
                     )
                     .child(
@@ -1126,8 +1142,7 @@ impl Workspace {
                 )
                 .children(self.patch_files(p, cx))
                 .children(
-                    p.error
-                        .clone()
+                    p.said()
                         .map(|e| div().text_xs().text_color(danger).child(e)),
                 )
                 .children(rejecting.map(|note| Input::new(&note).small()))
