@@ -932,8 +932,9 @@ pub enum Command {
         dir: PathBuf,
     },
     /// Reads the window an earlier process of the MCP session sending this left disconnected:
-    /// the only one of a session with its name that worked in directory `dir` (AGENT-1).
-    LeftWindow { dir: PathBuf },
+    /// the only one of a session with its name that worked in directory `dir` and ended before
+    /// the one sending this started, `running` ms ago (AGENT-1).
+    LeftWindow { dir: PathBuf, running: u64 },
     /// Reads the window named session `name` holds (AGENT-10), whether or not it ended.
     SessionWindow { name: String },
     /// Ends named session `name` (AGENT-10): its window is marked disconnected, as an MCP

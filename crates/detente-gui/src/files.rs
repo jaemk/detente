@@ -295,19 +295,28 @@ impl Workspace {
             .collect()
     }
 
-    /// A file of the work tree at `root` with unsaved edits, among `paths` or in a directory
-    /// of them.
+    /// Why `paths` of the work tree at `root`, or what is in directories of them, are not
+    /// changed: a view, in any window, has unsaved edits of one.
     pub(crate) fn unsaved_among(
         &self,
         root: &Path,
         paths: &[PathBuf],
         cx: &gpui::App,
-    ) -> Option<PathBuf> {
-        (self.tabs())
-            .filter_map(|tab| tab.view.code())
-            .map(|view| view.read(cx))
-            .filter(|view| view.rev.is_none() && view.repo().root() == root)
-            .find_map(|view| paths.iter().find_map(|path| view.unsaved_in(path, cx)))
+    ) -> Option<String> {
+        let edited = |view: &Entity<CodeView>| {
+            let view = view.read(cx);
+            let here = view.rev.is_none() && view.repo().root() == root;
+            (paths.iter().filter(|_| here)).find_map(|path| view.unsaved_in(path, cx))
+        };
+        let mut own = self.tabs().filter_map(|tab| tab.view.code());
+        if let Some(path) = own.find_map(edited) {
+            return Some(unsaved(&path));
+        }
+        let path = crate::code::views(cx).iter().find_map(edited)?;
+        let path = path.display();
+        Some(format!(
+            "{path} has unsaved edits in another window: save it first"
+        ))
     }
 
     /// Makes `change` in the work tree the tree lists, off the UI thread, then lists it again
@@ -318,9 +327,9 @@ impl Workspace {
             return;
         };
         if let Some(taken) = change.takes()
-            && let Some(path) = self.unsaved_among(&root, &[taken.to_path_buf()], cx)
+            && let Some(why) = self.unsaved_among(&root, &[taken.to_path_buf()], cx)
         {
-            return self.tell(unsaved(&path), cx);
+            return self.tell(why, cx);
         }
         let trash = cx.default_global::<Trash>().clone();
         let making = {

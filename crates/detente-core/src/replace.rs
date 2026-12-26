@@ -19,6 +19,26 @@ pub const MOST_FILES: usize = 1000;
 /// The unchanged lines a patch shows around a changed one, as git's do.
 const CONTEXT: usize = 3;
 
+/// `text` with the line breaks of `saved`: when every `\n` there follows a `\r`, each lone `\n`
+/// of `text`, as Enter types one, becomes `\r\n`. A file with mixed endings, or none, is left as
+/// typed.
+pub fn keep_crlf(saved: &str, text: String) -> String {
+    let crlf = saved.matches("\r\n").count();
+    if crlf == 0 || crlf != saved.matches('\n').count() {
+        return text;
+    }
+    let mut kept = String::with_capacity(text.len());
+    let mut previous = None;
+    for c in text.chars() {
+        if c == '\n' && previous != Some('\r') {
+            kept.push('\r');
+        }
+        kept.push(c);
+        previous = Some(c);
+    }
+    kept
+}
+
 /// A replacement in the work tree, not made yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Replacement {
@@ -169,12 +189,14 @@ impl Repo {
                     file.insert((text.clone(), text))
                 }
             };
+            // An agent reads a file's lines without their `\r`.
+            let [old, new] = [old, new].map(|typed| keep_crlf(text, typed.clone()));
             // Those that overlap too: which one is meant would not be clear.
             let holds = (text.char_indices())
                 .filter(|(at, _)| text[*at..].starts_with(old.as_str()))
                 .count();
             match holds {
-                1 => *text = text.replacen(old.as_str(), new, 1),
+                1 => *text = text.replacen(old.as_str(), &new, 1),
                 0 => return Err(format!("edit {i}: {shown} does not have the old text")),
                 n => {
                     return Err(format!(
@@ -406,6 +428,31 @@ mod tests {
         );
         assert!(refused(&[edit("gone.txt", "a", "b")]).starts_with("edit 0: gone.txt: "));
         assert!(refused(&[edit("run.bat", "old", "new")]).starts_with("run.bat: git has "));
+    }
+
+    #[test]
+    fn edits_of_a_crlf_file_are_given_without_its_line_ends() {
+        let (dir, repo) = repo(&[("a.txt", b"one\r\ntwo\r\nthree\r\n")]);
+        let edit = |old: &str, new: &str| Edit {
+            path: "a.txt".into(),
+            old: old.into(),
+            new: new.into(),
+        };
+        let edits = [edit("one\ntwo", "1\n1.5\n2"), edit("three\r\n", "3\r\n4\n")];
+        let patch = repo.edited(&edits).unwrap();
+        repo.apply_patch(&patch, None).unwrap();
+        let made = std::fs::read(dir.path().join("a.txt")).unwrap();
+        assert_eq!(made, b"1\r\n1.5\r\n2\r\n3\r\n4\r\n");
+    }
+
+    #[test]
+    fn crlf_files_keep_their_line_breaks() {
+        let kept = |saved: &str, text: &str| keep_crlf(saved, text.to_owned());
+        assert_eq!(kept("a\r\nb\r\n", "a\r\nx\nb\r\n"), "a\r\nx\r\nb\r\n");
+        assert_eq!(kept("a\r\n", "\n\n"), "\r\n\r\n");
+        assert_eq!(kept("a\nb\n", "a\nx\nb\n"), "a\nx\nb\n", "LF stays");
+        assert_eq!(kept("a\r\nb\n", "a\nb\n"), "a\nb\n", "mixed is left alone");
+        assert_eq!(kept("a", "a\nb"), "a\nb", "no line break to follow");
     }
 
     #[test]

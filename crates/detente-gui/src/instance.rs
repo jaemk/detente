@@ -1357,9 +1357,11 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             let window = Some(target.workspace.read(cx).id);
             Ok(Outcome::Session { window })
         }
-        Command::LeftWindow { dir } => {
+        Command::LeftWindow { dir, running } => {
             let name = request.session.unwrap_or_default();
-            let window = match &session_windows(|held| held.left_by(&name, &dir), cx)[..] {
+            let running = Duration::from_millis(running);
+            let left = session_windows(|held| held.left_to(&name, &dir, running), cx);
+            let window = match &left[..] {
                 [left] => Some(left.workspace.read(cx).id),
                 _ => None,
             };

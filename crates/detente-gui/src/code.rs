@@ -13,6 +13,7 @@ use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::git::{Error, NOT_TEXT, Repo};
 use detente_core::matching::{Matcher, Matching};
 use detente_core::navigate::{Declared, Location, word_at};
+use detente_core::replace::keep_crlf;
 use detente_core::within::Within;
 
 use gpui::base::input::RopeExt;
@@ -314,13 +315,20 @@ struct Views(Vec<WeakEntity<CodeView>>);
 
 impl gpui::Global for Views {}
 
+/// The code views of every window.
+pub(crate) fn views(cx: &App) -> Vec<Entity<CodeView>> {
+    let views = cx.try_global::<Views>().map(|views| views.0.iter());
+    (views.into_iter().flatten())
+        .filter_map(WeakEntity::upgrade)
+        .collect()
+}
+
 /// Saves the files of the work tree at `root` with unsaved edits, in every window, as
 /// [`CodeView::save_files`] does those of a view: what runs there reads the disk. Files deleted
 /// there stay so. Returns the first refusal, after trying them all.
 pub(crate) fn save_work_tree(root: &Path, window: &mut Window, cx: &mut App) -> Result<(), String> {
-    let views = (cx.try_global::<Views>()).map_or_else(Vec::new, |views| views.0.clone());
     let mut saved = Ok(());
-    for view in views.iter().filter_map(WeakEntity::upgrade) {
+    for view in views(cx) {
         if view.read(cx).repo.root() == root {
             let written = view.update(cx, |view, cx| view.save_files(false, window, cx));
             saved = saved.and(written.map(|_| ()));
@@ -2474,16 +2482,12 @@ impl CodeView {
     /// Whether another view of the work tree, in any window, has unsaved edits of `path`.
     fn unsaved_elsewhere(&self, path: &Path, cx: &Context<Self>) -> bool {
         let this = cx.entity_id();
-        (cx.try_global::<Views>().into_iter())
-            .flat_map(|views| &views.0)
-            .filter(|view| view.entity_id() != this)
-            .filter_map(WeakEntity::upgrade)
-            .any(|view| {
-                let view = view.read(cx);
-                view.rev.is_none()
-                    && view.repo.root() == self.repo.root()
-                    && view.unsaved_in(path, cx).is_some()
-            })
+        (views(cx).iter().filter(|view| view.entity_id() != this)).any(|view| {
+            let view = view.read(cx);
+            view.rev.is_none()
+                && view.repo.root() == self.repo.root()
+                && view.unsaved_in(path, cx).is_some()
+        })
     }
 
     /// Gives each lone `\n` of the editor's text, `typed`, its `\r`, as [`keep_crlf`] wrote the
@@ -3099,26 +3103,6 @@ pub fn offset_at(text: &str, line: usize, column: usize) -> usize {
             .char_indices()
             .nth(column)
             .map_or(end, |(i, _)| i)
-}
-
-/// `text` with the line breaks of `saved`: when every `\n` there follows a `\r`, each lone `\n`
-/// of `text`, as Enter types one, becomes `\r\n`. A file with mixed endings, or none, is left as
-/// typed.
-fn keep_crlf(saved: &str, text: String) -> String {
-    let crlf = saved.matches("\r\n").count();
-    if crlf == 0 || crlf != saved.matches('\n').count() {
-        return text;
-    }
-    let mut kept = String::with_capacity(text.len());
-    let mut previous = None;
-    for c in text.chars() {
-        if c == '\n' && previous != Some('\r') {
-            kept.push('\r');
-        }
-        kept.push(c);
-        previous = Some(c);
-    }
-    kept
 }
 
 /// Puts `editor`'s cursor at `at` without moving the focus, which
@@ -3791,17 +3775,7 @@ pub fn open_choices(
 
 #[cfg(test)]
 mod tests {
-    use super::{Path, PathBuf, block_char, keep_crlf, path_of, uri};
-
-    #[test]
-    fn crlf_files_keep_their_line_breaks() {
-        let kept = |saved: &str, text: &str| keep_crlf(saved, text.to_owned());
-        assert_eq!(kept("a\r\nb\r\n", "a\r\nx\nb\r\n"), "a\r\nx\r\nb\r\n");
-        assert_eq!(kept("a\r\n", "\n\n"), "\r\n\r\n");
-        assert_eq!(kept("a\nb\n", "a\nx\nb\n"), "a\nx\nb\n", "LF stays");
-        assert_eq!(kept("a\r\nb\n", "a\nb\n"), "a\nb\n", "mixed is left alone");
-        assert_eq!(kept("a", "a\nb"), "a\nb", "no line break to follow");
-    }
+    use super::{Path, PathBuf, block_char, path_of, uri};
 
     #[test]
     fn uris_keep_any_path() {

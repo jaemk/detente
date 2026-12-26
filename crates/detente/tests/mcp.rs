@@ -122,8 +122,8 @@ fn tools_drive_the_app() {
         dir: dir.clone(),
     };
     let seen = seen.lock().unwrap();
-    let left = Cmd::LeftWindow { dir: dir.clone() };
-    assert_eq!(seen[0].command, left);
+    let asks = |command: &Cmd| matches!(command, Cmd::LeftWindow { dir: of, .. } if *of == dir);
+    assert!(asks(&seen[0].command), "{:?}", seen[0].command);
     let targets: Vec<Target> = seen.iter().map(|r| r.target).collect();
     let own = Target::Window(4);
     assert_eq!(targets, [Target::Focused, Target::New, own, own, own]);

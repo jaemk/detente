@@ -3,6 +3,7 @@
 //! window.
 
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use detente_core::command::{self, Answer, Direction, Layout, Lines, Owner, Style, ViewInfo};
 use detente_core::git::Repo;
@@ -503,7 +504,7 @@ pub struct Workspace {
     /// The menus along the window's top, where the platform has no menu bar.
     pub menu_bar: Option<Entity<MenuBar>>,
     /// When the user last pressed a key or button in the window.
-    pub(crate) last_input: Option<std::time::Instant>,
+    pub(crate) last_input: Option<Instant>,
     /// Whether an agent's command is running with its moves held (WORKSP-7).
     pub(crate) holding: bool,
     /// Set when a held command moved the focus anyway, since what had it went away: the focus
@@ -544,9 +545,9 @@ pub enum Link {
     Connection(u64),
     /// A named session (AGENT-10), whose window outlives each connection.
     Named,
-    /// The session ended (disconnected): its connection closed, or the named session was
+    /// The session ended (disconnected) at `at`: its connection closed, or the named session was
     /// ended. Its next command takes the window back.
-    Ended { named: bool },
+    Ended { named: bool, at: Instant },
 }
 
 impl AgentSession {
@@ -566,20 +567,23 @@ impl AgentSession {
 
     /// Whether this is named session `name`'s hold, whether or not it ended.
     pub fn is_named(&self, name: &str) -> bool {
-        self.name == name && matches!(self.link, Link::Named | Link::Ended { named: true })
+        self.name == name && matches!(self.link, Link::Named | Link::Ended { named: true, .. })
     }
 
-    /// Whether an MCP session called `name`, whose agent worked in `dir`, left the window
-    /// (AGENT-1).
-    pub(crate) fn left_by(&self, name: &str, dir: &std::path::Path) -> bool {
+    /// Whether the window is one that an MCP session called `name`, whose agent worked in `dir`,
+    /// left before another one of these started, `running` ago (AGENT-1): one that ran beside it
+    /// is no later process of the session.
+    pub(crate) fn left_to(&self, name: &str, dir: &std::path::Path, running: Duration) -> bool {
+        // A client starts the next process while the app has yet to see that the last one ended.
+        const SEEN: Duration = Duration::from_secs(1);
         self.name == name
             && self.dir.as_deref() == Some(dir)
-            && self.link == Link::Ended { named: false }
+            && matches!(self.link, Link::Ended { named: false, at } if at.elapsed() + SEEN >= running)
     }
 
     /// That the session ended and what takes its window back, once it did.
     pub fn disconnected(&self) -> Option<String> {
-        let Link::Ended { named } = self.link else {
+        let Link::Ended { named, .. } = self.link else {
             return None;
         };
         let back = match &self.dir {
@@ -733,8 +737,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let held = self.session.clone().filter(|held| held.name == name);
-        let mut session =
-            held.unwrap_or_else(|| AgentSession::new(name, Link::Ended { named: false }));
+        let mut session = held.unwrap_or_else(|| {
+            let (named, at) = (false, Instant::now());
+            AgentSession::new(name, Link::Ended { named, at })
+        });
         if let Some(label) = label {
             session.label = label;
         }
@@ -779,7 +785,8 @@ impl Workspace {
 
     fn end_session(&mut self, named: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(session) = &mut self.session {
-            session.link = Link::Ended { named };
+            let at = Instant::now();
+            session.link = Link::Ended { named, at };
             self.refresh_title(window, cx);
             cx.notify();
             cx.refresh_windows();

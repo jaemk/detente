@@ -153,6 +153,17 @@ impl Repo {
         self.numstat(&[], patch)
     }
 
+    /// The files `patch` changes, each by the name it gets and the one it had.
+    pub fn patch_names(&self, patch: &str) -> Result<Vec<(PathBuf, PathBuf)>, Error> {
+        // Read in reverse, a renamed file goes by its old name.
+        let mut old = self.numstat(&["--reverse"], patch)?;
+        // Newer git lists them last first.
+        if self.numstat(&["--reverse"], ORDER)?.first() == Some(&PathBuf::from("b")) {
+            old.reverse();
+        }
+        Ok(self.patch_paths(patch)?.into_iter().zip(old).collect())
+    }
+
     /// The paths `git apply --numstat` lists for `patch`.
     fn numstat(&self, options: &[&str], patch: &str) -> Result<Vec<PathBuf>, Error> {
         let out = self.git_apply(&[&["--numstat", "-z"], options].concat(), &[], patch)?;
@@ -176,15 +187,9 @@ impl Repo {
     /// Fails, changing nothing, when they do not apply in reverse, as when a file it changed was
     /// edited since.
     pub fn revert_patch(&self, patch: &str, only: Option<&[PathBuf]>) -> Result<(), Error> {
-        // Read in reverse, a renamed file goes by its old name.
         let only = match only {
             Some(only) => {
-                let mut old = self.numstat(&["--reverse"], patch)?;
-                // Newer git lists them last first.
-                if self.numstat(&["--reverse"], ORDER)?.first() == Some(&PathBuf::from("b")) {
-                    old.reverse();
-                }
-                let named = self.patch_paths(patch)?.into_iter().zip(old);
+                let named = self.patch_names(patch)?.into_iter();
                 let chosen = named.filter(|(new, _)| only.contains(new));
                 Some(chosen.map(|(_, old)| old).collect::<Vec<_>>())
             }
@@ -353,6 +358,10 @@ rename to new.txt
 ";
 
         assert_eq!(repo.patch_paths(patch).unwrap(), [PathBuf::from("new.txt")]);
+        assert_eq!(
+            repo.patch_names(patch).unwrap(),
+            [("new.txt".into(), "old name.txt".into())]
+        );
         let (base, proposed) = repo.patch_trees(patch).unwrap();
         assert_eq!(
             git(d, &["show", &format!("{base}:old name.txt")]),
