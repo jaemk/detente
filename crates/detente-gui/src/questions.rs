@@ -202,7 +202,9 @@ impl Workspace {
         if let Some(view) = shown
             && self.tabs().any(|t| t.id == view)
         {
-            return self.focus_view(Some(view), None, window, cx);
+            return self.keep_box(false, window, cx, |this, window, cx| {
+                this.focus_view(Some(view), None, window, cx)
+            });
         }
         let asked = self.next_show();
         let reading = cx.background_spawn(async move {
@@ -219,16 +221,11 @@ impl Workspace {
                     return;
                 }
                 let shown = read.and_then(|(repo, base, proposed, read)| {
-                    let view = this.open_diff_read(
-                        repo,
-                        None,
-                        base,
-                        Some(proposed),
-                        Some(read),
-                        None,
-                        window,
-                        cx,
-                    )?;
+                    // The user may be writing the answer meanwhile.
+                    let view = this.keep_box(false, window, cx, |this, window, cx| {
+                        let (rev, read) = (Some(proposed), Some(read));
+                        this.open_diff_read(repo, None, base, rev, read, None, window, cx)
+                    })?;
                     this.keep_option_view(id, index, label, view, cx)
                 });
                 if let Err(error) = shown {
@@ -393,7 +390,7 @@ impl Workspace {
                 }
                 patch(this, window, cx);
             }),
-            None => self.keep_box(false, window, cx, patch),
+            None => patch(self, window, cx),
         }
         cx.notify();
         Ok(())
