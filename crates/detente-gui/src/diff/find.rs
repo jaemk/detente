@@ -52,6 +52,11 @@ impl FindState {
                     // As one types, the first match from the cursor on.
                     this.find_step(0, window, cx);
                 }
+                // Vim's enter takes the match shown, which `n` goes on from.
+                InputEvent::PressEnter { .. } if crate::settings::settings(cx).vim => {
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }
                 // shift-enter is bound to the previous.
                 InputEvent::PressEnter { .. } => this.find_step(1, window, cx),
                 _ => {}
@@ -283,6 +288,21 @@ impl DiffView {
         }
         let wrapped = if by < 0 { count - 1 } else { 0 };
         self.go_to_match(ahead.unwrap_or(wrapped), window, cx);
+    }
+
+    /// Has the find bar look for `text`, and goes to the match after the cursor's place (`by` 1)
+    /// or before it (-1), the rows keeping the keys.
+    pub(super) fn find_text(
+        &mut self,
+        text: &str,
+        by: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.find.open = true;
+        (self.find.input).update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
+        self.find_matches(cx);
+        self.find_step(by, window, cx);
     }
 
     /// Takes the step into the file now shown, when one was waiting for it.

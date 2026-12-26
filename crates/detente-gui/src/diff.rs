@@ -58,6 +58,7 @@ mod flow;
 mod glance;
 mod images;
 mod local_viewed;
+mod motions;
 mod moved;
 mod opening;
 mod outbox;
@@ -562,6 +563,8 @@ pub struct DiffView {
     columns: Option<(usize, usize)>,
     /// The byte of the cursor row's line the caret is at, once a click or a key placed it.
     caret: Option<usize>,
+    /// What was typed of a vim command.
+    typed: motions::Typed,
     /// Where the mouse button went down, while it is down.
     press: Option<Press>,
     /// Whether the mouse moved to other text since its button went down.
@@ -1087,6 +1090,7 @@ impl DiffView {
             anchor: None,
             columns: None,
             caret: None,
+            typed: Default::default(),
             press: None,
             dragged: false,
             marks: Vec::new(),
@@ -1139,6 +1143,7 @@ impl DiffView {
         view.find_moves(cx);
         view.find_owners(cx);
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
+        Self::watch_count(cx).detach();
         cx.on_release(|this: &mut Self, cx| {
             this.release_images(|_| false, cx);
             this.stop_pull_server(cx);
@@ -2286,9 +2291,11 @@ impl DiffView {
     }
 
     /// Moves the cursor to row `row` (the last when past it) and scrolls to it, clearing the
-    /// selection.
+    /// selection, or with vim's `V` extending it.
     fn move_to(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.anchor = None;
+        if !self.selecting() {
+            self.anchor = None;
+        }
         self.columns = None;
         self.place_cursor(row, window, cx);
     }
@@ -2312,7 +2319,8 @@ impl DiffView {
         let to = self.step(by);
         let last = self.diff.rows.len().saturating_sub(1);
         // Past the file's end, on into the next file when they are in one scroll.
-        if self.all.is_some() && by != 0 && to.min(last) == self.cursor {
+        let stays = to.min(last) == self.cursor;
+        if self.all.is_some() && by != 0 && stays && !self.selecting() {
             return self.step_file_to(by.signum(), by < 0, window, cx);
         }
         self.move_to(to, window, cx);
@@ -2523,6 +2531,7 @@ impl DiffView {
 
     /// Clears the selection and the caret.
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.typed.lines = false;
         self.caret = None;
         self.anchor = None;
         self.columns = None;
@@ -2563,6 +2572,8 @@ impl DiffView {
         };
         match hunks.into_iter().find(|&h| h > at) {
             Some(row) => self.jump_to(self.change_from(row), window, cx),
+            // The rows selected are of one file.
+            None if self.selecting() => {}
             None => self.step_file(1, window, cx),
         }
     }
@@ -2577,6 +2588,7 @@ impl DiffView {
         };
         match hunks.into_iter().rfind(|&h| h < at) {
             Some(row) => self.jump_to(self.change_from(row), window, cx),
+            None if self.selecting() => {}
             None => self.step_file_to(-1, true, window, cx),
         }
     }
@@ -3677,6 +3689,7 @@ impl DiffView {
             // The click ends a drag that selected text.
             return;
         }
+        self.typed.lines = false;
         if event.modifiers().shift {
             self.extend_to(row, window, cx)
         } else {
@@ -5001,34 +5014,45 @@ impl Render for DiffView {
             .children(header)
             .child(h_flex().flex_1().min_h_0().w_full().child(diff))
             .children(said)
-            .on_action(cx.listener(|this, _: &LineDown, window, cx| this.move_by(1, window, cx)))
-            .on_action(cx.listener(|this, _: &LineUp, window, cx| this.move_by(-1, window, cx)))
+            .map(|d| Self::with_motions(d, cx))
+            .on_action(cx.listener(|this, _: &LineDown, window, cx| {
+                let by = this.times() as isize;
+                this.move_by(by, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &LineUp, window, cx| {
+                let by = this.times() as isize;
+                this.move_by(-by, window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &PageDown, window, cx| {
                     this.move_by(PAGE as isize, window, cx)
                 }),
             )
             .on_action(cx.listener(|this, _: &crate::vim::FileStart, window, cx| {
-                this.move_to(0, window, cx)
+                this.go_to_end(false, window, cx)
             }))
             .on_action(cx.listener(|this, _: &crate::vim::FileEnd, window, cx| {
-                this.move_to(usize::MAX, window, cx)
+                this.go_to_end(true, window, cx)
             }))
             .on_action(cx.listener(|this, _: &PageUp, window, cx| {
                 this.move_by(-(PAGE as isize), window, cx)
             }))
-            .on_action(cx.listener(|this, _: &NextChange, window, cx| this.next_change(window, cx)))
+            .on_action(cx.listener(|this, _: &NextChange, window, cx| {
+                for _ in 0..this.times() {
+                    this.next_change(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &crate::NextProblem, window, cx| {
                 this.step_problem(true, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::PreviousProblem, window, cx| {
                 this.step_problem(false, window, cx);
             }))
-            .on_action(
-                cx.listener(|this, _: &PreviousChange, window, cx| {
-                    this.previous_change(window, cx)
-                }),
-            )
+            .on_action(cx.listener(|this, _: &PreviousChange, window, cx| {
+                for _ in 0..this.times() {
+                    this.previous_change(window, cx);
+                }
+            }))
             // Off in the menu where there is no commit to go to.
             .when(self.pull.is_some() || self.own_commit().is_some(), |d| {
                 d.on_action(cx.listener(|this, _: &crate::NextCommit, window, cx| {
@@ -5266,10 +5290,14 @@ impl Render for DiffView {
                     this.toggle_whitespace(window, cx)
                 }),
             )
-            .on_action(
-                cx.listener(|this, _: &ExtendDown, window, cx| this.extend_by(1, window, cx)),
-            )
-            .on_action(cx.listener(|this, _: &ExtendUp, window, cx| this.extend_by(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &ExtendDown, window, cx| {
+                let by = this.times() as isize;
+                this.extend_by(by, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ExtendUp, window, cx| {
+                let by = this.times() as isize;
+                this.extend_by(-by, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &NewComment, window, cx| {
                 let result = this.open_draft(window, cx);
                 this.report(result, cx);

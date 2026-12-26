@@ -221,18 +221,25 @@ While the diff has the keys, not its filter or a comment box:
 | Keys | Does |
 |------|------|
 | `j k`, `h l` | move a row, or the caret in it |
-| `J K` | extend the selection |
+| `w b`, `0 ^ $` | the caret to the next word or the one before, the row's start, first non-blank, or end |
+| `{ }` | previous and next empty row |
+| `V`, `J K` | select rows: as the cursor moves, or by one |
 | `ctrl-d ctrl-u`, `ctrl-f ctrl-b` | page down and up |
-| `gg G` | first and last row |
+| `ctrl-e ctrl-y`, `zt zz zb` | scroll by a row, or the cursor's row to the top, middle, or bottom |
+| `H M L` | the first, middle, or last row in view |
+| `gg G` | first and last row, or the count's line of the new version |
 | `] c`, `[ c` | next and previous change |
 | `] m`, `[ m` | next and previous changed declaration |
 | `] f`, `[ f` | next and previous file |
 | `] t`, `[ t` | next and previous unresolved thread of a pull request |
 | `] d`, `[ d` | next and previous error or warning |
 | `] q`, `[ q`, `] a`, `[ a` | through the places last listed, and the agent's activity |
-| `/`, `n N` | find in the file, next and previous match |
+| `/`, `n N` | find in the file, next and previous match; enter in the find bar gives the rows the keys again |
+| `* #` | find the word at the caret, forward and backward |
 | `gd` | go to definition |
-| `y` | copy the selected rows |
+| `y` | copy the selected rows, or the cursor's |
+
+`j k J K { } w b`, `] c [ c`, and the scrolling and screen keys take a count (`12j`). `v` stays the key that marks a file viewed: `V` selects.
 
 The [keys of a diff](views.md#move-through-a-diff) without vim mode (`space`, `v`, `x`, `c`, ...) work too, and so does `ctrl-w`.
 

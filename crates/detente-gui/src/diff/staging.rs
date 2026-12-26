@@ -498,6 +498,7 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        self.typed.lines = false;
         let file = self.shown_changes()?;
         if self.staged(self.selected) == Staged::Conflict {
             return Err("it has a conflict: resolve it first".into());
@@ -618,6 +619,7 @@ impl DiffView {
 
     /// Asks whether to discard the selected changed lines, or the change the cursor is in.
     pub fn ask_discard_lines(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        self.typed.lines = false;
         let lines = Discard::Lines(
             self.shown_changes()?,
             self.chosen_lines()?,

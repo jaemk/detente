@@ -9,7 +9,7 @@ use detente_gui::code::CodeView;
 use detente_gui::diff::DiffView;
 use detente_gui::instance::{self, Instance};
 use detente_gui::workspace::{View, Workspace};
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, Focusable as _, TestAppContext, VisualTestContext};
 
 fn git(dir: &Path, args: &[&str]) -> bool {
     let done = std::process::Command::new("git")
@@ -21,6 +21,15 @@ fn git(dir: &Path, args: &[&str]) -> bool {
         .output()
         .unwrap();
     done.status.success()
+}
+
+/// Lines `1` to `n`, a word before each, with one empty line after every fifth.
+fn lines(n: usize) -> String {
+    let line = |i| match i % 5 {
+        0 => format!("line {i} end\n\n"),
+        _ => format!("line {i} end\n"),
+    };
+    (1..=n).map(line).collect()
 }
 
 /// A window on `a.rs` of a repository with `a.rs`, `b.rs`, `README.md`, and `src/lib.rs`.
@@ -399,6 +408,159 @@ fn escape_dismisses_a_notice(cx: &mut TestAppContext) {
     assert_eq!(s.notice(), None);
 }
 
+/// The diff of `a.rs`, with 40 lines more than what is committed.
+fn changed<'a>(cx: &'a mut TestAppContext, settings: &str) -> Shown<'a> {
+    let mut s = shown(cx, settings);
+    std::fs::write(
+        s.dir.path().join("a.rs"),
+        format!("one 2\nthree\n{}", lines(40)),
+    )
+    .unwrap();
+    s.vcx.dispatch_action(detente_gui::ShowChanges);
+    s.vcx.run_until_parked();
+    let diff = s.diff();
+    s.vcx.update(|window, cx| {
+        let focus = diff.focus_handle(cx);
+        window.focus(&focus, cx);
+    });
+    s.vcx.run_until_parked();
+    s
+}
+
+impl Shown<'_> {
+    /// The text of the diff's row the cursor is on.
+    fn row(&mut self) -> String {
+        let diff = self.diff();
+        self.vcx.update(|_, cx| {
+            let diff = diff.read(cx);
+            diff.rows_text(diff.selected_rows()).trim_end().to_owned()
+        })
+    }
+
+    fn selected(&mut self) -> Vec<String> {
+        let diff = self.diff();
+        self.vcx.update(|_, cx| {
+            let (_, _, text) = diff.read(cx).selection();
+            text.lines().map(str::to_owned).collect()
+        })
+    }
+}
+
+#[gpui::test]
+fn a_diff_takes_counts_and_vim_s_motions(cx: &mut TestAppContext) {
+    let mut s = changed(cx, VIM);
+    s.keys("g g");
+    assert_eq!(s.row(), "one two");
+    s.keys("3 j");
+    assert_eq!(s.row(), "line 1 end");
+    s.keys("2 k");
+    assert_eq!(s.row(), "one 2");
+    // A count is of the next command only.
+    s.keys("3 shift-j escape j");
+    assert_eq!(s.row(), "line 3 end");
+    s.keys("7 l j");
+    assert_eq!(s.row(), "line 4 end");
+    s.keys("}");
+    assert_eq!(s.row(), "");
+    s.keys("2 }");
+    s.keys("k");
+    assert_eq!(s.row(), "line 15 end");
+    s.keys("{ {");
+    s.keys("j");
+    assert_eq!(s.row(), "line 6 end");
+    // The line of the new version.
+    s.keys("4 shift-g");
+    assert_eq!(s.row(), "line 2 end");
+    s.keys("1 0 j k");
+    assert_eq!(s.row(), "line 10 end");
+    s.keys("shift-g");
+    let last = s.row();
+    s.keys("9 9 j");
+    assert_eq!(s.row(), last);
+}
+
+#[gpui::test]
+fn a_diff_s_lines_are_selected_and_copied(cx: &mut TestAppContext) {
+    let mut s = changed(cx, VIM);
+    s.keys("g g 3 j shift-v 2 j");
+    assert_eq!(s.selected(), ["line 1 end", "line 2 end", "line 3 end"]);
+    s.keys("k y");
+    let copied = s.vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("line 1 end\nline 2 end\n"));
+    // It is over, at its first line.
+    assert_eq!((s.selected(), s.row()), (vec![], "line 1 end".into()));
+    s.keys("shift-v j shift-v j");
+    assert_eq!((s.selected(), s.row()), (vec![], "line 3 end".into()));
+    s.keys("shift-v } escape j");
+    assert_eq!((s.selected(), s.row()), (vec![], "line 6 end".into()));
+}
+
+#[gpui::test]
+fn the_words_of_a_diff_are_gone_through_and_found(cx: &mut TestAppContext) {
+    let mut s = changed(cx, VIM);
+    let place = |s: &mut Shown| {
+        let diff = s.diff();
+        (s.vcx).update(|_, cx| {
+            diff.read(cx)
+                .caret()
+                .map(|(line, at)| line[at..].to_owned())
+        })
+    };
+    s.keys("g g 0 w");
+    assert_eq!(place(&mut s).as_deref(), Some("two"));
+    s.keys("w");
+    assert_eq!(
+        (s.row(), place(&mut s).unwrap()),
+        ("one 2".into(), "one 2".into())
+    );
+    s.keys("b");
+    assert_eq!(
+        (s.row(), place(&mut s).unwrap()),
+        ("one two".into(), "two".into())
+    );
+    s.keys("$");
+    assert_eq!(place(&mut s).as_deref(), Some("o"));
+    s.keys("4 shift-g 0 w *");
+    assert_eq!(s.row(), "line 12 end");
+    s.keys("shift-n shift-n");
+    assert_eq!(s.row(), "one 2");
+    s.keys("4 shift-g");
+    s.keys("0 *");
+    assert_eq!(s.row(), "line 3 end");
+    s.keys("# #");
+    assert_eq!(s.row(), "line 1 end");
+}
+
+#[gpui::test]
+fn enter_takes_the_match_of_a_diff_s_search(cx: &mut TestAppContext) {
+    let mut s = changed(cx, VIM);
+    s.keys("g g /");
+    s.enter("line");
+    assert_eq!(s.row(), "line 1 end");
+    s.keys("n n");
+    assert_eq!(s.row(), "line 3 end");
+    s.keys("shift-n");
+    assert_eq!(s.row(), "line 2 end");
+}
+
+#[gpui::test]
+fn without_vim_enter_goes_on_to_the_next_match(cx: &mut TestAppContext) {
+    let mut s = changed(cx, "");
+    s.keys("secondary-f");
+    s.enter("line");
+    s.keys("enter");
+    assert_eq!(s.row(), "line 3 end");
+}
+
+#[gpui::test]
+fn going_back_leaves_a_diff(cx: &mut TestAppContext) {
+    let mut s = changed(cx, VIM);
+    s.keys("ctrl-o");
+    assert_eq!(s.at().0, "a.rs");
+    s.keys("ctrl-i");
+    s.diff();
+}
+
 #[gpui::test]
 fn the_commit_graph_is_walked_and_searched(cx: &mut TestAppContext) {
     let mut s = shown(cx, VIM);
@@ -497,6 +659,11 @@ fn u_takes_back_the_last_choice_in_a_conflict(cx: &mut TestAppContext) {
     assert_eq!(open(&mut s), 1);
     s.keys("u");
     assert_eq!(open(&mut s), 2);
+    // Enter gives a search's keys back.
+    s.keys("/");
+    s.enter("theirs");
+    s.keys("n c o");
+    assert_eq!(open(&mut s), 1);
 }
 
 #[gpui::test]

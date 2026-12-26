@@ -574,7 +574,34 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `] a` | `NextActivity` | Go to the next entry of the activity list. |
 | `[ a` | `PreviousActivity` | Go to the previous entry of the activity list. |
 | `g d` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision. |
-| `y` | `CopyRows` | Copy a diff's selected rows, or the cursor's row, to the clipboard. |
+| `y` | `vim::Yank` | Copy the selection, or the cursor's line, to the clipboard (`y` in a visual mode, `yy` otherwise). |
+| `shift-v` | `vim::VisualLine` | Select whole lines from the cursor's as it moves, or stop selecting (`V`). |
+| `w` | `vim::NextWord` | Move to the next word's start (`w`). |
+| `b` | `vim::PreviousWord` | Move to the previous word's start (`b`). |
+| `0` | `vim::LineStart` | Move to the line's start, or add a 0 to the count (`0`). |
+| `^` | `vim::FirstNonBlank` | Move to the line's first character that is not blank (`^`). |
+| `$` | `vim::LineEnd` | Move to the line's end (`$`). |
+| `}` | `vim::ParagraphForward` | Move to the next empty line (`}`). |
+| `{` | `vim::ParagraphBack` | Move to the previous empty line (`{`). |
+| `*` | `vim::SearchWord` | Search for the word at the cursor (`*`). |
+| `#` | `vim::SearchWordBackward` | Search backward for the word at the cursor (`#`). |
+| `ctrl-e` | `vim::ScrollDown` | Scroll the view down a line, or the count's, keeping the cursor unless it would leave the view (`ctrl-e`). |
+| `ctrl-y` | `vim::ScrollUp` | Scroll the view up a line, or the count's, the same way (`ctrl-y`). |
+| `z z` | `vim::ScrollCursorCenter` | Scroll the cursor's line to the middle of the view (`zz`). |
+| `z t` | `vim::ScrollCursorTop` | Scroll the cursor's line to the top of the view (`zt`). |
+| `z b` | `vim::ScrollCursorBottom` | Scroll the cursor's line to the bottom of the view (`zb`). |
+| `shift-h` | `vim::ScreenTop` | The first line in view, or the count's from it (`H`). |
+| `shift-m` | `vim::ScreenMiddle` | The middle line in view (`M`). |
+| `shift-l` | `vim::ScreenBottom` | The last line in view, or the count's before it (`L`). |
+| `1` | `vim::Count1` | Start or extend the count of the next motion (`1` to `9`). |
+| `2` | `vim::Count2` | 2, in a count. |
+| `3` | `vim::Count3` | 3, in a count. |
+| `4` | `vim::Count4` | 4, in a count. |
+| `5` | `vim::Count5` | 5, in a count. |
+| `6` | `vim::Count6` | 6, in a count. |
+| `7` | `vim::Count7` | 7, in a count. |
+| `8` | `vim::Count8` | 8, in a count. |
+| `9` | `vim::Count9` | 9, in a count. |
 | `/` | `FindInDiff` | Find text in the shown file of a diff, filling each match. |
 | `n` | `FindNext` | Go to the next match of what was found last in the shown file or diff, wrapping. |
 | `shift-n` | `FindPrevious` | Go to the previous match of what was found last in the shown file or diff, wrapping. |

@@ -1050,9 +1050,17 @@ else put it there since; `"` and a letter pick another for the next command: `a`
 
 Diff views take vim's keys too, while the view itself has the focus (not its filter or a
 comment box): `j k` move a row, `h l` the caret, `J K` extend the selection, `ctrl-d ctrl-u` a
-page, `gg G` to the first and last row, `]c [c` to the next and previous change, `]f [f` to the
-next and previous file, `]d [d` through the problems, `]a [a` through the activity, `gd` to the definition, and `y` copies the
-selected rows. Their key context is `VimDiff` beside `Diff`.
+page, `gg G` to the first and last row, or `G` with a count to that line of the new version, `]c [c` to the next and
+previous change, `]f [f` to the next and previous file, `]d [d` through the problems, `]a [a` through the activity, `gd` to the
+definition, and `y` copies the selected rows, or the cursor's. `w b 0 ^ $` move the caret, over the rows' ends too for the first two,
+`{ }` go to the empty rows, `* #` find the caret's word, `V` selects rows as the cursor moves until it, escape, or `y`, and
+`ctrl-e ctrl-y`, `zz zt zb`, and `H M L` are as in a file. Counts go with those that move, select, and scroll by rows
+(`crates/detente-gui/src/diff/motions.rs`). `v` still marks a file viewed. Enter in the find bar gives the rows the keys, for
+`n` and `N`. Their key context is `VimDiff` beside `Diff`.
+
+The commit graph and a rebase's page (GITOPS-8) have the `VimList` context while the list has the keys: `j k`, `gg G`, and
+`ctrl-d ctrl-u` move, `/` searches the commits, and `J K` move a commit of the rebase. In the file tree (WORKSP-13)
+`ctrl-d` and `ctrl-u` move half a page and `/` opens the search everywhere. Tests in `crates/detente-gui/tests/vim.rs`.
 
 Searches and marks are motions for an operator too: `d/text` deletes up to what the search
 finds, and `d'a` the lines to mark `a` (`crates/detente-gui/tests/code.rs`). The conflict view

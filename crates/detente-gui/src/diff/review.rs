@@ -374,6 +374,7 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         self.check_takes_comments()?;
+        self.typed.lines = false;
         if self.diff.rows.is_empty() {
             return Err("no lines to comment on".into());
         }

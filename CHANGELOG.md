@@ -183,6 +183,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   opens it again too.
 - `escape` dismisses what the bar at the window's foot says when nothing else takes it.
 - `shift-f10` opens the menu of the commit chosen in the commit graph.
+- In vim mode diffs take counts (`12j`, `3]c`), `V` to select rows, `w b 0 ^ $`, `{ }`, `* #`, `ctrl-e ctrl-y`,
+  `zz zt zb`, and `H M L`, and `G` with a count goes to that line of the new version. The commit graph and the page of
+  a rebase take `j k`, `gg G`, `ctrl-d ctrl-u`, and `/`, and the latter `J K` to move a commit.
 - Vim's `gf`, `ZZ`, `ZQ`, and `ctrl-^`, and `ctrl-w` with `h j k l` or an arrow, which goes to the pane on that side and
   from the leftmost to the file tree.
 - Vim's ex commands `:y`, `:>`, `:<`, `:j`, `:u`, `:red`, `:bn`, `:bp`, `:bd`, and `:s` alone, `:d` and `:y` with a
@@ -395,6 +398,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Vim's registers, macros, last change, last search, and uppercase marks are the same in every file and window.
 - Vim's `:sp` and `:vs` without a file, and `ctrl-w` with `s` or `v`, show the file in both panes. They moved its tab.
 - `u` in the conflict view with vim mode takes back the last choice, as `secondary-z` does. It reopened the conflict.
+- `enter` in the find bar of a diff or the conflict view with vim mode gives the keys back, for `n` and `N`.
 
 ### Fixed
 

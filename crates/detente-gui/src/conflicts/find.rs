@@ -67,6 +67,11 @@ impl FindState {
             match event {
                 // As one types, the first match from the current conflict on.
                 InputEvent::Change => this.find_step(0, window, cx),
+                // Vim's enter takes the match shown, which `n` goes on from.
+                InputEvent::PressEnter { .. } if crate::settings::settings(cx).vim => {
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }
                 // shift-enter is bound to the previous.
                 InputEvent::PressEnter { .. } => this.find_step(1, window, cx),
                 _ => {}
