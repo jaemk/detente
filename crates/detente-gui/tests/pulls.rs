@@ -2852,10 +2852,16 @@ fn checks_that_finish_in_the_background_are_notified(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
-    // GitHub cannot be reached: a read again shows as a failed refresh.
+    // GitHub takes what is written and answers nothing else: a read again shows as a failed
+    // refresh.
     cx.update(|cx| {
         cx.set_global(GitHub(Arc::new(move |_: &str| {
-            Ok(Client::new(Box::new(|_: Value| Err("offline".into()))))
+            Ok(Client::new(Box::new(|body: Value| {
+                match body["query"].as_str().unwrap().contains("mutation") {
+                    true => Ok(json!({"data": {}})),
+                    false => Err("offline".into()),
+                }
+            })))
         })))
     });
     let dir = tempfile::tempdir().unwrap();

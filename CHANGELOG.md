@@ -332,6 +332,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Posting a comment took the keys from what the user went on to type in, and left the comment in the box
   when that had moved to other lines, to be posted twice.
 - What was written and not sent when detente quit is said to be back again: the note was wiped at once.
+- Why a merge, a review, or another change of a pull request failed stays in its header until it is dismissed
+  or the next one. It went when the pull request was read again by itself, which could be at once.
+- A pull request is read again after a push from here also when it was being read as the push ended.
 - Saving an issue's title no longer undoes an edit made to its description on GitHub meanwhile, nor closes
   the boxes over what was typed while it was sent.
 - Re-run failed starts the other runs when GitHub refuses one, as too old.

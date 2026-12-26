@@ -3,14 +3,15 @@
 
 use std::path::Path;
 use std::process::Command as Process;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use detente_core::command::{Command, Request, Target};
 use detente_core::diff::Row;
 use detente_core::github::{
-    Client, Event, MergeMethod, MergeState, PullFile, PullRequest, PullState, Repository,
-    RestMethod, ReviewComment, ReviewThread, Side, TimelineItem, Viewed,
+    Client, Event, MergeMethod, MergeState, PullFile, PullRequest, PullState, PullStatus,
+    Repository, RestMethod, ReviewComment, ReviewThread, Side, TimelineItem, Viewed,
 };
 use detente_gui::diff::{DiffView, Finish, GitHub, PeopleChange, PullAction, Read};
 use detente_gui::instance::{self, Instance};
@@ -413,10 +414,9 @@ fn a_review_started_elsewhere_is_found_and_not_submitted_unseen(cx: &mut TestApp
             d.pull = Some(pull.clone());
         })
     });
-    // It is read again now that the box is closed.
-    vcx.run_until_parked();
 
-    // A review is submitted with it only once its comments were asked for.
+    // A review is submitted with it only once its comments were asked for, as they are now that
+    // the box is closed.
     let approve = |vcx: &mut VisualTestContext| {
         vcx.update(|window, cx| {
             diff.update(cx, |d, cx| {
@@ -769,6 +769,68 @@ fn what_is_begun_while_a_pull_request_is_read_again_is_not_dropped(cx: &mut Test
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.close_draft(window, cx)));
     vcx.run_until_parked();
     assert_eq!(title(vcx), "Newer");
+}
+
+/// GitHub answers the read first, or what was done, by the seed.
+#[gpui::test(iterations = 8)]
+fn what_is_done_while_a_pull_request_is_read_is_still_said_after(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let (pull, base) = repository(dir.path());
+    let (base_oid, head) = (base.clone(), pull.head_oid.clone());
+    let refuses = Arc::new(AtomicBool::new(true));
+    let refused = refuses.clone();
+    let sent = github(cx, move |query, _| {
+        if query.contains("mutation") {
+            let refused = refused.load(Ordering::Relaxed);
+            return refused.then(|| json!({"errors": [{"message": "no"}]}));
+        }
+        Some(json!({"data": {"repository": {"pullRequest": {
+            "id": "PR_12", "number": 12, "title": "Fix", "body": "", "url": "u",
+            "state": "OPEN", "isDraft": false, "author": {"login": "them"},
+            "baseRefName": "main", "headRefName": "fix", "updatedAt": "t",
+            "baseRefOid": base_oid, "headRefOid": head, "additions": 1, "deletions": 1,
+            "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+        }}}}))
+    });
+    let (diff, vcx) = open(cx, dir.path(), pull, base);
+    let closed = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| {
+                d.refresh_asked(window, cx).unwrap();
+                d.pull_action(PullAction::Close, window, cx).unwrap();
+            })
+        });
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            assert!(!d.pr.refreshing && !d.pr.held);
+            (d.pr.sync_error.clone(), d.notice.clone())
+        })
+    };
+    assert_eq!(closed(vcx), (Some("could not close: no".into()), None));
+    refuses.store(false, Ordering::Relaxed);
+    let done = "the pull request was closed".to_owned();
+    assert_eq!(closed(vcx), (None, Some(done)));
+
+    // A change found while it is read has it read once more.
+    let reads = || sent_as(&sent, "squashMergeAllowed").len();
+    let before = reads();
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.refresh_asked(window, cx).unwrap();
+            for at in ["T1", "T2"] {
+                let status = PullStatus {
+                    updated_at: at.into(),
+                    checks_state: None,
+                    merge_state: None,
+                };
+                d.polled(status, window, cx);
+            }
+        })
+    });
+    vcx.run_until_parked();
+    assert_eq!(reads(), before + 2);
 }
 
 #[gpui::test]

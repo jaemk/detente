@@ -858,9 +858,6 @@ impl DiffView {
                         cx.emit(super::ReviewSent);
                     }
                     Err(error) => {
-                        if this.pr.held {
-                            this.read_again(window, cx);
-                        }
                         this.pr.sync_error = Some(format!("could not submit the review: {error}"))
                     }
                 }
@@ -957,13 +954,15 @@ impl DiffView {
     pub(super) fn say_done(&mut self, what: impl Into<String>, cx: &mut Context<Self>) {
         let what = what.into();
         self.notice = Some(what.clone());
-        self.notice_leaves = Some(cx.spawn(async move |this, cx| {
+        let done = what.clone();
+        let leaves = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(crate::NOTICE_LASTS).await;
             let _ = this.update(cx, |this, cx| {
-                this.notice.take_if(|notice| *notice == what);
+                this.notice.take_if(|notice| *notice == done);
                 cx.notify();
             });
-        }));
+        });
+        self.notice_leaves = Some((what, leaves));
         cx.notify();
     }
 

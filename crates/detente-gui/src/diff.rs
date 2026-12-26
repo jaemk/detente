@@ -537,8 +537,9 @@ pub struct DiffView {
     pub pr: PullViewState,
     /// Whether a reply, comment, or review is being sent.
     pub sending: bool,
-    /// Takes the notice of something done away after a while ([`DiffView::say_done`]).
-    notice_leaves: Option<Task<()>>,
+    /// The notice of something done, and what takes it away after a while
+    /// ([`DiffView::say_done`]).
+    notice_leaves: Option<(String, Task<()>)>,
     /// Where a selection of rows started; the rows from it to the cursor are selected.
     anchor: Option<usize>,
     /// When text within lines is selected rather than whole rows: the byte of the anchor

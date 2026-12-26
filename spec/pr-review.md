@@ -223,7 +223,9 @@ at once; when either of the others moves, it is read again as Refresh does,
 unless the diff is limited to some commits, a reply or new comment box is open, or a comment is
 being sent, when the header says it changed and it is read once that ends, or on Refresh
 (`DiffView::polled`). What was read while one of these began is held the same way, and so is reading it
-again after anything done to it here, whose outcome shows at once (`DiffView::read_again`). When it then has
+again after anything done to it here, whose outcome shows at once (`DiffView::read_again`). Such a read,
+which the user did not ask for, leaves what the header says failed or was done, and one wanted while
+another is under way follows it. When it then has
 other commits while a merge waits to be confirmed or the review's box is open, the question is taken
 back and the header says that commits were pushed (`DiffView::pushed`).
 
