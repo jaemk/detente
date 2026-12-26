@@ -3403,8 +3403,8 @@ impl Render for CodeView {
                     this.toggle_blame(cx);
                 }))
                 .on_action(cx.listener(
-                    |this, _: &crate::TogglePreview, _, cx| {
-                        this.toggle_preview(cx);
+                    |this, _: &crate::TogglePreview, window, cx| {
+                        this.toggle_preview(window, cx);
                     },
                 ))
             })
@@ -3439,7 +3439,7 @@ impl Render for CodeView {
                         .into_any_element(),
                 )
             })
-            .or_else(|| Some(self.draw_preview(self.preview.as_ref()?, cx)));
+            .or_else(|| Some(self.draw_preview(self.preview.as_ref()?, window, cx)));
         let shown = unreadable.is_none();
         let blame = self.blame_column(cx);
         let editor = Editor::new(&self.editor)
@@ -3741,7 +3741,9 @@ impl CodeView {
                             true => "Show Text",
                             false => "Preview",
                         })
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_preview(cx))),
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.toggle_preview(window, cx)),
+                        ),
                 )
             })
             .when(self.gone, |d| {
