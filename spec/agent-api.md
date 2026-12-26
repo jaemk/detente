@@ -73,7 +73,8 @@ suffix. Tools return the ids of the views and marks they made.
 
 ## AGENT-3 Reading
 
-- `get_layout`: panes, tabs, views (repository, revision, path), and which is focused, and the
+- `get_layout`: panes, tabs, views (repository, revision, path, and what a view `shows` that is
+  neither a file nor a diff: `conflicts`, `issue`, `settings`, `graph`, `tests`, or `run`), and which is focused, and the
   side panel: the section in front, whether it is folded to a strip, and the pull request list's
   row at the keys.
 - `get_selection`: the focused view's selection, or a given view's, with its text.
@@ -312,7 +313,9 @@ one the wand cannot merge, and one whose result the user is editing. For a file 
 text it keeps `ours` or `theirs` for the file's one conflict, 0, and stages it (CONFLI-7),
 refusing any other take. It answers with the conflict as settled and how many are open in its file
 and in all, as `mark_resolved` does without the conflict. The view goes to what was settled, unless the user is at work in its
-window (WORKSP-7). It reads the index again before each of these commands (CONFLI-1). Neither is listed in a window's activity list (`crates/detente-gui/tests/conflicts.rs`,
+window (WORKSP-7), and its tab comes to the front of its pane, but not for a command that waits
+(ARCH-6). `get_conflicts` says for each settled conflict whether the agent or the user settled it
+(`by`), and `resolve_conflict` refuses one the user settled unless given `replace`. It reads the index again before each of these commands (CONFLI-1). Neither is listed in a window's activity list (`crates/detente-gui/tests/conflicts.rs`,
 `crates/detente-core/src/mcp.rs`). `mark_resolved` marks a file resolved there as
 MarkResolved does (CONFLI-5), refused with the status when it cannot, and `step_operation`
 continues, skips, or aborts the operation as the toolbar does (GITOPS-6), skip and abort without

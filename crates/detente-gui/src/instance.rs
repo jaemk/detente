@@ -44,7 +44,17 @@ impl Global for Instance {}
 /// loop. A refused command closes the window opened for it.
 pub async fn run(
     connection: Option<u64>,
+    request: Request,
+    cx: &mut AsyncApp,
+) -> Result<Outcome, String> {
+    run_once(connection, request, true, cx).await
+}
+
+/// [`run`], bringing the view a conflict command is about to the front only when it `shows`.
+async fn run_once(
+    connection: Option<u64>,
     mut request: Request,
+    shows: bool,
     cx: &mut AsyncApp,
 ) -> Result<Outcome, String> {
     if let Command::Await { check, timeout_ms } = request.command {
@@ -105,7 +115,8 @@ pub async fn run(
     };
     if let Read::Conflicts(repo) = &read {
         let repo = repo.clone();
-        request.target = open_conflicts(repo.root(), request.target, cx).await?;
+        let shows = shows.then_some(request.session.is_some());
+        request.target = open_conflicts(repo.root(), request.target, shows, cx).await?;
         stage_conflicts(&repo, &request.command, cx).await?;
         if let Command::MarkResolved { .. } = request.command {
             read = Read::Marked(repo);
@@ -158,7 +169,8 @@ async fn settle(
     let clock = cx.background_executor().clone();
     let deadline = clock.now() + Duration::from_millis(timeout_ms);
     loop {
-        let outcome = Box::pin(run(connection, check.clone(), cx)).await?;
+        // Where the user is by now is not the awaited command's to change.
+        let outcome = Box::pin(run_once(connection, check.clone(), false, cx)).await?;
         let left = deadline.saturating_duration_since(clock.now());
         if !outcome.pending() || left.is_zero() {
             return Ok(outcome);
@@ -170,11 +182,20 @@ async fn settle(
 /// Opens a conflict tab for the repository at `root` unless one is open (AGENT-8): in
 /// the window `target` names, else in a new one, which is the target returned. An open one
 /// first takes in a change to the index made since it last checked (CONFLI-1), as the agent's
-/// own git commands make.
-async fn open_conflicts(root: &Path, target: Target, cx: &mut AsyncApp) -> Result<Target, String> {
+/// own git commands make, and with `shows` comes to the front ([`show_conflicts`]).
+async fn open_conflicts(
+    root: &Path,
+    target: Target,
+    // Whether an agent's session asks.
+    shows: Option<bool>,
+    cx: &mut AsyncApp,
+) -> Result<Target, String> {
     if let Some(view) = cx.update(|cx| crate::conflicts::view_of(root, cx)) {
         if let Some(reading) = cx.update(|cx| view.update(cx, |view, cx| view.check_index(cx))) {
             reading.await;
+        }
+        if let Some(by_agent) = shows {
+            cx.update(|cx| show_conflicts(target, &view, by_agent, cx));
         }
         return Ok(target);
     }
@@ -208,6 +229,39 @@ async fn open_conflicts(root: &Path, target: Target, cx: &mut AsyncApp) -> Resul
     })
     .map_err(|e| e.to_string())??;
     Ok(target)
+}
+
+/// Brings the tab of `view` to the front of its pane when the window `target` names has it behind
+/// another, held as other moves are ([`Workspace::moving`]).
+fn show_conflicts(
+    target: Target,
+    view: &Entity<crate::conflicts::ConflictView>,
+    by_agent: bool,
+    cx: &mut App,
+) {
+    let Target::Window(id) = target else {
+        return;
+    };
+    let Some(target) = find_window(id, cx) else {
+        return;
+    };
+    let workspace = target.workspace.clone();
+    let shown = target.handle.update(cx, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            let is = |tab: &&crate::workspace::Tab| tab.view.conflicts() == Some(view);
+            let behind = (ws.panes().into_iter())
+                .filter(|pane| !pane.tabs.get(pane.active).as_ref().is_some_and(is))
+                .find_map(|pane| pane.tabs.iter().find(is).map(|tab| tab.id));
+            if let Some(tab) = behind {
+                let _ = ws.moving(by_agent, window, cx, |ws, window, cx| {
+                    ws.focus_view(Some(tab), None, window, cx)
+                });
+            }
+        })
+    });
+    if let Err(error) = shown {
+        log::warn!("could not show the conflicts: {error}");
+    }
 }
 
 /// Stages in the open conflict view of `repo` what `command` does before it is answered, off the
@@ -1071,10 +1125,14 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             conflict,
             take,
             text,
+            replace,
             ..
         } => {
             let (repo, view) = conflict_view(read, cx)?;
             let path = within(&repo, &path)?;
+            if !replace {
+                view.read(cx).check_not_users(&path, conflict)?;
+            }
             let stay = busy_with(&view, cx);
             view.update(cx, |view, cx| {
                 view.take(&path, conflict, take, text, stay, cx)

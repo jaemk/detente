@@ -2098,6 +2098,7 @@ fn agents_keep_a_side_of_non_text_conflicts(cx: &mut TestAppContext) {
         conflict,
         take,
         text: None,
+        replace: false,
     };
     let refused = run(cx, resolve(0, Some(Take::Wand))).unwrap_err();
     assert_eq!(
@@ -2711,9 +2712,17 @@ fn run(
     cx: &mut TestAppContext,
     command: detente_core::command::Command,
 ) -> Result<detente_core::command::Outcome, String> {
+    run_in(cx, detente_core::command::Target::Focused, command)
+}
+
+fn run_in(
+    cx: &mut TestAppContext,
+    target: detente_core::command::Target,
+    command: detente_core::command::Command,
+) -> Result<detente_core::command::Outcome, String> {
     let request = detente_core::command::Request {
         id: 1,
-        target: detente_core::command::Target::Focused,
+        target,
         session: None,
         named: false,
         command,
@@ -2758,6 +2767,7 @@ fn agents_mark_files_resolved_and_end_the_operation(cx: &mut TestAppContext) {
         conflict,
         take: Some(take),
         text: None,
+        replace: false,
     };
     let mark = |path: &str| Cmd::MarkResolved {
         repo: d.to_path_buf(),
@@ -2862,6 +2872,7 @@ fn agents_are_told_of_a_file_edited_by_hand(cx: &mut TestAppContext) {
         conflict: 0,
         take: Some(Take::Ours),
         text: None,
+        replace: false,
     };
     run(cx, resolve).unwrap();
     let mark = || Cmd::MarkResolved {
@@ -2884,7 +2895,7 @@ fn agents_are_told_of_a_file_edited_by_hand(cx: &mut TestAppContext) {
 #[gpui::test]
 fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
     use detente_core::command::{
-        Command as Cmd, ConflictFile, ConflictState, Outcome, Settled, Take,
+        Command as Cmd, ConflictFile, ConflictState, Outcome, Owner, Settled, Take,
     };
 
     cx.update(detente_gui::init);
@@ -2908,6 +2919,7 @@ fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
         conflict,
         line,
         state,
+        by: (state != Settled::Open).then_some(Owner::Agent),
         ours: sides[0].into(),
         base: sides[1].into(),
         theirs: sides[2].into(),
@@ -2948,6 +2960,7 @@ fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
         conflict,
         take,
         text: text.map(Into::into),
+        replace: false,
     };
     for (command, refusal) in [
         (
@@ -3027,6 +3040,82 @@ fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
         Err("the user is editing the result of conflict 1 of file".into())
     );
     run(vcx, resolve("file", 0, Some(Take::Theirs), None)).unwrap();
+
+    // What the user settled is theirs, until the agent says that it replaces it.
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.apply_edit(window, cx);
+            v.select_region(2);
+            v.set(State::Chosen(Choice::Ours));
+        })
+    });
+    let by = |vcx: &mut VisualTestContext| match run(vcx, get()) {
+        Ok(Outcome::Conflicts { files, .. }) => files[0]
+            .conflicts
+            .iter()
+            .map(|c| (c.state, c.by))
+            .collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    let agents = (Settled::Theirs, Some(Owner::Agent));
+    assert_eq!(by(vcx), [agents, (Settled::Ours, Some(Owner::User))]);
+    let refused = run(vcx, resolve("file", 1, Some(Take::Theirs), None));
+    let why = "the user settled conflict 1 of file: ask them, then pass replace";
+    assert_eq!(refused, Err(why.into()));
+    let mut replacing = resolve("file", 1, Some(Take::Theirs), None);
+    if let Cmd::ResolveConflict { replace, .. } = &mut replacing {
+        *replace = true;
+    }
+    run(vcx, replacing).unwrap();
+    assert_eq!(by(vcx), [agents, agents]);
+}
+
+#[gpui::test]
+fn a_conflict_an_agent_settles_is_shown(cx: &mut TestAppContext) {
+    use detente_core::command::{Command as Cmd, Target};
+
+    cx.update(detente_gui::init);
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+    let get = || Cmd::GetConflicts {
+        repo: d.to_path_buf(),
+    };
+    run(cx, get()).unwrap();
+    let open = Cmd::Open {
+        repo: d.to_path_buf(),
+        path: "f".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let workspace = cx.update(|cx| cx.global::<Instance>().windows[0].workspace.clone());
+    let shown = |cx: &mut TestAppContext| workspace.read_with(cx, |ws, _| ws.shown());
+    assert_eq!(shown(cx), Some(2), "the file is in front");
+    let on = |cx: &mut TestAppContext, command: Cmd| {
+        run_in(cx, Target::Window(1), command).unwrap();
+    };
+
+    // Waiting for the user does not move their tabs.
+    let wait = Cmd::Await {
+        check: Box::new(get()),
+        timeout_ms: 0,
+    };
+    on(cx, wait);
+    assert_eq!(shown(cx), Some(2));
+    on(
+        cx,
+        Cmd::ResolveConflict {
+            repo: d.to_path_buf(),
+            path: "g".into(),
+            conflict: 0,
+            take: Some(Take::Ours),
+            text: None,
+            replace: false,
+        },
+    );
+    assert_eq!(shown(cx), Some(1));
 }
 
 #[gpui::test]
@@ -3043,6 +3132,7 @@ fn agents_leave_the_conflict_a_busy_user_is_at(cx: &mut TestAppContext) {
         conflict: 0,
         take: Some(take),
         text: None,
+        replace: false,
     };
     let mark = || Cmd::MarkResolved {
         repo: d.to_path_buf(),

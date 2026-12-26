@@ -814,6 +814,7 @@ fn layouts_split_windows_into_panes(cx: &mut TestAppContext) {
             rev: Some("HEAD".into()),
             base: None,
             agent: false,
+            shows: None,
         }
     );
 
