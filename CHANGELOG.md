@@ -389,6 +389,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An agent's step, option, or finding with a `base` is of a diff without `diff` set, and one with lines its file does
   not have is refused with how many it has, as is a file opened at a line past its end.
 - An agent's question takes plain strings as options.
+- The ids of an agent's findings, questions, tours, patches, and highlights are counted for the whole app.
+  They began at 1 again in each window, so an id from a window that was closed named something else in the
+  next one.
 - When some of an agent's findings, tour steps, options, or review comments are refused, the error names
   all of them, each by its number from 1 and its title, and says that nothing was added. It named the first
   alone, counted from 0.

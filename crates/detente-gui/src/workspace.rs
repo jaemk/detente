@@ -31,6 +31,7 @@ use crate::diff::{ChecksFinished, DiffView};
 use crate::findings::Found;
 use crate::graph::GraphView;
 use crate::guard::Loss;
+use crate::ids::{self, Counted};
 use crate::issue::{IssueTab, ShownIssue};
 use crate::menu_bar::{Marks, MenuBar};
 use crate::notify::{Subject, notify};
@@ -394,7 +395,6 @@ pub struct Workspace {
     next_view: u64,
     /// The views an agent session opened.
     agent_views: std::collections::HashSet<u64>,
-    pub(crate) next_highlight: u64,
     /// The focus highlight `open` placed in each view, by view id; the next open replaces it.
     opened_at: HashMap<u64, u64>,
     /// The decided questions, tours, and patches whose result the agent has read.
@@ -402,13 +402,10 @@ pub struct Workspace {
     pub(crate) followed: crate::findings::Followed,
     /// Questions asked in the window (AGENT-4), oldest first, answered ones included.
     pub questions: Vec<Asked>,
-    pub(crate) next_question: u64,
     /// Tours given in the window (AGENT-5), oldest first, finished ones included.
     pub tours: Vec<Touring>,
-    pub(crate) next_tour: u64,
     /// Findings added to the window (AGENT-6), oldest first.
     pub findings: Vec<Found>,
-    pub(crate) next_finding: u64,
     /// The finding the user selected, whose detail the panel shows.
     pub selected_finding: Option<u64>,
     /// The removal of findings the panel is asking to have confirmed.
@@ -446,7 +443,7 @@ pub struct Workspace {
     pub side_present: Vec<SideTab>,
     /// Whether it was last drawn as a strip.
     side_folded: bool,
-    /// The next question, patch, tour, and finding ids when the side panel was last drawn, to
+    /// The last question, patch, tour, and finding when the side panel was last drawn, by id, to
     /// bring one the agent adds to the front.
     side_seen: [u64; 4],
     /// The file tree on the window's left (WORKSP-13).
@@ -528,7 +525,6 @@ pub struct Workspace {
     pub(crate) shows_asked: u64,
     /// The patch accepted last, which can still be taken back.
     pub taken: Option<crate::proposals::Taken>,
-    pub(crate) next_proposal: u64,
     /// The window's own focus, so its key bindings work when no view or box has the focus;
     /// made on the first render.
     pub(crate) focus: Option<gpui::FocusHandle>,
@@ -645,16 +641,12 @@ impl Workspace {
             next_split: 1,
             next_view: 1,
             agent_views: Default::default(),
-            next_highlight: 1,
             opened_at: HashMap::new(),
             told: HashSet::new(),
             followed: Default::default(),
             questions: Vec::new(),
-            next_question: 1,
             tours: Vec::new(),
-            next_tour: 1,
             findings: Vec::new(),
-            next_finding: 1,
             selected_finding: None,
             removing_findings: None,
             finding_comment: None,
@@ -672,7 +664,7 @@ impl Workspace {
             side_tab: None,
             side_present: Vec::new(),
             side_folded: false,
-            side_seen: [1; 4],
+            side_seen: [0; 4],
             tree: Default::default(),
             search_on_open: None,
             visited: Vec::new(),
@@ -711,7 +703,6 @@ impl Workspace {
             proposals: Vec::new(),
             shows_asked: 0,
             taken: None,
-            next_proposal: 1,
             focus: None,
             menu_bar: None,
             last_input: None,
@@ -1718,8 +1709,7 @@ impl Workspace {
         }
         let entity = self.code_view(view, cx)?;
         entity.read(cx).check_lines(lines, cx)?;
-        let id = self.next_highlight;
-        self.next_highlight += 1;
+        let id = ids::next(Counted::Highlight, cx);
         entity.update(cx, |code, cx| {
             code.highlight(id, lines, style, owner, note, cx)
         });
@@ -1738,8 +1728,7 @@ impl Workspace {
             .diff(view)
             .cloned()
             .ok_or(format!("view {view} is not a diff"))?;
-        mark.id = self.next_highlight;
-        self.next_highlight += 1;
+        mark.id = ids::next(Counted::Highlight, cx);
         let id = mark.id;
         diff.update(cx, |diff, cx| diff.add_mark(mark, cx));
         Ok(id)
@@ -5901,10 +5890,10 @@ impl Render for Workspace {
         // A section that comes takes the front, as does one the agent adds to; the activity's
         // entries do not.
         let seen = [
-            self.next_question,
-            self.next_proposal,
-            self.next_tour,
-            self.next_finding,
+            self.questions.last().map_or(0, |asked| asked.id),
+            self.proposals.last().map_or(0, |patch| patch.id),
+            self.tours.last().map_or(0, |tour| tour.id),
+            self.findings.last().map_or(0, |found| found.id),
         ];
         let added = [
             SideTab::Question,

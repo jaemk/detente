@@ -19,6 +19,7 @@ use gpui::{AnyElement, App, ClickEvent, Context, Entity, Task, Window, div, prel
 
 use crate::chrome::PathText;
 use crate::diff::DiffView;
+use crate::ids::{self, Counted};
 use crate::workspace::{View, Workspace};
 
 mod lines;
@@ -27,7 +28,7 @@ pub(crate) use lines::Followed;
 
 /// A finding in a window and the user's triage of it.
 pub struct Found {
-    /// Unique within the window.
+    /// Unique within the app.
     pub id: u64,
     pub finding: Finding,
     pub status: Triage,
@@ -558,8 +559,7 @@ impl Workspace {
         }
         let mut added = Vec::new();
         for finding in findings {
-            let id = self.next_finding;
-            self.next_finding += 1;
+            let id = ids::next(Counted::Finding, cx);
             self.findings.push(Found {
                 id,
                 finding,

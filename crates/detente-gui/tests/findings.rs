@@ -751,3 +751,82 @@ fn a_severity_is_chosen_at_once_and_the_actions_stay_in_view(cx: &mut TestAppCon
     vcx.run_until_parked();
     assert!(top(vcx) < gpui::px(0.));
 }
+
+#[gpui::test]
+fn an_id_names_nothing_else_once_its_window_closed(cx: &mut TestAppContext) {
+    use detente_core::command::{Question, Step, Style};
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let patch = "--- a/b.rs\n+++ b/b.rs\n@@ -1,2 +1,2 @@\n-b1\n+B1\n b2\n";
+    let add = |cx: &mut TestAppContext| -> Vec<u64> {
+        let finding = finding(d, Severity::High, "b.rs", 1, false);
+        let steps = vec![Step {
+            note: "n".into(),
+            place: finding.place.clone(),
+            highlights: Vec::new(),
+        }];
+        let question = Question {
+            text: "?".into(),
+            options: Vec::new(),
+            multiple: false,
+            free_text: true,
+        };
+        let open = Command::Open {
+            repo: d.to_path_buf(),
+            path: "b.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        };
+        let Ok(Outcome::Opened { view, .. }) = run(cx, open) else {
+            panic!("not opened");
+        };
+        let lines = Lines { start: 1, end: 1 };
+        let commands = [
+            Command::Highlight {
+                view,
+                path: None,
+                lines,
+                columns: None,
+                style: Style::Info,
+            },
+            Command::AddFindings {
+                findings: vec![finding],
+            },
+            Command::Ask { question },
+            Command::Tour { steps },
+            Command::ProposePatch {
+                repo: d.to_path_buf(),
+                patch: patch.into(),
+                title: None,
+            },
+        ];
+        let id = |command| match run(cx, command).unwrap() {
+            Outcome::Highlighted { highlight, .. } => highlight,
+            Outcome::Findings { findings, .. } => findings[0].id,
+            Outcome::Asked { question, .. } => question,
+            Outcome::TourStarted { tour, .. } => tour,
+            Outcome::Proposed { proposal, .. } => proposal,
+            other => panic!("{other:?}"),
+        };
+        commands.map(id).to_vec()
+    };
+    let first = add(cx);
+    let handle = cx.update(|cx| cx.global::<Instance>().windows[0].handle);
+    (handle.update(cx, |_, window, _| window.remove_window())).unwrap();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| cx.global::<Instance>().windows.is_empty()));
+
+    let second = add(cx);
+    for (first, second) in first.iter().zip(&second) {
+        assert!(second > first, "{second} after {first}");
+    }
+    let old = Command::RemoveFindings {
+        ids: vec![first[1]],
+    };
+    assert_eq!(run(cx, old), Err(format!("no finding {}", first[1])));
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let front = cx.update(|cx| w.workspace.read(cx).side_front());
+    assert_eq!(front, Some(SideTab::Patch), "what the agent added last");
+}

@@ -119,7 +119,7 @@ const UNDER_HEADER: usize = 3;
 /// Lines of a changed file's new version highlighted in the diff (AGENT-5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mark {
-    /// Unique within the window.
+    /// Unique within the app.
     pub id: u64,
     pub path: PathBuf,
     pub lines: Lines,

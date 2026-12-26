@@ -75,7 +75,10 @@ name left in that directory before the asking server started, `RUNNING` ms ago.
 
 Paths are absolute or relative to the server's working directory, or to a `repo` directory given
 per call; lines are `start_line` and `end_line` (1-based, inclusive) or a `PATH:START-END`
-suffix. Tools return the ids of the views and marks they made. The
+suffix. Tools return the ids of the views and marks they made. Those
+of highlights, questions, tours, findings, and patches are counted for the whole app, so an old one names
+nothing in a window made since (`crates/detente-gui/src/ids.rs`,
+`crates/detente-gui/tests/findings.rs`). The
 items of a list (findings, tour steps, options, review comments) are all checked before any is refused,
 and the error names each that is, by its number from 1 and its title, and says that nothing was added
 (`command::check_each`). Indexes in results (a tour's `step`, a question's `chosen`) are from 0.

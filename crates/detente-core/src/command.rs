@@ -258,7 +258,7 @@ pub enum AskedKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskedItem {
     pub kind: AskedKind,
-    /// Unique among those of its kind in the window.
+    /// Unique among those of its kind in the app.
     pub id: u64,
     pub title: String,
     /// Whether the user has yet to decide.
@@ -666,7 +666,7 @@ pub enum Triage {
 /// A finding in a window and the user's triage of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FindingState {
-    /// Unique within the window.
+    /// Unique within the app.
     pub id: u64,
     #[serde(flatten)]
     pub finding: Finding,
@@ -1209,7 +1209,7 @@ pub enum Outcome {
     Drafted {
         window: u64,
     },
-    /// The highlight added, unique within its window, and in a diff view the file it is on.
+    /// The highlight added, unique within the app, and in a diff view the file it is on.
     Highlighted {
         highlight: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1230,12 +1230,12 @@ pub enum Outcome {
         #[serde(flatten)]
         selection: Selected,
     },
-    /// The question asked, unique within its window.
+    /// The question asked, unique within the app.
     Asked {
         window: u64,
         question: u64,
     },
-    /// The tour started, unique within its window.
+    /// The tour started, unique within the app.
     TourStarted {
         window: u64,
         tour: u64,
@@ -1327,7 +1327,7 @@ pub enum Outcome {
         #[serde(flatten)]
         answer: Answer,
     },
-    /// The patch proposed, unique within its window, and the diff view showing it.
+    /// The patch proposed, unique within the app, and the diff view showing it.
     Proposed {
         window: u64,
         proposal: u64,

@@ -293,7 +293,7 @@ pub(crate) fn block_char(text: &ropey::Rope, at: usize) -> Option<Option<char>> 
 /// Lines of a file marked in a style (WORKSP-4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Highlight {
-    /// Unique within the window.
+    /// Unique within the app.
     pub id: u64,
     pub path: PathBuf,
     pub lines: Lines,

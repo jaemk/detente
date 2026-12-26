@@ -11,11 +11,12 @@ use gpui::component::{ActiveTheme, Disableable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
 
 use crate::chrome::PathText;
+use crate::ids::{self, Counted};
 use crate::workspace::Workspace;
 
 /// A question asked in a window, and where it stands.
 pub struct Asked {
-    /// Unique within the window.
+    /// Unique within the app.
     pub id: u64,
     pub question: Question,
     pub answer: Answer,
@@ -43,8 +44,7 @@ impl Workspace {
             None => Ok(()),
         };
         check_each("option", &question.options, |option| &option.label, shown)?;
-        let id = self.next_question;
-        self.next_question += 1;
+        let id = ids::next(Counted::Question, cx);
         let text = question.free_text.then(|| {
             cx.new(|cx| {
                 TextareaState::new(window, cx)

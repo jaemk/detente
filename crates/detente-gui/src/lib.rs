@@ -37,6 +37,7 @@ pub mod guard;
 mod happened;
 pub mod hidden;
 pub mod highlights;
+mod ids;
 mod in_view;
 pub mod instance;
 pub mod issue;

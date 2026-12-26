@@ -10,11 +10,12 @@ use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
 
+use crate::ids::{self, Counted};
 use crate::workspace::Workspace;
 
 /// A tour given in a window, and where it stands.
 pub struct Touring {
-    /// Unique within the window.
+    /// Unique within the app.
     pub id: u64,
     pub steps: Vec<Step>,
     /// The index of the step shown.
@@ -49,8 +50,7 @@ impl Workspace {
         }
         let shown = |step: &Step| self.check_shown(&step.place, cx);
         check_each("step", &steps, |step| &step.note, shown)?;
-        let id = self.next_tour;
-        self.next_tour += 1;
+        let id = ids::next(Counted::Tour, cx);
         let comment = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(2, 6)

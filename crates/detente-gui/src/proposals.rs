@@ -14,11 +14,12 @@ use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_fl
 use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
 
 use crate::chrome::PathText;
+use crate::ids::{self, Counted};
 use crate::workspace::Workspace;
 
 /// A patch proposed in a window.
 pub struct Proposing {
-    /// Unique within the window.
+    /// Unique within the app.
     pub id: u64,
     pub repo: Repo,
     pub patch: String,
@@ -180,8 +181,7 @@ impl Workspace {
         let view = self.resume(behind, window, cx, |this, window, cx| {
             this.proposal_diff(&repo, title.as_deref(), patched, window, cx)
         })?;
-        let id = self.next_proposal;
-        self.next_proposal += 1;
+        let id = ids::next(Counted::Patch, cx);
         self.proposals.push(Proposing {
             id,
             repo,

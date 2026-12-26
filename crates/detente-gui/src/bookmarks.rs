@@ -17,6 +17,7 @@ use gpui::{AnyElement, App, Context, SharedString, Window, div, prelude::*, px};
 
 use crate::code::{CodeView, Highlight, style_color};
 use crate::diff::{DiffView, Mark};
+use crate::ids::{self, Counted};
 use crate::palette::Entry;
 use crate::workspace::Workspace;
 
@@ -351,19 +352,17 @@ impl Workspace {
                 }
                 None => Vec::new(),
             };
-            let mut next = self.next_highlight;
             if let Some(diff) = self.diff(view).cloned() {
                 diff.update(cx, |diff, cx| {
                     diff.bookmarks.seen = seen;
-                    diff.show_bookmarks(marks, &mut next, cx);
+                    diff.show_bookmarks(marks, cx);
                 });
             } else if let Some(code) = self.view(view).cloned() {
                 code.update(cx, |code, cx| {
                     code.bookmarks.seen = seen;
-                    code.show_bookmarks(marks, &mut next, cx);
+                    code.show_bookmarks(marks, cx);
                 });
             }
-            self.next_highlight = next;
         }
     }
 
@@ -625,21 +624,10 @@ fn summary(mark: &Bookmark) -> String {
     line
 }
 
-/// The highlight id `next`, leaving the one after it there.
-fn take(next: &mut u64) -> u64 {
-    *next += 1;
-    *next - 1
-}
-
 impl CodeView {
     /// Shows `marks`, the bookmarks of its repository and revision: those of the shown file are
-    /// added, with highlight ids from `next` on, and those gone removed.
-    fn show_bookmarks(
-        &mut self,
-        marks: Vec<(u64, Bookmark)>,
-        next: &mut u64,
-        cx: &mut Context<Self>,
-    ) {
+    /// added, and those gone removed.
+    fn show_bookmarks(&mut self, marks: Vec<(u64, Bookmark)>, cx: &mut Context<Self>) {
         if marks.is_empty() && self.highlights.iter().all(|h| h.bookmark.is_none()) {
             return;
         }
@@ -660,7 +648,7 @@ impl CodeView {
                 continue;
             }
             self.highlights.push(Highlight {
-                id: take(next),
+                id: ids::next(Counted::Highlight, cx),
                 path: mark.path.clone(),
                 lines: match self.rev {
                     None => mark.locate(&text),
@@ -728,27 +716,20 @@ impl CodeView {
 }
 
 impl DiffView {
-    /// Shows `marks`, the bookmarks of its repository and revision, on the files that changed:
-    /// those not shown yet take highlight ids from `next` on.
-    fn show_bookmarks(
-        &mut self,
-        marks: Vec<(u64, Bookmark)>,
-        next: &mut u64,
-        cx: &mut Context<Self>,
-    ) {
-        let had = self.marks.iter().any(|m| m.bookmark.is_some());
-        if marks.is_empty() && !had {
+    /// Shows `marks`, the bookmarks of its repository and revision, on the files that changed.
+    fn show_bookmarks(&mut self, marks: Vec<(u64, Bookmark)>, cx: &mut Context<Self>) {
+        let had: HashMap<u64, u64> = (self.marks.iter())
+            .filter_map(|m| Some((m.bookmark?, m.id)))
+            .collect();
+        if marks.is_empty() && had.is_empty() {
             return;
         }
         let shown = self.path().to_path_buf();
-        let ids: HashMap<u64, u64> = (self.marks.iter())
-            .filter_map(|m| Some((m.bookmark?, m.id)))
-            .collect();
         let files: HashSet<&Path> = self.files.iter().map(|f| f.path.as_path()).collect();
         let marks: Vec<Mark> = (marks.into_iter())
             .filter(|(_, mark)| files.contains(mark.path.as_path()))
             .map(|(id, mark)| Mark {
-                id: ids.get(&id).copied().unwrap_or_else(|| take(next)),
+                id: (had.get(&id).copied()).unwrap_or_else(|| ids::next(Counted::Highlight, cx)),
                 lines: match self.rev.is_none() && mark.path == shown {
                     true => self.locate(&mark),
                     false => mark.lines,
