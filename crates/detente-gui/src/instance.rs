@@ -1748,8 +1748,9 @@ pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
                 Workspace::watch_outbox(cx);
                 cx.on_focus_lost(window, Workspace::take_lost_focus)
                     .detach();
-                cx.observe_window_activation(window, |_, window, cx| {
+                cx.observe_window_activation(window, |this: &mut Workspace, window, cx| {
                     if window.is_window_active() {
+                        this.refresh_issues(cx);
                         let handle = window.window_handle();
                         cx.default_global::<Instance>().last_focused = Some(handle);
                         crate::lsp::check_disk(cx);

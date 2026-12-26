@@ -12,10 +12,11 @@ use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Icon, Sizable, StyledExt, h_flex, v_flex};
-use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*};
 
 use crate::diff::GitHub;
 use crate::picker::{self, Choice, Choose, Chosen, Pick, Picking, Toggle};
+use crate::sign_in;
 use crate::templates::Start;
 use crate::tree::Checkout;
 use crate::workspace::Workspace;
@@ -931,7 +932,7 @@ impl Workspace {
     /// The form, drawn in the list panel.
     pub(crate) fn new_pull_panel(&self, root: &PathBuf, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (muted, danger, warning) = (theme.muted_foreground, theme.danger, theme.warning);
+        let (muted, warning) = (theme.muted_foreground, theme.warning);
         let Some(form) = self.new_pulls.get(root) else {
             return div().into_any_element();
         };
@@ -1155,8 +1156,8 @@ impl Workspace {
                     .child(crate::chrome::send_hint(cx)),
             )
             .children(
-                (form.error.clone())
-                    .map(|error| div().pt(px(2.)).text_xs().text_color(danger).child(error)),
+                (form.error.as_deref())
+                    .map(|error| sign_in::error_line("new-pull-sign-in", error, None, cx)),
             )
             .into_any_element()
     }

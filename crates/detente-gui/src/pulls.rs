@@ -2274,10 +2274,22 @@ impl Workspace {
             .on_action(
                 cx.listener(|this, _: &crate::Cancel, window, cx| this.list_cancel(window, cx)),
             )
-            .track_scroll(&list.scroll)
             .flex_shrink(1.)
-            .min_h_0()
-            .overflow_y_scroll()
+            .min_h_0();
+        let issue = (list.issue.as_ref()).filter(|_| !list.writing_issue && !list.creating);
+        if let Some(shown) = issue {
+            let shows = self.issue_panel(shown, false, cx);
+            let page = div()
+                .id("pull-list-issue")
+                .flex_shrink(1.)
+                .min_h_0()
+                .track_scroll(&shown.scroll)
+                .overflow_y_scroll()
+                .p_3()
+                .child(shows.page);
+            return Some(panel.child(page).children(shows.foot).into_any_element());
+        }
+        let panel = (panel.track_scroll(&list.scroll).overflow_y_scroll())
             .gap_2()
             .p_3();
         if list.writing_issue {
@@ -2293,13 +2305,6 @@ impl Workspace {
             return Some(
                 panel
                     .child(self.new_pull_panel(&root, cx))
-                    .into_any_element(),
-            );
-        }
-        if let Some(shown) = &list.issue {
-            return Some(
-                panel
-                    .child(self.issue_panel(shown, false, cx).0)
                     .into_any_element(),
             );
         }

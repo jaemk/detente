@@ -159,7 +159,13 @@ each thing that happened (labels, assignments, closing and what closed it, menti
 Comment (or secondary-enter) posts a comment and adds it below once GitHub has it. A comment written and not posted is kept for the issue while the window
 is open (`Workspace::issue_drafts`) and given back when it is shown again, and the window asks
 before closing or quitting with one. Comment is disabled while the box is blank. The description and
-each comment have Quote, which adds them to the box quoted, and reactions. Close issue asks why,
+each comment have Quote, which adds them to the box quoted, and reactions. The box and its buttons stay
+in view under the rest, which scrolls, in the panel and in a tab (`issue::IssuePage`), with why something
+could not be read or sent over it (`sign_in::error_line`). An open issue is read again, showing nothing of
+that but what is new, when its tab is chosen, its window is come back to, or a comment was posted, 60 s or
+more after it was read, unless something about it is being sent (`Workspace::refresh_issue`). Actions of
+the window are about the issue in front: that of the shown tab, or the list panel's when it was clicked in
+last. Close issue asks why,
 Close as completed, Close as not planned, or Close as duplicate, which asks for the other issue by
 number or link (Not yet drops it), and Reopen issue opens it again. With something written in the box
 they say Close with comment and Reopen with comment, and post it first (`Workspace::end_issue`). The

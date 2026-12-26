@@ -37,6 +37,10 @@ struct Fake {
     created: Vec<Value>,
     refuse: Option<String>,
     permission: &'static str,
+    /// The comments after the first of each issue.
+    said: Vec<String>,
+    /// The issues read, in order.
+    read: Vec<u64>,
 }
 
 /// The issues of a repository `d` whose GitHub is faked, for a viewer with `permission` in it,
@@ -64,6 +68,8 @@ fn writing_one<'a>(
         created: Vec::new(),
         refuse: None,
         permission,
+        said: Vec::new(),
+        read: Vec::new(),
     }));
     let state = github.clone();
     cx.update(|cx| {
@@ -97,13 +103,21 @@ fn writing_one<'a>(
                         {"id": "L_1", "name": "crash"}, {"id": "L_3", "name": "docs"}]}}}}));
                 }
                 if query.contains("issue(number: $number)") {
-                    let comment = json!({"__typename": "IssueComment", "id": "IC_1",
-                        "createdAt": "2026-12-21T00:00:00Z", "author": {"login": "ann"},
-                        "body": "And here.", "url": "https://github.com/o/n/issues/7#issuecomment-1"});
+                    let number = body["variables"]["number"].as_u64().unwrap();
+                    state.read.push(number);
+                    let page = format!("https://github.com/o/n/issues/{number}");
+                    let said = std::iter::once("And here.").chain(state.said.iter().map(|s| &**s));
+                    let comments: Vec<Value> = (said.enumerate())
+                        .map(|(i, said)| {
+                            json!({"__typename": "IssueComment", "id": format!("IC_{}", i + 1),
+                                "createdAt": "2026-12-21T00:00:00Z", "author": {"login": "ann"},
+                                "body": said, "url": format!("{page}#issuecomment-{}", i + 1)})
+                        })
+                        .collect();
                     return Ok(json!({"data": {"repository": {"issue": {
-                        "id": "I_7", "number": 7, "title": "bug: it fails", "body": "## Seen",
-                        "url": "https://github.com/o/n/issues/7", "state": "OPEN",
-                        "createdAt": "2026-12-20T00:00:00Z", "comments": {"nodes": [comment]}}}}}));
+                        "id": format!("I_{number}"), "number": number, "title": "bug: it fails",
+                        "body": "## Seen", "url": page, "state": "OPEN",
+                        "createdAt": "2026-12-20T00:00:00Z", "comments": {"nodes": comments}}}}}));
                 }
                 if query.contains("requested") {
                     return Ok(
@@ -384,4 +398,132 @@ fn github_labels_the_issue_of_one_who_may_not(cx: &mut TestAppContext) {
         opened.as_deref(),
         Some("https://github.com/o/n/issues/new/choose")
     );
+}
+
+/// Issues 7 and 8 in tabs, 8 in front.
+fn in_tabs(vcx: &mut VisualTestContext, ws: &Entity<Workspace>) {
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.leave_new_issue(window, cx);
+            for number in [7, 8] {
+                ws.open_issue(number, window, cx);
+                ws.open_issue_tab(window, cx);
+            }
+        })
+    });
+    vcx.run_until_parked();
+}
+
+#[gpui::test]
+fn an_issue_in_a_tab_is_read_again_when_it_is_come_back_to(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (vcx, ws, github) = writing_one(dir.path(), "WRITE", cx);
+    in_tabs(vcx, &ws);
+    let read = || std::mem::take(&mut github.lock().unwrap().read);
+    assert_eq!(read(), [7, 8]);
+    let go = |vcx: &mut VisualTestContext, number| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_issue(number, window, cx)));
+        vcx.run_until_parked();
+    };
+    go(vcx, 7);
+    assert_eq!(read(), [0; 0], "just read");
+
+    github.lock().unwrap().said.push("Me too.".into());
+    let wait = |vcx: &mut VisualTestContext| {
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_secs(61));
+        vcx.run_until_parked();
+    };
+    wait(vcx);
+    let shown = |vcx: &mut VisualTestContext, number: u64| {
+        vcx.update(|_, cx| {
+            let tabs = &ws.read(cx).issue_tabs;
+            let (_, shown) = tabs.iter().find(|((_, of), _)| *of == number).unwrap();
+            let comments = shown.issue.as_ref().unwrap().comments.len();
+            (
+                comments,
+                shown.reply.read(cx).value().to_string(),
+                shown.error.clone(),
+            )
+        })
+    };
+    // What is being written stays.
+    vcx.update(|window, cx| {
+        let tabs = &ws.read(cx).issue_tabs;
+        let reply =
+            (tabs.values().find(|shown| shown.number == 8)).map(|shown| shown.reply.clone());
+        reply
+            .unwrap()
+            .update(cx, |state, cx| state.set_value("So do I", window, cx));
+    });
+    go(vcx, 8);
+    assert_eq!(read(), [8]);
+    assert_eq!(shown(vcx, 8), (2, "So do I".into(), None));
+    assert_eq!(shown(vcx, 7).0, 1, "not in front");
+
+    // As is the one in front once the window is.
+    wait(vcx);
+    vcx.deactivate_window();
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    assert_eq!(read(), [8]);
+}
+
+#[gpui::test]
+fn the_box_of_a_long_issue_stays_in_view_and_takes_a_quote(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (vcx, ws, github) = writing_one(dir.path(), "WRITE", cx);
+    github.lock().unwrap().said = (0..60).map(|i| format!("Comment {i}")).collect();
+    let in_view = |vcx: &mut VisualTestContext| {
+        let foot = vcx.debug_bounds("issue-foot").unwrap();
+        let page = vcx.debug_bounds("issue-comment-0").unwrap();
+        let window = vcx.update(|window, _| window.viewport_size());
+        foot.bottom() <= window.height && page.top() < foot.top()
+    };
+    // In the list panel as in a tab.
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.leave_new_issue(window, cx);
+            ws.open_issue(7, window, cx);
+        })
+    });
+    vcx.run_until_parked();
+    assert!(in_view(vcx));
+    click(vcx, "issue-open-tab");
+    assert!(in_view(vcx));
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.quote_in_issue("And here.", window, cx)));
+    vcx.run_until_parked();
+    vcx.simulate_input("Where?");
+    let written = vcx.update(|_, cx| {
+        let shown = ws.read(cx).issue_tabs.values().next().unwrap();
+        shown.reply.read(cx).value().to_string()
+    });
+    assert_eq!(written, "> And here.\n\nWhere?");
+}
+
+#[gpui::test]
+fn commands_are_about_the_issue_in_front(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (vcx, ws, _) = writing_one(dir.path(), "WRITE", cx);
+    in_tabs(vcx, &ws);
+    let link = |vcx: &mut VisualTestContext| {
+        vcx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+        vcx.dispatch_action(detente_gui::CopyCommentLink);
+        let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+        copied
+            .unwrap_or_default()
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(link(vcx), "8");
+    // Gone to by its tab's key, without a click in it.
+    vcx.dispatch_action(detente_gui::PreviousTab);
+    vcx.run_until_parked();
+    assert_eq!(link(vcx), "7");
+    // Behind a file, none is.
+    vcx.dispatch_action(detente_gui::PreviousTab);
+    vcx.run_until_parked();
+    assert_eq!(link(vcx), "");
 }

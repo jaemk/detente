@@ -291,6 +291,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A pull request's checks list those that passed only when asked to, when there are more than 8.
 - `Detente.app` has an ad-hoc signature over the whole bundle, so macOS offers Open Anyway for its first
   start.
+- The box to comment on an issue stays in view under its description and comments, as a pull request's does.
+  Quote put text into a box that was out of view.
+- An open issue is read again when its tab is chosen, or its window is come back to, a minute or more after it
+  was read. What is written and where it is scrolled to stay.
 
 ### Fixed
 
@@ -555,6 +559,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A language server that stopped said nothing, and was started again without end, or not at all. The status
   bar says that it stopped and why, by the last line it logged, and it is started again at most 3 times in 5
   minutes.
+- Why an issue could not be read or changed is said over the box to comment, with buttons to sign in or install
+  the app where that helps, as in the forms for a new issue and a new pull request.
+- `secondary-enter` in the title or the description of an issue could save that of another one open in a tab.
 - What is typed after Quote goes after the quoted lines, not before them.
 
 ## [0.16.0] - 2026-12-24
