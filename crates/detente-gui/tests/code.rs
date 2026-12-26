@@ -2962,6 +2962,20 @@ fn line_edits_keep_vims_modes(cx: &mut TestAppContext) {
         cx.simulate_keystrokes("u");
         assert_eq!(text(&view, cx), before);
     }
+
+    // The cursor stays on a character when its line goes.
+    let (_dir, view, cx) = vim_on_text(cx, "a longer line\nbb\n", 10);
+    cx.dispatch_action(detente_gui::DeleteLines);
+    assert_eq!(marked(&view, cx), "b|b\n");
+}
+
+#[gpui::test]
+fn line_edits_keep_crlf_in_vims_normal_mode(cx: &mut TestAppContext) {
+    let (_dir, view, cx) = vim_on_text(cx, "ab\r\n\r\ncd\r\n", 0);
+    cx.dispatch_action(detente_gui::DuplicateLinesDown);
+    assert_eq!(text(&view, cx), "ab\r\nab\r\n\r\ncd\r\n");
+    cx.simulate_keystrokes("u");
+    assert_eq!(text(&view, cx), "ab\r\n\r\ncd\r\n");
 }
 
 /// The place the find bar of `view` says the cursor is at among the matches.
