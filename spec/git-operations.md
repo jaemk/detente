@@ -199,7 +199,10 @@ An operation or a pull that git does not begin, for changes that are not committ
 offers Stash and Merge, Stash and Rebase, Stash and Pull, and so on (`Repo::with_changes_aside`): they are
 stashed, untracked files too, and put back once it is done, those staged staged where that does not
 conflict. When it stops for conflicts, or they conflict with it, they stay in the stash, and the notice
-says so.
+says so. An untracked file that is there by then is left as it is, named, and the rest put back: the stash is
+kept for it. So it is when `rerere` resolved the conflicts. Changes that can not all be taken away, for a folder
+that can not be written, are put back at once and nothing begins. Quitting, or closing the last window, while
+they are set aside asks first (`busy::steps`, `guard.rs`): Quit When Done, Quit Now, or Cancel.
 
 Interactive rebase (`detente_core::rebase`, `crates/detente-gui/src/graph/rebase.rs`): InteractiveRebase
 (Git menu) lists the commits the branch's upstream does not have (without one, the remote's default
@@ -279,7 +282,8 @@ asked twice in a row, puts the files the stash changed back as they were before 
 work tree, and deletes the untracked ones it brought unless they were changed since
 (`detente_core::stash_out`). What that needs is kept in the git directory when the stash is applied, and is
 used only until something is committed or the stash is dropped. None is applied while files are unmerged, nor one with an untracked
-file that is there again, which git would leave out: it is refused by name. One that git refuses for changes
+file that is there again, which git would leave out: it is refused by name. One whose conflicts `rerere`
+resolved says so and is kept. One that git refuses for changes
 in its way names their files, and the untracked files git had put back by then are taken away again. A stash is known by its
 commit, so one made or dropped meanwhile does not change which is meant.
 

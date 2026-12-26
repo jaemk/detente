@@ -139,6 +139,10 @@ pub enum NoticeMore {
     Page(String),
     /// The crash log.
     Log(std::path::PathBuf),
+    /// The files with edits left of the last run, while there are some.
+    OpenKept,
+    /// Lets go of those edits.
+    DropKept,
     /// What the link is to, once its repository is cloned to the folder named.
     Clone(detente_core::links::Link, String),
 }
@@ -1016,6 +1020,7 @@ impl Workspace {
             .filter(|(of, _)| self.notice.as_ref() == Some(of))
             .map(|(_, more)| more.clone())
             .unwrap_or_default();
+        let kept = crate::unsent::files(cx).count();
         let theme = cx.theme();
         let good = self.notice_is_good();
         let color = if good { theme.success } else { theme.warning };
@@ -1030,24 +1035,29 @@ impl Workspace {
                         .child(crate::chrome::Said::new("notice", notice)),
                 )
                 .children(sign_in)
-                .children(more.into_iter().map(|more| {
+                .children(more.into_iter().filter_map(|more| {
                     let (id, label) = match &more {
                         NoticeMore::Page(_) => ("notice-page", "Open on GitHub".to_owned()),
                         NoticeMore::Log(_) => ("notice-log", "Open Log".to_owned()),
+                        NoticeMore::OpenKept | NoticeMore::DropKept if kept == 0 => return None,
+                        NoticeMore::OpenKept if kept == 1 => ("notice-kept", "Open File".into()),
+                        NoticeMore::OpenKept => ("notice-kept", "Open Files".into()),
+                        NoticeMore::DropKept => ("notice-drop-kept", "Discard Edits...".into()),
                         NoticeMore::Clone(_, to) => ("notice-clone", format!("Clone to {to}")),
                     };
                     let button = Button::new(id).debug_selector(move || id.into());
-                    match more {
-                        NoticeMore::Clone(..) => button.primary(),
+                    let button = match more {
+                        NoticeMore::Clone(..) | NoticeMore::OpenKept => button.primary(),
                         _ => button.outline(),
-                    }
-                    .xsmall()
-                    .label(label)
-                    .on_click(cx.listener(move |this, _, window, cx| match &more {
+                    };
+                    let clicked = cx.listener(move |this, _, window, cx| match &more {
                         NoticeMore::Page(url) => cx.open_url(url),
                         NoticeMore::Log(path) => cx.open_with_system(path),
+                        NoticeMore::OpenKept => this.open_kept(window, cx),
+                        NoticeMore::DropKept => this.drop_kept(window, cx),
                         NoticeMore::Clone(link, _) => this.clone_link(link.clone(), window, cx),
-                    }))
+                    });
+                    Some(button.xsmall().label(label).on_click(clicked))
                 }))
                 .child(
                     Button::new("dismiss-notice")

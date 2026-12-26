@@ -73,7 +73,7 @@ const COMMITTING: &str = "Committing...";
 
 /// What is said of the commit being made, once it takes a while.
 pub(crate) fn committing(cx: &App) -> Option<SharedString> {
-    crate::busy::label(cx).filter(|label| label.starts_with(COMMITTING))
+    crate::busy::text_of(COMMITTING, cx)
 }
 
 /// What a work tree diff knows of the index, and the commit being written.
@@ -1171,7 +1171,11 @@ impl DiffView {
                     .text_color(muted)
                     .child(Spinner::new().xsmall().color(muted))
                     .child(div().flex_1().min_w_0().truncate().child(said))
-                    .children(crate::busy::cancel_button("commit-cancel", cx))
+                    .children(crate::busy::cancel_button(
+                        "commit-cancel",
+                        vec![COMMITTING.into()],
+                        cx,
+                    ))
                     .into_any_element(),
                 None => Button::new("commit")
                     .primary()

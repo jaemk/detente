@@ -19,6 +19,17 @@ pub struct StashApplied {
     files: BTreeSet<String>,
 }
 
+/// What `git stash apply` came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Laid {
+    /// The changes are there again.
+    Clean,
+    /// They are, and git resolved what conflicts as it was before (`rerere.autoupdate`).
+    Resolved,
+    /// Some conflict.
+    Conflicts,
+}
+
 /// Where it is kept, in the directory of the work tree's index.
 const KEPT: &str = "detente/stash-applied";
 
@@ -32,13 +43,16 @@ fn names(out: Vec<u8>) -> BTreeSet<String> {
 }
 
 impl Repo {
-    /// Runs `git stash apply` with `args` for stash `oid`, and says whether it conflicts. How the
-    /// files were is kept then, for [`Self::take_stash_out`].
-    pub(crate) fn apply_keeping(&self, args: &[&str], oid: &str) -> Result<bool, Error> {
+    /// Runs `git stash apply` with `args` for stash `oid`. When it conflicts, how the files were is
+    /// kept, for [`Self::take_stash_out`].
+    pub(crate) fn apply_keeping(&self, args: &[&str], oid: &str) -> Result<Laid, Error> {
         let index = self.git(&["write-tree"]).map(text);
         match self.git(&[&["stash", "apply", "--quiet"], args, &[oid]].concat()) {
-            Ok(_) => Ok(false),
+            Ok(_) => Ok(Laid::Clean),
             Err(error) if !self.has_unmerged() => {
+                if error.resolved_as_before() {
+                    return Ok(Laid::Resolved);
+                }
                 // git leaves the untracked files it brought, which would be in the way of a retry.
                 let _ = self.delete_untracked_of(oid);
                 Err(error)
@@ -48,7 +62,7 @@ impl Repo {
                     // Without it, what conflicts is still there to resolve.
                     let _ = self.keep_applied(oid, head, index);
                 }
-                Ok(true)
+                Ok(Laid::Conflicts)
             }
         }
     }

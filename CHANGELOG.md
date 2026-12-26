@@ -175,7 +175,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it. `f3` and `shift-f3` go to the next and previous match in a file, with the bar closed too.
 - Edits of files that were not saved survive a crash. They are back, not saved, when the file is opened again
   or its tab is restored, and the status bar says so, also when the file changed on disk since. They are kept
-  outside the repository, readable by you only, for files up to 1 MiB.
+  outside the repository, readable by you only, for files up to 1 MiB. The notice at the start opens them all, or
+  discards them. They are kept when you log out too.
 
 ### Changed
 
@@ -196,7 +197,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Merge Branch... and Rebase onto Branch... list `origin/main` after a local `main` when it is at another
   commit.
 - A pull, merge, rebase, cherry-pick, or revert with uncommitted changes in its way offers to stash them,
-  and puts them back after it, what was staged staged again.
+  and puts them back after it, what was staged staged again. Quitting meanwhile asks first.
 - While a pull request is merged, closed, or checked out, or anything else of it is changed, its header
   says so with a spinner in place of the panel with the buttons, and it shows as merged as soon as GitHub
   has merged it.
@@ -409,6 +410,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   merges or rebases what it fetched, it finishes.
 - Cancel ends git as ctrl-c does, so that a hook can clean up after itself, and shows what the hook said. It
   killed them.
+- Cancel ends the wait it is beside. It ended every slow one, and a newer wait took its place over it.
 - A `git` or `ssh` that wants a passphrase asks in its window, or fails saying to run `ssh-add`, also when
   detente was started from a terminal. It asked in the terminal, unseen, and the push or fetch went on waiting.
 - The arrows beside a branch checked out from a fork's pull request push to the fork and pull from it, as
