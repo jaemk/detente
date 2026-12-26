@@ -55,7 +55,7 @@ impl Workspace {
         });
         if let Some(text) = &text {
             cx.observe(text, |_, _, cx| cx.notify()).detach();
-            // The box takes secondary-enter before the window's binding sees it.
+            // Its secondary-enter also comes here after the window's binding, which answered it.
             cx.subscribe_in(
                 text,
                 window,
@@ -63,6 +63,7 @@ impl Workspace {
                     if let InputEvent::PressEnter {
                         secondary: true, ..
                     } = event
+                        && this.pending(id).is_ok()
                     {
                         match this.submit(id, cx) {
                             Ok(_) => this.focus_after_question(window, cx),
@@ -99,8 +100,12 @@ impl Workspace {
         }
     }
 
-    /// Answers the open question, as its Answer button does.
+    /// Answers the open question, as its Answer button does. Not from another text box, which
+    /// takes the key to send what is written there.
     pub fn submit_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.writes_elsewhere(window, cx) {
+            return;
+        }
         let Some(id) = self.open_question().map(|q| q.id) else {
             return;
         };
@@ -114,17 +119,22 @@ impl Workspace {
     /// focused pane's view, else the window, so its keys keep working. It stays in another box
     /// that has it, as that of a comment: the next letters go on there.
     pub(crate) fn focus_after_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let of_question = (self.questions.iter())
-            .filter_map(|q| q.text.as_ref())
-            .any(|text| text.focus_handle(cx).is_focused(window));
-        let of_view =
-            (self.active_view()).is_some_and(|view| view.focus_handle(cx).is_focused(window));
-        let written_in = crate::chrome::in_text(window) && !of_question && !of_view;
+        let written_in = self.writes_elsewhere(window, cx);
         self.close_option_views(window, cx);
         match written_in {
             true => cx.notify(),
             false => self.focus_question(window, cx),
         }
+    }
+
+    /// Whether a text box has the focus that is neither a question's nor the shown view's editor.
+    fn writes_elsewhere(&self, window: &Window, cx: &gpui::App) -> bool {
+        let of_question = (self.questions.iter())
+            .filter_map(|q| q.text.as_ref())
+            .any(|text| text.focus_handle(cx).is_focused(window));
+        let of_view =
+            (self.active_view()).is_some_and(|view| view.focus_handle(cx).is_focused(window));
+        crate::chrome::in_text(window) && !of_question && !of_view
     }
 
     /// Gives the keys to the text box of the question shown, else to the focused pane's view.
@@ -383,7 +393,7 @@ impl Workspace {
                 }
                 patch(this, window, cx);
             }),
-            None => patch(self, window, cx),
+            None => self.keep_box(false, window, cx, patch),
         }
         cx.notify();
         Ok(())
