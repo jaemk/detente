@@ -993,8 +993,23 @@ impl Workspace {
         )
     }
 
-    /// The window's notice (e.g. why a folder could not be opened) over its panes, with a button
-    /// to dismiss it.
+    /// What the diff in front and the window have to say (its notice, and where the agent went)
+    /// over the foot of the panes: they stay where they are as it comes and goes, so a click lands
+    /// on what was under the pointer.
+    fn said_bars(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mut bars = match self.active_view() {
+            Some(View::Diff(diff)) => diff.update(cx, |diff, cx| diff.said_by_window(cx)),
+            _ => Vec::new(),
+        };
+        bars.extend(
+            [self.notice_bar(cx), self.pending_bar(cx)]
+                .into_iter()
+                .flatten(),
+        );
+        crate::chrome::over_foot(bars, cx)
+    }
+
+    /// The window's notice (e.g. why a folder could not be opened), with a button to dismiss it.
     fn notice_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (notice, sign_in) = crate::sign_in::said("notice-sign-in", self.notice.as_ref()?, cx);
         let more = (self.notice_more.as_ref())
@@ -1005,20 +1020,12 @@ impl Workspace {
         let good = self.notice_is_good();
         let color = if good { theme.success } else { theme.warning };
         Some(
-            h_flex()
-                .gap_2()
-                .px_3()
-                .py_1()
-                .text_sm()
-                .bg(color.opacity(0.15))
-                .border_b_1()
-                .border_color(theme.border)
+            crate::chrome::said_bar(color)
                 .when(good, |d| {
                     d.child(Icon::from(IconName::CircleCheck).small().text_color(color))
                 })
                 .child(
                     div()
-                        .flex_1()
                         .min_w_0()
                         .child(crate::chrome::Said::new("notice", notice)),
                 )
@@ -5712,10 +5719,9 @@ impl Render for Workspace {
         }
         let key_hint = self.render_key_hint(window, cx);
         let bar = self.disconnected_bar(cx);
-        let notice = self.notice_bar(cx);
+        let said = self.said_bars(cx);
         let settings_error = self.settings_bar(cx);
         let missing_server = self.missing_server_bar(cx);
-        let pending = self.pending_bar(cx);
         let body = h_flex().flex_1().min_h_0().w_full();
         let diff_shown = matches!(self.active_view(), Some(View::Diff(_)));
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
@@ -5741,10 +5747,9 @@ impl Render for Workspace {
             .children(crate::busy::indicator(cx))
             .children(menus)
             .children(bar)
-            .children(notice)
             .children(settings_error)
             .children(missing_server)
-            .children(pending)
+            .children(said)
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.touched()))
             .on_action(cx.listener(|this, _: &crate::GoToAgent, window, cx| {
                 if let Err(error) = this.go_to_pending(window, cx) {

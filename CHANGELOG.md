@@ -343,6 +343,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An agent's question takes plain strings as options.
 - An agent's patch that does not apply to its files any more says that, and that the agent was told, in place
   of git's words.
+- What the window and a diff have to say is over the foot of the panes, which no longer move as it comes and
+  goes.
 - Right-click menus show all the keys of an action that has two after each other.
 - The question before unsaved edits are lost names the files.
 
