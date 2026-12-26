@@ -2047,10 +2047,11 @@ fn x11_environment() -> Option<gpui::GraphicalEnvironment> {
 }
 
 /// Sets up what every start of the app has, before it serves the socket: tests set up what they
-/// need of it.
-fn ready(cx: &mut App) {
+/// need of it. The first window says `warning`.
+fn ready(warning: Option<String>, cx: &mut App) {
     detente_core::ui_thread::claim();
     init(cx);
+    instance::say_first(warning, cx);
     watch_settings(cx);
     lsp::init(cx);
     hidden::init(cx);
@@ -2081,12 +2082,12 @@ fn ready(cx: &mut App) {
 }
 
 /// Runs the app with no window until a client opens one and the last window closes. Exits at
-/// once when another app already serves the socket.
-pub fn serve() -> anyhow::Result<()> {
+/// once when another app already serves the socket. The first window says `warning`.
+pub fn serve(warning: Option<String>) -> anyhow::Result<()> {
     let failed = std::rc::Rc::new(std::cell::RefCell::new(None));
     let report = failed.clone();
     application().run(move |cx| {
-        ready(cx);
+        ready(warning, cx);
         match serve_socket(cx) {
             Ok(true) => {
                 unsent::init(cx);
@@ -2202,15 +2203,15 @@ impl Start {
 }
 
 /// Runs the app on the repository containing `path` (a directory, or a file to show) until its
-/// window is closed; without a path, on the welcome page.
-pub fn run(path: Option<&Path>) {
+/// window is closed; without a path, on the welcome page. The first window says `warning`.
+pub fn run(path: Option<&Path>, warning: Option<String>) {
     let start = Start::new(path).asked_in(std::env::current_dir().ok());
     let application = application();
     // Links to the app (`detente://`), which macOS hands to the one that runs.
     let (link, links) = async_channel::unbounded();
     application.on_open_urls(move |urls| drop(link.try_send(urls)));
     application.run(move |cx| {
-        ready(cx);
+        ready(warning, cx);
         match serve_socket(cx) {
             Ok(true) => {
                 unsent::init(cx);

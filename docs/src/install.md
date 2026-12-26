@@ -78,7 +78,7 @@ This writes `~/.local/share/applications/detente.desktop` and an icon, so detent
 
 ## Started without a terminal
 
-From the Dock, a desktop menu, or an app that runs an agent, a program gets a short `PATH`, without what your shell's startup files add. detente then asks your shell (`$SHELL`, as a login shell at a prompt) for its environment at start, so it finds `gh`, language servers, and your editor as it does in a terminal. A shell that takes over 4 seconds is not waited for. With `DETENTE_SHELL_ENV` set to anything it is not asked.
+From the Dock, a desktop menu, or an app that runs an agent, a program gets a short `PATH`, without what your shell's startup files add. detente then asks your shell (`$SHELL`, as a login shell at a prompt) for its environment at start, so it finds `gh`, language servers, and your editor as it does in a terminal. A shell that takes over 4 seconds is not waited for, and the first window says so. With `DETENTE_SHELL_ENV` set to anything it is not asked. The variable is also set for the shell while it is asked, so a startup file can leave out what is slow. `detente mcp` does the same when an app starts it.
 
 ## Updates
 

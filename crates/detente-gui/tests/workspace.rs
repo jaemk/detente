@@ -227,6 +227,23 @@ fn new_windows_and_window_ids(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_first_window_says_what_went_wrong_before_it(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let why = "could not read the environment of /bin/zsh";
+    cx.update(|cx| detente_gui::instance::say_first(Some(why.into()), cx));
+    for path in ["a.rs", "b.rs"] {
+        run(cx, Target::New, open(dir.path(), path, None, None)).unwrap();
+    }
+    let said = cx.update(|cx| {
+        let windows = &cx.global::<Instance>().windows;
+        let notice = |w: &instance::WorkspaceWindow| w.workspace.read(cx).notice.clone();
+        windows.iter().map(notice).collect::<Vec<_>>()
+    });
+    assert_eq!(said, [Some(why.to_owned()), None]);
+}
+
+#[gpui::test]
 fn window_ids_continue_from_the_last_run(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

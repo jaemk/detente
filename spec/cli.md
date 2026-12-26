@@ -190,6 +190,8 @@ and its `PATH` lacks what the shell's startup files add. It then runs `$SHELL -l
 shell-env'`, whose hidden command writes its environment between two marks (the startup files may write to the
 output too, and leave processes that hold it open), and starts itself again in the same process with those
 variables, but for the shell's own (`PWD`, `SHLVL`, ...). A shell that fails, or takes over 4 seconds, is
-ended with what it started, and the app opens with the environment it had and a warning on stderr.
+ended with what it started, and the app opens with the environment it had and a warning on stderr and
+in the first window (`crates/detente-gui/tests/workspace.rs`). tcsh and csh, which take `-l` only alone,
+are run without it. `detente mcp` does the same before it reads its input.
 `DETENTE_SHELL_ENV` is set for the shell and the app started again, and with it set nothing is asked
 (`detente_core::shell_env`, tests there).

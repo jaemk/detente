@@ -37,8 +37,13 @@ pub fn take() -> Result<(), String> {
         return Ok(());
     };
     let program = crate::update::program();
-    let vars = of(&shell, &program, LIMIT)
-        .map_err(|error| format!("the environment of {}: {error}", shell.to_string_lossy()))?;
+    let vars = of(&shell, &program, LIMIT).map_err(|error| {
+        let shell = shell.to_string_lossy();
+        format!(
+            "could not read the environment of {shell} ({error}): programs that only its startup \
+             files put on the PATH are not found"
+        )
+    })?;
     let mut again = Command::new(&program);
     again.args(std::env::args_os().skip(1));
     let error = again.envs(vars).env(ASKED, "1").exec();
@@ -64,8 +69,7 @@ fn of(shell: &OsStr, program: &Path, limit: Duration) -> Result<Vec<(OsString, O
     command.push(quoted(program.as_os_str()));
     command.push(format!(" {COMMAND}"));
     let mut child = Command::new(shell)
-        // zsh and bash read the files where `PATH` is often set only for a prompt.
-        .args(["-l", "-i", "-c"])
+        .args(options(shell))
         .arg(command)
         .env(ASKED, "1")
         .stdin(Stdio::null())
@@ -94,6 +98,16 @@ fn of(shell: &OsStr, program: &Path, limit: Duration) -> Result<Vec<(OsString, O
         Ok(Some(vars)) => Ok(vars),
         Ok(None) => Err(format!("it gave none ({ended})")),
         Err(_) => Err(format!("nothing in {}s", limit.as_secs_f32())),
+    }
+}
+
+/// What has `shell` read its startup files and run a command.
+fn options(shell: &OsStr) -> &'static [&'static str] {
+    match Path::new(shell).file_name().and_then(OsStr::to_str) {
+        // They take `-l` only alone, and set `PATH` in the file they read for any shell.
+        Some("tcsh" | "csh") => &["-i", "-c"],
+        // zsh and bash read the files where `PATH` is often set only for a prompt.
+        _ => &["-l", "-i", "-c"],
     }
 }
 
@@ -226,6 +240,18 @@ eval "$4""#,
                 pair("ASKED", "1")
             ]
         );
+    }
+
+    #[test]
+    fn tcsh_is_not_asked_to_be_a_login_shell() {
+        let dir = tempfile::tempdir().unwrap();
+        let detente = writes_env(dir.path());
+        let text = r#"[ "$1 $2" = "-i -c" ] && eval "$3""#;
+        for name in ["tcsh", "csh"] {
+            let shell = script(dir.path(), name, text);
+            let vars = of(shell.as_os_str(), &detente, Duration::from_secs(20)).unwrap();
+            assert!(vars.contains(&pair("ASKED", "1")), "{name}");
+        }
     }
 
     #[test]
