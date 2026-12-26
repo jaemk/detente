@@ -89,8 +89,10 @@ which the push makes again.
   elsewhere (`gh pr checkout`), how far it is from the fork's is not known until it is fetched or pushed:
   the up arrow has no count. A branch made at a pull request's head with nothing set, as detente did
   before, is asked about before it becomes a new branch of the remote (`Pushed::OfPull`).
-- Push with Force asks first, naming the branch and the repository, and uses `--force-with-lease --force-if-includes`: it is refused
-  when the remote has commits not seen here.
+- Push with Force asks first, naming the branch and the repository, and replaces only what was last seen
+  here (`--force-with-lease=NAME:COMMIT`): it is refused when the remote has more. When it has commits the
+  branch never had, by its reflog (`Pushed::Replaces`), it says how many, names the first 5, and offers
+  Replace. The notice says the commit the remote's branch was at.
 - git never prompts. Missing credentials fail with what to run.
 
 Tests: `remotes.rs` in the core and `crates/detente-gui/tests/remotes.rs`.

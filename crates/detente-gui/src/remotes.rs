@@ -50,6 +50,9 @@ impl Sync {
     }
 }
 
+/// How many of the commits a push would replace are named.
+const TITLES: usize = 5;
+
 /// `1 commit`, `2 commits`.
 pub(crate) fn commits(count: usize) -> String {
     match count {
@@ -167,6 +170,24 @@ impl Workspace {
                 let ask = (title, detail, "Push as New Branch");
                 ask_sync(ask, Sync::Push(Push::New), repo, window, cx)
             }
+            Pushed::Replaces {
+                branch,
+                to,
+                at,
+                commits: gone,
+            } => {
+                let count = commits(gone.len());
+                let title = format!("Replace {count} of {to}?");
+                let mut detail = format!("{branch} never had what is lost to others then:");
+                for commit in gone.iter().take(TITLES) {
+                    detail += &format!("\n{} {}", commit.name, commit.subject);
+                }
+                if let Some(more) = gone.len().checked_sub(TITLES).filter(|more| *more > 0) {
+                    detail += &format!("\nand {more} more");
+                }
+                let what = Sync::Push(Push::Over(at));
+                ask_sync((title, detail, "Replace"), what, repo, window, cx)
+            }
         }
     }
 
@@ -193,7 +214,8 @@ fn ask_force(
     let name = crate::conflicts::repo_name(&repo);
     let detail = format!(
         "It replaces the remote's branch with {branch} of {name}. Commits there that yours does \
-         not have are lost to others. It is refused when there are some you have not fetched."
+         not have are lost to others. It is refused when there are some you have not fetched, and \
+         asks about others' that you have."
     );
     let title = format!("Push {branch} with force?");
     let ask = (title, detail, "Push with Force");

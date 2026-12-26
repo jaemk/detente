@@ -153,6 +153,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Checking out a pull request asks to stash the changes in the way first, as Switch Branch does.
+- Push with Force names the commits of others that were fetched and would be replaced, and does it once
+  asked. It was refused whatever was looked at. It says the commit the remote's branch was at.
 - Merge Branch... and Rebase onto Branch... list `origin/main` after a local `main` when it is at another
   commit.
 - A pull, merge, rebase, cherry-pick, or revert with uncommitted changes in its way offers to stash them,

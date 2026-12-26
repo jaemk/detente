@@ -315,12 +315,14 @@ mod tests {
         git(&work, &[&amend[..], &["better"]].concat());
         assert_eq!(head(&repo), (upstream(), 1, 1));
         assert!(push(&repo, Push::Plain).contains("Pull them first"));
-        assert!(push(&repo, Push::Force).ends_with("replacing what it had"));
+        assert!(push(&repo, Push::Force).contains("replacing what it had"));
         let unseen = author_pushes(&fork, "refs/heads/fix");
         git(&work, &[&amend[..], &["best"]].concat());
         assert!(push(&repo, Push::Force).contains("were not seen here"));
         repo.fetch().unwrap();
-        assert!(push(&repo, Push::Force).contains("were not seen here"));
+        let asked = repo.push_branch(Push::Force).unwrap();
+        assert!(matches!(asked, Pushed::Replaces { at, commits, .. }
+            if at == unseen && commits.len() == 1));
         assert_eq!(git(&fork, &["rev-parse", "fix"]), unseen);
 
         // Where it was seen goes along with the branch.
@@ -378,7 +380,7 @@ mod tests {
         let there = git(&dir.path().join("them/n.git"), &["rev-parse", "fix"]);
         assert_eq!(there, here);
         git(&work, &["commit", "-q", "--amend", "-m", "better"]);
-        assert!(push(&repo, Push::Force).ends_with("replacing what it had"));
+        assert!(push(&repo, Push::Force).contains("replacing what it had"));
         assert_eq!(git(&base, &["branch", "--list", "them/*"]), "");
         let refused = repo.head_branch().unwrap_err();
         assert!(refused.starts_with("them/fix is the branch of a pull request, them/fix"));

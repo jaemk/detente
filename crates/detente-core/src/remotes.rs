@@ -14,8 +14,10 @@ pub enum Push {
     Plain,
     /// [`Push::Plain`], also for one that may be of a pull request ([`Pushed::OfPull`]).
     New,
-    /// Replacing the commits its upstream has, when they were seen here.
+    /// Replacing the commits its upstream has, when they were this branch's own.
     Force,
+    /// Replacing what its upstream has, as long as it is at this commit ([`Pushed::Replaces`]).
+    Over(String),
 }
 
 /// What a push came to.
@@ -30,6 +32,22 @@ pub enum Pushed {
         to: String,
         pull: String,
     },
+    /// It is not pushed: `to` was last seen here at `at`, with `commits`, newest first, that
+    /// `branch` never had. [`Push::Over`] with `at` replaces them.
+    Replaces {
+        branch: String,
+        to: String,
+        at: String,
+        commits: Vec<Revision>,
+    },
+}
+
+/// What a push with force may replace.
+enum Lease {
+    /// The options that say so, and the commit the branch there was last seen at.
+    Held(Vec<String>, Option<String>),
+    /// The branch there has these commits of others, up to this one.
+    Others(String, Vec<Revision>),
 }
 
 /// `1 commit`, `2 commits`.
@@ -220,9 +238,9 @@ impl Repo {
     /// Pushes the branch checked out to its upstream (`git push`). One without an upstream, or
     /// made from another branch's, goes to a branch of its own name, its upstream from then on. A
     /// pull request's goes to the branch that is from. [`Push::Force`] replaces commits there that
-    /// were seen here (`--force-with-lease`), not ones pushed since.
+    /// were its own, and [`Push::Over`] others too, never ones pushed since they were seen here
+    /// (`--force-with-lease`).
     pub fn push_branch(&self, how: Push) -> Result<Pushed, String> {
-        let force = how == Push::Force;
         let failed = |why: String| format!("could not push: {why}");
         let head = self.head()?;
         let Some(branch) = head.branch else {
@@ -231,17 +249,13 @@ impl Repo {
         if self.head_id().is_none() {
             return Err(failed(format!("{branch} has no commits")));
         }
-        let mut args = vec!["push".to_owned(), "--quiet".into()];
         let pull = self.pull_upstream(&branch);
         let own = head.upstream.filter(|upstream| {
             pull.is_some()
                 || (upstream.split_once('/')).is_some_and(|(_, name)| name == branch)
                 || self.config("push.default").is_some()
         });
-        // Of one that is gone no commits were seen that a lease could name.
-        if force && !head.gone {
-            args.extend(self.leases(&branch, pull.as_ref()).map_err(failed)?);
-        }
+        let mut target = Vec::new();
         let to = match (&pull, &own) {
             (Some(upstream), _) => {
                 let there = upstream.branch().ok_or_else(|| {
@@ -252,7 +266,7 @@ impl Repo {
                     ))
                 })?;
                 let spec = format!("refs/heads/{branch}:refs/heads/{there}");
-                args.extend(["--".into(), upstream.remote.clone(), spec]);
+                target = vec!["--".into(), upstream.remote.clone(), spec];
                 upstream.shown()
             }
             (None, Some(upstream)) => upstream.clone(),
@@ -265,10 +279,32 @@ impl Repo {
                     return Ok(Pushed::OfPull { branch, to, pull });
                 }
                 let to = format!("{remote}/{branch}");
-                args.extend(["--set-upstream".into(), remote, branch.clone()]);
+                target = vec!["--set-upstream".into(), remote, branch.clone()];
                 to
             }
         };
+        let mut args = vec!["push".to_owned(), "--quiet".into()];
+        let mut was = None;
+        // Of one that is gone no commits were seen that a lease could name.
+        if matches!(how, Push::Force | Push::Over(_)) && !head.gone {
+            let new = target.get(1).filter(|_| own.is_none());
+            let place = self.pushed_to(&branch, pull.as_ref(), new);
+            match (self.lease(&branch, &how, place)).map_err(|e| failed(said(&e)))? {
+                Lease::Held(options, at) => {
+                    args.extend(options);
+                    was = at;
+                }
+                Lease::Others(at, commits) => {
+                    return Ok(Pushed::Replaces {
+                        branch,
+                        to,
+                        at,
+                        commits,
+                    });
+                }
+            }
+        }
+        args.extend(target);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         self.git_transfer(&args).map_err(|error| {
             let message = &error.message;
@@ -288,29 +324,70 @@ impl Repo {
             failed(said(&error))
         })?;
         self.pushed(&branch);
-        Ok(Pushed::Done(match (own, force, head.ahead) {
+        Ok(Pushed::Done(match (own, was, head.ahead) {
+            (Some(_), Some(was), _) => {
+                let was = crate::git::short(&was);
+                format!("pushed {branch} to {to}, replacing what it had: it was at {was}")
+            }
             (None, ..) => format!("pushed {branch} to {to}, its upstream now"),
             (Some(_), ..) if head.gone => format!("pushed {branch} to {to}, which was gone"),
-            (Some(_), true, _) => format!("pushed {branch} to {to}, replacing what it had"),
-            (Some(_), false, _) if head.uncounted => format!("pushed {branch} to {to}"),
-            (Some(_), false, 0) => format!("{to} is up to date with {branch}"),
-            (Some(_), false, ahead) => format!("pushed {} to {to}", commits(ahead)),
+            (Some(_), ..) if how != Push::Plain || head.uncounted => {
+                format!("pushed {branch} to {to}")
+            }
+            (Some(_), _, 0) => format!("{to} is up to date with {branch}"),
+            (Some(_), _, ahead) => format!("pushed {} to {to}", commits(ahead)),
         }))
     }
 
-    /// The options of a push that replaces only commits seen here, of `branch`, which follows
-    /// `pull` when it is a pull request's.
-    fn leases(&self, branch: &str, pull: Option<&Upstream>) -> Result<Vec<String>, String> {
-        let Some(upstream) = pull else {
-            return Ok(["--force-with-lease", "--force-if-includes"]
-                .map(String::from)
-                .to_vec());
+    /// What keeps a push with force of `branch` to `place`, as [`Self::pushed_to`] says it, from
+    /// replacing more than `how` says.
+    fn lease(
+        &self,
+        branch: &str,
+        how: &Push,
+        place: Option<(String, String)>,
+    ) -> Result<Lease, Error> {
+        let Some((name, seen)) = place else {
+            let options = ["--force-with-lease", "--force-if-includes"];
+            return Ok(Lease::Held(options.map(String::from).to_vec(), None));
         };
-        // git looks at the branch here of the name it has there, which is another.
-        let seen = self.commit_hash(&self.seen(branch)).ok();
-        let seen = seen.filter(|seen| self.not_once_in(branch, seen).is_ok_and(|c| c.is_empty()));
-        let seen = seen.ok_or_else(|| not_seen(&upstream.shown()))?;
-        Ok(vec![format!("--force-with-lease={}:{seen}", upstream.name)])
+        let at = match how {
+            Push::Over(at) => at.clone(),
+            // Without one there is to be none there.
+            _ => self.commit_hash(&seen).unwrap_or_default(),
+        };
+        if *how == Push::Force && !at.is_empty() {
+            let others = self.not_once_in(branch, &at)?;
+            if !others.is_empty() {
+                return Ok(Lease::Others(at, others));
+            }
+        }
+        let options = vec![format!("--force-with-lease={name}:{at}")];
+        Ok(Lease::Held(options, Some(at).filter(|at| !at.is_empty())))
+    }
+
+    /// The branch on its remote that `branch` is pushed to, by its full name, and the ref here with
+    /// the commit it was last seen at. `pull` is what a pull request's follows, and `new` the remote
+    /// it is to be pushed to first. `None` when git decides, and not on one.
+    fn pushed_to(
+        &self,
+        branch: &str,
+        pull: Option<&Upstream>,
+        new: Option<&String>,
+    ) -> Option<(String, String)> {
+        let full = format!("refs/heads/{branch}");
+        if let Some(upstream) = pull {
+            return Some((upstream.name.clone(), self.seen(branch)));
+        }
+        if let Some(remote) = new {
+            return Some((full, format!("refs/remotes/{remote}/{branch}")));
+        }
+        let format = "--format=%(push:remotename)%00%(push)";
+        let out = self.git(&["for-each-ref", format, &full]).ok()?;
+        let out = String::from_utf8_lossy(&out).into_owned();
+        let (remote, seen) = out.trim_end().split_once('\0')?;
+        let name = seen.strip_prefix(&format!("refs/remotes/{remote}/"))?;
+        Some((format!("refs/heads/{name}"), seen.to_owned()))
     }
 
     /// The commits up to `tip`, newest first, that `branch` does not have and never had, as far
@@ -495,16 +572,67 @@ mod tests {
         ours.pull().unwrap();
         commit(d, "a", "two\n");
         pushed(&ours, Push::Plain);
+        let was = git(d, &["rev-parse", "HEAD"])[..7].to_owned();
         git(d, &["commit", "-q", "--amend", "-m", "better"]);
         assert!(ours.push_branch(Push::Plain).is_err());
         assert_eq!(
             pushed(&ours, Push::Force),
-            "pushed main to origin/main, replacing what it had"
+            format!("pushed main to origin/main, replacing what it had: it was at {was}")
         );
         assert_eq!(
             git(d, &["log", "-1", "--format=%s", "origin/main"]),
             "better"
         );
+
+        // Commits of others are, once they are seen, and only as they were.
+        git(&theirs, &["fetch", "-q"]);
+        git(&theirs, &["reset", "-q", "--hard", "origin/main"]);
+        for text in ["1\n", "2\n"] {
+            commit(&theirs, "c", text);
+        }
+        git(&theirs, &["push", "-q"]);
+        ours.fetch().unwrap();
+        commit(d, "a", "three\n");
+        let over = |ours: &Repo| match ours.push_branch(Push::Force).unwrap() {
+            Pushed::Replaces {
+                to, at, commits, ..
+            } => {
+                let titles: Vec<_> = commits.into_iter().map(|c| c.subject).collect();
+                assert_eq!((to.as_str(), titles[0].as_str()), ("origin/main", "c: 2"));
+                (at, titles.len())
+            }
+            other => panic!("{other:?}"),
+        };
+        let (at, count) = over(&ours);
+        assert_eq!((&at, count), (&git(&theirs, &["rev-parse", "HEAD"]), 2));
+        commit(&theirs, "c", "3\n");
+        git(&theirs, &["push", "-q"]);
+        let refused = ours.push_branch(Push::Over(at)).unwrap_err();
+        assert!(refused.contains("not seen here"), "{refused}");
+        git(&theirs, &["reset", "-q", "--hard", "HEAD~"]);
+        git(&theirs, &["push", "-q", "--force"]);
+        let (at, _) = over(&ours);
+        let said = pushed(&ours, Push::Over(at.clone()));
+        assert!(said.ends_with(&format!("it was at {}", &at[..7])), "{said}");
+    }
+
+    #[test]
+    fn a_first_push_with_force_replaces_only_what_was_seen() {
+        let (_dir, ours, theirs) = clones();
+        let d = ours.root();
+        git(&theirs, &["switch", "-qc", "fix"]);
+        commit(&theirs, "b", "theirs\n");
+        git(&theirs, &["push", "-q", "-u", "origin", "fix"]);
+        git(d, &["switch", "-qc", "fix"]);
+        commit(d, "b", "ours\n");
+        let refused = ours.push_branch(Push::Force).unwrap_err();
+        assert!(refused.contains("origin/fix has commits that were not seen"));
+        ours.fetch().unwrap();
+        let asked = ours.push_branch(Push::Force);
+        assert!(matches!(asked, Ok(Pushed::Replaces { to, .. }) if to == "origin/fix"));
+        git(d, &["switch", "-qc", "own", "--track", "origin/main"]);
+        let said = "pushed own to origin/own, its upstream now";
+        assert_eq!(pushed(&ours, Push::Force), said);
     }
 
     #[test]

@@ -312,3 +312,41 @@ fn a_pull_offers_to_stash_the_changes_in_its_way(cx: &mut TestAppContext) {
     assert!(notice(vcx, &ws).starts_with(said));
     assert!(git(&ours, &["stash", "list"]).ends_with("On main: before the pull"));
 }
+
+#[gpui::test]
+fn a_forced_push_asks_about_the_commits_of_others(cx: &mut TestAppContext) {
+    let (_dir, ours, theirs) = clones();
+    for text in ["1\n", "2\n", "3\n", "4\n", "5\n", "6\n"] {
+        commit(&theirs, text);
+    }
+    git(&theirs, &["push", "-q"]);
+    let theirs = git(&theirs, &["rev-parse", "HEAD"]);
+    commit(&ours, "ours\n");
+    git(&ours, &["fetch", "-q"]);
+    let (ws, vcx) = open(cx, &ours);
+    let there = || git(&ours, &["log", "-1", "--format=%s", "origin/main"]);
+    let force = |vcx: &mut VisualTestContext| {
+        vcx.dispatch_action(detente_gui::ForcePush);
+        vcx.run_until_parked();
+        vcx.simulate_prompt_answer("Push with Force");
+        vcx.run_until_parked();
+        vcx.pending_prompt().expect("another question")
+    };
+    let (title, detail) = force(vcx);
+    assert_eq!(title, "Replace 6 commits of origin/main?");
+    let lines: Vec<_> = detail.lines().collect();
+    assert!(lines[1].ends_with(" 6") && lines.len() == 7, "{detail}");
+    assert_eq!(lines[6], "and 1 more");
+    vcx.simulate_prompt_answer("Cancel");
+    vcx.run_until_parked();
+    assert_eq!(there(), "6");
+    force(vcx);
+    vcx.simulate_prompt_answer("Replace");
+    vcx.run_until_parked();
+    assert_eq!(there(), "ours");
+    let said = notice(vcx, &ws);
+    assert!(
+        said.ends_with(&format!("it was at {}", &theirs[..7])),
+        "{said}"
+    );
+}
