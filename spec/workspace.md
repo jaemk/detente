@@ -48,7 +48,7 @@ kept. Conflict views, diffs of patches, and unsaved text are not kept (`detente_
 `detente_core::recent::SavedTabs`). Opening the repository again in a window without tabs shows
 them: files and issues are read at once, and a diff or pull request when its tab is first shown,
 the tab showing its title until then. A file that is gone, at the work tree or its revision, and
-a diff that no longer has changes, leave no tab. `restore_tabs = false` (WORKSP-12) turns both
+a diff that no longer has changes, leave no tab, but for a file whose edits a crash left (ARCH-5). `restore_tabs = false` (WORKSP-12) turns both
 off.
 
 A window asks before it closes, or the app quits, over work that would be lost: unsaved files
