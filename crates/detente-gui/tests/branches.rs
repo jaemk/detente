@@ -191,8 +191,11 @@ fn a_branch_in_a_folder_of_its_own_is_shown_there_and_deleted_with_it(cx: &mut T
     let delete = |vcx: &mut VisualTestContext| {
         list(vcx, detente_gui::DeleteBranch);
         choose(vcx, &ws, "old");
-        let (title, _) = vcx.pending_prompt().unwrap();
+        let (title, detail) = vcx.pending_prompt().unwrap();
         assert_eq!(title, "Delete old and its folder?");
+        // Its commit is on no other branch.
+        let lost = "It has 1 commit no other branch has. It is checked out in ";
+        assert!(detail.starts_with(lost), "{detail}");
         vcx.simulate_prompt_answer("Delete Both");
         vcx.run_until_parked();
     };
@@ -203,11 +206,7 @@ fn a_branch_in_a_folder_of_its_own_is_shown_there_and_deleted_with_it(cx: &mut T
     std::fs::remove_file(folder.join("new")).unwrap();
     delete(vcx);
     assert!(!folder.exists());
-    // Its commit is on no other branch, which is asked about too.
-    let (title, _) = vcx.pending_prompt().unwrap();
-    assert_eq!(title, "Delete old?");
-    vcx.simulate_prompt_answer("Delete");
-    vcx.run_until_parked();
+    assert!(!vcx.has_pending_prompt());
     assert_eq!(git(d, &["branch", "--format=%(refname:short)"]), "main");
 }
 

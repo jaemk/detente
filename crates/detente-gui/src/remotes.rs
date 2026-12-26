@@ -3,7 +3,7 @@
 
 use detente_core::git::{Head, Repo};
 use detente_core::operation::Started;
-use detente_core::remotes::{Push, Pushed};
+use detente_core::remotes::{Join, Kept, Push, Pushed};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::{Disableable as _, Sizable as _};
@@ -15,9 +15,10 @@ use crate::workspace::Workspace;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sync {
     Fetch,
-    Pull,
+    /// With how to join what both have, when that was asked.
+    Pull(Option<Join>),
     /// [`Sync::Pull`] with the changes in its way set aside, and put back after it.
-    StashAndPull,
+    StashAndPull(Option<Join>),
     Push(Push),
 }
 
@@ -33,7 +34,7 @@ impl Sync {
     fn label(&self) -> &'static str {
         match self {
             Sync::Fetch => "Fetching...",
-            Sync::Pull | Sync::StashAndPull => "Pulling...",
+            Sync::Pull(_) | Sync::StashAndPull(_) => "Pulling...",
             Sync::Push(_) => "Pushing...",
         }
     }
@@ -41,10 +42,10 @@ impl Sync {
     fn run(self, repo: &Repo) -> Result<Synced, String> {
         match self {
             Sync::Fetch => repo.fetch().map(Started::Done).map(Synced::Started),
-            Sync::Pull => repo.pull().map(Synced::Started),
-            Sync::StashAndPull => {
-                (repo.with_changes_aside("pull", Repo::pull)).map(Synced::Started)
-            }
+            Sync::Pull(join) => repo.pull(join).map(Synced::Started),
+            Sync::StashAndPull(join) => repo
+                .with_changes_aside("pull", |repo| repo.pull(join))
+                .map(Synced::Started),
             Sync::Push(how) => repo.push_branch(how).map(Synced::Pushed),
         }
     }
@@ -126,7 +127,7 @@ impl Workspace {
                 head.behind,
                 IconName::ArrowDown,
                 tip,
-                Sync::Pull,
+                Sync::Pull(None),
             );
         }
         buttons
@@ -146,7 +147,12 @@ impl Workspace {
             return;
         }
         self.syncing = true;
+        self.forget_failure();
         let shown = repo.clone();
+        let join = match what {
+            Sync::Pull(join) | Sync::StashAndPull(join) => join,
+            Sync::Fetch | Sync::Push(_) => None,
+        };
         let done = crate::busy::transfer(what.label(), cx, async move { what.run(&repo) });
         cx.spawn_in(window, async move |this, cx| {
             let done = done.await;
@@ -154,8 +160,31 @@ impl Workspace {
                 this.syncing = false;
                 match done {
                     Ok(Synced::Started(Started::WouldLose)) => {
-                        let ask = crate::branches::stash_first("pull", "Stash and Pull");
-                        ask_sync(ask, Sync::StashAndPull, shown, window, cx)
+                        let (title, detail, yes) =
+                            crate::branches::stash_first("pull", "Stash and Pull");
+                        let answers = vec![(yes, Sync::StashAndPull(join))];
+                        ask_sync(&title, &detail, answers, shown, window, cx)
+                    }
+                    Ok(Synced::Started(Started::Apart {
+                        branch,
+                        upstream,
+                        ours,
+                        theirs,
+                    })) => {
+                        let title = format!("Merge or rebase {branch}?");
+                        let detail = format!(
+                            "{branch} has {} that {upstream} does not have, which has {} that {branch} \
+                             does not. Merge adds a commit that joins them. Rebase puts yours on top of \
+                             the others. To do one for every pull: `git config pull.rebase false` \
+                             merges, `true` rebases.",
+                            commits(ours),
+                            commits(theirs)
+                        );
+                        let answers = vec![
+                            ("Merge", Sync::Pull(Some(Join::Merge))),
+                            ("Rebase", Sync::Pull(Some(Join::Rebase))),
+                        ];
+                        ask_sync(&title, &detail, answers, shown, window, cx)
                     }
                     Ok(Synced::Started(done)) => this.started(done, shown, window, cx),
                     Ok(Synced::Pushed(done)) => this.pushed(done, shown, window, cx),
@@ -180,8 +209,36 @@ impl Workspace {
                     "It was made at the head of {pull}, and nothing says where that is from. Check \
                      Out in the pull request's Actions sets it, and a push then goes there."
                 );
-                let ask = (title, detail, "Push as New Branch");
-                ask_sync(ask, Sync::Push(Push::New), repo, window, cx)
+                let answers = vec![("Push as New Branch", Sync::Push(Push::New))];
+                ask_sync(&title, &detail, answers, repo, window, cx)
+            }
+            Pushed::Refused { branch, to, has } => {
+                let (title, detail, answer) = match has {
+                    Kept::More => (
+                        format!("Pull from {to} first?"),
+                        format!(
+                            "It has commits {branch} does not. Pull brings them here, to push \
+                             again after that. Git > Push with Force... replaces them."
+                        ),
+                        ("Pull", Sync::Pull(None)),
+                    ),
+                    Kept::Older => (
+                        format!("Replace what {to} has?"),
+                        format!(
+                            "It has commits {branch} had before it was amended, rebased, or reset."
+                        ),
+                        ("Push with Force", Sync::Push(Push::Force)),
+                    ),
+                    Kept::Unseen => (
+                        format!("Fetch from {to} first?"),
+                        "It has commits that were not seen here, which would be lost. Fetch them, \
+                         and look at them before you replace them."
+                            .to_owned(),
+                        ("Fetch", Sync::Fetch),
+                    ),
+                };
+                self.read_marks_now(cx);
+                ask_sync(&title, &detail, vec![answer], repo, window, cx)
             }
             Pushed::Replaces {
                 branch,
@@ -191,15 +248,17 @@ impl Workspace {
             } => {
                 let count = commits(gone.len());
                 let title = format!("Replace {count} of {to}?");
-                let mut detail = format!("{branch} never had what is lost to others then:");
+                let mut detail =
+                    format!("{branch} never had these, which are gone from {to} then:");
                 for commit in gone.iter().take(TITLES) {
-                    detail += &format!("\n{} {}", commit.name, commit.subject);
+                    let (name, author) = (&commit.name, &commit.author);
+                    detail += &format!("\n{name} {} (by {author})", commit.subject);
                 }
                 if let Some(more) = gone.len().checked_sub(TITLES).filter(|more| *more > 0) {
                     detail += &format!("\nand {more} more");
                 }
-                let what = Sync::Push(Push::Over(at));
-                ask_sync((title, detail, "Replace"), what, repo, window, cx)
+                let answers = vec![("Replace", Sync::Push(Push::Over(at)))];
+                ask_sync(&title, &detail, answers, repo, window, cx)
             }
         }
     }
@@ -230,29 +289,32 @@ fn ask_force(
     };
     let name = crate::conflicts::repo_name(&repo);
     let detail = format!(
-        "It replaces the remote's branch with {branch} of {name}. Commits there that yours does \
-         not have are lost to others. It is refused when there are some you have not fetched, and \
-         asks about others' that you have."
+        "It replaces the remote's branch with {branch} of {name}. Commits there that {branch} does \
+         not have are gone then. You are asked first about those of others, and it is refused when \
+         there are some you have not fetched."
     );
     let title = format!("Push {branch} with force?");
-    let ask = (title, detail, "Push with Force");
-    ask_sync(ask, Sync::Push(Push::Force), repo, window, cx)
+    let answers = vec![("Push with Force", Sync::Push(Push::Force))];
+    ask_sync(&title, &detail, answers, repo, window, cx)
 }
 
-/// Asks a question, with more of it, and does `what` in `repo` when `yes` is the answer.
+/// Asks a question, with more of it, and does in `repo` what goes with the answer given.
 fn ask_sync(
-    (title, detail, yes): (String, String, &'static str),
-    what: Sync,
+    title: &str,
+    detail: &str,
+    answers: Vec<(&'static str, Sync)>,
     repo: Repo,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
-    let answers = [yes, "Cancel"];
-    let answer = window.prompt(PromptLevel::Warning, &title, Some(&detail), &answers, cx);
+    let mut labels: Vec<&str> = answers.iter().map(|(label, _)| *label).collect();
+    labels.push("Cancel");
+    let answer = window.prompt(PromptLevel::Warning, title, Some(detail), &labels, cx);
     cx.spawn_in(window, async move |this, cx| {
-        if answer.await == Ok(0) {
-            let _ = this.update_in(cx, |this, window, cx| this.sync_of(repo, what, window, cx));
-        }
+        let Some((_, what)) = answer.await.ok().and_then(|n| answers.into_iter().nth(n)) else {
+            return;
+        };
+        let _ = this.update_in(cx, |this, window, cx| this.sync_of(repo, what, window, cx));
     })
     .detach();
 }

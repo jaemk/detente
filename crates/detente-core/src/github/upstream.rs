@@ -242,7 +242,7 @@ mod tests {
     use super::super::resolve::tests::{git, work_tree, write};
     use super::*;
     use crate::operation::Started;
-    use crate::remotes::{Push, Pushed};
+    use crate::remotes::{Kept, Push, Pushed};
     use std::path::Path;
 
     /// Has pull request `pull` be one from the fork `them/n`, checked out as `them/fix`.
@@ -307,18 +307,22 @@ mod tests {
         let behind = "fetched: them/fix is 1 commit behind them:fix";
         assert_eq!(repo.fetch().unwrap(), behind);
         let pulled = "pulled 1 commit from them:fix into them/fix";
-        assert_eq!(repo.pull(), Ok(Started::Done(pulled.into())));
+        assert_eq!(repo.pull(None), Ok(Started::Done(pulled.into())));
         assert_eq!(git(&work, &["rev-parse", "HEAD"]), theirs);
 
         // What was seen there is replaced when asked to, and nothing else.
         let amend = ["commit", "-q", "--amend", "--allow-empty", "-m"];
         git(&work, &[&amend[..], &["better"]].concat());
         assert_eq!(head(&repo), (upstream(), 1, 1));
-        assert!(push(&repo, Push::Plain).contains("had before it was amended"));
+        let refused = |how: Push| match repo.push_branch(how).unwrap() {
+            Pushed::Refused { to, has, .. } => (to, has),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(refused(Push::Plain), ("them:fix".into(), Kept::Older));
         assert!(push(&repo, Push::Force).contains("replacing what it had"));
         let unseen = author_pushes(&fork, "refs/heads/fix");
         git(&work, &[&amend[..], &["best"]].concat());
-        assert!(push(&repo, Push::Force).contains("were not seen here"));
+        assert_eq!(refused(Push::Force), ("them:fix".into(), Kept::Unseen));
         repo.fetch().unwrap();
         let asked = repo.push_branch(Push::Force).unwrap();
         assert!(matches!(asked, Pushed::Replaces { at, commits, .. }
@@ -342,7 +346,7 @@ mod tests {
         pull.can_push = Some(false);
         from_fork(&repo, &mut pull);
         author_pushes(&base, "refs/pull/1/head");
-        assert!(matches!(repo.pull(), Ok(Started::Done(said)) if said.contains("1 commit")));
+        assert!(matches!(repo.pull(None), Ok(Started::Done(said)) if said.contains("1 commit")));
         write(repo.root(), "more\n", "more");
         assert_eq!(head(&repo).1, 1);
         let refused = push(&repo, Push::Plain);
