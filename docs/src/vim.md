@@ -19,9 +19,9 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `:` | an [ex command](#ex-commands), e.g. `:42` goes to line 42 |
 | `{ }` | previous and next empty line |
 | `%` | matching bracket |
-| `ctrl-d ctrl-u` | half the lines in view (or the count) |
+| `ctrl-d ctrl-u` | scroll half the lines in view down or up (or the count's), the cursor with them |
 | `ctrl-e ctrl-y` | scroll the view a line down or up (or the count's), keeping the cursor unless it would leave the view |
-| `ctrl-f ctrl-b` | a page down or up (or the count's pages) |
+| `ctrl-f ctrl-b` | scroll a page down or up (or the count's), leaving the cursor on the first line in view, or going up on the last |
 | `zt zz zb` | scroll the cursor's line to the top, middle, or bottom of the view |
 | `zc zo za` | close, open, or open and close the fold around the cursor |
 | `zM zR` | close or open every fold |
@@ -35,7 +35,7 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `m` + letter | set a mark (a lowercase one in its file, an uppercase one in any; marks move with the lines around them) |
 | `` ` `` + letter, `'` + letter | go to a mark, go to its line; with `'` or `` ` `` in place of the letter, to where the last jump was made from |
 | `ctrl-o ctrl-i` | back and forward through jumps |
-| `gd` | go to definition |
+| `gd`, `ctrl-]` | go to definition |
 | `K` | show the hover at the cursor |
 | `] d`, `[ d` | next and previous error or warning of the language servers |
 | `] a`, `[ a` | next and previous agent activity |
@@ -115,9 +115,9 @@ What they remove is copied to the clipboard and kept in the unnamed register. On
 
 ## Insert mode
 
-Insert mode edits work tree files. Other revisions stay read-only. Escape (or `ctrl-[`) returns to normal mode with the cursor on the last character typed. `ctrl-w` deletes the word before the cursor, `ctrl-u` the line before it, and `ctrl-h` a character. `ctrl-o` runs one normal mode command (`ctrl-o 0`, `ctrl-o dw`), then returns to insert mode; the status line shows `(INSERT)` until it does.
+Insert mode edits work tree files. Other revisions stay read-only. Escape returns to normal mode with the cursor on the last character typed. `ctrl-w` deletes the word before the cursor, `ctrl-u` the line before it, and `ctrl-h` a character. `ctrl-r` and a register types what it holds (`ctrl-r a`, `ctrl-r "`). `ctrl-o` runs one normal mode command (`ctrl-o 0`, `ctrl-o dw`), then returns to insert mode; the status line shows `(INSERT)` until it does.
 
-Vim's keys come before the window's: in vim mode `ctrl-w` starts a window command rather than closing the tab, and `ctrl-b` pages up rather than hiding the file tree. The window's actions stay on their menus and their `secondary` keys.
+Vim's keys come before the window's: in vim mode `ctrl-w` starts a window command rather than closing the tab, `ctrl-b` pages up rather than hiding the file tree, and `ctrl-[` is escape in every mode, not Back. The window's actions stay on their menus and their `secondary` keys.
 
 ## Diff views
 
@@ -130,6 +130,7 @@ While the view itself has the focus (not its filter or a comment box): `j k` mov
 | Command | Does |
 |---------|------|
 | `42`, `42:5` | go to line 42 (column 5) |
+| `$`, `+3`, `'a` | go to the last line, 3 lines down, or mark `a`'s |
 | `w`, `w!` | save; over a change made on disk only with `w!` |
 | `q`, `q!` | close the tab; with unsaved edits only `q!`, which drops them. A file left in the tab with unsaved edits is shown instead |
 | `wq`, `x` | save and close the tab |
@@ -150,7 +151,9 @@ While the view itself has the focus (not its filter or a comment box): `j k` mov
 
 `PATH` is from the repository's root, or from the shown file's directory when only that has it.
 
-`d`, `m`, `t`, `sort`, `g`, and `v` take the lines before them as `s` does (`2,5sort`). `:` in a visual mode starts with `'<,'>`. Patterns use [`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), as searches do; an empty pattern is the last search's. In the replacement `&` is the match, `\1` to `\9` its groups, and `\n` a line break. Flags: `g` replaces every match in a line, `i` ignores case. Any punctuation works in place of `/` (`s#a/b#c#`). In normal mode `&` repeats the last `:s` on the cursor's line without its flags, and `g&` on every line with them.
+`d`, `m`, `t`, `sort`, `g`, and `v` take the lines before them as `s` does (`2,5sort`). A line is a number, `.` (the cursor's), `$` (the last), or a mark (`'a`), and `+` and `-` count from it, or from the cursor's when it is left out: `.,+3d`, `'a,'b-1d`, `$-1,$d`. `:` in a visual mode starts with `'<,'>`. Patterns use [`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), as searches do; an empty pattern is the last search's (after `*`, the whole word). In the replacement `&` is the match, `\1` to `\9` its groups, and `\n` a line break. Flags: `g` replaces every match in a line, `i` ignores case, and `c` asks at each match. Any punctuation works in place of `/` (`s#a/b#c#`). In normal mode `&` repeats the last `:s` on the cursor's line without its flags, and `g&` on every line with them.
+
+With `c` each match is selected in turn, and a key says what to do with it: `y` replaces it, `n` leaves it, `a` replaces it and all the rest, `l` replaces it and stops, and `q` or escape stops. `u` takes back all of them at once.
 
 ## Rebinding
 

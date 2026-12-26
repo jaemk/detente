@@ -124,6 +124,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In vim mode `''` and ` `` ` go back to where the last jump was made from, searches take a count
   (`3/foo`, `d2/foo`), and escape leaves a line with nothing but the indentation it began with empty.
 - Vim's ex commands `:d`, `:m`, `:t`, `:sort`, and `:g/pattern/d` with `:v/pattern/d`, on a range of lines.
+- Vim's `:s` with the flag `c` asks at each match: `y`, `n`, `a`, `l`, or `q`.
+- The lines of vim's ex commands can be marks and count from others (`:.,+3d`, `:'a,'b-1s/x/y/`), and such a
+  line alone goes there (`:$`, `:+3`). `ctrl-r` and a register in insert mode types what the register holds.
 - Go > Go to Recent... (`ctrl-e`, `cmd-e` on macOS) lists the files, diffs, pull requests, issues, and runs a
   window showed, the latest first, to go to one. The key again chooses the next.
 - File > Save All (`ctrl-k s`, `cmd-k s` on macOS) saves every file with unsaved edits.
@@ -574,6 +577,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   kept to the old places in the text.
 - A file renamed or moved in the file tree is found by Back and Forward in every tab that showed it before,
   and vim's marks and `u` go along. Only a tab that was showing it followed, and `u` had nothing to undo.
+- After vim's `*` or `#`, `:%s//new/g` and `:g//d` take the word whole. They changed words that only have it
+  in them too, as did `&` and `g&`.
+- Vim's `ctrl-d`, `ctrl-u`, `ctrl-f`, and `ctrl-b` scroll the text, with the cursor where vim leaves it. They
+  moved the cursor, so the text stood still until it reached an edge of the view.
+- Vim's `:$s/x/y/` replaces in the last line. In a file that ends with a line break it found nothing.
+- In vim mode `ctrl-[` is escape in every mode and box, and `ctrl-]` goes to the definition. On Linux they
+  went back and forward but for insert mode.
 - A language server that hangs, or is slow to read, does not hold up the window while a file is typed in,
   shown, or closed. One that does not shut down when asked is killed.
 - Definitions, references, and symbols found by searching for the name say so, and why: no language server, one

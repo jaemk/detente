@@ -1855,6 +1855,11 @@ pub fn paste(
     }
 }
 
+/// The regular expression of `word` as a whole word, as written.
+pub fn whole_word(word: &str) -> String {
+    format!(r"\b{}\b", regex::escape(word))
+}
+
 /// What a search looks for: `pattern` as a regular expression (the `regex` crate's syntax,
 /// where `^` and `$` match at each line's start and end), or with `word`, the text as written
 /// as a whole word, as `*` and `#` search. Case counts. An empty pattern finds nothing; one
@@ -1864,7 +1869,7 @@ pub fn search_pattern(pattern: &str, word: bool) -> Result<Option<regex::Regex>,
         return Ok(None);
     }
     let pattern = match word {
-        true => format!(r"\b{}\b", regex::escape(pattern)),
+        true => whole_word(pattern),
         false => pattern.to_owned(),
     };
     // `$` matches before a `\r\n` too, and `.` does not match its `\r`.
@@ -2701,30 +2706,39 @@ mod tests {
         assert_eq!(
             parse_ex("%s/a\\/b/[&]/gi"),
             Ok(Ex::Substitute {
-                range: Some((Address::Line(0), Address::Last)),
+                range: Some((Address::Line(0).into(), Address::Last.into())),
                 pattern: "a/b".into(),
                 replacement: "[&]".into(),
-                global: true,
-                ignore_case: true,
+                flags: SubstituteFlags {
+                    global: true,
+                    ignore_case: true,
+                    confirm: false,
+                },
             })
         );
         assert_eq!(
             parse_ex("'<,'>s#x#y"),
             Ok(Ex::Substitute {
-                range: Some((Address::VisualStart, Address::VisualEnd)),
+                range: Some((Address::VisualStart.into(), Address::VisualEnd.into())),
                 pattern: "x".into(),
                 replacement: "y".into(),
-                global: false,
-                ignore_case: false,
+                flags: SubstituteFlags::default(),
             })
         );
+        let confirm = |typed| match parse_ex(typed) {
+            Ok(Ex::Substitute { flags, .. }) => flags.confirm,
+            other => panic!("{other:?}"),
+        };
+        assert!(confirm("s/a/b/gc"));
+        assert!(!confirm("s/a/c/g"));
         let range = |typed| match parse_ex(typed) {
             Ok(Ex::Substitute { range, .. }) => range,
             other => panic!("{other:?}"),
         };
         assert_eq!(range("s/a/b/"), None);
-        assert_eq!(range("3,$s/a/b/"), Some((Address::Line(2), Address::Last)));
-        assert_eq!(range(".s/a/b/"), Some((Address::Current, Address::Current)));
+        let lines = |a: Address, b: Address| Some((a.into(), b.into()));
+        assert_eq!(range("3,$s/a/b/"), lines(Address::Line(2), Address::Last));
+        assert_eq!(range(".s/a/b/"), lines(Address::Current, Address::Current));
         assert!(parse_ex("retab").is_err());
         assert!(parse_ex("s/a/b/z").is_err());
         assert!(parse_ex("3w").is_err());
@@ -2741,10 +2755,38 @@ mod tests {
         assert_eq!(to("t$"), Some((Some(Address::Last), 0)));
         assert_eq!(to("co.+2"), Some((Some(Address::Current), 2)));
         assert_eq!(to("m-2"), Some((Some(Address::Current), -2)));
+        assert_eq!(to("m'a-"), Some((Some(Address::Mark('a')), -1)));
         for bad in ["m", "t x", "m 3 4", "sort x", "d 2 x", "g/a/s/a/b/", "g/a"] {
             assert!(parse_ex(bad).is_err(), "{bad}");
         }
         assert_eq!(parse_ex("d"), Ok(Ex::Delete { range: None }));
+        let deleted = |typed: &str| match parse_ex(typed) {
+            Ok(Ex::Delete {
+                range: Some((a, b)),
+            }) => ((a.address, a.by), (b.address, b.by)),
+            other => panic!("{typed}: {other:?}"),
+        };
+        let here = |by| (Address::Current, by);
+        assert_eq!(deleted(".,+3d"), (here(0), here(3)));
+        assert_eq!(deleted("-2,.d"), (here(-2), here(0)));
+        assert_eq!(deleted("++d"), (here(2), here(2)));
+        assert_eq!(deleted(".+1+2-d"), (here(2), here(2)));
+        let (a, b) = (Address::Mark('a'), Address::Mark('b'));
+        assert_eq!(deleted("'a,'b-1d"), ((a, 0), (b, -1)));
+        let (third, last) = (Address::Line(2), Address::Last);
+        assert_eq!(deleted("3+1,$-1d"), ((third, 1), (last, -1)));
+        assert_eq!(deleted("3 , + d"), ((third, 0), here(1)));
+        // A line left out is the cursor's.
+        assert_eq!(deleted(",3d"), (here(0), (third, 0)));
+        assert_eq!(deleted("3,d"), ((third, 0), here(0)));
+        // With no command, a range goes to its last line.
+        let line = |address, by| Ok(Ex::GoTo(Line { address, by }));
+        assert_eq!(parse_ex("+3"), line(Address::Current, 3));
+        assert_eq!(parse_ex("$"), line(last, 0));
+        assert_eq!(parse_ex("'a,'b-1"), line(b, -1));
+        for bad in ["'1d", "+3!", "2;+3d", "'"] {
+            assert!(parse_ex(bad).is_err(), "{bad}");
+        }
         let by = SortBy {
             reverse: true,
             unique: true,
@@ -2795,6 +2837,26 @@ mod tests {
         assert_eq!(matching((1, 1), false), None);
     }
 
+    /// `text` after `:s` in its lines `first` to `last`, and how many of them it changed.
+    fn substitute(
+        text: &str,
+        first: usize,
+        last: usize,
+        pattern: &str,
+        with: &str,
+        global: bool,
+        ignore_case: bool,
+    ) -> Result<(String, usize), String> {
+        let flags = SubstituteFlags {
+            global,
+            ignore_case,
+            confirm: false,
+        };
+        let matches = substitutions(text, (first, last), pattern, with, flags)?;
+        let lines: std::collections::BTreeSet<_> = matches.iter().map(|m| m.line).collect();
+        Ok((replace_matches(text, &matches), lines.len()))
+    }
+
     #[test]
     fn substitutes_in_lines() {
         let text = "one two two\ntwo\nthree two";
@@ -2825,6 +2887,21 @@ mod tests {
         assert!(substitute(text, 0, 0, "(", "", false, false).is_err());
         let (upper, _) = substitute(text, 2, 2, "THREE", "3", false, true).unwrap();
         assert_eq!(upper, "one two two\ntwo\n3 two");
+        // Matches of no text, and ones beside each other.
+        assert_eq!(
+            sub(0, 2, "^", "> ", true).0,
+            "> one two two\n> two\n> three two"
+        );
+        assert_eq!(
+            sub(1, 1, "x*", "-", true).0,
+            "one two two\n-t-w-o-\nthree two"
+        );
+        let flags = SubstituteFlags::default();
+        let matches = substitutions(text, (1, 2), "(t)w", "\\1", flags).unwrap();
+        let matches: Vec<_> = (matches.iter())
+            .map(|m| (m.range.clone(), m.line, m.with.as_str()))
+            .collect();
+        assert_eq!(matches, [(12..14, 1, "t"), (22..24, 2, "t")]);
     }
 
     #[test]
@@ -3500,7 +3577,7 @@ mod tests {
     }
 }
 
-/// A line an ex command's range names.
+/// What an ex command names a line by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Address {
     /// A line number, from 0.
@@ -3513,10 +3590,25 @@ pub enum Address {
     VisualStart,
     /// `'>`: its last line.
     VisualEnd,
+    /// `'a`: the line of a mark.
+    Mark(char),
+}
+
+/// A line of an ex command's range: the one `by` lines after `address` (`.+3`, `'a-1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Line {
+    pub address: Address,
+    pub by: isize,
+}
+
+impl From<Address> for Line {
+    fn from(address: Address) -> Line {
+        Line { address, by: 0 }
+    }
 }
 
 /// The first and last lines an ex command's range names.
-pub type LineRange = (Address, Address);
+pub type LineRange = (Line, Line);
 
 /// Where `:m` and `:t` put lines: below the line `by` lines after `address`, or above the first
 /// line when that is `None` (`0`).
@@ -3539,11 +3631,24 @@ pub struct SortBy {
     pub ignore_case: bool,
 }
 
+/// The flags of `:s`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SubstituteFlags {
+    /// `g`: every match in a line, not only the first.
+    pub global: bool,
+    /// `i`: whatever their case.
+    pub ignore_case: bool,
+    /// `c`: only the matches said yes to.
+    pub confirm: bool,
+}
+
 /// An ex command typed after `:`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ex {
     /// A line number, and a column, e.g. `42` or `42:5`; from 0.
     Line(usize, usize),
+    /// A line named another way: `$`, `+3`, `'a`; of a range, its last.
+    GoTo(Line),
     /// `w`, or `w!` (`force`) over a file changed on disk.
     Write { force: bool },
     /// `q`, or `q!` (`force`).
@@ -3565,13 +3670,12 @@ pub enum Ex {
     /// pane below or to the right.
     Split { path: Option<String>, down: bool },
     /// `s/pattern/replacement/flags` over the lines `range` names (the cursor's when `None`;
-    /// `%` is the whole text). `g` replaces every match in a line, `i` ignores case.
+    /// `%` is the whole text).
     Substitute {
         range: Option<LineRange>,
         pattern: String,
         replacement: String,
-        global: bool,
-        ignore_case: bool,
+        flags: SubstituteFlags,
     },
     /// `d`: deletes the lines (the cursor's when `None`, as for the next one).
     Delete { range: Option<LineRange> },
@@ -3654,34 +3758,75 @@ pub fn parse_ex(typed: &str) -> Result<Ex, String> {
         }),
         "g" | "global" => global_command(range, unforced, force),
         "v" | "vglobal" => global_command(range, args, true),
-        "" => Err(format!("not a command: {typed}")),
+        "" => match range {
+            Some((_, line)) if args.is_empty() => Ok(Ex::GoTo(line)),
+            _ => Err(format!("not a command: {typed}")),
+        },
         _ => Err(format!("not supported: {typed}")),
     }
 }
 
 /// `42` or `42:5` (from 1), as lines and columns from 0.
 fn line_and_column(typed: &str) -> Option<(usize, usize)> {
+    // A number with a sign counts from the cursor's line.
+    typed.strip_prefix(|c: char| c.is_ascii_digit())?;
     let (line, column) = typed.split_once(':').unwrap_or((typed, "1"));
     let line: usize = line.trim().parse().ok()?;
     let column: usize = column.trim().parse().ok()?;
     Some((line.saturating_sub(1), column.saturating_sub(1)))
 }
 
-/// The range before an ex command, and the rest.
+/// The range before an ex command, and the rest. As in vim, a line left out by a comma is the
+/// cursor's.
 fn ex_range(typed: &str) -> Result<(Option<LineRange>, &str), String> {
     if let Some(rest) = typed.strip_prefix('%') {
-        return Ok((Some((Address::Line(0), Address::Last)), rest));
+        let all = (Address::Line(0).into(), Address::Last.into());
+        return Ok((Some(all), rest.trim_start()));
     }
-    let Some((first, rest)) = address(typed)? else {
-        return Ok((None, typed));
-    };
+    let (first, rest) = range_line(typed)?;
     let Some(rest) = rest.strip_prefix(',') else {
-        return Ok((Some((first, first)), rest));
+        return Ok((first.map(|line| (line, line)), rest));
     };
-    match address(rest)? {
-        Some((last, rest)) => Ok((Some((first, last)), rest)),
-        None => Err(format!("no line after the comma: {typed}")),
+    let (last, rest) = range_line(rest)?;
+    let [first, last] = [first, last].map(|line| line.unwrap_or(Address::Current.into()));
+    Ok((Some((first, last)), rest))
+}
+
+/// The line that `typed` starts with, if it does with one, and the rest.
+fn range_line(typed: &str) -> Result<(Option<Line>, &str), String> {
+    let typed = typed.trim_start();
+    let (address, rest) = match address(typed)? {
+        Some((address, rest)) => (Some(address), rest),
+        None => (None, typed),
+    };
+    let (by, rest) = offset(rest)?;
+    let line = (address.is_some() || by.is_some()).then(|| Line {
+        address: address.unwrap_or(Address::Current),
+        by: by.unwrap_or(0),
+    });
+    Ok((line, rest))
+}
+
+/// How many lines after an address the offsets that `typed` starts with say (`+3`, `-`, `+1-2`), if
+/// it does with any, and the rest.
+fn offset(typed: &str) -> Result<(Option<isize>, &str), String> {
+    let mut by = None;
+    let mut rest = typed.trim_start();
+    while let Some(after) = rest.strip_prefix(['+', '-']) {
+        let end = after.find(|c: char| !c.is_ascii_digit());
+        let (digits, next) = after.split_at(end.unwrap_or(after.len()));
+        let lines = match digits {
+            "" => 1,
+            digits => (digits.parse::<isize>()).map_err(|_| format!("not a line: {typed}"))?,
+        };
+        let lines = match rest.starts_with('-') {
+            true => -lines,
+            false => lines,
+        };
+        by = Some(by.unwrap_or(0isize).saturating_add(lines));
+        rest = next.trim_start();
     }
+    Ok((by, rest))
 }
 
 fn address(typed: &str) -> Result<Option<(Address, &str)>, String> {
@@ -3694,6 +3839,11 @@ fn address(typed: &str) -> Result<Option<(Address, &str)>, String> {
         if let Some(rest) = typed.strip_prefix(prefix) {
             return Ok(Some((address, rest)));
         }
+    }
+    if let Some(rest) = typed.strip_prefix('\'') {
+        let mark = rest.chars().next().filter(|c| c.is_alphabetic());
+        let mark = mark.ok_or_else(|| format!("not a mark: {typed}"))?;
+        return Ok(Some((Address::Mark(mark), &rest[mark.len_utf8()..])));
     }
     let digits = typed
         .find(|c: char| !c.is_ascii_digit())
@@ -3710,20 +3860,19 @@ fn address(typed: &str) -> Result<Option<(Address, &str)>, String> {
     )))
 }
 
-/// The line `:m` or `:t` puts lines below: `0`, `3`, `$`, `.+1`, `-2` (from the cursor's).
+/// The line `:m` or `:t` puts lines below: `0`, `3`, `$`, `'a`, `.+1`, `-2` (from the cursor's).
 fn below(typed: &str) -> Result<Below, String> {
-    let (address, by) = match address(typed)? {
-        Some((_, by)) if typed.starts_with('0') => (None, by),
-        Some((address, by)) => (Some(address), by),
+    let (address, rest) = match address(typed)? {
+        Some((_, rest)) if typed.starts_with('0') => (None, rest),
+        Some((address, rest)) => (Some(address), rest),
         None => (Some(Address::Current), typed),
     };
-    let by = match by {
-        "" if !typed.is_empty() => Ok(0),
-        by => by.parse(),
-    };
-    match by {
-        Ok(by) => Ok(Below { address, by }),
-        Err(_) => Err(format!("give a line to put them below, not \"{typed}\"")),
+    match offset(rest)? {
+        (by, "") if !typed.is_empty() => Ok(Below {
+            address,
+            by: by.unwrap_or(0),
+        }),
+        _ => Err(format!("give a line to put them below, not \"{typed}\"")),
     }
 }
 
@@ -3770,15 +3919,18 @@ fn substitute_command(range: Option<LineRange>, args: &str) -> Result<Ex, String
     let pattern = parts.next().unwrap_or_default();
     let replacement = parts.next().unwrap_or_default();
     let flags = parts.next().unwrap_or_default();
-    if let Some(bad) = flags.chars().find(|c| !"gi".contains(*c)) {
+    if let Some(bad) = flags.chars().find(|c| !"gic".contains(*c)) {
         return Err(format!("not a flag: {bad}"));
     }
     Ok(Ex::Substitute {
         range,
         pattern,
         replacement,
-        global: flags.contains('g'),
-        ignore_case: flags.contains('i'),
+        flags: SubstituteFlags {
+            global: flags.contains('g'),
+            ignore_case: flags.contains('i'),
+            confirm: flags.contains('c'),
+        },
     })
 }
 
@@ -3947,19 +4099,25 @@ fn replacement(vim: &str) -> String {
     out
 }
 
-/// What `:s` makes of `text` over its lines `first` to `last` (from 0): the new text and how
-/// many lines changed, or why the pattern is wrong. With nothing matched, the text is the same.
-pub fn substitute(
+/// A match that `:s` replaces: its bytes, its line (from 0), and what goes in its place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Substitution {
+    pub range: std::ops::Range<usize>,
+    pub line: usize,
+    pub with: String,
+}
+
+/// The matches that `:s` replaces in `text` over its lines `first` to `last` (from 0), in order,
+/// or why the pattern is wrong.
+pub fn substitutions(
     text: &str,
-    first: usize,
-    last: usize,
+    (first, last): (usize, usize),
     pattern: &str,
     with: &str,
-    global: bool,
-    ignore_case: bool,
-) -> Result<(String, usize), String> {
+    flags: SubstituteFlags,
+) -> Result<Vec<Substitution>, String> {
     let regex = regex::RegexBuilder::new(pattern)
-        .case_insensitive(ignore_case)
+        .case_insensitive(flags.ignore_case)
         .build()
         .map_err(|e| match e {
             regex::Error::Syntax(why) => why
@@ -3971,32 +4129,52 @@ pub fn substitute(
                 .to_owned(),
             e => e.to_string(),
         })?;
-    let with = replacement(with);
-    let mut changed = 0;
-    let mut out = String::with_capacity(text.len());
-    for (n, line) in text.split_inclusive('\n').enumerate() {
-        if n < first || n > last {
-            out.push_str(line);
-            continue;
-        }
-        let (body, end) = match (line.strip_suffix("\r\n"), line.strip_suffix('\n')) {
-            (Some(body), _) => (body, "\r\n"),
-            (None, Some(body)) => (body, "\n"),
-            (None, None) => (line, ""),
+    let template = replacement(with);
+    let most = match flags.global {
+        true => usize::MAX,
+        false => 1,
+    };
+    let mut matches = Vec::new();
+    let mut start = 0;
+    for (n, line) in text.split_inclusive('\n').enumerate().take(last + 1) {
+        let (body, crlf) = match line.strip_suffix("\r\n") {
+            Some(body) => (body, true),
+            None => (line.strip_suffix('\n').unwrap_or(line), false),
         };
-        let replaced = match global {
-            true => regex.replace_all(body, with.as_str()),
-            false => regex.replace(body, with.as_str()),
+        let found = match n < first {
+            true => 0,
+            false => most,
         };
-        if let std::borrow::Cow::Owned(_) = replaced {
-            changed += 1;
+        for captures in regex.captures_iter(body).take(found) {
+            let Some(whole) = captures.get(0) else {
+                continue;
+            };
+            let mut with = String::new();
+            captures.expand(&template, &mut with);
+            // Line breaks put in are the line's own kind.
+            if crlf {
+                with = with.replace('\n', "\r\n");
+            }
+            matches.push(Substitution {
+                range: start + whole.start()..start + whole.end(),
+                line: n,
+                with,
+            });
         }
-        // Line breaks put in are the line's own kind.
-        match end {
-            "\r\n" => out.push_str(&replaced.replace('\n', "\r\n")),
-            _ => out.push_str(&replaced),
-        }
-        out.push_str(end);
+        start += line.len();
     }
-    Ok((out, changed))
+    Ok(matches)
+}
+
+/// `text` with `matches` of it, in order, replaced.
+pub fn replace_matches(text: &str, matches: &[Substitution]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for found in matches {
+        out.push_str(&text[at..found.range.start]);
+        out.push_str(&found.with);
+        at = found.range.end;
+    }
+    out.push_str(&text[at..]);
+    out
 }

@@ -54,11 +54,15 @@ pub const TREE_CONTEXT: &str = "VimTree";
 pub const LIST_CONTEXT: &str = "VimList";
 /// The context of the conflict view with vim mode on.
 pub const CONFLICTS_CONTEXT: &str = "VimConflicts";
-/// The key context of a code view while a command waits for a mark's letter. It has no
-/// bindings, so the letter reaches the view as a key.
+/// The key context of a code view while a command waits for a mark's letter. No letter is bound
+/// in it, so the letter reaches the view as a key.
 pub const PENDING_CONTEXT: &str = "VimPending";
+/// The editor of a code view while a command waits for a letter.
+const PENDING_EDITOR_CONTEXT: &str = "VimPending > Input";
 /// The key context of a code view while a search is being typed.
 pub const SEARCH_CONTEXT: &str = "VimSearch";
+/// The box a search, an ex command, a line, or a new name is typed in.
+const SEARCH_BOX_CONTEXT: &str = "VimSearch > Input";
 /// The key context of a code view in insert mode.
 pub const INSERT_CONTEXT: &str = "VimInsert";
 /// The key context a code view has beside [`NORMAL_CONTEXT`] while an operator waits for its
@@ -114,18 +118,18 @@ actions!(
         ParagraphBack,
         /// Move to the matching bracket (`%`).
         MatchingBracket,
-        /// Move down half the lines in view, or the count (`ctrl-d`).
+        /// Scroll down half the lines in view, or the count, the cursor with them (`ctrl-d`).
         HalfPageDown,
-        /// Move up half the lines in view, or the count (`ctrl-u`).
+        /// Scroll up half the lines in view, or the count, the cursor with them (`ctrl-u`).
         HalfPageUp,
         /// Scroll the view down a line, or the count's, keeping the cursor unless it would
         /// leave the view (`ctrl-e`).
         ScrollDown,
         /// Scroll the view up a line, or the count's, the same way (`ctrl-y`).
         ScrollUp,
-        /// Move down the lines in view, or the count's pages (`ctrl-f`).
+        /// Scroll down a page, or the count's (`ctrl-f`).
         PageForward,
-        /// Move up the lines in view, or the count's pages (`ctrl-b`).
+        /// Scroll up a page, or the count's (`ctrl-b`).
         PageBack,
         /// Wait for a window command: `h j k l w W v s c q` after `ctrl-w`. On its own, nothing,
         /// so it never closes the tab (`ctrl-w`).
@@ -360,6 +364,8 @@ actions!(
         ExCommand,
         /// Run one normal mode command, then return to insert mode (`ctrl-o` in insert mode).
         NormalOnce,
+        /// Type the text of the register named next (`ctrl-r` in insert mode).
+        InsertRegister,
         /// Enter insert mode at the cursor (`i`).
         Insert,
         /// Enter insert mode after the cursor (`a`).
@@ -455,9 +461,14 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-w s", crate::SplitDown, Some(WINDOW_CONTEXT)),
         KeyBinding::new("ctrl-w c", crate::CloseTab, Some(WINDOW_CONTEXT)),
         KeyBinding::new("ctrl-w q", crate::CloseTab, Some(WINDOW_CONTEXT)),
+        // As escape in every mode, over the editor's and the window's.
+        KeyBinding::new("ctrl-[", Normal, Some(NORMAL_EDITOR_CONTEXT)),
+        KeyBinding::new("ctrl-[", Normal, Some(PENDING_EDITOR_CONTEXT)),
+        KeyBinding::new("ctrl-[", Normal, Some(SEARCH_BOX_CONTEXT)),
         // Insert mode's keys, over the editor's and the window's.
         KeyBinding::new("ctrl-[", Normal, Some(INSERT_EDITOR_CONTEXT)),
         KeyBinding::new("ctrl-o", NormalOnce, Some(INSERT_EDITOR_CONTEXT)),
+        KeyBinding::new("ctrl-r", InsertRegister, Some(INSERT_EDITOR_CONTEXT)),
         KeyBinding::new(
             "ctrl-w",
             DeleteToPreviousWordStart,
@@ -474,6 +485,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-h", ReplaceBackspace, Some(REPLACE_EDITOR_CONTEXT)),
         KeyBinding::new("shift-r", ReplaceMode, Some(NO_OPERATOR)),
         KeyBinding::new("g d", GoToDefinition, normal),
+        KeyBinding::new("ctrl-]", GoToDefinition, Some(NORMAL_EDITOR_CONTEXT)),
         KeyBinding::new("shift-k", ShowHover, normal),
         // Jumps are the view's locations to go back to (WORKSP-6).
         KeyBinding::new("ctrl-o", crate::GoBack, normal),
@@ -854,8 +866,8 @@ pub struct Vim {
     pub macros: std::collections::HashMap<char, Vec<gpui::Keystroke>>,
     /// The register of the last macro played, for `@@`.
     pub last_macro: Option<char>,
-    /// The last `:s`: its pattern, replacement, and whether it was global and ignored case.
-    pub last_substitute: Option<(String, String, bool, bool)>,
+    /// The last `:s`: its pattern, replacement, and flags.
+    pub last_substitute: Option<(String, String, vim::SubstituteFlags)>,
     /// In replace mode, what it typed since it started, which backspace takes back.
     pub replacing: Option<Vec<Replaced>>,
     /// Insert mode started on a block, until escape.
@@ -913,7 +925,7 @@ pub struct Register {
 }
 
 /// A command that takes the letter typed after it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Pending {
     /// `m`
     SetMark,
@@ -923,6 +935,8 @@ pub enum Pending {
     Mark,
     /// `"`
     Register,
+    /// `ctrl-r` in insert mode: the register to type.
+    InsertRegister,
     /// `r`, with the count typed before it.
     Replace(Option<usize>),
     /// `f F t T`: forward, and before (or after) the character; with the count typed before.
@@ -931,6 +945,23 @@ pub enum Pending {
     Record,
     /// `@`: the register to play, with the count typed before.
     Play(Option<usize>),
+    /// `:s` with `c`: what to do with the match it is at.
+    Substitute(Box<Asking>),
+}
+
+/// A `:s` with `c`, which asks at each match.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Asking {
+    /// The matches not yet answered for, by their place in the text now. It asks about the first.
+    left: std::collections::VecDeque<vim::Substitution>,
+    /// How many there were.
+    total: usize,
+    /// What replaces them, as typed.
+    with: String,
+    /// The lines changed, as counted when it began.
+    lines: std::collections::BTreeSet<usize>,
+    /// The text now.
+    text: Rope,
 }
 
 /// A visual mode's selection: from the character at `anchor` to the one at `head`, the
@@ -1081,7 +1112,8 @@ impl CodeView {
     /// The byte of the block drawn over the cursor's character: in normal and the visual
     /// modes, not while a search is typed. Insert mode keeps the editor's bar.
     pub(crate) fn vim_block(&self, cx: &App) -> Option<usize> {
-        if !self.vim_normal(cx) || self.vim.typing.is_some() {
+        let asked = self.vim_asked().is_some_and(|asked| !asked.is_empty());
+        if !self.vim_normal(cx) || self.vim.typing.is_some() || asked {
             return None;
         }
         let editor = self.editor.read(cx);
@@ -1204,7 +1236,10 @@ impl CodeView {
     /// sets the fills only when the search, the text, or those rows change.
     pub(crate) fn vim_paint_matches(&mut self, cx: &mut Context<Self>) {
         let typed = (self.vim.trying.as_ref()).filter(|trying| !trying.pattern.is_empty());
-        let next = typed.and_then(|typed| typed.next.clone());
+        let next = match typed {
+            Some(typed) => typed.next.clone(),
+            None => self.vim_asked(),
+        };
         let search = match typed {
             Some(typed) => Some((typed.pattern.clone(), false)),
             None => (self.vim.highlight && self.vim_on(cx))
@@ -1572,37 +1607,100 @@ impl CodeView {
         self.vim_go(&text, to, window, cx);
     }
 
-    /// Moves the cursor half the lines in view, or the count typed, down or up.
+    /// How many rows fit in the view, and how high one is. `None` before the first layout.
+    fn vim_rows(&self, cx: &App) -> Option<(usize, f64)> {
+        let editor = self.editor.read(cx);
+        let height = f64::from(f32::from(editor.line_height()?));
+        let view = f64::from(f32::from(editor.input_bounds().size.height));
+        (height > 0.).then(|| (((view / height) as usize).max(1), height))
+    }
+
+    /// Whether an operator waits, which a command that scrolls ends, doing nothing, as in vim.
+    fn vim_ends_operator(&mut self, cx: &mut Context<Self>) -> bool {
+        let waits = self.vim.operator.take().is_some();
+        if waits {
+            self.vim.count = None;
+            self.vim_beep(cx);
+        }
+        waits
+    }
+
+    /// Scrolls the text and moves the cursor by half the lines in view, or the count typed, down or
+    /// up (`ctrl-d`, `ctrl-u`), so the cursor stays where it is in the view. At an end of the file
+    /// it goes on where the text can not.
     pub fn vim_half_page(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.vim.count.is_none() {
-            let rows = self.editor.read(cx).visible_row_range();
-            let half = rows.map_or(0, |rows| rows.len() / 2);
-            self.vim.count = Some(match half {
-                0 => HALF_PAGE,
-                half => half,
+        if self.vim_ends_operator(cx) {
+            return;
+        }
+        self.vim_sync(cx);
+        let rows = self.vim_rows(cx);
+        let half = rows.map_or(HALF_PAGE, |(rows, _)| (rows / 2).max(1));
+        let lines = self.vim.count.unwrap_or(half);
+        self.vim.count = Some(lines);
+        let motion = if down { Motion::Down } else { Motion::Up };
+        if let Some((rows, height)) = rows {
+            let (text, at) = self.vim_at(cx);
+            let to = vim::apply(&text, at, motion, Some(lines));
+            let last = vim::apply(&text, at, Motion::FileEnd, None);
+            self.editor.update(cx, |state, cx| {
+                let row = |at| state.display_map().offset_to_display_row(at, false) as f64;
+                let by = (row(to) - row(at)) * height;
+                // Down only until the last line is in view, though the editor scrolls past it.
+                let end = (row(last) + 1. - rows as f64) * height;
+                let left = (end + state.scroll_y_f64()).max(0.);
+                state.scroll_by_y_f64(-by.min(left), cx);
             });
         }
-        let motion = match down {
-            true => Motion::Down,
-            false => Motion::Up,
-        };
         self.vim_move(motion, window, cx);
     }
 
-    /// Moves the lines in view down or up, as many pages as the count typed (`ctrl-f`,
-    /// `ctrl-b`), less two lines kept in view as vim keeps them.
+    /// Scrolls the view down or up by the lines in it less two, as many times as the count typed
+    /// (`ctrl-f`, `ctrl-b`), and moves the cursor to the first line in view, or to the last on the way
+    /// up. At the end of the file it goes to where that line would be had the text scrolled on.
     pub fn vim_page(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vim_ends_operator(cx) {
+            return;
+        }
+        self.vim_sync(cx);
         let pages = self.vim.count.take().unwrap_or(1).max(1);
-        let rows = self.editor.read(cx).visible_row_range();
-        let page = rows
-            .map_or(2 * HALF_PAGE, |rows| rows.len())
-            .saturating_sub(2)
-            .max(1);
-        self.vim.count = Some(page.saturating_mul(pages));
-        let motion = match down {
-            true => Motion::Down,
-            false => Motion::Up,
+        let rows = self.vim_rows(cx);
+        let page = rows.map_or(2 * HALF_PAGE, |(rows, _)| rows);
+        let by = page.saturating_sub(2).max(1).saturating_mul(pages);
+        let Some((_, height)) = rows else {
+            self.vim.count = Some(by);
+            let motion = if down { Motion::Down } else { Motion::Up };
+            return self.vim_move(motion, window, cx);
         };
+        let top = |this: &Self, cx: &App| -this.editor.read(cx).scroll_y_f64() / height;
+        let was = top(self, cx);
+        let wanted = by as f64;
+        self.editor.update(cx, |state, cx| {
+            let delta = if down { -wanted } else { wanted };
+            state.scroll_by_y_f64(delta * height, cx);
+        });
+        let scrolled = (top(self, cx) - was).abs();
+        let Some((first, last)) = self.vim_lines_in_view(cx) else {
+            return;
+        };
+        let line = match down {
+            true if scrolled + 0.5 < wanted => {
+                let map = self.editor.read(cx).display_map();
+                let row = (was.round() as usize).saturating_add(by);
+                map.display_row_to_buffer_line(row.min(map.display_row_count() - 1))
+            }
+            true => first,
+            false if scrolled == 0. => return self.vim_beep(cx),
+            false => last,
+        };
+        let (text, at) = self.vim_at(cx);
+        let (line, at) = (line.min(last_line(&text)), vim::line_column(&text, at).0);
+        let motion = match line.cmp(&at) {
+            std::cmp::Ordering::Less => Motion::Up,
+            std::cmp::Ordering::Equal if scrolled == 0. => return self.vim_beep(cx),
+            std::cmp::Ordering::Equal => return cx.notify(),
+            std::cmp::Ordering::Greater => Motion::Down,
+        };
+        self.vim.count = Some(line.abs_diff(at));
         self.vim_move(motion, window, cx);
     }
 
@@ -2004,6 +2102,41 @@ impl CodeView {
         )
     }
 
+    /// The match that `:s` with `c` asks about.
+    fn vim_asked(&self) -> Option<std::ops::Range<usize>> {
+        match &self.vim.pending {
+            Some(Pending::Substitute(asking)) => asking.left.front().map(|m| m.range.clone()),
+            _ => None,
+        }
+    }
+
+    /// What `:s` with `c` asks, while it does.
+    pub fn vim_question(&self) -> Option<String> {
+        let Some(Pending::Substitute(asking)) = &self.vim.pending else {
+            return None;
+        };
+        let (at, total) = (asking.total - asking.left.len() + 1, asking.total);
+        Some(format!(
+            "replace with \"{}\"? ({at} of {total})",
+            asking.with
+        ))
+    }
+
+    /// The question of `:s` with `c` and its answers, where its command was typed.
+    pub(crate) fn vim_question_prompt(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let muted = gpui::component::ActiveTheme::theme(cx).muted_foreground;
+        let answers = "y: yes, n: no, a: all the rest, l: this one, then stop, q: stop";
+        let answers = gpui::div().text_sm().text_color(muted).child(answers);
+        Some(
+            gpui::div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(gpui::div().min_w_0().truncate().child(self.vim_question()?))
+                .child(answers.flex_none()),
+        )
+    }
+
     /// Adds `digit` to the count of the next motion.
     pub fn vim_count(&mut self, digit: usize, cx: &mut Context<Self>) {
         let count = self.vim.count.unwrap_or(0) * 10 + digit;
@@ -2058,7 +2191,7 @@ impl CodeView {
         keystroke: &gpui::Keystroke,
         cx: &mut Context<Self>,
     ) {
-        if !self.vim.insert || self.vim.replacing.is_none() {
+        if !self.vim.insert || self.vim.replacing.is_none() || self.vim.pending.is_some() {
             return;
         }
         let typed = keystroke
@@ -2540,6 +2673,36 @@ impl CodeView {
         }
     }
 
+    /// Types the text of register `name` at the cursor, in replace mode over the characters there.
+    fn vim_insert_register(&mut self, name: char, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(register) = self.vim_register(Some(name), cx) else {
+            return self.vim_fail(format!("register {name} is empty"));
+        };
+        let new = register.text;
+        let mut range = self.editor.read(cx).selected_range();
+        if let Some(mut replaced) = self.vim.replacing.take() {
+            let (text, at) = self.vim_at(cx);
+            let mut over = text[at..].chars().take_while(|c| *c != '\n');
+            range = at..at;
+            let typed = new.char_indices().map(|(i, c)| {
+                let line_break = c == '\n';
+                let was = if line_break { None } else { over.next() };
+                range.end += was.map_or(0, char::len_utf8);
+                Replaced {
+                    at: at + i,
+                    was,
+                    line_break,
+                }
+            });
+            replaced.extend(typed);
+            self.vim.replacing = Some(replaced);
+        }
+        self.editor.update(cx, |state, cx| {
+            state.set_selected_range_with_direction(range, false, cx);
+            state.replace(&new, window, cx);
+        });
+    }
+
     /// Puts a register's text (`p`, or `P` when `before`): see [`vim::paste`]. In a visual mode
     /// it replaces the selection, which the register then holds.
     pub fn vim_put(&mut self, before: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -2722,6 +2885,10 @@ impl CodeView {
             return false;
         };
         cx.notify();
+        if let Pending::Substitute(asking) = pending {
+            self.vim_answer(*asking, key, window, cx);
+            return true;
+        }
         let mut chars = key.chars();
         if matches!(pending, Pending::Record | Pending::Play(_)) {
             let name = match (chars.next(), chars.next()) {
@@ -2772,19 +2939,19 @@ impl CodeView {
             }
             return true;
         }
-        if pending == Pending::Register {
-            return match (chars.next(), chars.next()) {
+        if matches!(pending, Pending::Register | Pending::InsertRegister) {
+            match (chars.next(), chars.next()) {
                 (Some(name), None)
                     if name.is_ascii_alphanumeric() || ['"', '+', '*', '_'].contains(&name) =>
                 {
-                    self.vim.register = Some(name);
-                    true
+                    match pending {
+                        Pending::Register => self.vim.register = Some(name),
+                        _ => self.vim_insert_register(name, window, cx),
+                    }
                 }
-                _ => {
-                    self.vim_fail(format!("not a register: {key}"));
-                    true
-                }
-            };
+                _ => self.vim_fail(format!("not a register: {key}")),
+            }
+            return true;
         }
         let jump = pending != Pending::SetMark && matches!(key, "'" | "`");
         let known = |c: &char| c.is_alphabetic() || jump;
@@ -3143,6 +3310,20 @@ impl CodeView {
                 };
                 self.navigate(to, window, cx);
             }
+            vim::Ex::GoTo(line) => {
+                let text = self.editor.read(cx).text().to_string();
+                match self.vim_ex_lines(&text, Some((line, line)), false, cx) {
+                    Ok((line, _)) => {
+                        let to = Location {
+                            path: self.location.path.clone(),
+                            line,
+                            column: 0,
+                        };
+                        self.navigate(to, window, cx);
+                    }
+                    Err(why) => self.vim_fail(why),
+                }
+            }
             // The result editor applies its text, or closes unchanged.
             vim::Ex::Write { .. }
             | vim::Ex::WriteQuit { .. }
@@ -3199,16 +3380,8 @@ impl CodeView {
                 range,
                 pattern,
                 replacement,
-                global,
-                ignore_case,
-            } => self.vim_substitute(
-                range,
-                &pattern,
-                &replacement,
-                (global, ignore_case),
-                window,
-                cx,
-            ),
+                flags,
+            } => self.vim_substitute(range, &pattern, &replacement, flags, window, cx),
             vim::Ex::Delete { .. }
             | vim::Ex::Put { .. }
             | vim::Ex::Sort { .. }
@@ -3253,7 +3426,7 @@ impl CodeView {
             }
             vim::Ex::Put { range, to, copy } => {
                 let above = match to.address {
-                    Some(address) => lines(Some((address, address)), false)?.0 + 1,
+                    Some(address) => lines(Some((address.into(), address.into())), false)?.0 + 1,
                     None => 0,
                 };
                 let above = above.checked_add_signed(to.by).filter(|n| *n <= end + 1);
@@ -3306,7 +3479,11 @@ impl CodeView {
     /// is the last search then, for `n`, in the direction that went.
     fn vim_ex_pattern(&mut self, typed: &str) -> Option<String> {
         if typed.is_empty() {
-            return self.vim.search.as_ref().map(|last| last.pattern.clone());
+            let last = self.vim.search.as_ref()?;
+            return Some(match last.word {
+                true => vim::whole_word(&last.pattern),
+                false => last.pattern.clone(),
+            });
         }
         let forward = self.vim.search.as_ref().is_none_or(|last| last.forward);
         self.vim.search = Some(Search {
@@ -3328,7 +3505,7 @@ impl CodeView {
         cx: &App,
     ) -> Result<(usize, usize), String> {
         let cursor = vim::line_column(text, self.editor.read(cx).cursor()).0;
-        let last = text.matches('\n').count();
+        let last = last_line(text);
         let Some((a, b)) = range else {
             return Ok(match all {
                 true => (0, last),
@@ -3338,7 +3515,7 @@ impl CodeView {
         let visual = self.vim.history.last_visual;
         let first_line = self.first_line;
         // A conflict's result editor has only its own lines of the file.
-        let outside = |address: vim::Address| match address {
+        let outside = |line: vim::Line| match line.address {
             vim::Address::Line(line) if line < first_line || line > first_line + last => Some(line),
             _ => None,
         };
@@ -3348,17 +3525,33 @@ impl CodeView {
                 line + 1
             ));
         }
-        let resolve = |address: vim::Address| match address {
-            vim::Address::Line(line) => Some(line.saturating_sub(first_line).min(last)),
-            vim::Address::Current => Some(cursor),
-            vim::Address::Last => Some(last),
-            vim::Address::VisualStart => visual.map(|v| v.anchor.min(v.head).0.min(last)),
-            vim::Address::VisualEnd => visual.map(|v| v.anchor.max(v.head).0.min(last)),
+        let resolve = |line: vim::Line| -> Result<usize, String> {
+            let at = match line.address {
+                vim::Address::Line(line) => line.saturating_sub(first_line),
+                vim::Address::Current => cursor.min(last),
+                vim::Address::Last => last,
+                vim::Address::VisualStart | vim::Address::VisualEnd => {
+                    let selected = visual.ok_or("no visual selection")?;
+                    match line.address {
+                        vim::Address::VisualStart => selected.anchor.min(selected.head).0,
+                        _ => selected.anchor.max(selected.head).0,
+                    }
+                }
+                vim::Address::Mark(mark) => {
+                    let set = self.vim.marks.get(&self.mark_key(mark));
+                    let set = set.filter(|at| at.path == self.location.path);
+                    set.ok_or_else(|| format!("mark {mark} is not set in this file"))?
+                        .line
+                }
+            };
+            match line.by {
+                0 => Ok(at.min(last)),
+                by => (at.checked_add_signed(by).filter(|at| *at <= last))
+                    .ok_or_else(|| "no such line".to_owned()),
+            }
         };
-        match (resolve(a), resolve(b)) {
-            (Some(a), Some(b)) => Ok((a.min(b), a.max(b))),
-            _ => Err("no visual selection".into()),
-        }
+        let (a, b) = (resolve(a)?, resolve(b)?);
+        Ok((a.min(b), a.max(b)))
     }
 
     /// `:e` with no file: reads the shown one from disk again, `:e!` dropping unsaved edits.
@@ -3467,13 +3660,13 @@ impl CodeView {
     }
 
     /// `:s`: replaces `pattern` (the last search's when empty) with `replacement` in the lines
-    /// `range` names, every match in a line when `global`.
+    /// `range` names.
     fn vim_substitute(
         &mut self,
         range: Option<vim::LineRange>,
         pattern: &str,
         replacement: &str,
-        (global, ignore_case): (bool, bool),
+        flags: vim::SubstituteFlags,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -3481,48 +3674,130 @@ impl CodeView {
             self.vim_fail("no pattern: s/pattern/replacement/");
             return;
         };
-        self.vim.last_substitute =
-            Some((pattern.clone(), replacement.to_owned(), global, ignore_case));
+        self.vim.last_substitute = Some((pattern.clone(), replacement.to_owned(), flags));
         let text = self.editor.read(cx).text().to_string();
-        let (first, end) = match self.vim_ex_lines(&text, range, false, cx) {
+        let lines = match self.vim_ex_lines(&text, range, false, cx) {
             Ok(lines) => lines,
             Err(why) => return self.vim_fail(why),
         };
-        let replaced = vim::substitute(
-            &text,
-            first,
-            end,
-            &pattern,
-            replacement,
-            global,
-            ignore_case,
-        );
-        let (new, changed) = match replaced {
-            Ok(done) => done,
-            Err(why) => {
-                self.vim_fail(format!("bad pattern {pattern}: {why}"));
-                return;
-            }
+        let matches = match vim::substitutions(&text, lines, &pattern, replacement, flags) {
+            Ok(matches) => matches,
+            Err(why) => return self.vim_fail(format!("bad pattern {pattern}: {why}")),
         };
-        let Some(change) = vim::change(&text, &new) else {
-            self.vim_fail(format!("not found: {pattern}"));
-            return;
-        };
+        if matches.is_empty() {
+            return self.vim_fail(format!("not found: {pattern}"));
+        }
         if !self.vim_editable(cx) {
             return;
         }
         // Not a change for `.` to repeat.
         self.vim.recording.clear();
+        if flags.confirm {
+            let asking = Asking {
+                total: matches.len(),
+                left: matches.into(),
+                with: replacement.to_owned(),
+                lines: Default::default(),
+                text: self.editor.read(cx).text().clone(),
+            };
+            return self.vim_ask(asking, window, cx);
+        }
+        let new = vim::replace_matches(&text, &matches);
+        if let Some(change) = vim::change(&text, &new) {
+            let cursor = change.at;
+            self.vim_change(change, cursor, window, cx);
+        }
+        self.vim_say_changed(matches.iter().map(|m| m.line).collect());
+    }
+
+    /// Makes `change` to the text, then puts the cursor at byte `cursor`.
+    fn vim_change(
+        &mut self,
+        change: vim::Change,
+        cursor: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let edit = vim::Edit {
             range: change.at..change.at + change.old.len(),
-            cursor: change.at,
+            cursor,
             text: change.new,
         };
         self.vim_edit(edit, false, window, cx);
-        self.status = match changed {
-            1 => "1 line changed".into(),
-            n => format!("{n} lines changed"),
+    }
+
+    /// Says how many lines `:s` changed, once it is done.
+    fn vim_say_changed(&mut self, lines: std::collections::BTreeSet<usize>) {
+        self.status = match lines.len() {
+            0 => String::new(),
+            n => format!("{} changed", crate::activity::counted(n, "line")),
         };
+    }
+
+    /// Asks about the first of the matches left, with that selected and in view.
+    fn vim_ask(&mut self, asking: Asking, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(range) = asking.left.front().map(|next| next.range.clone()) else {
+            return;
+        };
+        self.vim_go(&asking.text.to_string(), range.start, window, cx);
+        self.editor.update(cx, |state, cx| {
+            state.set_selected_range_with_direction(range, true, cx);
+        });
+        self.vim.pending = Some(Pending::Substitute(Box::new(asking)));
+    }
+
+    /// Takes `key` as the answer for the match asked about: `y` replaces it, `n` does not, `a`
+    /// replaces it and all the rest, `l` it alone, and `q` none more. After another key it asks
+    /// again.
+    fn vim_answer(
+        &mut self,
+        mut asking: Asking,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Not keys for `.` to type.
+        self.vim.recording.clear();
+        if *self.editor.read(cx).text() != asking.text {
+            return self.vim_fail("the text changed; no more is replaced");
+        }
+        let replaced = match key {
+            "y" | "l" => 1,
+            "a" => asking.left.len(),
+            "n" | "q" => 0,
+            _ => return self.vim_ask(asking, window, cx),
+        };
+        let mut cursor = asking.left.front().map_or(0, |asked| asked.range.start);
+        let replaced: Vec<_> = asking.left.drain(..replaced).collect();
+        match key {
+            "n" => drop(asking.left.pop_front()),
+            "l" | "q" => asking.left.clear(),
+            _ => {}
+        }
+        if let Some(last) = replaced.last() {
+            let text = asking.text.to_string();
+            let new = vim::replace_matches(&text, &replaced);
+            let after = |at: usize| new.len() - (text.len() - at);
+            for next in &mut asking.left {
+                next.range = after(next.range.start)..after(next.range.end);
+            }
+            // As vim leaves it.
+            let motion = match key {
+                "a" => Motion::FirstNonBlank,
+                _ => Motion::LineStart,
+            };
+            cursor = vim::apply(&new, after(last.range.end), motion, None);
+            if let Some(change) = vim::change(&text, &new) {
+                self.vim_change(change, cursor, window, cx);
+            }
+            asking.lines.extend(replaced.iter().map(|m| m.line));
+            asking.text = self.editor.read(cx).text().clone();
+        }
+        if !asking.left.is_empty() {
+            return self.vim_ask(asking, window, cx);
+        }
+        self.vim_go(&asking.text.to_string(), cursor, window, cx);
+        self.vim_say_changed(asking.lines);
     }
 
     /// Whether the view is in plain normal mode, waiting for a command: where a change's keys
@@ -3550,8 +3825,11 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         self.follow_lines(cx);
-        if keystroke.key != "escape" {
+        let control_bracket = keystroke.key == "[" && keystroke.modifiers.control;
+        if keystroke.key != "escape" && !control_bracket {
             self.vim.indented = match keystroke.key.as_str() {
+                // The name of a register, say.
+                _ if self.vim.pending.is_some() => false,
                 "o" | "c" | "enter" => true,
                 key => key == "s" && keystroke.modifiers.shift,
             };
@@ -3658,6 +3936,7 @@ impl CodeView {
         vim.visual = None;
         vim.operator = None;
         vim.replacing = None;
+        (vim.pending).take_if(|pending| matches!(pending, Pending::Substitute(_)));
     }
 
     /// Where mark `mark` is kept: a lowercase letter's in the shown file, as in vim, another's
@@ -3784,22 +4063,21 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         self.vim.count = None;
-        let Some((pattern, replacement, global, ignore_case)) = self.vim.last_substitute.clone()
-        else {
+        let Some((pattern, replacement, last)) = self.vim.last_substitute.clone() else {
             self.vim_fail("no substitute to repeat");
             cx.notify();
             return;
         };
         let (range, flags) = match everywhere {
-            true => (
-                Some((vim::Address::Line(0), vim::Address::Last)),
-                (global, ignore_case),
-            ),
-            false => (None, (false, false)),
+            true => {
+                let all = (vim::Address::Line(0).into(), vim::Address::Last.into());
+                (Some(all), last)
+            }
+            false => (None, Default::default()),
         };
         self.vim_substitute(range, &pattern, &replacement, flags, window, cx);
         // `&` keeps the flags of the `:s` it repeats for the next `g&`.
-        self.vim.last_substitute = Some((pattern, replacement, global, ignore_case));
+        self.vim.last_substitute = Some((pattern, replacement, last));
         cx.notify();
     }
 
@@ -4092,14 +4370,24 @@ impl CodeView {
         }
     }
 
+    /// Closes what escape closes before it is vim's: the box for a line or a new name, or a search
+    /// that runs. Whether there was one.
+    fn escape_closes(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.go_to_line_close(window, cx) || self.rename_close(window, cx) || self.cancel_search(cx)
+    }
+
     /// Returns to normal mode, with the cursor on the character before it as vim leaves it.
     pub fn vim_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.register = None;
         self.vim.count = None;
         self.vim.operator = None;
-        if self.vim.pending.take().is_some() {
-            cx.notify();
-            return;
+        match self.vim.pending.take() {
+            None => {}
+            Some(Pending::Substitute(asking)) => {
+                cx.notify();
+                return self.vim_answer(*asking, "q", window, cx);
+            }
+            Some(_) => return cx.notify(),
         }
         if self.vim_search_close(window, cx).is_some() {
             return;
@@ -4292,7 +4580,9 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
                 return;
             }
             let keystroke = &event.keystroke;
-            if keystroke.key == "escape" {
+            let modifiers = keystroke.modifiers;
+            let shortcut = modifiers.control || modifiers.alt || modifiers.platform;
+            if keystroke.key == "escape" || shortcut && this.vim_asked().is_some() {
                 return;
             }
             let key = keystroke.key_char.clone().unwrap_or(keystroke.key.clone());
@@ -4460,6 +4750,9 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         .on_action(cx.listener(|this, _: &NormalOnce, _, cx| {
             this.vim_normal_once(cx);
         }))
+        .on_action(cx.listener(|this, _: &InsertRegister, _, cx| {
+            this.vim_pend(Pending::InsertRegister, cx);
+        }))
         .on_action(cx.listener(|this, _: &ReselectVisual, window, cx| {
             this.vim_reselect(window, cx);
         }))
@@ -4533,14 +4826,13 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
             this.vim_replace_backspace(window, cx);
         }))
         .on_action(cx.listener(|this, _: &Normal, window, cx| {
-            this.vim_escape(window, cx);
+            if !this.escape_closes(window, cx) {
+                this.vim_escape(window, cx);
+            }
         }))
         // The editor takes escape first; it leaves insert mode too.
         .capture_action(cx.listener(|this, _: &Escape, window, cx| {
-            if this.go_to_line_close(window, cx)
-                || this.rename_close(window, cx)
-                || this.cancel_search(cx)
-            {
+            if this.escape_closes(window, cx) {
                 cx.stop_propagation();
             } else if this.vim_on(cx) {
                 this.vim_escape(window, cx);

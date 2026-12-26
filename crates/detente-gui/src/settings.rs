@@ -146,12 +146,7 @@ fn names(context: &str) -> impl Iterator<Item = &str> {
 /// The names of the key contexts, those that `defaults` and the app's own bindings are in.
 fn contexts(defaults: &[KeyBinding]) -> HashSet<String> {
     // Those without a default binding first.
-    let own = [
-        "global",
-        crate::SETTINGS_CONTEXT,
-        crate::vim::PENDING_CONTEXT,
-        crate::vim::SEARCH_CONTEXT,
-    ];
+    let own = ["global", crate::SETTINGS_CONTEXT];
     let mut known: HashSet<String> = own.map(str::to_owned).into();
     for binding in defaults {
         if let Some(context) = binding.predicate() {
