@@ -61,11 +61,10 @@ fn failed_first(checks: &[Check]) -> Vec<(usize, &Check)> {
     ordered
 }
 
-/// How many of `checks`, in the order of [`failed_first`], stand how: `1 failed, 12 passed`.
-fn counted(checks: &[(usize, &Check)]) -> String {
+/// How many of `words`, of checks or jobs, are the same, in their order: `1 failed, 12 passed`.
+pub(crate) fn counted(words: impl Iterator<Item = String>) -> String {
     let mut counts: Vec<(String, usize)> = Vec::new();
-    for (_, check) in checks {
-        let word = detente_core::github::check_word(&check.state);
+    for word in words {
         match counts.iter_mut().find(|(known, _)| *known == word) {
             Some((_, n)) => *n += 1,
             None => counts.push((word, 1)),
@@ -1185,7 +1184,8 @@ impl DiffView {
             });
             let folded = is_folded(Section::Checks);
             let mut listed = failed_first(&pull.checks);
-            let counts = counted(&listed);
+            let word = |check: &Check| detente_core::github::check_word(&check.state);
+            let counts = counted(listed.iter().map(|(_, check)| word(check)));
             // Nothing is to be done about those, and they are often most of the checks.
             let kinds = [
                 ("success", PASSED_LISTED, "passed"),
@@ -1721,11 +1721,12 @@ mod tests {
         let listed = failed_first(&checks);
         let order: Vec<usize> = listed.iter().map(|(at, _)| *at).collect();
         assert_eq!(order, [3, 2, 1, 4, 0]);
+        let words = |(_, check): &(usize, &Check)| detente_core::github::check_word(&check.state);
         assert_eq!(
-            counted(&listed),
+            counted(listed.iter().map(words)),
             "1 failed, 1 cancelled, 2 passed, 1 skipped"
         );
-        assert_eq!(counted(&[]), "");
+        assert_eq!(counted(std::iter::empty()), "");
     }
 
     #[test]
