@@ -363,6 +363,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- In the conflict view, the file list can be dragged wider, keeps that width, and has each path in its
+  tooltip. Opening the commit message box, or the question of Skip or Abort, no longer moves the toolbar's
+  buttons: both open under it. A narrow tab leaves out the chip saying what settled a result, which took
+  the code's room.
+- A side kept of a file that is not a text merge (deleted on one side, binary, a link) can be undone with
+  Undo like other choices. Its row stays in place, marked, until then.
 - A commit that a hook or a passphrase window holds up can be cancelled. Once a hook refused a commit, Skip
   hooks is beside Sign off.
 - Cancel on a pull or fetch ends all that git started for it. The fetch of a pull went on. Once a pull

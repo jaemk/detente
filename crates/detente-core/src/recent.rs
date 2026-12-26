@@ -126,6 +126,9 @@ pub struct Layout {
     /// The file tree's width, once it was dragged.
     #[serde(default)]
     pub tree_width: Option<f32>,
+    /// The conflict view's file list's width, once it was dragged.
+    #[serde(default)]
+    pub conflicts_width: Option<f32>,
     /// Whether the file tree was hidden.
     #[serde(default)]
     pub tree_hidden: bool,
@@ -505,6 +508,7 @@ mod tests {
             height: 800.,
             side_width: Some(420.),
             tree_width: None,
+            conflicts_width: Some(300.),
             tree_hidden: true,
             side_hidden: false,
             maximized: true,

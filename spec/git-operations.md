@@ -235,13 +235,13 @@ start with `core.commentChar` for comments: when the message has any, git is run
 
 The conflict view's toolbar shows Continue, Skip, and Abort while an operation is in progress
 (tests: `crates/detente-gui/tests/conflicts.rs`). Continue needs no open conflicts; it writes
-and stages every resolved file first. It then shows the commit's message in a box over the
+and stages every resolved file first. It then shows the commit's message in a box under the
 toolbar, and Continue again, or `secondary-enter` in the box, writes it back and goes on;
 Escape or Not yet closes the box. An empty message is refused. Before it, a cherry-pick or revert
 whose staged files equal `HEAD` (`Repo::picks_nothing`) shows no box: the status says nothing is
 left of the commit, and Skip is the primary button until a choice is made. `git am`, and an agent's
 continue, go on at once with the message as it is. Skip and Abort ask first, with "Confirm: ..." and Not yet in
-the toolbar in place of the button, and run when confirmed or pressed again, when nothing else was
+a line under the toolbar, the button asked about shown selected and not moved, and run when confirmed or pressed again, when nothing else was
 done in between (anything else drops the question). Closing the
 tab or its window, or quitting, while a conflict is settled in a file not yet written and staged, or the
 result editor is open, asks before discarding it (as NAVIGA-9 does for edits). The question counts the

@@ -32,7 +32,7 @@ Side by Side, Wrap Lines, Blame, ...) has a check mark while it is on, on macOS 
 
 A new window opens with the size and place of the window that was last moved or resized, down
 and right by 28 pixels for each window open, and centered when that place is off every display;
-a workspace window's side panel and file tree open at the widths they were last dragged to,
+a workspace window's side panel and file tree, and a conflict view's file list, open at the widths they were last dragged to,
 and hidden when they were last hidden (a side panel with something waiting for the user still
 shows, WORKSP-10). A window that was maximized opens maximized, and goes back to the size and place it had
 before. They are kept in `layout.json` beside `recent.json` (REVIEW-1), written half a second after the
