@@ -35,6 +35,8 @@ fn git(dir: &Path, args: &[&str]) {
 /// viewer may do in the repository.
 struct Fake {
     created: Vec<Value>,
+    /// How many times the lists were read.
+    listed: usize,
     refuse: Option<String>,
     permission: &'static str,
     /// The comments after the first of each issue.
@@ -66,6 +68,7 @@ fn writing_one<'a>(
 
     let github = Arc::new(Mutex::new(Fake {
         created: Vec::new(),
+        listed: 0,
         refuse: None,
         permission,
         said: Vec::new(),
@@ -120,6 +123,7 @@ fn writing_one<'a>(
                         "createdAt": "2026-12-20T00:00:00Z", "comments": {"nodes": comments}}}}}));
                 }
                 if query.contains("requested") {
+                    state.listed += 1;
                     return Ok(
                         json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": []}}}),
                     );
@@ -289,6 +293,23 @@ fn an_issue_is_opened_from_a_template(cx: &mut TestAppContext) {
         (refused.0.as_str(), refused.2.as_deref()),
         ("bug: it fails", Some("no"))
     );
+
+    // One whose answer was lost may be there: the lists are read again, to look.
+    let listed = github.lock().unwrap().listed;
+    github.lock().unwrap().refuse = Some("GitHub did not answer: timeout: global".into());
+    create(vcx);
+    let lost = shown(vcx);
+    assert_eq!(
+        (lost.0.as_str(), lost.2.as_deref()),
+        (
+            "bug: it fails",
+            Some(
+                "the issue may have been opened, look before you send it again: GitHub did not \
+                 answer: timeout: global"
+            )
+        )
+    );
+    assert!(github.lock().unwrap().listed > listed);
     github.lock().unwrap().refuse = None;
 
     // The viewer is assigned with one click, while nobody is.

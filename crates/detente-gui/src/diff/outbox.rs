@@ -60,6 +60,41 @@ impl DiffView {
         Some(id)
     }
 
+    /// What GitHub gave for `write`, whose sending gave `result`: `None` when it waits, or when only
+    /// GitHub's answer was lost, and the next read shows it.
+    pub(super) fn taken<T>(
+        &mut self,
+        result: Result<Option<T>, String>,
+        write: Write,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<T>, String> {
+        match result {
+            Ok(made) => {
+                self.pr.held |= made.is_none();
+                Ok(made)
+            }
+            Err(error) => match self.wait(&error, write, cx) {
+                Some(_) => Ok(None),
+                None => Err(error),
+            },
+        }
+    }
+
+    /// Says that `what` was not done, for `error`, or, when GitHub's answer to it was lost, that
+    /// `may` be so. The pull request is then read again, for the user to see.
+    pub(super) fn say_failed(&mut self, what: &str, may: &str, error: &str) {
+        let lost = outbox::lost(may, error);
+        self.look_again(lost.is_some());
+        self.pr.sync_error = Some(lost.unwrap_or_else(|| format!("could not {what}: {error}")));
+    }
+
+    /// Has the pull request read again when GitHub's answer to a write was `lost`, also while the
+    /// box of what was written is open.
+    pub(super) fn look_again(&mut self, lost: bool) {
+        self.pr.held |= lost;
+        self.pr.lost |= lost;
+    }
+
     /// Puts what waits in the pull request shown, in place of what waited before.
     pub(super) fn show_waiting(&mut self, cx: &mut Context<Self>) {
         let (waiting, replying) = (self.waiting(cx), self.replied_thread());

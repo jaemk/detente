@@ -3,14 +3,14 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use detente_core::command::{Command, Request, Target};
 use detente_core::github::{
-    Client, Event, PullFile, PullRequest, Repository, ReviewComment, ReviewEvent, ReviewThread,
-    Side, Viewed,
+    Client, Event, NewThread, PullFile, PullRequest, Repository, ReviewComment, ReviewEvent,
+    ReviewThread, Side, Viewed,
 };
 use detente_core::outbox::{self, Waiting};
 use detente_core::unsent::{self, Unsent};
@@ -368,7 +368,7 @@ struct Remote {
     connected: AtomicBool,
     /// Whether it refuses what it is sent.
     refuses: AtomicBool,
-    /// Whether its answers to writes are lost.
+    /// Whether its answers to writes are lost, but for the one that starts a review.
     loses: AtomicBool,
     /// The text of a comment it fails at each time.
     fails: Mutex<Option<&'static str>>,
@@ -376,6 +376,8 @@ struct Remote {
     changed: AtomicBool,
     /// Each write it took: the mutation's name and its variables.
     took: Mutex<Vec<(String, Value)>>,
+    /// How many times it was asked for the pull request, which it does not give.
+    asked: AtomicUsize,
 }
 
 impl Remote {
@@ -388,26 +390,38 @@ impl Remote {
                     return Err("could not reach GitHub: no route to host".into());
                 }
                 let (query, vars) = (body["query"].as_str().unwrap(), &body["variables"]);
+                if query.contains("squashMergeAllowed") {
+                    remote.asked.fetch_add(1, Ordering::Relaxed);
+                    return Ok(json!({"errors": [{"message": "not faked"}]}));
+                }
                 if !query.contains("mutation") {
                     let file = |oid: &str| json!({"oid": "c", "file": {"oid": oid}});
                     let now = match remote.changed.load(Ordering::Relaxed) {
                         true => file("2"),
                         false => file("1"),
                     };
-                    let comments: Vec<Value> = (remote.took.lock().unwrap().iter())
-                        .filter(|(name, _)| name == "addComment")
-                        .map(|(_, vars)| {
-                            json!({"id": "C_2", "body": vars["body"], "viewerDidAuthor": true,
-                                "createdAt": "2100-01-01T00:00:00Z"})
-                        })
-                        .collect();
+                    let comments = |by: &str| -> Vec<Value> {
+                        let took = remote.took.lock().unwrap();
+                        (took.iter().filter(|(name, _)| name == by))
+                            .map(|(_, vars)| {
+                                json!({"id": "C_2", "body": vars["body"], "viewerDidAuthor": true,
+                                    "createdAt": "2100-01-01T00:00:00Z"})
+                            })
+                            .collect()
+                    };
                     let node = if query.contains("reviews(states: [PENDING], first: 1)") {
                         json!({"reviews": {"nodes": []}})
                     } else if query.contains("was: object") {
                         json!({"commits": {"nodes": [{"commit": now}]},
                             "repository": {"was": file("1")}})
+                    } else if query.contains("on PullRequestReviewThread {") {
+                        json!({"comments": {"nodes": comments("addPullRequestReviewThreadReply")}})
+                    } else if query.contains("reviewThreads(last: 100)") {
+                        let threads = (comments("addPullRequestReviewThread").into_iter())
+                            .map(|first| json!({"path": "a.rs", "comments": {"nodes": [first]}}));
+                        json!({"reviewThreads": {"nodes": threads.collect::<Vec<_>>()}})
                     } else if query.contains("comments(last: 50)") {
-                        json!({"comments": {"nodes": comments}})
+                        json!({"comments": {"nodes": comments("addComment")}})
                     } else {
                         return Ok(json!({"errors": [{"message": "not faked"}]}));
                     };
@@ -430,7 +444,7 @@ impl Remote {
                         |(name, _): &&(String, Value)| *name == "addPullRequestReviewThread";
                     took.iter().filter(thread).count()
                 };
-                if remote.loses.load(Ordering::Relaxed) {
+                if remote.loses.load(Ordering::Relaxed) && name != "addPullRequestReview" {
                     return Err("GitHub did not answer: timeout: global".into());
                 }
                 let comment = json!({"__typename": "IssueComment", "id": "C_2",
@@ -766,6 +780,141 @@ fn a_comment_whose_answer_was_lost_is_looked_for_before_it_is_sent_again(cx: &mu
     remote.set(true, false);
     wait(vcx, 15);
     assert_eq!(remote.bodies(), ["hm", "also"]);
+}
+
+/// Writes `text` in the reply box of the thread and sends it.
+fn send_reply(vcx: &mut VisualTestContext, diff: &Entity<DiffView>, text: &str) {
+    vcx.update(|window, cx| {
+        diff.update(cx, |diff, cx| {
+            diff.open_reply(Some(0), window, cx).unwrap();
+            diff.set_reply_text(text, window, cx);
+            diff.send_reply(false, window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+}
+
+#[gpui::test]
+fn what_github_has_though_its_answer_was_lost_counts_as_sent(cx: &mut TestAppContext) {
+    let (_state, file, log) = state();
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let pull = listed(d);
+    let remote = Arc::new(Remote::default());
+    let (ws, vcx) = start_with(cx, d, &file, &log, remote.client());
+    let diff = open_pull(&ws, vcx, d, pull);
+    remote.set(true, false);
+    remote.loses.store(true, Ordering::Relaxed);
+    // It is read again to show it, which fails here.
+    let read_again = |vcx: &mut VisualTestContext, asked: usize| {
+        let error = vcx.update(|_, cx| diff.read(cx).pr.sync_error.clone());
+        let error = error.unwrap_or_default();
+        assert!(error.starts_with("could not refresh: "), "{error}");
+        assert!(remote.asked.load(Ordering::Relaxed) > asked);
+    };
+    let asked = || remote.asked.load(Ordering::Relaxed);
+
+    let before = asked();
+    comment(vcx, &diff, "hm");
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).comment_text(cx)), "");
+    read_again(vcx, before);
+
+    let before = asked();
+    send_reply(vcx, &diff, "because");
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).pr.replying), None);
+    read_again(vcx, before);
+
+    let before = asked();
+    comment_on_line(vcx, &diff, "why 2?", true);
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).drafting.clone()), None);
+    read_again(vcx, before);
+    assert_eq!(remote.bodies(), ["hm", "because", "why 2?"]);
+}
+
+#[gpui::test]
+fn what_github_may_have_is_said_and_the_pull_request_read_again(cx: &mut TestAppContext) {
+    let (_state, file, log) = state();
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let pull = listed(d);
+    let remote = Arc::new(Remote::default());
+    let (ws, vcx) = start_with(cx, d, &file, &log, remote.client());
+    let diff = open_pull(&ws, vcx, d, pull);
+    remote.set(true, false);
+    *remote.fails.lock().unwrap() = Some("hm");
+    // What the header says once `send` was done, which has the pull request read again.
+    let said = |vcx: &mut VisualTestContext, send: &dyn Fn(&mut VisualTestContext)| {
+        let asked = remote.asked.load(Ordering::Relaxed);
+        send(vcx);
+        assert!(remote.asked.load(Ordering::Relaxed) > asked, "read again");
+        vcx.update(|_, cx| diff.read(cx).pr.sync_error.clone())
+            .unwrap()
+    };
+    let look = "look before you send it again: GitHub answered 502 Bad Gateway: oops";
+
+    let error = said(vcx, &|vcx| comment(vcx, &diff, "hm"));
+    assert_eq!(error, format!("the comment may have been posted, {look}"));
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).comment_text(cx)), "hm");
+
+    // The boxes stay open with their text.
+    let error = said(vcx, &|vcx| send_reply(vcx, &diff, "hm"));
+    assert_eq!(error, format!("the reply may have been posted, {look}"));
+    vcx.update(|window, cx| {
+        diff.update(cx, |diff, cx| {
+            assert_eq!(diff.reply_text(cx), "hm");
+            assert_eq!(diff.pr.replying, Some(0));
+            diff.open_reply(None, window, cx).unwrap();
+        })
+    });
+    let error = said(vcx, &|vcx| comment_on_line(vcx, &diff, "hm", true));
+    assert_eq!(error, format!("the comment may have been posted, {look}"));
+    vcx.update(|window, cx| {
+        diff.update(cx, |diff, cx| {
+            assert_eq!(diff.draft_text(cx), "hm");
+            assert!(diff.drafting.is_some());
+            diff.close_draft(window, cx);
+        })
+    });
+
+    // Of several, only those that may be there.
+    let error = said(vcx, &|vcx| {
+        let new = |line: u64, body: &str| NewThread {
+            path: "a.rs".into(),
+            side: Side::Right,
+            line: Some(line),
+            start_line: None,
+            body: body.into(),
+        };
+        vcx.update(|window, cx| {
+            diff.update(cx, |diff, cx| {
+                diff.add_to_review(vec![new(1, "hm"), new(2, "ok")], window, cx)
+                    .unwrap()
+                    .detach();
+            })
+        });
+        vcx.run_until_parked();
+    });
+    assert_eq!(
+        error,
+        format!("the comment on a.rs:1 may have been added, {look}")
+    );
+
+    remote.loses.store(true, Ordering::Relaxed);
+    let error = said(vcx, &|vcx| {
+        vcx.update(|window, cx| {
+            diff.update(cx, |diff, cx| {
+                diff.submit_review(ReviewEvent::Approve, window, cx)
+                    .unwrap()
+                    .detach();
+            })
+        });
+        vcx.run_until_parked();
+    });
+    let lost = "GitHub did not answer: timeout: global";
+    assert_eq!(
+        error,
+        format!("the review may have been submitted, look before you send it again: {lost}")
+    );
 }
 
 #[gpui::test]

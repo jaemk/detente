@@ -873,10 +873,14 @@ Built: a new thread, a reply, a comment on the pull request, or a viewed mark wh
 sent for want of a connection (`github::unreached`: no address, no route, refused, not connected
 within 15 s, or answered by another server, whose certificate is not GitHub's) goes to the outbox
 (`detente_core::outbox`, `crates/detente-gui/src/outbox.rs`): one list for the app, in `outbox.json`
-beside `recent.json`, readable by the user only. An answer that was lost after the request went out
-is reported as before, since GitHub may have taken it, but a viewed mark waits then too, as it can
-be made twice. Each keeps the head commit that was read: a comment is sent as of it, and a file that
-is another one in the head by then (`Client::changed_since`) is not marked viewed. The pull request
+beside `recent.json`, readable by the user only. One whose answer was lost after the request went out
+may be on GitHub, and does not wait, but for a viewed mark, which can be made twice. A comment is looked
+for there at once, among the user's of the last minutes (`outbox::Sending`), as one on an issue is, and a
+new issue (`Client::create_issue`). Found, it counts as sent. Else the box keeps its text, the error says
+that it may have been posted, and the pull request or issue, or the lists for a new one, is read again,
+also while the box is open (`PullViewState::lost`). A review whose submitting got no answer is said and
+read again the same way. Each write that waits keeps the head commit that was read: a comment is sent
+as of it, and a file that is another one in the head by then (`Client::changed_since`) is not marked viewed. The pull request
 shows what waits (`outbox::show`): comments with a `not sent yet` mark and ids starting with
 `not-sent-`, which can be edited and deleted but not replied to, resolved, or reacted to, and files
 as marked. The header counts them, with Send now. They are sent in order, those whose answer was

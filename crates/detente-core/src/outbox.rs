@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::github::{
-    Client, Event, NewThread, PullRequest, Repository, ReviewComment, ReviewThread, TimelineItem,
-    Viewed,
+    Client, Event, Failure, NewThread, PullRequest, Repository, ReviewComment, ReviewThread,
+    TimelineItem, Viewed,
 };
 
 /// One write not sent yet.
@@ -109,15 +109,15 @@ impl Write {
     }
 
     /// The node id of the comment when GitHub has it: one with its text that the user wrote since
-    /// `at`, in the pull request with node id `pull`. `None` for a viewed mark, which can be made
-    /// again.
+    /// `at`, in the pull request or issue with node id `pull`. `None` for a viewed mark, which can
+    /// be made again.
     fn there(&self, client: &mut Client, pull: &str, at: &str) -> Result<Option<String>, String> {
         const FIELDS: &str = "id body createdAt viewerDidAuthor";
         let (id, of, body) = match self {
             Write::Thread { new, .. } => (
                 pull,
                 format!(
-                    "... on PullRequest {{ reviewThreads(last: 100) {{ nodes {{ path \
+                    "... on PullRequest {{ reviewThreads(last: 100) {{ nodes {{ path originalLine \
                      comments(first: 1) {{ nodes {{ {FIELDS} }} }} }} }} }}"
                 ),
                 &new.body,
@@ -129,11 +129,12 @@ impl Write {
                 ),
                 body,
             ),
-            Write::Comment { body } => (
-                pull,
-                format!("... on PullRequest {{ comments(last: 50) {{ nodes {{ {FIELDS} }} }} }}"),
-                body,
-            ),
+            Write::Comment { body } => {
+                let on = |kind: &str| {
+                    format!("... on {kind} {{ comments(last: 50) {{ nodes {{ {FIELDS} }} }} }}")
+                };
+                (pull, on("PullRequest") + " " + &on("Issue"), body)
+            }
             Write::Viewed { .. } => return Ok(None),
         };
         let query = format!("query($id: ID!) {{ node(id: $id) {{ {of} }} }}");
@@ -141,20 +142,15 @@ impl Write {
         let nodes = |of: &serde_json::Value| of["nodes"].as_array().cloned().unwrap_or_default();
         let comments = match self {
             Write::Thread { new, .. } => (nodes(&data["node"]["reviewThreads"]).iter())
-                .filter(|thread| thread["path"] == new.path.as_str())
+                .filter(|thread| {
+                    let line = thread["originalLine"].as_u64();
+                    thread["path"] == new.path.as_str() && (line.is_none() || line == new.line)
+                })
                 .flat_map(|thread| nodes(&thread["comments"]))
                 .collect(),
             _ => nodes(&data["node"]["comments"]),
         };
-        let seconds = |at: &str| at.parse::<jiff::Timestamp>().ok().map(|at| at.as_second());
-        let since = seconds(at).unwrap_or(i64::MIN).saturating_sub(CLOCKS_APART);
-        let plain = |text: &str| text.replace("\r\n", "\n").trim().to_owned();
-        let there = comments.iter().find(|comment| {
-            let created = comment["createdAt"].as_str().and_then(seconds);
-            comment["viewerDidAuthor"] == true
-                && created.is_none_or(|created| created >= since)
-                && comment["body"].as_str().map(plain) == Some(plain(body))
-        });
+        let there = comments.iter().find(|comment| is_ours(comment, body, at));
         Ok(there.and_then(|comment| Some(comment["id"].as_str()?.to_owned())))
     }
 
@@ -207,6 +203,60 @@ impl Write {
             }
         }
     }
+}
+
+/// A comment about to be sent, to be looked for when GitHub's answer to it is lost.
+pub struct Sending {
+    write: Write,
+    pull: String,
+    at: String,
+}
+
+impl Sending {
+    /// Of `write`, to the pull request or issue with node id `pull`.
+    pub fn new(write: Write, pull: &str) -> Self {
+        Self {
+            write,
+            pull: pull.to_owned(),
+            at: jiff::Timestamp::now().to_string(),
+        }
+    }
+
+    /// What it made, when sending it gave `result`: `None` when only the answer was lost, and
+    /// GitHub has it.
+    pub fn made<T>(
+        &self,
+        result: Result<T, String>,
+        client: &mut Client,
+    ) -> Result<Option<T>, String> {
+        let error = match result {
+            Ok(made) => return Ok(Some(made)),
+            Err(error) => error,
+        };
+        let lost = Failure::of(&error) == Failure::Unknown;
+        match lost && matches!(self.write.there(client, &self.pull, &self.at), Ok(Some(_))) {
+            true => Ok(None),
+            false => Err(error),
+        }
+    }
+}
+
+/// Whether the user wrote `node`, a comment or issue GitHub has, with the text `body` since `at`.
+pub(crate) fn is_ours(node: &serde_json::Value, body: &str, at: &str) -> bool {
+    let seconds = |at: &str| at.parse::<jiff::Timestamp>().ok().map(|at| at.as_second());
+    let since = seconds(at).unwrap_or(i64::MIN).saturating_sub(CLOCKS_APART);
+    let created = node["createdAt"].as_str().and_then(seconds);
+    let plain = |text: &str| text.replace("\r\n", "\n").trim().to_owned();
+    node["viewerDidAuthor"] == true
+        && created.is_none_or(|created| created >= since)
+        && node["body"].as_str().map(plain) == Some(plain(body))
+}
+
+/// What to say when a write failed with `error` and GitHub's answer to it was lost, which `may`
+/// ("the comment may have been posted") says; `None` when it was not done.
+pub fn lost(may: &str, error: &str) -> Option<String> {
+    (Failure::of(error) == Failure::Unknown)
+        .then(|| format!("{may}, look before you send it again: {error}"))
 }
 
 /// How the node ids of comments and threads not sent yet start; GitHub's never do.
@@ -561,8 +611,7 @@ mod tests {
             comment("also", "2026-12-22T00:01:00Z", true),
         ];
         let listed = |nodes: Vec<Value>| json!({"comments": {"nodes": nodes}});
-        let thread =
-            |path: &str, first: &Value| json!({"path": path, "comments": {"nodes": [first]}});
+        let thread = |path: &str, line: u64, first: &Value| json!({"path": path, "originalLine": line, "comments": {"nodes": [first]}});
         let mut on_line = on_line(Some(3), false);
         *on_line.body_mut().unwrap() = "done".into();
         let whole = Write::Comment {
@@ -575,12 +624,13 @@ mod tests {
             (whole, listed(Vec::new()), false),
             (
                 on_line.clone(),
-                json!({"reviewThreads": {"nodes": [thread("a.rs", &ours)]}}),
+                json!({"reviewThreads": {"nodes": [thread("a.rs", 3, &ours)]}}),
                 true,
             ),
             (
                 on_line,
-                json!({"reviewThreads": {"nodes": [thread("b.rs", &ours)]}}),
+                json!({"reviewThreads": {"nodes": [thread("b.rs", 3, &ours),
+                    thread("a.rs", 4, &ours)]}}),
                 false,
             ),
         ] {
@@ -598,6 +648,31 @@ mod tests {
             };
             assert_eq!(waiting.send(&mut client), expected);
         }
+    }
+
+    #[test]
+    fn a_comment_sent_now_is_looked_for_when_its_answer_was_lost() {
+        const LOST: &str = "GitHub answered 502 Bad Gateway: oops";
+        let write = Write::Comment { body: "ok".into() };
+        let ours = json!([{"id": "C_1", "body": "ok", "createdAt": "2100-01-01T00:00:00Z",
+            "viewerDidAuthor": true}]);
+        let has =
+            |comments: Value| Ok(json!({"data": {"node": {"comments": {"nodes": comments}}}}));
+        for (sent, answer, made) in [
+            (Err(LOST), has(ours.clone()), Ok(None)),
+            (Err(LOST), has(json!([])), Err(LOST)),
+            (Err(LOST), Err("no route".to_owned()), Err(LOST)),
+            (Err("it is locked"), has(ours.clone()), Err("it is locked")),
+            (Ok(5), has(ours), Ok(Some(5))),
+        ] {
+            let mut client = Client::new(Box::new(move |_| answer.clone()));
+            let sending = Sending::new(write.clone(), "PR_5");
+            let result = sending.made(sent.map_err(str::to_owned), &mut client);
+            assert_eq!(result, made.map_err(str::to_owned));
+        }
+        let said = format!("it may be there, look before you send it again: {LOST}");
+        assert_eq!(lost("it may be there", LOST), Some(said));
+        assert_eq!(lost("it may be there", "it is locked"), None);
     }
 
     #[test]

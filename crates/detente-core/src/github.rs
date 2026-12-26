@@ -3877,8 +3877,10 @@ impl Client {
         })
     }
 
-    /// Opens `issue` in the repository with node id `repository`. Returns its number.
+    /// Opens `issue` in the repository with node id `repository`. Returns its number, also when
+    /// GitHub's answer was lost and it has the issue all the same.
     pub fn create_issue(&mut self, repository: &str, issue: &NewIssue) -> Result<u64, String> {
+        let at = jiff::Timestamp::now().to_string();
         let query = "mutation($repository: ID!, $title: String!, $body: String!, \
              $labels: [ID!], $assignees: [ID!], $template: String) { \
              createIssue(input: {repositoryId: $repository, title: $title, body: $body, \
@@ -3887,10 +3889,33 @@ impl Client {
         let variables = json!({ "repository": repository, "title": issue.title,
             "body": issue.body, "labels": issue.labels, "assignees": issue.assignees,
             "template": issue.template });
-        let data = self.graphql(query, variables)?;
+        let data = match self.graphql(query, variables) {
+            Err(error) if Failure::of(&error) == Failure::Unknown => {
+                let opened = self.opened_since(repository, issue, &at);
+                return opened.ok().flatten().ok_or(error);
+            }
+            data => data?,
+        };
         data["createIssue"]["issue"]["number"]
             .as_u64()
             .ok_or_else(|| "GitHub did not say what it opened".into())
+    }
+
+    /// The number of the issue the viewer opened as `issue` since `at` (RFC 3339), if they did.
+    fn opened_since(
+        &mut self,
+        repository: &str,
+        issue: &NewIssue,
+        at: &str,
+    ) -> Result<Option<u64>, String> {
+        let query = "query($id: ID!) { node(id: $id) { ... on Repository { \
+             issues(first: 20, orderBy: {field: CREATED_AT, direction: DESC}) { \
+             nodes { number title body createdAt viewerDidAuthor } } } } }";
+        let data = self.graphql(query, json!({ "id": repository }))?;
+        let opened = timeline::nodes(&data["node"]["issues"]).find(|node| {
+            node["title"] == issue.title.as_str() && crate::outbox::is_ours(node, &issue.body, at)
+        });
+        Ok(opened.and_then(|node| node["number"].as_u64()))
     }
 
     /// Sets the title and description of the issue with node id `issue`: each that is given.
@@ -7526,6 +7551,42 @@ mod tests {
             json!({"repository": "R_1", "title": "Fix", "body": "Text", "labels": ["L1"],
                 "assignees": ["U_al"], "template": "Bug"})
         );
+    }
+
+    #[test]
+    fn an_issue_whose_answer_was_lost_is_looked_for() {
+        const LOST: &str = "GitHub did not answer: timeout: global";
+        let issue = NewIssue {
+            title: "Fix".into(),
+            body: "Text".into(),
+            ..Default::default()
+        };
+        let listed = |number: u64, title: &str, body: &str, mine: bool, at: &str| {
+            json!({"number": number, "title": title, "body": body, "viewerDidAuthor": mine,
+                "createdAt": at})
+        };
+        let later = "2100-01-01T00:00:00Z";
+        let others = [
+            listed(9, "Fix", "Text", false, later),
+            listed(8, "Fix it", "Text", true, later),
+            listed(6, "Fix", "Text", true, "2026-01-01T00:00:00Z"),
+        ];
+        for (answer, ours, expected) in [
+            (LOST, true, Ok(7)),
+            (LOST, false, Err(LOST)),
+            ("no such label", true, Err("no such label")),
+        ] {
+            let mut issues = others.to_vec();
+            issues.extend(ours.then(|| listed(7, "Fix", "Text", true, later)));
+            let mut client = Client::new(Box::new(move |body: Value| {
+                match body["query"].as_str().unwrap().starts_with("mutation") {
+                    true => Err(answer.into()),
+                    false => Ok(json!({"data": {"node": {"issues": {"nodes": issues}}}})),
+                }
+            }));
+            let opened = client.create_issue("R_1", &issue);
+            assert_eq!(opened, expected.map_err(str::to_owned));
+        }
     }
 
     #[test]

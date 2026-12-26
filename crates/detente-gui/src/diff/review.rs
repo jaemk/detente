@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 
 use detente_core::diff::Row;
 use detente_core::github::{
-    self, BodyPart, Client, NewThread, PullState, ReviewEvent, ReviewThread, Side,
+    self, BodyPart, Client, Failure, NewThread, PullState, ReviewEvent, ReviewThread, Side,
 };
-use detente_core::outbox::Write;
+use detente_core::outbox::{self, Sending, Write};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex, v_flex};
@@ -56,9 +56,13 @@ fn not_added(refused: &[(String, String)]) -> Option<String> {
             None => reasons.push((why, vec![place])),
         }
     }
-    let said = reasons.iter().map(|(why, places)| match places[..] {
-        [place] => format!("could not add the comment on {place}: {why}"),
-        _ => format!("could not add the comments on {}: {why}", places.join(", ")),
+    let said = reasons.iter().map(|(why, places)| {
+        let comments = match places[..] {
+            [place] => format!("the comment on {place}"),
+            _ => format!("the comments on {}", places.join(", ")),
+        };
+        outbox::lost(&format!("{comments} may have been added"), why)
+            .unwrap_or_else(|| format!("could not add {comments}: {why}"))
     });
     (!refused.is_empty()).then(|| said.collect::<Vec<_>>().join("; "))
 }
@@ -527,10 +531,16 @@ impl DiffView {
             false => new_thread(&path, &self.diff.rows[rows.clone()], &body)?,
         };
         let sent_body = body;
+        let path = Some(PathBuf::from(&new.path));
+        let lines = new.line.map(|end| super::Lines {
+            start: new.start_line.unwrap_or(end) as usize,
+            end: end as usize,
+        });
         let write = Write::Thread {
             new: new.clone(),
             in_review,
         };
+        let sending = Sending::new(write.clone(), &target.pull);
         self.sending = true;
         self.pr.sync_error = None;
         self.notice = None;
@@ -539,15 +549,16 @@ impl DiffView {
         let sent = crate::busy::spawn("Posting comment...", cx, async move {
             if in_review {
                 return send_in_review(connect, target, |client, pending| {
-                    client.add_thread(&pending.review, &new)
+                    let sent = client.add_thread(&pending.review, &new);
+                    sending.made(sent, client)
                 });
             }
             let mut client = match connect.client() {
                 Ok(client) => client,
                 Err(error) => return (None, Err(error)),
             };
-            let posted = client.comment(&target.pull, Some(&target.head), &new);
-            posted.map_or_else(
+            let sent = client.comment(&target.pull, Some(&target.head), &new);
+            sending.made(sent, &mut client).map_or_else(
                 |error| match elsewhere(&mut client, &target.pull, &error) {
                     // The box then offers to add it to that.
                     Some(pending) => (Some(pending), Err(format!("{error}. {ADD_TO_IT}"))),
@@ -565,32 +576,30 @@ impl DiffView {
                 this.sending = false;
                 this.set_pending_review(review);
                 let taken = match result {
-                    Ok(thread) => Ok((thread, true)),
+                    Ok(thread) => {
+                        // GitHub's answer was lost: the next read shows it.
+                        this.pr.held |= thread.is_none();
+                        Ok((thread.as_ref().map(|thread| thread.id.clone()), thread))
+                    }
                     // Shown already.
                     Err(error) => match this.wait(&error, write, cx) {
-                        Some(id) => {
-                            let id = detente_core::outbox::node_id(id);
-                            let mut threads = this.pull.iter().flat_map(|pull| &pull.threads);
-                            (threads.find(|t| t.id == id).cloned())
-                                .map(|thread| (thread, false))
-                                .ok_or(error)
-                        }
+                        Some(id) => Ok((Some(outbox::node_id(id)), None)),
                         None => Err(error),
                     },
                 };
                 match taken {
-                    Ok((thread, new)) => {
+                    Ok((id, thread)) => {
                         if let Some(pull) = this.pull.as_mut() {
                             cx.emit(UserDid {
-                                path: Some(PathBuf::from(&thread.path)),
+                                path,
                                 did: Did::Commented {
                                     number: pull.number,
-                                    lines: super::thread_lines(&thread),
+                                    lines,
                                     pending: in_review,
-                                    thread: Some(thread.id.clone()),
+                                    thread: id,
                                 },
                             });
-                            pull.threads.extend(new.then_some(thread));
+                            pull.threads.extend(thread);
                         }
                         // Text typed while it was sent stays, in the box still open. What was
                         // posted goes, also from a box closed or moved to other rows meanwhile.
@@ -611,7 +620,9 @@ impl DiffView {
                         }
                         this.lay_out();
                     }
-                    Err(error) => this.pr.sync_error = Some(format!("could not comment: {error}")),
+                    Err(error) => {
+                        this.say_failed("comment", "the comment may have been posted", &error);
+                    }
                 }
                 cx.notify();
             });
@@ -658,10 +669,15 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let places: Vec<String> = new.iter().map(NewThread::place).collect();
+        let pull = target.pull.clone();
         let sent = crate::busy::spawn("Posting comments...", cx, async move {
             send_in_review(connect, target, |client, pending| {
-                let add = |new| client.add_thread(&pending.review, new);
-                Ok(new.iter().map(add).collect::<Vec<_>>())
+                let add = |new: NewThread| {
+                    let sent = client.add_thread(&pending.review, &new);
+                    let in_review = true;
+                    Sending::new(Write::Thread { new, in_review }, &pull).made(sent, client)
+                };
+                Ok(new.into_iter().map(add).collect::<Vec<_>>())
             })
         });
         Ok(cx.spawn_in(window, async move |this, cx| {
@@ -685,13 +701,17 @@ impl DiffView {
                 for (result, place) in results.into_iter().zip(places) {
                     match result {
                         Ok(thread) => {
+                            // GitHub's answer was lost: the next read shows it.
+                            this.pr.held |= thread.is_none();
                             if let Some(pull) = this.pull.as_mut() {
-                                pull.threads.push(thread);
+                                pull.threads.extend(thread);
                             }
                         }
                         Err(error) => refused.push((place, error)),
                     }
                 }
+                let lost = |(_, why): &(String, String)| Failure::of(why) == Failure::Unknown;
+                this.look_again(refused.iter().any(lost));
                 this.pr.sync_error = not_added(&refused);
                 if added > 0 {
                     this.say_done(format!("added {added} to the review"), cx);
@@ -858,7 +878,8 @@ impl DiffView {
                         cx.emit(super::ReviewSent);
                     }
                     Err(error) => {
-                        this.pr.sync_error = Some(format!("could not submit the review: {error}"))
+                        let may = "the review may have been submitted";
+                        this.say_failed("submit the review", may, &error);
                     }
                 }
                 cx.notify();
