@@ -41,7 +41,7 @@ The side panel shows what waits for you, with tabs when there is more than one t
 | `alt-g` (`cmd-ctrl-g` on macOS) | go where the agent moved while its moves waited |
 | `secondary-alt-b` | hide or show the side panel |
 
-What the agent opens and scrolls to shows at once, but does not take the keys from what you write: while you type in a file or a comment box it waits behind a bar at the top. With `follow_agent = false` in the [settings](settings.md#agent-behavior) it waits whenever you use the window, and with `raise = false` the window asks for attention instead of coming forward. Tabs an agent opened have a dot before their name.
+What the agent opens and scrolls to shows at once, but does not take the keys from what you write: while you type in a file or a comment box it waits behind a bar at the bottom of the window, which names the place and has Go there. With `follow_agent = false` in the [settings](settings.md#agent-behavior) it waits whenever you use the window, and with `raise = false` the window asks for attention instead of coming forward. Tabs an agent opened have a dot before their name.
 
 ## Questions
 

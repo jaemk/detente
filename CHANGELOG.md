@@ -422,6 +422,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Vim's `:sp` and `:vs` without a file, and `ctrl-w` with `s` or `v`, show the file in both panes. They moved its tab.
 - `u` in the conflict view with vim mode takes back the last choice, as `secondary-z` does. It reopened the conflict.
 - `enter` in the find bar of a diff or the conflict view with vim mode gives the keys back, for `n` and `N`.
+- The bar for a move of an agent's that waits for you names the file and the lines, not the tab's title.
 
 ### Fixed
 

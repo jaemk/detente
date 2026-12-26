@@ -317,7 +317,7 @@ the window commands that open something (`open`, `open_diff`, `open_pr`, `ask`, 
 The `follow_agent` setting (on by default; WORKSP-12). With it off, and a key or button pressed
 in the window within the last 5 seconds, the moves of `open`, `open_diff`, `open_pr`, `focus`,
 `scroll`, `ask`, `tour`, `tour_findings`, and `propose_patch` are held: views open, reload, and get their highlights, but the focus, each pane's
-shown tab, and where views are stay. A bar at the top says where the agent moved (the last such
+shown tab, and where views are stay. A bar at the bottom says where the agent moved (the last such
 move), with Go there (`GoToAgent`, alt-g or cmd-ctrl-g on macOS, and in the Agent menu) and Dismiss; the agent's next move
 that is not held drops it. The outcome of a held command has `held: true`
 (`crates/detente-gui/tests/workspace.rs`). A held question or tour still shows its panel: the

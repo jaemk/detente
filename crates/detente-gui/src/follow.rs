@@ -8,7 +8,7 @@ use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::{ActiveTheme, Sizable, h_flex};
 use gpui::{AnyElement, App, Context, FocusHandle, Focusable, Window, div, prelude::*};
 
-use crate::workspace::Workspace;
+use crate::workspace::{View, Workspace};
 
 /// How long after the user's last key or button press an agent's move is held.
 pub const BUSY: Duration = Duration::from_secs(5);
@@ -176,21 +176,42 @@ impl Workspace {
         Ok(true)
     }
 
+    /// Where [`Self::pending`] is, for the user to read: a file and its lines, and what else the
+    /// view shows, e.g. `src/a.rs, line 3 (main..work tree)`.
+    pub fn pending_place(&self, cx: &App) -> Option<String> {
+        let pending = self.pending.as_ref()?;
+        let tab = self.tabs().find(|t| t.id == pending.view)?;
+        let title = tab.view.title(cx);
+        let title = title.strip_prefix("detente: ").unwrap_or(&title);
+        let lines = match pending.lines {
+            Some(lines) if lines.end > lines.start => {
+                format!(", lines {}-{}", lines.start, lines.end)
+            }
+            Some(lines) => format!(", line {}", lines.start),
+            None => String::new(),
+        };
+        let info = self.info(tab, cx);
+        Some(match (&tab.view, &pending.path) {
+            (View::Code(_), _) => match info.rev {
+                Some(rev) => format!(
+                    "{}{lines} ({})",
+                    info.path.display(),
+                    crate::short_rev(&rev)
+                ),
+                None => format!("{}{lines}", info.path.display()),
+            },
+            (_, Some(path)) => {
+                let path = path.strip_prefix(&info.repo).unwrap_or(path);
+                format!("{}{lines} ({title})", path.display())
+            }
+            (_, None) => format!("{title}{lines}"),
+        })
+    }
+
     /// The bar saying the agent moved somewhere the window did not follow, with buttons to go
     /// there and to dismiss it.
     pub(crate) fn pending_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let pending = self.pending.as_ref()?;
-        let tab = self.tabs().find(|t| t.id == pending.view)?;
-        let mut place = tab.view.title(cx);
-        if let Some(path) = &pending.path {
-            place = format!("{place}, {}", path.display());
-        }
-        if let Some(lines) = pending.lines {
-            place = match lines.end > lines.start {
-                true => format!("{place}, lines {}-{}", lines.start, lines.end),
-                false => format!("{place}, line {}", lines.start),
-            };
-        }
+        let place = self.pending_place(cx)?;
         let theme = cx.theme();
         Some(
             h_flex()

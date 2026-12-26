@@ -3696,6 +3696,11 @@ fn agent_moves_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppCon
         state(vcx),
         (Some(2), 1, pending(1, Some(lines(3, 3)), None))
     );
+    let place = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| workspace.read(cx).pending_place(cx))
+            .unwrap()
+    };
+    assert_eq!(place(vcx), "a.rs, line 3");
     let held_layout = |outcome| match outcome {
         Ok(Outcome::Layout { held, .. }) => held,
         other => panic!("{other:?}"),
@@ -3708,6 +3713,7 @@ fn agent_moves_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppCon
         (Some(2), 1, pending(3, None, None)),
         "a new tab"
     );
+    assert_eq!(place(vcx), "a.rs (HEAD)");
     assert_eq!(layout(vcx).0, pane(Some(1), &[1, 2, 3], Some(2)));
     // Scrolling the view the user is in waits too.
     assert_eq!(
