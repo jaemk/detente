@@ -278,7 +278,7 @@ impl SettingsView {
                 Flag::Raise,
                 "settings-raise",
                 "Raise windows",
-                "Agents may bring a window forward. Off: it asks for attention.",
+                "Agents may bring a window forward, not only have it ask for attention.",
                 cx,
             ),
             flag(
@@ -286,7 +286,7 @@ impl SettingsView {
                 Flag::FollowAgent,
                 "settings-follow",
                 "Follow agents",
-                "While you use the window too. Off: a bar says where the agent went.",
+                "While you use the window too, not only with a bar that says where they went.",
                 cx,
             ),
         ]
