@@ -708,6 +708,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The file tree lists the files again after another commit is checked out.
 - The changes since `HEAD` say that there are none once the last of them is committed or discarded. They kept
   the last file.
+- The conflict view names the sides of a stash (`your stash: MESSAGE`), a rebase (`onto main`, `your
+  commit 2 of 4: subject`), and a pull (`origin/main`). Ours was a commit of your own at a later stop of a
+  rebase, and theirs the commit pulled. A name cut short has a tooltip.
 - Coming back to the conflict tab while its result is edited gives the editor the keys. Typing did nothing
   until a click.
 

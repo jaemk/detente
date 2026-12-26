@@ -250,14 +250,65 @@ impl Repo {
     }
 
     /// Names for the two sides of the conflicts: the branch checked out, or the commit when
-    /// detached (as in a rebase); and the branch or commit being merged, picked, reverted, or
-    /// rebased, or `None` when nothing is.
+    /// detached; and the branch or commit being merged, picked, or reverted, or the stash
+    /// applied, or `None` when nothing is. In a rebase ours is what the commits are replayed
+    /// onto (`onto main`) and theirs is the commit being replayed (`your commit 2 of 3: subject`),
+    /// as ours is the commits replayed already.
     pub fn side_names(&self) -> (Option<String>, Option<String>) {
-        let ours = self
-            .text(&["symbolic-ref", "--short", "-q", "HEAD"])
-            .or_else(|| self.name_commit("HEAD"));
-        let theirs = self.their_head().and_then(|head| self.name_commit(head));
+        let rebase = (self.operation() == Some(Operation::Rebase)).then(|| self.rebase_sides());
+        let (onto, step) = rebase.unwrap_or_default();
+        let ours = onto.or_else(|| {
+            let branch = self.text(&["symbolic-ref", "--short", "-q", "HEAD"]);
+            branch.or_else(|| self.name_commit("HEAD"))
+        });
+        let theirs = step
+            .or_else(|| self.stash_name())
+            .or_else(|| self.their_head().and_then(|head| self.name_commit(head)));
         (ours, theirs)
+    }
+
+    /// What a rebase replays onto, and the commit it stopped on, as [`Self::side_names`] says them.
+    fn rebase_sides(&self) -> (Option<String>, Option<String>) {
+        let (dir, at, last) = match self.git_path("rebase-merge") {
+            Ok(dir) if dir.is_dir() => ("rebase-merge", "msgnum", "end"),
+            _ => ("rebase-apply", "next", "last"),
+        };
+        let read = |name: &str| {
+            let text = std::fs::read_to_string(self.git_path(&format!("{dir}/{name}")).ok()?);
+            Some(text.ok()?.trim().to_owned()).filter(|text| !text.is_empty())
+        };
+        let onto = read("onto").and_then(|onto| self.name_commit(&onto));
+        let step = (|| {
+            let subject = self.text(&[
+                "log",
+                "-1",
+                "--no-show-signature",
+                "--format=%s",
+                "REBASE_HEAD",
+                "--",
+            ])?;
+            Some(format!(
+                "your commit {} of {}: {subject}",
+                read(at)?,
+                read(last)?
+            ))
+        })();
+        (onto.map(|onto| format!("onto {onto}")), step)
+    }
+
+    /// `your stash: MESSAGE` while the conflicts are those of a stash applied.
+    fn stash_name(&self) -> Option<String> {
+        let applied = self.stash_applied()?;
+        let stashes = self.stashes().ok()?;
+        let stash = stashes.iter().find(|stash| stash.oid == applied.oid)?;
+        // `On main: message`, or `WIP on main: 1a2b3c4 subject` with none.
+        let message = match stash.message.split_once(": ") {
+            Some((made, message)) if made.starts_with("On ") || made.starts_with("WIP on ") => {
+                message
+            }
+            _ => &stash.message,
+        };
+        Some(format!("your stash: {message}"))
     }
 
     /// The commits of the sides [`Self::side_names`] names, which stay the same when a branch
@@ -269,16 +320,24 @@ impl Repo {
         (self.head_id(), theirs)
     }
 
-    /// A local branch at `rev`, or else its short id and subject.
+    /// A local branch at `rev`, or a remote one (`origin/main`, which a pull merges), or else its
+    /// short id and subject.
     fn name_commit(&self, rev: &str) -> Option<String> {
         let branches = [
             "for-each-ref",
             "--points-at",
             rev,
-            "--format=%(refname:short)",
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/remotes",
         ];
-        self.text(&[&branches[..], &["refs/heads"]].concat())
-            .and_then(|names| names.lines().next().map(str::to_owned))
+        let refs = self.text(&branches).unwrap_or_default();
+        let named = |prefix: &str| {
+            let mut names = refs.lines().filter(|name| !name.ends_with("/HEAD"));
+            names.find_map(|name| name.strip_prefix(prefix).map(str::to_owned))
+        };
+        named("refs/heads/")
+            .or_else(|| named("refs/remotes/"))
             .or_else(|| {
                 let log = [
                     "log",
@@ -971,15 +1030,63 @@ mod tests {
         );
         repo.abort_operation(Operation::Merge).unwrap();
 
-        // A rebase is detached on `main`, replaying topic's first commit.
+        // A pull merges what it fetched, which a remote branch names.
+        git(d, &["update-ref", "refs/remotes/origin/topic", "topic"]);
+        git(
+            d,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/topic",
+            ],
+        );
+        git(d, &["branch", "-qD", "topic"]);
+        assert!(!try_git(d, &["merge", "-q", "origin/topic"]));
+        let (ours, theirs) = repo.side_names();
+        assert_eq!(ours.as_deref(), Some("main"));
+        assert_eq!(theirs.as_deref(), Some("origin/topic"));
+        repo.abort_operation(Operation::Merge).unwrap();
+        git(d, &["branch", "-q", "topic", "origin/topic"]);
+        git(d, &["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"]);
+    }
+
+    #[test]
+    fn a_rebase_names_what_it_goes_onto_and_the_commit_it_replays() {
+        let (dir, repo) = diverged();
+        let d = dir.path();
+        std::fs::write(d.join("g"), "main g\n").unwrap();
+        git(d, &["commit", "-qam", "main g"]);
         git(d, &["checkout", "-q", "topic"]);
         assert!(!try_git(d, &["rebase", "-q", "main"]));
         let commits = repo.side_commits();
         assert!(commits.0.is_some() && commits.1.is_some() && commits.0 != commits.1);
         let (ours, theirs) = repo.side_names();
+        assert_eq!(ours.as_deref(), Some("onto main"));
+        assert_eq!(theirs.as_deref(), Some("your commit 1 of 2: topic f"));
+
+        // The second stop has the first commit replayed under it, and still goes onto `main`.
+        std::fs::write(d.join("f"), "both\n").unwrap();
+        repo.add(Path::new("f")).unwrap();
+        assert!(repo.continue_operation(Operation::Rebase).is_err());
+        assert_eq!(repo.operation(), Some(Operation::Rebase));
+        let (ours, theirs) = repo.side_names();
+        assert_eq!(ours.as_deref(), Some("onto main"));
+        assert_eq!(theirs.as_deref(), Some("your commit 2 of 2: topic g"));
+    }
+
+    #[test]
+    fn a_stash_that_conflicts_is_the_name_of_theirs() {
+        let (dir, repo) = diverged();
+        let d = dir.path();
+        std::fs::write(d.join("f"), "stashed\n").unwrap();
+        repo.stash("cents wording").unwrap();
+        std::fs::write(d.join("f"), "committed\n").unwrap();
+        git(d, &["commit", "-qam", "committed"]);
+        let oid = repo.stashes().unwrap().remove(0).oid;
+        assert_eq!(repo.apply_stash(&oid, true), Ok(Applied::Conflicts));
+        let (ours, theirs) = repo.side_names();
         assert_eq!(ours.as_deref(), Some("main"));
-        let theirs = theirs.unwrap();
-        assert!(theirs.ends_with(" topic f"), "{theirs}");
+        assert_eq!(theirs.as_deref(), Some("your stash: cents wording"));
     }
 
     #[test]
