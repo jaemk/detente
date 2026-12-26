@@ -153,6 +153,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   asks first when the commit is pushed. Amend, merge, and rebase say the commit the branch was at.
 - An agent can highlight and annotate lines of any changed file of a diff (`path`), not only of the one it
   shows, and is told which file it marked. It can move a finding to other lines with `update_finding`.
+- The box for messages to the agent says whether the agent is waiting for them, was told of one, or reads them
+  only when it next looks.
 - `get_messages` lists the questions, tours, and patches of an agent that wait for you, and those you decided
   whose result it has not read, so that an agent that lost its place finds them again.
 - `get_conflicts` says whether you or the agent settled a conflict, and `get_layout` whether a tab

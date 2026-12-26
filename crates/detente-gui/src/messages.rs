@@ -164,6 +164,7 @@ impl Workspace {
         for diff in diffs {
             diff.update(cx, |diff, cx| diff.agent_read(cx));
         }
+        self.told_of_messages = false;
         cx.notify();
         std::mem::take(&mut self.messages)
     }
@@ -284,13 +285,42 @@ impl Workspace {
         rows.collect()
     }
 
-    /// Who reads the messages of a window that no agent session holds.
+    /// Shows that an agent waits for the window's messages while `held` is kept.
+    pub(crate) fn listen(&mut self, held: &std::rc::Rc<()>, cx: &mut Context<Self>) {
+        self.listeners.retain(|wait| wait.strong_count() > 0);
+        self.listeners.push(std::rc::Rc::downgrade(held));
+        cx.notify();
+    }
+
+    /// Whether an agent waits for the window's messages, and so hears of one at once.
+    pub fn listened_to(&self) -> bool {
+        self.listeners.iter().any(|wait| wait.strong_count() > 0)
+    }
+
+    /// Notes that an agent waiting for messages was told that there are some.
+    pub(crate) fn told_of_messages(&mut self, cx: &mut Context<Self>) {
+        self.told_of_messages = !self.messages.is_empty();
+        cx.notify();
+    }
+
+    /// Who reads the window's messages, and when.
     pub fn reader(&self, cx: &Context<Self>) -> Option<String> {
+        if self.told_of_messages && !self.messages.is_empty() {
+            return Some("The agent was told that you sent something.".into());
+        }
+        if self.listened_to() {
+            return Some("An agent is waiting for what you send here.".into());
+        }
         if self.session.is_some() {
-            return None;
+            let waits = !self.messages.is_empty() || self.composing.is_some();
+            return waits.then(|| {
+                "The agent is not waiting for messages. It reads them when it next looks, or when \
+                 you tell it to where you talk to it."
+                    .into()
+            });
         }
         Some(match &crate::instance::connected(cx.entity_id(), cx)[..] {
-            [one] => format!("The agent of \"{one}\" reads what you send here."),
+            [one] => format!("The agent of \"{one}\" reads what you send here when it next looks."),
             [] => "No agent reads this window: none is connected.".into(),
             _ => "No agent reads this window: several are connected, and it is none's. Write in \
                   the window of the one you mean."
@@ -365,10 +395,13 @@ impl Workspace {
         });
         let listed = self.waiting_messages(cx);
         let hint = (self.composing.is_none() && listed.is_empty()).then(|| {
-            div().text_xs().text_color(muted).child(
-                "Write to the agent about the lines you selected. It reads your messages when it \
-                 next looks for them.",
-            )
+            let when = match self.listened_to() {
+                true => "",
+                false => " It reads your messages when it next looks for them.",
+            };
+            (div().text_xs().text_color(muted)).child(format!(
+                "Write to the agent about the lines you selected.{when}"
+            ))
         });
         Some(
             v_flex()
