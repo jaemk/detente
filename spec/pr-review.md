@@ -881,9 +881,12 @@ A run is read, approved, stopped, and started again without going to GitHub.
 
 Built: a tab of a run (`crates/detente-gui/src/run_page.rs`, read by `Client::action_run` in
 `crates/detente-core/src/github/actions.rs`): how it stands, links to its workflow file, pull
-requests, and commit, how long it ran, its jobs, those that failed first, with their steps and logs, its artifacts (which open
+requests, and commit, how long it ran, how many of its jobs passed and failed, its jobs, those that
+failed first and those skipped last, with their steps and logs, its artifacts (which open
 in the browser: GitHub serves them to those signed in), and each environment it waits to deploy to,
-with who can approve it. A step opens the job's log at the line where it began
+with who can approve it. In a job that failed, was cancelled, or goes on, more than two steps in a row
+that passed or were skipped are a line with their count (`run_page::listed`) until it is clicked. A
+step opens the job's log at the line where it began
 (`Client::check_log_since`, by the times of the log's lines), one that failed at its first error
 (`JobLog::error_from`), and Show Log at that of the first step that failed. Buttons approve or reject a
 deployment with a comment, let a run of a contributor new to the repository start, cancel the run,

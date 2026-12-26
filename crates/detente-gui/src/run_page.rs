@@ -2,7 +2,8 @@
 //! person to approve, and the buttons to approve, cancel, and start it again.
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::time::Duration;
 
 use detente_core::git::Repo;
@@ -18,7 +19,7 @@ use gpui::{
     AnyElement, Context, Entity, FocusHandle, SharedString, Task, Window, div, prelude::*, px,
 };
 
-use crate::diff::{GitHub, check_icon, state_color};
+use crate::diff::{GitHub, check_icon, check_rank, counted, state_color};
 use crate::workspace::{View, Workspace};
 
 /// How often it is seen whether the run is to be read again, and after how many of those one
@@ -26,6 +27,9 @@ use crate::workspace::{View, Workspace};
 const TICK: Duration = Duration::from_secs(3);
 const TICKS: u32 = 4;
 const TICKS_ACTED: u32 = 1;
+/// The most steps in a row that passed or were skipped which a job lists each of, when it shows
+/// for another.
+const STEPS_LISTED: usize = 2;
 /// How many times a run is read again after it was acted on, though it has ended.
 const FOLLOWED: u32 = 3;
 
@@ -92,6 +96,8 @@ pub struct RunTab {
     pub comment: Entity<InputState>,
     /// The jobs whose steps the user showed or hid.
     steps: BTreeMap<u64, bool>,
+    /// The jobs that list each step, also those that passed.
+    whole: BTreeSet<u64>,
     /// Ticks left until it is read again, and how many reads follow though it ended.
     left: u32,
     follow: u32,
@@ -122,6 +128,7 @@ impl RunTab {
             acting: false,
             comment: cx.new(|cx| InputState::new(window, cx).placeholder("Comment (optional)")),
             steps: BTreeMap::new(),
+            whole: BTreeSet::new(),
             left: TICKS,
             follow: 0,
             _poll: cx.spawn(async move |this, cx| {
@@ -194,7 +201,8 @@ impl RunTab {
                 match read {
                     Ok((mut page, writes)) => {
                         // As a pull request's checks are listed: what failed is why one looks.
-                        (page.jobs).sort_by_key(|job| crate::diff::check_rank(&job.state));
+                        (page.jobs)
+                            .sort_by_key(|job| (job.state == "skipped", check_rank(&job.state)));
                         // What went wrong before it was here is over.
                         let first = this.page.replace(page).is_none();
                         this.writes = Some(writes);
@@ -635,6 +643,7 @@ impl RunTab {
                     .hover(|d| d.bg(hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.steps.insert(id, !steps);
+                        this.whole.remove(&id);
                         cx.notify();
                     }))
             })
@@ -658,44 +667,99 @@ impl RunTab {
             )
             .children(log)
             .children(rerun);
-        let listed = (job.steps.iter().enumerate())
-            .filter(|_| steps)
-            .map(|(nth, step)| {
-                // One not reached yet is not marked like the one that runs.
-                let (icon, color) = match step.state.as_str() {
-                    "queued" | "pending" => (IconName::Circle, muted),
-                    state => (check_icon(state), state_color(state, cx)),
-                };
-                let logged = ran && step.state != "skipped" && step.started_at.is_some();
-                let show = logged.then(|| show(Some(step)));
-                let what = match failed(step) {
-                    true => "Show the log at its error",
-                    false => "Show the log from here",
-                };
-                h_flex()
-                    .id(SharedString::from(format!("step-{id}-{nth}")))
-                    .debug_selector(move || format!("step-{id}-{nth}"))
-                    .gap_2()
-                    .ml(px(24.))
-                    .pl_1()
-                    .pr_2()
-                    .rounded_md()
-                    .text_xs()
-                    .when(step.state == "skipped", |d| d.text_color(muted))
-                    .when_some(show, |d, show| {
-                        d.cursor_pointer()
-                            .hover(move |d| d.bg(hover))
-                            .tooltip(move |window, cx| Tooltip::new(what).build(window, cx))
-                            .on_click(move |_, window, cx| {
-                                window.dispatch_action(Box::new(show.clone()), cx)
-                            })
-                    })
-                    .child(Icon::new(icon).xsmall().text_color(color))
-                    .child(div().flex_1().min_w_0().truncate().child(step.name.clone()))
-                    .children(step_took(step).map(|took| div().text_color(muted).child(took)))
-            });
-        v_flex().child(row).children(listed).into_any_element()
+        let step = |nth: usize| {
+            let step = &job.steps[nth];
+            // One not reached yet is not marked like the one that runs.
+            let (icon, color) = match step.state.as_str() {
+                "queued" | "pending" => (IconName::Circle, muted),
+                state => (check_icon(state), state_color(state, cx)),
+            };
+            let logged = ran && step.state != "skipped" && step.started_at.is_some();
+            let show = logged.then(|| show(Some(step)));
+            let what = match failed(step) {
+                true => "Show the log at its error",
+                false => "Show the log from here",
+            };
+            h_flex()
+                .id(SharedString::from(format!("step-{id}-{nth}")))
+                .debug_selector(move || format!("step-{id}-{nth}"))
+                .gap_2()
+                .ml(px(24.))
+                .pl_1()
+                .pr_2()
+                .rounded_md()
+                .text_xs()
+                .when(step.state == "skipped", |d| d.text_color(muted))
+                .when_some(show, |d, show| {
+                    d.cursor_pointer()
+                        .hover(move |d| d.bg(hover))
+                        .tooltip(move |window, cx| Tooltip::new(what).build(window, cx))
+                        .on_click(move |_, window, cx| {
+                            window.dispatch_action(Box::new(show.clone()), cx)
+                        })
+                })
+                .child(Icon::new(icon).xsmall().text_color(color))
+                .child(div().flex_1().min_w_0().truncate().child(step.name.clone()))
+                .children(step_took(step).map(|took| div().text_color(muted).child(took)))
+                .into_any_element()
+        };
+        let folded = |steps: Range<usize>| {
+            let first = steps.start;
+            let words = steps.map(|nth| run_word(&job.steps[nth].state));
+            h_flex()
+                .id(SharedString::from(format!("steps-{id}-{first}")))
+                .debug_selector(move || format!("steps-{id}-{first}"))
+                .gap_2()
+                .ml(px(24.))
+                .pl_1()
+                .rounded_md()
+                .text_xs()
+                .text_color(muted)
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover))
+                .tooltip(|window, cx| Tooltip::new("Show every step").build(window, cx))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.whole.insert(id);
+                    cx.notify();
+                }))
+                .child(Icon::new(IconName::ChevronsUpDown).xsmall())
+                .child(counted(words))
+                .into_any_element()
+        };
+        let whole = self.whole.contains(&id);
+        let rows = steps.then(|| listed(job, whole)).into_iter().flatten();
+        let rows = rows.map(|row| match row {
+            Row::Step(nth) => step(nth),
+            Row::Folded(steps) => folded(steps),
+        });
+        let rows: Vec<_> = rows.collect();
+        v_flex().child(row).children(rows).into_any_element()
     }
+}
+
+/// A row under a job: a step by its place, or several in a line of their own.
+#[derive(Debug, PartialEq, Eq)]
+enum Row {
+    Step(usize),
+    Folded(Range<usize>),
+}
+
+/// The rows of `job`'s steps. One that failed or goes on is looked at for that: unless it is to be
+/// `whole`, the steps that passed or were skipped are only counted when there are several in a row.
+fn listed(job: &Job, whole: bool) -> Vec<Row> {
+    let whole = whole || check_rank(&job.state) > 1;
+    let done = |step: &Step| matches!(step.state.as_str(), "success" | "skipped" | "neutral");
+    let mut rows = Vec::new();
+    let mut at = 0;
+    for steps in job.steps.chunk_by(|a, b| done(a) && done(b)) {
+        let (from, to) = (at, at + steps.len());
+        at = to;
+        match !whole && steps.len() > STEPS_LISTED {
+            true => rows.push(Row::Folded(from..to)),
+            false => rows.extend((from..to).map(Row::Step)),
+        }
+    }
+    rows
 }
 
 /// Whether `act` can be done to the run as `page` shows it.
@@ -823,6 +887,15 @@ impl Render for RunTab {
                 let run = &page.run;
                 let jobs = page.jobs.iter().enumerate();
                 let jobs: Vec<_> = jobs.map(|(at, job)| self.job(at, job, cx)).collect();
+                let words = page.jobs.iter().map(|job| run_word(&job.state));
+                let counts = (jobs.len() > 1).then(|| {
+                    div()
+                        .debug_selector(|| "run-counted".into())
+                        .pl_1()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(counted(words))
+                });
                 v_flex()
                     .gap_3()
                     .child(
@@ -854,7 +927,7 @@ impl Render for RunTab {
                             .text_color(muted)
                             .child(why)
                     }))
-                    .child(v_flex().gap_0p5().children(jobs))
+                    .child(v_flex().gap_0p5().children(counts).children(jobs))
                     .children(self.artifacts(&page.artifacts, cx))
             }
         };
@@ -918,5 +991,47 @@ impl Workspace {
         cx.observe(&run, |_, _, cx| cx.notify()).detach();
         run.update(cx, |run, cx| run.read(false, cx));
         run
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steps_that_passed_in_a_row_are_folded_in_a_job_looked_at_for_another() {
+        let job = |state: &str, steps: &[&str]| {
+            let step = |state: &&str| Step {
+                name: "step".into(),
+                state: (*state).to_owned(),
+                started_at: None,
+                completed_at: None,
+            };
+            Job {
+                id: 1,
+                name: "job".into(),
+                state: state.into(),
+                started_at: None,
+                completed_at: None,
+                url: None,
+                steps: steps.iter().map(step).collect(),
+            }
+        };
+        let steps = [
+            "success", "skipped", "success", "failure", "skipped", "success",
+        ];
+        let every: Vec<Row> = (0..6).map(Row::Step).collect();
+        let failed = job("failure", &steps);
+        let folded = [Row::Folded(0..3), Row::Step(3), Row::Step(4), Row::Step(5)];
+        assert_eq!(listed(&failed, false), folded);
+        assert_eq!(listed(&failed, true), every);
+        assert_eq!(listed(&job("success", &steps), false), every);
+        // What is to come is not done.
+        let runs = job(
+            "in_progress",
+            &["success", "in_progress", "queued", "queued", "queued"],
+        );
+        assert_eq!(listed(&runs, false).len(), 5);
+        assert_eq!(listed(&job("failure", &[]), false), []);
     }
 }

@@ -45,6 +45,8 @@ struct Hub {
     many: Mutex<bool>,
     /// Whether GitHub can not be reached.
     away: Mutex<bool>,
+    /// How many steps that passed the first job has before its others.
+    passed: Mutex<usize>,
 }
 
 impl Hub {
@@ -106,7 +108,8 @@ impl Hub {
                     path if path.starts_with("runs/9/jobs") && *self.no_jobs.lock().unwrap() => {
                         json!({"jobs": []})
                     }
-                    path if path.starts_with("runs/9/jobs") => json!({"jobs": [
+                    path if path.starts_with("runs/9/jobs") => {
+                        let mut answer = json!({"jobs": [
                         {"id": 1, "name": "build", "status": "completed",
                          "conclusion": if ended { "failure" } else { "success" },
                          "started_at": "2026-01-02T00:00:00Z",
@@ -121,7 +124,14 @@ impl Hub {
                             {"name": "test", "status": "completed", "conclusion": "skipped",
                              "started_at": "2026-01-02T00:01:05Z",
                              "completed_at": "2026-01-02T00:01:05Z"}]},
-                        {"id": 2, "name": "publish", "status": publish}]}),
+                        {"id": 2, "name": "publish", "status": publish}]});
+                        let set_up = json!({"name": "set up", "status": "completed",
+                            "conclusion": "success"});
+                        let set_up = std::iter::repeat_n(set_up, *self.passed.lock().unwrap());
+                        let steps = answer["jobs"][0]["steps"].as_array_mut().unwrap();
+                        steps.splice(0..0, set_up);
+                        answer
+                    }
                     "jobs/1/logs" => {
                         let log = "2026-01-02T00:00:01.1Z ##[group]Run fetch\n\
                                    2026-01-02T00:00:01.2Z ##[error]tried again\n\
@@ -320,6 +330,26 @@ fn a_run_leads_to_its_commit_its_steps_logs_and_what_it_left(cx: &mut TestAppCon
     assert_eq!(at(vcx, "step-1-0"), 0);
     assert_eq!(at(vcx, "step-1-1"), 4);
     assert_eq!(at(vcx, "job-log-1"), 4, "that of the step that failed");
+}
+
+#[gpui::test]
+fn the_steps_that_passed_in_a_failed_job_are_counted_until_asked_for(cx: &mut TestAppContext) {
+    let (_dir, hub, ws, vcx) = open(cx);
+    hub.stand("completed", Some("failure"));
+    *hub.passed.lock().unwrap() = 20;
+    follow(&ws, vcx, LINK);
+    assert!(vcx.debug_bounds("run-counted").is_some());
+    let has = |vcx: &mut VisualTestContext, id| vcx.debug_bounds(id).is_some();
+    // The one that failed shows, as does the one after it, alone.
+    assert!(has(vcx, "step-1-21") && has(vcx, "step-1-22"));
+    assert!(!has(vcx, "step-1-0"));
+    click(vcx, "steps-1-0");
+    assert!(has(vcx, "step-1-0") && has(vcx, "step-1-20"));
+    // Closed and opened again, it shows what failed.
+    click(vcx, "job-1");
+    assert!(!has(vcx, "step-1-21"));
+    click(vcx, "job-1");
+    assert!(has(vcx, "steps-1-0") && has(vcx, "step-1-21"));
 }
 
 #[gpui::test]
