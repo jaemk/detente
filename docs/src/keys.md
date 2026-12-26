@@ -659,6 +659,12 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `/` | `FindInConflicts` | Find text in the shown file across the conflict view's columns. |
 | `n` | `FindNext` | Go to the next match of a diff's find, wrapping. |
 
+## `VimConflicts && Searching`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `shift-n` | `FindPrevious` | Go to the previous match of a diff's find, wrapping. |
+
 ## `VimVisual`
 
 | Keys | Action | Does |
