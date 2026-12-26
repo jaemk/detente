@@ -1,16 +1,16 @@
 # Settings
 
-Settings live in `$XDG_CONFIG_HOME/detente/config.toml`, or `~/.config/detente/config.toml` without it. `DETENTE_CONFIG` names another file. `detente config edit` opens it in your editor, and in the app detente > Open Settings File opens it in the system's editor for `.toml` files; either starts a new file with every option commented out. `detente config path` prints where it is. The file is read at start and again within a second of changing, so edits apply without a restart.
+detente > Settings (`secondary-,`) shows the settings in a tab. They are kept in a [file](#the-settings-file), which you can also edit by hand. A change applies at once, but for `display` and `socket`, which the app reads when it starts.
 
 ![The settings tab](images/settings.png)
 
-detente > Settings (`secondary-,`) shows the settings in a tab, by section: the theme, syntax color schemes, and fonts with their lists, each theme's colors with a picker, switches for the on and off ones, boxes for the texts, where the GitHub token comes from, and lists of GitHub Enterprise hosts, of repositories with a test command of their own, of language servers, and of [key bindings](#key-bindings).
+`secondary-f` finds a setting by its name, by what it does, or by its key in the file, which hovering a name shows too. A bar marks each setting the file changes, Changed shows only those, and Default puts one back. A text is written with `enter`, or once you go to another box or close the tab, and one that cannot be written says why under its box.
 
-`secondary-f` finds settings by name, by what they do, or by their key in the file, which hovering a name shows too. A bar marks each setting the file changes. Changed shows only those, and Default puts one back.
+## The settings file
 
-A change there is written to the file, which keeps your comments: a text with `enter`, or once you go to another box or close the tab. One that cannot be written says why under its box. `detente config check` says what is wrong in a file edited by hand.
+It is `~/.config/detente/config.toml`, under `$XDG_CONFIG_HOME` when that is set, or the file `DETENTE_CONFIG` names. detente > Open Settings File opens it in the system's editor for `.toml` files, and `detente config edit` in yours. Either starts a new file with every option commented out. What the settings tab writes to it leaves your comments.
 
-A missing file is the defaults. With a file that does not parse, or has a key it does not know, the settings in effect stay, and a bar over the window says what is wrong.
+Without a file, or for what it leaves out, the defaults hold. When it does not parse, or has a key detente does not know, the settings in effect stay, and a bar over the window says what is wrong, as does `detente config check`.
 
 The keys of the first part, such as `theme` and `vim`, go above the first `[table]`: below one they would be the table's.
 
@@ -57,7 +57,7 @@ ssh = false          # true: ssh is tried before https; the other is tried when 
 [agent]              # Start Agent Here; see "Working with an agent"
 command = "claude"   # what starts it, run by your shell in the repository
 terminal = ""        # e.g. "kitty", or "iTerm" on macOS; "": the system's
-links = "github"     # what agents give in place of GitHub links: "web" (the site above) or "desktop" (this app)
+links = "github"     # what agents give in place of GitHub links: "web" (the web app above) or "desktop" (this app)
 
 [tests]              # Run Tests; see "Running the tests" in "Pull requests"
 command = ""         # run by your shell at the repository's root; "": by its files (cargo test)
@@ -168,9 +168,9 @@ k = "LineUp"
 
 ## Language servers
 
-Showing a work tree file starts its language's server (see [Code and diff views](views.md#language-servers)). `[lsp.servers]` replaces a language's default command, by the language's name; an empty list starts none. A language name it does not know is an error like an unknown key. A server that fails to start is logged and not tried again until Restart Language Server or the next start of the app; one that stops is started again, at most 3 times in 5 minutes. Changes apply to servers started after them.
+Showing a work tree file starts its [language's server](views.md#language-servers). `[lsp.servers]` replaces a language's default command, by the language's name; an empty list starts none. A language name it does not know is an error like an unknown key. A server that fails to start is logged and not tried again until Restart Language Server or the next start of the app; one that stops is started again, at most 3 times in 5 minutes. Changes apply to servers started after them.
 
-`[lsp.settings.NAME]` configures the server of a language, in the names its documentation uses, e.g. `rust-analyzer.check.command = "clippy"` under `[lsp.settings.rust]`. The table is sent as JSON when the server starts and answers its `workspace/configuration` requests by section. Restart Language Server applies a change to a running server. rust-analyzer is given `workspace.symbol.search` with `kind = "all_symbols"` and `limit = 500` for [Go to symbol](views.md#code-view), unless the table sets them. Settings... beside a language in the settings tab edits its table.
+`[lsp.settings.NAME]` configures the server of a language, in the names its documentation uses, e.g. `rust-analyzer.check.command = "clippy"` under `[lsp.settings.rust]`. The table is sent as JSON when the server starts and answers its `workspace/configuration` requests by section. Restart Language Server applies a change to a running server. rust-analyzer is given `workspace.symbol.search` with `kind = "all_symbols"` and `limit = 500` for [Go to Symbol](views.md#find-your-way), unless the table sets them. Settings... beside a language in the settings tab edits its table.
 
 `lsp.dont_ask` lists programs that are not offered to be installed. Don't Ask Again in the bar adds to it, and Offer Again in the settings tab takes one out.
 

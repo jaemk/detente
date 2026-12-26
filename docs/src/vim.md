@@ -1,10 +1,16 @@
 # Vim mode
 
-Set `vim = true` in the [settings](settings.md). Code views are then modal: in normal mode keys move the cursor, drawn as a block, and type nothing, and the status line names the mode. Diff views take vim's keys too.
+Set `vim = true` in the [settings](settings.md), or Vim mode in the Settings tab. Files are then modal, and the status line names the mode. [Diffs](#diffs), the [file tree](#file-tree), and the [conflict view](#conflict-view) take vim's keys too.
 
 ![A visual line selection in a code view, with VISUAL LINE in the status line](images/vim.png)
 
+Vim's keys come before the window's: `ctrl-w` starts a window command rather than closing the tab, `ctrl-b` pages up rather than hiding the file tree, and `ctrl-[` is escape, not Back. The window's commands stay in the menus and the [command palette](views.md#command-palette).
+
 ## Normal mode
+
+Counts work (`3w`, `12G`, `d2aw`), also for an insert (`3ix`, `2o`): on escape its text goes in that many times.
+
+### Move
 
 | Keys | Does |
 |------|------|
@@ -13,53 +19,88 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `W B E gE` | the same over runs of non-blank characters (`a.b` is one) |
 | `f F t T` + character | the next or previous one in the line, or up to it (or the count's) |
 | `; ,` | repeat the last `f F t T`, the same way or the other |
-| `H M L` | the first, middle, or last line in view (`3H`: the third) |
 | `0 ^ $` | line start, first non-blank, line end |
 | `gg G` | first line, last line (or the count's) |
-| `:` | an [ex command](#ex-commands), e.g. `:42` goes to line 42 |
 | `{ }` | previous and next empty line |
 | `%` | matching bracket |
+| `H M L` | the first, middle, or last line in view (`3H`: the third) |
+| `gd`, `ctrl-]` | go to definition |
+| `K` | show the hover at the cursor |
+
+A motion (`j` too), search, or jump that lands inside a closed fold opens it, unlike in vim. With `relative_line_numbers = true` in the [settings](settings.md#line-numbers) the lines are numbered from the cursor's.
+
+### Search
+
+| Keys | Does |
+|------|------|
+| `/ ? n N` | search forward, backward, repeat, repeat the other way (or the count's match) |
+| `* #` | search for the word at the cursor, forward and backward |
+| `g* g#` | the same, also matching inside other words |
+
+`/` and `?` take a regular expression ([`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), with `^` and `$` at each line's start and end), e.g. `/fn \w+\(`; case counts. The matches are filled as you type, with their number, and escape goes back to where the view was. They stay filled until `:noh`.
+
+### Jump back and marks
+
+| Keys | Does |
+|------|------|
+| `ctrl-o ctrl-i` | back and forward through jumps |
+| `g; g,` | the place of an older and newer change (or the count's) |
+| `m` + letter | set a mark (a lowercase one in its file, an uppercase one in any; marks move with the lines around them) |
+| `` ` `` + letter, `'` + letter | go to a mark, go to its line; with `'` or `` ` `` in place of the letter, to where the last jump was made from |
+| `] d`, `[ d` | next and previous error or warning of the language servers |
+| `] q`, `[ q` | next and previous of the places last listed (references, search results) |
+| `] a`, `[ a` | next and previous agent activity |
+
+`gg`, `G`, `{ }`, `%`, searches, and marks are jumps, which `ctrl-o` goes back to.
+
+### Scroll and fold
+
+| Keys | Does |
+|------|------|
 | `ctrl-d ctrl-u` | scroll half the lines in view down or up (or the count's), the cursor with them |
 | `ctrl-e ctrl-y` | scroll the view a line down or up (or the count's), keeping the cursor unless it would leave the view |
 | `ctrl-f ctrl-b` | scroll a page down or up (or the count's), leaving the cursor on the first line in view, or going up on the last |
 | `zt zz zb` | scroll the cursor's line to the top, middle, or bottom of the view |
 | `zc zo za` | close, open, or open and close the fold around the cursor |
 | `zM zR` | close or open every fold |
+
+### Tabs, panes, and commands
+
+| Keys | Does |
+|------|------|
 | `ctrl-w` + `h l`, `W w` | the previous or next pane (also `k j`, `ctrl-w ctrl-w`) |
 | `ctrl-w` + `v s`, `c q` | split right, split down, close the tab |
 | `gt gT` | the next and previous tab |
-| `/ ? n N` | search forward, backward, repeat, repeat the other way (or the count's match) |
-| `* #` | search for the word at the cursor, forward and backward |
-| `g* g#` | the same, also matching inside other words |
-| `g; g,` | the place of an older and newer change (or the count's) |
-| `m` + letter | set a mark (a lowercase one in its file, an uppercase one in any; marks move with the lines around them) |
-| `` ` `` + letter, `'` + letter | go to a mark, go to its line; with `'` or `` ` `` in place of the letter, to where the last jump was made from |
-| `ctrl-o ctrl-i` | back and forward through jumps |
-| `gd`, `ctrl-]` | go to definition |
-| `K` | show the hover at the cursor |
-| `] d`, `[ d` | next and previous error or warning of the language servers |
-| `] a`, `[ a` | next and previous agent activity |
+| `:` | an [ex command](#ex-commands), e.g. `:42` goes to line 42 |
+
+### Edit
+
+| Keys | Does |
+|------|------|
 | `i`, `a` | insert before or after the cursor |
+| `A I` | insert at the line's end, before its first non-blank character |
+| `o O` | open a line below or above, indented as the cursor's; escape with nothing typed leaves it empty |
 | `gi` | insert where insert mode was last left |
-| `v`, `V`, `ctrl-v` | visual, visual line, and block visual mode |
-| `gv` | select the last visual selection again |
-| `y y`, `Y` | copy the cursor's line |
-| `~` | swap the case of the cursor's character and move past it |
 | `x X` | delete the character at or before the cursor (or the count's) |
 | `s S` | change the character at the cursor, change the line |
 | `r` + character | replace the character at the cursor (or the count's) |
 | `R` | replace mode: each character typed replaces the one at the cursor, or is added past the line's end, and enter adds a line break; backspace puts back what was replaced, or takes the line break back |
-| `o O` | open a line below or above, indented as the cursor's; escape with nothing typed leaves it empty |
-| `A I` | insert at the line's end, before its first non-blank character |
 | `J` | join the line with the next (or the count's lines) |
 | `gJ` | join as `J` does, adding and taking away no blanks |
+| `~` | swap the case of the cursor's character and move past it |
 | `ctrl-a` `ctrl-x` | add the count (or 1) to the number at or after the cursor in its line, or take it away; decimal, negative, or `0x` hexadecimal. In a visual mode, the first number starting in each line's selected part (a block's columns in block visual mode) |
+| `y y`, `Y` | copy the cursor's line |
 | `u ctrl-r` | undo, redo (or the count's changes); each file keeps its own, and a change read from disk is one |
 | `.` | repeat the last change, a count taking the place of its own |
 
-A change for `u` and `.` runs from one normal mode command to the next, so `cw` and the text typed after it are one change. Counts work (`3w`, `12G`, `d2aw`), also for an insert (`3ix`, `2o`): on escape its text goes in that many times. With `relative_line_numbers = true` in the [settings](settings.md#line-numbers) the gutter shows each line's count from the cursor. `/` and `?` take a regular expression ([`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), with `^` and `$` at each line's start and end), e.g. `/fn \w+\(`; case counts. While one is typed, its matches are filled and the view shows the one it would go to, with its number of how many; escape goes back to where the view was. `*` and `#` search for the word as written. A search fills its matches in the file, which follow edits, until `:noh`. `gg`, `G`, `{ }`, `%`, searches, and marks are jumps, which `ctrl-o` goes back to. Unlike vim, a motion (`j` too), search, or jump that lands inside a closed fold opens it. Jumps, the places `g;` and `gi` go to, and the last visual selection move with the lines around them, as marks do.
+A change for `u` and `.` runs from one normal mode command to the next, so `cw` and the text typed after it are one change. On a revision's file, which is read-only, these and every operator but `y` do nothing and say so.
 
 ## Visual modes
+
+| Keys | Does |
+|------|------|
+| `v`, `V`, `ctrl-v` | visual, visual line, and block visual mode |
+| `gv` | select the last visual selection again |
 
 Motions and searches move one end of the selection, and a text object (`iw`, `a(`, ...) selects it, or with some selected already more of them (`viwiw`, `vapap`). `o` moves the cursor to the other end, `y` copies and returns to normal mode, `d` and `c` delete and change the selection, `>` and `<` indent it, and `u`, `U`, and `~` lowercase, uppercase, and swap its case. `r` and a character replaces each character of it, `J` and `gJ` join its lines, and on its whole lines `D` and `X` work as `d`, `Y` as `y`, and `C`, `S`, and `R` as `c`. Escape, or the mode's own key, leaves the mode.
 
@@ -79,7 +120,9 @@ Block visual mode (`ctrl-v`) selects the same columns on each line between the c
 
 An operator works on what the motion, search, mark, or text object typed after it covers (`dt)`, `d/end` then enter, `` y`a ``, `d'a`, `dL`), and doubled (`dd`, `yy`, `>>`, `guu` or `gugu`) on the cursor's line. Indenting uses the file's level: a tab, or its least indentation, else 4 spaces.
 
-Text objects:
+`gc` knows comments by file extension (`//`, `#`, `--`, `;`, `%`, `"`, and `/* */` or `<!-- -->` around the line for CSS, HTML, XML, and Markdown); other files say so in the status line. `=` does not know a language's rules: each line gets the indentation of the line above it, a level more after an opening bracket and a level less before a closing one.
+
+### Text objects
 
 | Keys | Covers |
 |------|--------|
@@ -89,7 +132,7 @@ Text objects:
 | `ip`, `ap` | the paragraph's whole lines (or the blank lines'); `ap` with the blank lines after it |
 | `it`, `at` | inside the XML or HTML element around the cursor, or with its tags; a count goes further out |
 
-## Delete and change
+### Delete and change
 
 On a work tree file, `d` deletes and `c` changes (deletes, then enters insert mode) what the motion typed after it covers:
 
@@ -99,13 +142,7 @@ On a work tree file, `d` deletes and `c` changes (deletes, then enters insert mo
 - `dd` and `cc` cover the cursor's line (`cc` keeps its line break). `D` and `C` cover the rest of the line.
 - A count before the operator and one after multiply: `2d3w` deletes six words.
 
-What they remove is copied to the clipboard and kept in the unnamed register. On a revision's file they (and every operator but `y`) do nothing and say it is read-only.
-
-## Macros
-
-`q` and a letter or digit records the keys typed next, including searches and ex commands, until `q` again. `@` and the register types them (`3@a` three times), and `@@` the last one played. A macro may play others, and ends at a command that fails: a motion that goes nowhere, a search with no match. Macros are kept apart from the text registers, for the view's life.
-
-`gc` knows comments by file extension (`//`, `#`, `--`, `;`, `%`, `"`, and `/* */` or `<!-- -->` around the line for CSS, HTML, XML, and Markdown); other files say so in the status line. `=` does not know a language's rules: each line gets the indentation of the line above it, a level more after an opening bracket and a level less before a closing one.
+What they remove is copied to the clipboard and kept in the unnamed register.
 
 ## Put and registers
 
@@ -117,11 +154,9 @@ What they remove is copied to the clipboard and kept in the unnamed register. On
 
 Insert mode edits work tree files. Other revisions stay read-only. Escape returns to normal mode with the cursor on the last character typed. `ctrl-w` deletes the word before the cursor, `ctrl-u` the line before it, and `ctrl-h` a character. `ctrl-r` and a register types what it holds (`ctrl-r a`, `ctrl-r "`). `ctrl-o` runs one normal mode command (`ctrl-o 0`, `ctrl-o dw`), then returns to insert mode; the status line shows `(INSERT)` until it does.
 
-Vim's keys come before the window's: in vim mode `ctrl-w` starts a window command rather than closing the tab, `ctrl-b` pages up rather than hiding the file tree, and `ctrl-[` is escape in every mode, not Back. The window's actions stay on their menus and their `secondary` keys.
+## Macros
 
-## Diff views
-
-While the view itself has the focus (not its filter or a comment box): `j k` move a row, `h l` the caret, `J K` extend the selection, `ctrl-d ctrl-u` and `ctrl-f ctrl-b` page, `ctrl-w` the window commands, `gg G` first and last row, `] c [ c` next and previous change, `] m [ m` next and previous changed declaration, `] f [ f` next and previous file, `] d [ d` next and previous error or warning, `] a [ a` through the activity, `gd` go to definition, and `y` copies the selected rows.
+`q` and a letter or digit records the keys typed next, including searches and ex commands, until `q` again. `@` and the register types them (`3@a` three times), and `@@` the last one played. A macro may play others, and ends at a command that fails: a motion that goes nowhere, a search with no match. Macros are kept apart from the text registers, for the view's life.
 
 ## Ex commands
 
@@ -155,6 +190,42 @@ While the view itself has the focus (not its filter or a comment box): `j k` mov
 
 With `c` each match is selected in turn, and a key says what to do with it: `y` replaces it, `n` leaves it, `a` replaces it and all the rest, `l` replaces it and stops, and `q` or escape stops. `u` takes back all of them at once.
 
+## Diffs
+
+While the diff has the keys, not its filter or a comment box:
+
+| Keys | Does |
+|------|------|
+| `j k`, `h l` | move a row, or the caret in it |
+| `J K` | extend the selection |
+| `ctrl-d ctrl-u`, `ctrl-f ctrl-b` | page down and up |
+| `gg G` | first and last row |
+| `] c`, `[ c` | next and previous change |
+| `] m`, `[ m` | next and previous changed declaration |
+| `] f`, `[ f` | next and previous file |
+| `] t`, `[ t` | next and previous unresolved thread of a pull request |
+| `] d`, `[ d` | next and previous error or warning |
+| `] q`, `[ q`, `] a`, `[ a` | through the places last listed, and the agent's activity |
+| `/`, `n N` | find in the file, next and previous match |
+| `gd` | go to definition |
+| `y` | copy the selected rows |
+
+The [keys of a diff](views.md#move-through-a-diff) without vim mode (`space`, `v`, `x`, `c`, ...) work too, and so does `ctrl-w`.
+
+## File tree
+
+With the tree focused (`secondary-shift-e`): `j k` move, `l` opens a directory then goes into it, `h` goes out then closes it, `o` is enter, and `gg G` go to the first and last row. `a` makes a file, `A` a directory, `r` renames the row, and `d` moves it to the trash.
+
+## Conflict view
+
+Outside the result editor: `] x [ x` (or `] c [ c`) go to the next and previous open conflict, `co` takes ours, `ct` theirs, `cb` both (ours first), `cB` both (theirs first), `ca` the base, `u` reopens the conflict, `i` edits its result, and `I` the whole file's. `/` finds text, and `n` and `N` go to the next and previous match (without a search `N` goes to the next conflict, settled ones too). `j k`, `ctrl-d ctrl-u`, and `gg G` scroll.
+
+The result editor is modal like a code view: escape goes to normal mode and keeps the editor open, `:w` (or `:x`, `:wq`, `secondary-s`) applies the result, and `:q` closes the editor without a change; when its text was edited, `:q!` does.
+
+## Pickers
+
+In every picker (the command palette, find everywhere, the outline), `ctrl-n` and `ctrl-p` choose the next and previous entry, with or without vim mode.
+
 ## Rebinding
 
 Every motion and command is an action in the `vim` namespace (`vim::NextWord`), bound in the `VimNormal` context, so [settings](settings.md) can rebind them:
@@ -164,17 +235,3 @@ Every motion and command is an action in the `vim` namespace (`vim::NextWord`), 
 h = "vim::Right"
 l = ""
 ```
-
-## File tree
-
-With the tree focused (`secondary-shift-e`): `j k` move, `l` opens a directory then goes into it, `h` goes out then closes it, `o` is enter, and `gg G` go to the first and last row. `a` makes a file, `A` a directory, `r` renames the row, and `d` moves it to the trash.
-
-## Conflict view
-
-Outside the result editor: `] x [ x` (or `] c [ c`) go to the next and previous open conflict, `co` takes ours, `ct` theirs, `cb` both (ours first), `cB` both (theirs first), `ca` the base, `u` reopens the conflict, and `i` edits the result. `j k`, `ctrl-d ctrl-u`, and `gg G` scroll. `/` finds text, `n` goes to the next match, and `N` to the previous one once there is a search (before, it goes to the next conflict, settled ones too, as without vim).
-
-The result editor is modal like a code view: escape goes to normal mode and keeps the editor open, `:w` (or `:x`, `:wq`, `secondary-s`) applies the result, and `:q` closes the editor without a change; when its text was edited, `:q!` does.
-
-## Pickers
-
-In every picker (the command palette, find everywhere, the outline), `ctrl-n` and `ctrl-p` choose the next and previous entry, with or without vim mode.
