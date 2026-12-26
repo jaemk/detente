@@ -6,6 +6,7 @@ use std::path::Path;
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::settings::Settings;
 use detente_gui::code::CodeView;
+use detente_gui::diff::DiffView;
 use detente_gui::instance::{self, Instance};
 use detente_gui::workspace::{View, Workspace};
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -96,6 +97,10 @@ impl Shown<'_> {
 
     fn code(&mut self) -> Entity<CodeView> {
         self.view().code().expect("a file").clone()
+    }
+
+    fn diff(&mut self) -> Entity<DiffView> {
+        self.view().diff().expect("a diff").clone()
     }
 
     /// The path of the shown file, and the line and column of its cursor.
@@ -349,6 +354,24 @@ fn a_tab_is_closed_with_its_edits_or_without(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_search_in_the_file_tree_types_no_commands(cx: &mut TestAppContext) {
+    let mut s = shown(cx, VIM);
+    s.vcx.dispatch_action(detente_gui::FocusFileTree);
+    s.vcx.run_until_parked();
+    s.keys("g g /");
+    s.vcx.simulate_input("lib");
+    s.vcx
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    s.keys("enter");
+    assert_eq!(s.at().0, "src/lib.rs");
+    assert!(s.dir.path().join("src/lib.rs").exists());
+    s.vcx.dispatch_action(detente_gui::FocusFileTree);
+    s.keys("g g ctrl-d ctrl-u");
+    assert!(s.tree_has_keys());
+}
+
+#[gpui::test]
 fn escape_dismisses_a_notice(cx: &mut TestAppContext) {
     let mut s = shown(cx, VIM);
     let say = |s: &mut Shown| {
@@ -374,6 +397,70 @@ fn escape_dismisses_a_notice(cx: &mut TestAppContext) {
     assert!(s.notice().is_some(), "that left the tree");
     s.keys("escape");
     assert_eq!(s.notice(), None);
+}
+
+#[gpui::test]
+fn the_commit_graph_is_walked_and_searched(cx: &mut TestAppContext) {
+    let mut s = shown(cx, VIM);
+    for n in 0..4 {
+        std::fs::write(s.dir.path().join("b.rs"), format!("{n}\n")).unwrap();
+        assert!(git(
+            s.dir.path(),
+            &["commit", "-qam", &format!("commit {n}")]
+        ));
+    }
+    s.vcx.dispatch_action(detente_gui::ShowGraph);
+    s.vcx.run_until_parked();
+    let graph = s.view().graph().expect("the graph").clone();
+    let chosen = |s: &mut Shown| {
+        s.vcx.update(|_, cx| {
+            let graph = graph.read(cx);
+            let chosen = graph
+                .commits
+                .iter()
+                .find(|c| Some(&c.hash) == graph.selected.as_ref());
+            chosen.expect("a commit").subject.clone()
+        })
+    };
+    s.keys("g g j");
+    assert_eq!(chosen(&mut s), "commit 2");
+    s.keys("shift-g");
+    assert_eq!(chosen(&mut s), "first");
+    s.keys("k k");
+    assert_eq!(chosen(&mut s), "commit 1");
+    // A rebase asked for goes from the commit chosen.
+    s.vcx.dispatch_action(detente_gui::InteractiveRebase);
+    s.vcx.run_until_parked();
+    let planned = |s: &mut Shown| -> Vec<bool> {
+        s.vcx.update(|_, cx| {
+            let planning = graph.read(cx).planning.as_ref().expect("a rebase");
+            let steps = planning.plan.steps.iter();
+            steps
+                .map(|step| step.action == detente_core::rebase::Action::Drop)
+                .collect()
+        })
+    };
+    s.keys("g g j d");
+    assert_eq!(planned(&mut s), [false, true, false]);
+    s.keys("p shift-g k d");
+    assert_eq!(planned(&mut s), [false, true, false]);
+    s.keys("p escape");
+    // `/` types a search, in which letters are letters.
+    s.keys("/");
+    s.enter("jj");
+    let typed = |cx: &gpui::App| graph.read(cx).search.read(cx).value().to_string();
+    assert_eq!(s.vcx.update(|_, cx| typed(cx)), "jj");
+}
+
+#[gpui::test]
+fn a_commit_s_menu_opens_with_a_key(cx: &mut TestAppContext) {
+    let mut s = shown(cx, "");
+    s.vcx.dispatch_action(detente_gui::ShowGraph);
+    s.vcx.run_until_parked();
+    s.keys("shift-f10");
+    // Its first entry shows the commit's changes.
+    s.keys("down enter");
+    s.diff();
 }
 
 /// `a.rs` with two conflicts of a merge, shown.

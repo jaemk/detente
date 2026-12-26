@@ -1,6 +1,6 @@
 # Vim mode
 
-Set `vim = true` in the [settings](settings.md), or Vim mode in the Settings tab. Files are then modal, and the status line names the mode. [Diffs](#diffs), the [file tree](#file-tree), and the [conflict view](#conflict-view) take vim's keys too.
+Set `vim = true` in the [settings](settings.md), or Vim mode in the Settings tab. Files are then modal, and the status line names the mode. [Diffs](#diffs), the [file tree](#file-tree), the [commit graph](#commit-graph-and-rebase), and the [conflict view](#conflict-view) take vim's keys too.
 
 ![A visual line selection in a code view, with VISUAL LINE in the status line](images/vim.png)
 
@@ -238,7 +238,11 @@ The [keys of a diff](views.md#move-through-a-diff) without vim mode (`space`, `v
 
 ## File tree
 
-With the tree focused (`secondary-shift-e`): `j k` move, `l` opens a directory then goes into it, `h` goes out then closes it, `o` is enter, and `gg G` go to the first and last row. `a` makes a file, `A` a directory, `r` renames the row, and `d` moves it to the trash.
+With the tree focused (`secondary-shift-e`): `j k` move, `l` opens a directory then goes into it, `h` goes out then closes it, `o` is enter, and `gg G` go to the first and last row. `a` makes a file, `A` a directory, `r` renames the row, and `d` moves it to the trash. `ctrl-d` and `ctrl-u` move half a page, and `/` searches the repository's files and lines.
+
+## Commit graph and rebase
+
+In the commit graph and on the page of an interactive rebase `j k`, `gg G`, and `ctrl-d ctrl-u` move. In the graph `/` searches the commits, and on a rebase's page `J` and `K` move the commit down and up.
 
 ## Conflict view
 

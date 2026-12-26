@@ -630,6 +630,9 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-a", crate::NewFolder, Some(TREE_CONTEXT)),
         KeyBinding::new("r", crate::RenameFile, Some(TREE_CONTEXT)),
         KeyBinding::new("d", crate::TrashFile, Some(TREE_CONTEXT)),
+        KeyBinding::new("ctrl-d", crate::PageDown, Some(TREE_CONTEXT)),
+        KeyBinding::new("ctrl-u", crate::PageUp, Some(TREE_CONTEXT)),
+        KeyBinding::new("/", crate::FindEverywhere, Some(TREE_CONTEXT)),
         KeyBinding::new("g g", FileStart, Some(TREE_CONTEXT)),
         KeyBinding::new("shift-g", FileEnd, Some(TREE_CONTEXT)),
         // The pull request and issue list.
@@ -638,6 +641,11 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("j", crate::SelectNext, Some(LIST_CONTEXT)),
         KeyBinding::new("k", crate::SelectPrevious, Some(LIST_CONTEXT)),
         KeyBinding::new("o", crate::Confirm, Some(LIST_CONTEXT)),
+        KeyBinding::new("ctrl-d", crate::PageDown, Some(LIST_CONTEXT)),
+        KeyBinding::new("ctrl-u", crate::PageUp, Some(LIST_CONTEXT)),
+        KeyBinding::new("/", crate::SearchCommits, Some("CommitGraph && VimList")),
+        KeyBinding::new("shift-j", crate::MoveCommitDown, Some("Rebase && VimList")),
+        KeyBinding::new("shift-k", crate::MoveCommitUp, Some("Rebase && VimList")),
         KeyBinding::new("g g", FileStart, Some(LIST_CONTEXT)),
         KeyBinding::new("shift-g", FileEnd, Some(LIST_CONTEXT)),
         // The conflict view, as git-conflict.nvim and vim-unimpaired have them.

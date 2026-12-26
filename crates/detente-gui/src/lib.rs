@@ -561,6 +561,8 @@ actions!(
         FindInConflicts,
         /// Search the commit graph's commits (GITOPS-8).
         SearchCommits,
+        /// Open the menu of the commit chosen in the commit graph.
+        OpenCommitMenu,
         /// Go to the next match of what was found last in the shown file or diff, wrapping.
         FindNext,
         /// Go to the previous match of what was found last in the shown file or diff, wrapping.
@@ -1233,6 +1235,8 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("down", SelectNext, Some(GRAPH_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(GRAPH_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(GRAPH_CONTEXT)),
+        KeyBinding::new("shift-f10", OpenCommitMenu, Some(GRAPH_CONTEXT)),
+        KeyBinding::new("menu", OpenCommitMenu, Some(GRAPH_CONTEXT)),
         KeyBinding::new(
             secondary("cmd-f", "ctrl-f"),
             SearchCommits,

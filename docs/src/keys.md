@@ -156,6 +156,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `down` | `SelectNext` | Highlight the next item of a picker or list. |
 | `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
 | `escape` | `Cancel` | Close a picker, or leave a list. |
+| `shift-f10` | `OpenCommitMenu` | Open the menu of the commit chosen in the commit graph. |
+| `menu` | `OpenCommitMenu` | Open the menu of the commit chosen in the commit graph. |
 | `secondary-f` | `SearchCommits` | Search the commit graph's commits. |
 
 ## `Settings`
@@ -676,6 +678,9 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `shift-a` | `NewFolder` | Ask for the path of a directory to make, as for a file. |
 | `r` | `RenameFile` | Ask for the new path of the file or directory at the file tree's cursor, or of the shown file. |
 | `d` | `TrashFile` | Move the file or directory at the file tree's cursor, or the shown file, to the trash, once confirmed. |
+| `ctrl-d` | `PageDown` | Move a diff's cursor down a page, or scroll the conflicts. |
+| `ctrl-u` | `PageUp` | Move a diff's cursor up a page, or scroll the conflicts. |
+| `/` | `FindEverywhere` | Search the files and lines of the repository as one types, listing the results in a picker. |
 | `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
 | `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
 
@@ -693,8 +698,23 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `j` | `SelectNext` | Highlight the next item of a picker or list. |
 | `k` | `SelectPrevious` | Highlight the previous item of a picker or list. |
 | `o` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
+| `ctrl-d` | `PageDown` | Move a diff's cursor down a page, or scroll the conflicts. |
+| `ctrl-u` | `PageUp` | Move a diff's cursor up a page, or scroll the conflicts. |
 | `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
 | `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
+
+## `CommitGraph && VimList`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `/` | `SearchCommits` | Search the commit graph's commits. |
+
+## `Rebase && VimList`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `shift-j` | `MoveCommitDown` | Move the selected commit of a rebase after the one under it. |
+| `shift-k` | `MoveCommitUp` | Move the selected commit of a rebase before the one over it. |
 
 ## `VimConflicts`
 

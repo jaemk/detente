@@ -540,11 +540,22 @@ impl GraphView {
             .id("rebase-view")
             .debug_selector(|| "rebase-view".into())
             .track_focus(&self.focus)
-            .key_context(REBASE_CONTEXT)
+            .key_context(match crate::settings::settings(cx).vim {
+                true => concat!("Rebase", " ", "VimList"),
+                false => REBASE_CONTEXT,
+            })
             .flex_1()
             .min_h_0()
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.select_step(1, cx)))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.select_step(-1, cx)))
+            .on_action(cx.listener(|this, _: &crate::vim::FileStart, _, cx| {
+                this.select_step(isize::MIN, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::vim::FileEnd, _, cx| {
+                    this.select_step(isize::MAX, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &MoveCommitDown, _, cx| this.move_step(1, cx)))
             .on_action(cx.listener(|this, _: &MoveCommitUp, _, cx| this.move_step(-1, cx)))
             .on_action(cx.listener(|this, _: &PickCommit, _, cx| this.set_action(Action::Pick, cx)))

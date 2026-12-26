@@ -182,6 +182,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Conflicts > Show Conflicts shows the conflicts of the repository, also once their tab was closed. Reopen Closed Tab
   opens it again too.
 - `escape` dismisses what the bar at the window's foot says when nothing else takes it.
+- `shift-f10` opens the menu of the commit chosen in the commit graph.
 - Vim's `gf`, `ZZ`, `ZQ`, and `ctrl-^`, and `ctrl-w` with `h j k l` or an arrow, which goes to the pane on that side and
   from the leftmost to the file tree.
 - Vim's ex commands `:y`, `:>`, `:<`, `:j`, `:u`, `:red`, `:bn`, `:bp`, `:bd`, and `:s` alone, `:d` and `:y` with a
@@ -818,9 +819,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Amend replaced another commit than the one it was ticked for when one was made meanwhile, as in a terminal, with
   the message of the first. It is off again then.
 - With vim mode, the keys typed right after `:e FILE` went into the file shown before.
+- With vim mode, `/` in the file tree did nothing, so that what was typed after it renamed files or moved them to the
+  trash. It searches the repository.
 - `escape` in the finder while it still searched ended the search only. It closes the finder.
 - `ctrl-w`, `ctrl-u`, and `ctrl-h` in the boxes of vim's searches and commands closed the tab, or did nothing.
 - `ctrl-o` and `ctrl-i` in a diff, the file tree, and the commit graph with vim mode go back and forward.
+- An interactive rebase asked for in the commit graph starts from the commit chosen there.
 - After a commit with vim mode the keys go back to the diff, not to a box with nothing to type.
 
 ## [0.16.0] - 2026-12-24

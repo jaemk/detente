@@ -327,7 +327,8 @@ are searched.
 
 Up and down select a commit; enter, or a click, shows what it changed. Its right-click menu copies
 the hash, compares the commit with the work tree, switches to a branch there, checks the commit out, makes a branch or tag at it or resets the
-branch checked out to it (GITOPS-4), and starts the operations of GITOPS-5.
+branch checked out to it (GITOPS-4), and starts the operations of GITOPS-5. OpenCommitMenu (shift-f10, or the menu key) opens it
+for the commit selected. InteractiveRebase starts from the commit selected in the graph in front.
 
 Tests: `graph.rs` in the core and `crates/detente-gui/tests/graph.rs`, and the acceptance suite's
 `graph`.

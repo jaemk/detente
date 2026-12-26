@@ -1203,6 +1203,18 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &crate::vim::FileEnd, _, cx| {
                 this.tree_move(isize::MAX / 2, cx)
             }))
+            .on_action(cx.listener(|this, _: &crate::PageDown, _, cx| {
+                this.tree_move(
+                    crate::chrome::half_page(&this.tree.scroll, this.tree.rows.len()),
+                    cx,
+                )
+            }))
+            .on_action(cx.listener(|this, _: &crate::PageUp, _, cx| {
+                this.tree_move(
+                    -crate::chrome::half_page(&this.tree.scroll, this.tree.rows.len()),
+                    cx,
+                )
+            }))
             .on_action(cx.listener(|this, _: &crate::SelectNext, _, cx| this.tree_move(1, cx)))
             .on_action(cx.listener(|this, _: &crate::SelectPrevious, _, cx| this.tree_move(-1, cx)))
             .on_action(cx.listener(|this, _: &crate::OpenDirectory, _, cx| this.tree_right(cx)))

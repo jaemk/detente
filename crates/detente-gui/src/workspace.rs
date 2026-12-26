@@ -6335,7 +6335,11 @@ impl Render for Workspace {
             }))
             .on_action(
                 cx.listener(|this, _: &crate::InteractiveRebase, window, cx| {
-                    this.edit_commits(None, window, cx)
+                    let from = match this.active_view() {
+                        Some(View::Graph(graph)) => graph.read(cx).rebased_from(),
+                        _ => None,
+                    };
+                    this.edit_commits(from, window, cx)
                 }),
             )
             .on_action(cx.listener(|this, _: &crate::MergeBranch, window, cx| {

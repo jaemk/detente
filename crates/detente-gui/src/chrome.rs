@@ -1155,6 +1155,15 @@ pub(crate) fn fill_over(
     gpui::combine_highlights(under, fills).collect()
 }
 
+/// Half as many of `list`'s `rows` as are in view.
+pub(crate) fn half_page(list: &gpui::UniformListScrollHandle, rows: usize) -> isize {
+    let shown = list.0.borrow().last_item_size.map_or(0., |size| {
+        let row = size.contents.height / rows.max(1) as f32;
+        size.item.height / row.max(gpui::px(1.))
+    });
+    ((shown / 2.) as isize).max(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

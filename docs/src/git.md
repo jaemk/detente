@@ -49,7 +49,7 @@ Git > Stash Changes... sets the uncommitted changes aside, with untracked files.
 
 `secondary-alt-g` (Git > Commit Graph) opens a tab with the commits, newest first, joined to their parents by lines, and the branches and tags at each. A cloud beside a branch says that its remote is at the same commit, and `+N` stands for N more labels. Uncommitted changes are listed over the commits. Without All branches, it has only the commits of what is checked out.
 
-`enter` or a click shows what a commit changed. `secondary-f` searches the whole history: words of the message, `author:NAME`, `path:src/` for commits that changed a file there, or the start of a hash. `escape` goes back to the graph.
+`enter` or a click shows what a commit changed. `secondary-f` searches the whole history: words of the message, `author:NAME`, `path:src/` for commits that changed a file there, or the start of a hash. `escape` goes back to the graph. `shift-f10` opens the menu of the commit chosen.
 
 Right-click a commit to:
 
