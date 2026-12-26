@@ -7,8 +7,10 @@ use std::time::Duration;
 
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::git::Repo;
+use detente_core::remotes::Push;
 use detente_core::resolution::Session;
 use detente_gui::instance::Instance;
+use detente_gui::remotes::Sync;
 use detente_gui::workspace::Workspace;
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 
@@ -475,6 +477,16 @@ fn quitting_waits_for_changes_set_aside_to_come_back(cx: &mut TestAppContext) {
     assert!(vcx.pending_prompt().is_none());
     assert_eq!(quits.get(), 3);
     drop(pulling);
+    // Nor when that was so before the answer.
+    let done = vcx.executor().timer(Duration::from_secs(5));
+    let pulling = steps(vcx, done, |_| false);
+    quit(vcx);
+    vcx.executor().advance_clock(Duration::from_secs(6));
+    vcx.run_until_parked();
+    vcx.simulate_prompt_answer("Quit When Done");
+    vcx.run_until_parked();
+    assert_eq!(quits.get(), 3);
+    drop(pulling);
 
     // What was written meanwhile is asked about then.
     let done = vcx.executor().timer(Duration::from_secs(5));
@@ -546,6 +558,47 @@ fn an_answer_is_of_the_branch_it_was_asked_about(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let said = notice(vcx, &ws);
     assert_eq!(said, "main is not pushed to origin/main any more");
+}
+
+#[gpui::test]
+fn a_pull_is_from_where_was_asked_about(cx: &mut TestAppContext) {
+    let (_dir, ours, theirs) = clones();
+    git(&theirs, &["push", "-q", "origin", "main:other"]);
+    commit(&theirs, "theirs\n");
+    git(&theirs, &["push", "-q"]);
+    git(&ours, &["fetch", "-q"]);
+    commit(&ours, "ours\n");
+    git(&ours, &["config", "--unset", "pull.rebase"]);
+    let at = git(&ours, &["rev-parse", "main"]);
+    let (ws, vcx) = open(cx, &ours);
+    vcx.dispatch_action(detente_gui::PullBranch);
+    vcx.run_until_parked();
+    let (title, _) = vcx.pending_prompt().expect("a question");
+    assert_eq!(title, "Merge or rebase main?");
+    git(&ours, &["branch", "-q", "-u", "origin/other"]);
+    vcx.simulate_prompt_answer("Merge");
+    vcx.run_until_parked();
+    let said = "origin/main is not the upstream of main any more";
+    assert_eq!(notice(vcx, &ws), said);
+    assert_eq!(git(&ours, &["rev-parse", "main"]), at);
+}
+
+#[gpui::test]
+fn a_push_that_was_refused_is_said_in_another_window(cx: &mut TestAppContext) {
+    let (_dir, ours, theirs) = clones();
+    commit(&theirs, "theirs\n");
+    git(&theirs, &["push", "-q"]);
+    commit(&ours, "ours\n");
+    let (ws, vcx) = open(cx, &ours);
+    let (other, _) = open_in(&mut vcx.cx, &theirs, Target::New);
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.sync(Sync::Push(Push::Plain), window, cx));
+        window.remove_window();
+    });
+    vcx.cx.run_until_parked();
+    let said = other.read_with(&vcx.cx, |ws, _| ws.notice.clone());
+    let refused = "ours: main was not pushed: origin/main has commits it does not";
+    assert_eq!(said.as_deref(), Some(refused));
 }
 
 #[gpui::test]

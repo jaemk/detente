@@ -435,9 +435,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Cancel on a pull or fetch ends all that git started for it. The fetch of a pull went on. Once a pull
   merges or rebases what it fetched, it finishes.
 - Cancel ends git as ctrl-c does, so that a hook can clean up after itself, and shows what the hook said. It
-  killed them.
+  killed them. Of a push whose commits were sent already it says that the remote may have them.
 - Cancel ends the wait it is beside. It ended every slow one, and a newer wait took its place over it.
-- A commit, push, or merge ends once git does. One whose hook leaves something running in the background (e.g. an
+- A commit, push, merge, or rebase ends once git does. One whose hook leaves something running in the background (e.g. an
   index of tags being made) lasted until that ended too.
 - In a clone of a single branch, a branch that was pushed can be pushed again with force. It was refused, asking
   to fetch each time.

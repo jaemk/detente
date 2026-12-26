@@ -424,6 +424,28 @@ fn a_merge_offers_to_stash_the_changes_in_its_way(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_merge_is_into_the_branch_it_was_asked_about(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["branch", "side", "old"]);
+    git(d, &["switch", "-q", "old"]);
+    let (ws, vcx) = open(cx, d);
+    std::fs::write(d.join("a.rs"), "mine\n").unwrap();
+    list(vcx, detente_gui::MergeBranch);
+    choose(vcx, &ws, "main");
+    vcx.pending_prompt().expect("a question");
+    git(d, &["switch", "-q", "side"]);
+    vcx.simulate_prompt_answer("Stash and Merge");
+    vcx.run_until_parked();
+    assert_eq!(notice(vcx, &ws), "old is not checked out any more");
+    assert_eq!(
+        git(d, &["rev-parse", "side"]),
+        git(d, &["rev-parse", "old"])
+    );
+    assert_eq!(std::fs::read_to_string(d.join("a.rs")).unwrap(), "mine\n");
+}
+
+#[gpui::test]
 fn a_remote_s_branch_that_differs_is_offered_to_merge(cx: &mut TestAppContext) {
     let dir = repo();
     let d = dir.path();

@@ -5,6 +5,7 @@
 use crate::git::{Error, Head, Repo};
 use crate::github::Upstream;
 use crate::operation::Started;
+use crate::wait::{CANCELLED, Wait};
 
 /// How a pull joins what the branch and its upstream each have over the other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -538,6 +539,7 @@ impl Repo {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         // The commit pushed is `at`, not one that was made meanwhile.
         let done = self.git_transfer(&args);
+        let sent = Wait::current().is_some_and(|wait| wait.progress().is_some());
         let tracked = self.tracks(&place);
         if let Err(error) = done {
             let has = match error.keeps() {
@@ -546,6 +548,11 @@ impl Repo {
                     Kept::Older
                 }
                 Some(has) => has,
+                None if error.cancelled() && sent => {
+                    let maybe = format!("{CANCELLED}, but {} may have it", place.to);
+                    let error = error.message.replacen(CANCELLED, &maybe, 1);
+                    return Err(failed(error));
+                }
                 None => return Err(failed(said(&error))),
             };
             return Ok(Pushed::Refused {
@@ -733,7 +740,6 @@ impl Error {
 mod tests {
     use super::*;
     use crate::operation::STASH_CONFLICTS;
-    use crate::wait::CANCELLED;
     use std::path::Path;
     use std::process::Command;
 
@@ -1170,6 +1176,18 @@ mod tests {
         let (pushed, took) = cancelled(&begun, push);
         assert_eq!(pushed, Err("could not push: cancelled\nput it back".into()));
         assert!(took.as_secs() < 30);
+
+        // Once it was sent, the remote may have it.
+        std::fs::remove_file(&hook).unwrap();
+        std::fs::remove_file(&begun).unwrap();
+        let url = git(d, &["config", "remote.origin.url"]);
+        let there = Path::new(&url).join("hooks/post-receive");
+        std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+        script(&there, &format!("touch '{}'\nsleep 5", begun.display()));
+        let (pushed, _) = cancelled(&begun, push);
+        let error = pushed.unwrap_err();
+        let said = "could not push: cancelled, but origin/main may have it";
+        assert!(error.starts_with(said), "{error}");
     }
 
     #[test]
@@ -1354,7 +1372,8 @@ mod tests {
         let said = "pulled 1 commit from origin/main into main";
         assert_eq!(pulled, Ok(Started::Done(said.into())));
         assert_eq!(git(d, &["status", "--porcelain"]), "");
-        assert!(!d.join(".git/detente/pull-steps").exists());
+        let steps = std::fs::read_dir(d.join(".git/detente/pulls")).unwrap();
+        assert_eq!(steps.count(), 0);
     }
 
     #[test]

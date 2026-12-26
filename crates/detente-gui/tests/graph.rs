@@ -396,6 +396,17 @@ fn a_branch_is_reset_and_tags_made_at_a_commit(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(subject(), "second");
 
+    // Another branch, checked out before the answer, is not moved.
+    choose(vcx, &ws, &graph, "first", reset);
+    git(d, &["switch", "-q", "-c", "other"]);
+    vcx.simulate_prompt_answer("Drop Changes");
+    vcx.run_until_parked();
+    let said = notice(vcx, &ws);
+    assert!(said.ends_with("main is not checked out any more"), "{said}");
+    assert_eq!(subject(), "second");
+    git(d, &["switch", "-q", "main"]);
+    git(d, &["branch", "-q", "-D", "other"]);
+
     choose(vcx, &ws, &graph, "first", reset);
     vcx.simulate_prompt_answer("Keep Changes");
     vcx.run_until_parked();

@@ -64,6 +64,14 @@ impl Job {
         self.age >= SLOW && !matches!(self.ends, Ends::Nothing) && !self.wait.is_cancelled()
     }
 
+    fn shown(&self) -> Shown {
+        Shown {
+            id: self.id,
+            text: self.text(),
+            can_end: self.can_end(),
+        }
+    }
+
     /// `Fetching the commits of #7... 45%, 12 MiB, 8 s`
     fn text(&self) -> SharedString {
         let mut said: Vec<String> = match self.wait.is_cancelled() {
@@ -85,7 +93,7 @@ impl Job {
 }
 
 /// What a window shows of the waits.
-#[derive(Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Shown {
     /// The [`Job`] it is of.
     id: Id,
@@ -137,11 +145,15 @@ impl State {
         let slow = (said.filter(|job| job.can_end()))
             .or_else(|| self.jobs.iter().rfind(|job| job.can_end()));
         let job = slow.or_else(|| self.jobs.iter().rfind(|job| job.age >= SHOW_AFTER))?;
-        Some(Shown {
-            id: job.id,
-            text: job.text(),
-            can_end: job.can_end(),
-        })
+        Some(job.shown())
+    }
+
+    /// The newest wait other than `said` that is slow and can be ended, or else the newest.
+    fn beside(&self, said: Id) -> Option<Shown> {
+        let others = || self.jobs.iter().filter(|job| job.id != said);
+        let slow = others().rfind(|job| job.can_end());
+        let job = slow.or_else(|| others().rfind(|job| job.age >= SHOW_AFTER))?;
+        Some(job.shown())
     }
 
     /// The newest wait whose label starts with `label`.
@@ -339,10 +351,18 @@ pub fn unfinished(cx: &App) -> Option<SharedString> {
     Some(job.label.clone())
 }
 
-/// Runs `then` once nothing is [`unfinished`], with whether all of it came to what was asked for.
-pub(crate) fn once_finished(cx: &mut App, then: impl FnOnce(bool, &mut App) + 'static) {
-    let fell_short = |cx: &App| cx.try_global::<Busy>().map(|busy| busy.state().fell_short);
-    let before = fell_short(cx);
+/// How many of those came to something else than was asked for, for [`once_finished`].
+pub(crate) fn fell_short(cx: &App) -> u64 {
+    (cx.try_global::<Busy>()).map_or(0, |busy| busy.state().fell_short)
+}
+
+/// Runs `then` once nothing is [`unfinished`], with whether all of it came to what was asked for
+/// since [`fell_short`] was `before`.
+pub(crate) fn once_finished(
+    before: u64,
+    cx: &mut App,
+    then: impl FnOnce(bool, &mut App) + 'static,
+) {
     cx.spawn(async move |cx| {
         while cx.update(|cx| unfinished(cx).is_some()) {
             cx.background_executor().timer(TICK).await;
@@ -477,7 +497,10 @@ pub fn cancel_button(name: &'static str, id: Id, cx: &App) -> Option<Button> {
 /// The spinner and label at the foot of a window, at its left over its views, while there is
 /// a wait that is not `said` elsewhere in it.
 pub fn indicator(said: Option<Id>, cx: &App) -> Option<impl IntoElement> {
-    let shown = shown(cx).filter(|shown| Some(shown.id) != said)?;
+    let shown = shown(cx).and_then(|shown| match said {
+        Some(said) if shown.id == said => cx.try_global::<Busy>()?.state().beside(said),
+        _ => Some(shown),
+    })?;
     let theme = cx.theme();
     // Over what the views draw, whichever came first.
     Some(gpui::deferred(
@@ -537,6 +560,24 @@ mod tests {
 
     fn add(state: &mut State, label: &'static str) -> Id {
         state.add(label.into(), Wait::default(), Ends::Nothing)
+    }
+
+    #[test]
+    fn a_wait_beside_the_one_said_elsewhere_is_said() {
+        let mut state = State::default();
+        let commit = state.add("Committing...".into(), Wait::default(), Ends::Git);
+        for _ in 0..SLOW {
+            state.tick();
+        }
+        assert_eq!(state.beside(commit), None);
+        add(&mut state, "Fetching...");
+        assert_eq!(state.beside(commit), None, "not at once");
+        for _ in 0..SHOW_AFTER {
+            state.tick();
+        }
+        assert_eq!(shown(&state), Some("Committing... 5 s"));
+        let beside = state.beside(commit).expect("the fetch");
+        assert_eq!(beside.text, "Fetching...");
     }
 
     #[test]

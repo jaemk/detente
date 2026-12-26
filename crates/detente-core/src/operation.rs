@@ -185,6 +185,10 @@ impl Repo {
         what: &str,
         work: impl FnOnce(&Repo) -> Result<Started, String>,
     ) -> Result<Started, String> {
+        // A stash would end it, or keep it from going on.
+        if let Some(op) = self.operation() {
+            return Err(format!("could not {what}: a {op} is in progress"));
+        }
         let stash = self.set_aside(&format!("before the {what}"))?;
         let kept = "your changes are in the stash (Git > Stashes...)";
         let done = work(self);
@@ -674,6 +678,15 @@ mod tests {
         let said = "the cherry-pick stopped for conflicts: your changes are in the stash \
                     (Git > Stashes...)";
         assert_eq!(stopped, Ok(Started::StashConflicts(said.into())));
+        assert_eq!(repo.stashes().unwrap().len(), 1);
+
+        // None are set aside while it goes on: the stash would end it.
+        std::fs::write(d.join("f"), "both\n").unwrap();
+        git(d, &["add", "f"]);
+        let refused = repo.with_changes_aside("merge", |_| panic!("it was begun"));
+        let said = "could not merge: a cherry-pick is in progress";
+        assert_eq!(refused, Err(said.into()));
+        assert_eq!(repo.operation(), Some(Operation::CherryPick));
         assert_eq!(repo.stashes().unwrap().len(), 1);
     }
 

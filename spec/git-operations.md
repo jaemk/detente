@@ -98,7 +98,7 @@ front (also of conflicts and of an issue) or the last one's when it is of none. 
 with git's progress and a Cancel in the activity indicator (WORKSP-15), which ends what git started too (a
 pull's `git fetch`, `ssh`, a hook), as ctrl-c does: an interrupt, for a hook to clean up after, then after 5 s
 a request to end, and 2 s later a kill (`git.rs`, `end`). What git or a hook said by then is said after
-"cancelled". A pull that merges or rebases what it fetched is left to finish then
+"cancelled", and of a push once its commits were sent, that the remote may have them. A pull that merges or rebases what it fetched is left to finish then
 (`Repo::git_pull`), and one that fails is taken back only when it had begun to. None is begun while a merge,
 rebase, or other operation is in progress: its conflicts are shown, or it is named. Git is waited for, not
 what a hook leaves running in the background (`git.rs`, `Printed`). What each did shows in
@@ -176,7 +176,8 @@ BRANCH to Here... moves the branch checked out (`Repo::reset_to`), after a quest
 commits it leaves behind and how many of those no other ref has (`Repo::left_by`). Keep Changes is
 `git reset --soft`: what they changed is staged. Drop Changes, and a move forward, is
 `git reset --keep`, which is refused when it would lose changes that are not committed. Neither is done
-while an operation is in progress.
+while an operation is in progress, nor once another branch is checked out or this one is at another commit than
+when it was asked about.
 
 Tests: `branches.rs` in the core, and `branches.rs` and `graph.rs` in `crates/detente-gui/tests/`.
 
@@ -205,7 +206,8 @@ the view's status when the operation ended there, says that the stash is kept.
 An operation or a pull that git does not begin, for changes that are not committed (`Started::WouldLose`),
 offers Stash and Merge, Stash and Rebase, Stash and Pull, and so on (`Repo::with_changes_aside`): they are
 stashed, untracked files too, and put back once it is done, those staged staged where that does not
-conflict. When it stops for conflicts, or they conflict with it, they stay in the stash, and the notice
+conflict. Nothing is stashed when another branch is checked out by the time that is answered (`Repo::still_on`), or
+when another operation is in progress, which a stash would end. When it stops for conflicts, or they conflict with it, they stay in the stash, and the notice
 says so. An untracked file whose place is taken by then, by a file or for a folder it was in, is named, and the
 rest put back: the stash is kept for it (`Started::StashKept`). So it is when `rerere` resolved the conflicts. Changes that can not all be taken away, for a folder
 that can not be written, are put back at once and nothing begins. Quitting, or closing the last window, while

@@ -16,23 +16,38 @@ use crate::workspace::Workspace;
 struct Of {
     /// The branch that was checked out.
     branch: String,
-    /// Where it was pushed to (`origin/fix`), when that was in it.
+    /// Where it was pushed to (`origin/fix`), or what a pull was from, when that was in it.
     to: Option<String>,
+    from: Option<String>,
 }
 
 impl Of {
     /// Why an answer is not to be followed any more, if so.
     fn check(&self, repo: &Repo) -> Result<(), String> {
-        let Of { branch, to } = self;
-        if repo.checked_out().ok().as_ref() != Some(branch) {
-            return Err(format!("{branch} is not checked out any more"));
-        }
-        match to {
-            Some(to) if repo.pushes_to()?.1 != *to => {
+        let Of { branch, to, from } = self;
+        repo.still_on(Some(branch))?;
+        match (to, from) {
+            (Some(to), _) if repo.pushes_to()?.1 != *to => {
                 Err(format!("{branch} is not pushed to {to} any more"))
+            }
+            (_, Some(from)) if repo.head()?.upstream.as_ref() != Some(from) => {
+                Err(format!("{from} is not the upstream of {branch} any more"))
             }
             _ => Ok(()),
         }
+    }
+}
+
+/// What is said of a push when the window it was begun in is closed: why it was not done.
+fn late(done: &Pushed) -> Option<String> {
+    match done {
+        Pushed::Done(_) => None,
+        Pushed::OfPull { branch, pull, .. } => Some(format!(
+            "{branch} was not pushed: it was made at the head of {pull}"
+        )),
+        Pushed::Refused { branch, to, .. } | Pushed::Replaces { branch, to, .. } => Some(format!(
+            "{branch} was not pushed: {to} has commits it does not"
+        )),
     }
 }
 
@@ -204,7 +219,14 @@ impl Workspace {
                 Ok(()) => what.run(&repo),
                 Err(why) => Err(why),
             };
-            (done, Of { branch, to: None })
+            // As a pull that makes it the upstream left it.
+            let from = repo.head().ok().and_then(|head| head.upstream);
+            let of = Of {
+                branch,
+                to: None,
+                from,
+            };
+            (done, of)
         };
         let went = |(done, _): &(Result<Synced, _>, Of)| {
             matches!(done, Ok(Synced::Started(Started::Done(_))))
@@ -217,7 +239,7 @@ impl Workspace {
             let (done, of) = done.await;
             let late = match &done {
                 Ok(Synced::Started(done)) => crate::branches::late(done),
-                Ok(Synced::Pushed(_)) => None,
+                Ok(Synced::Pushed(done)) => late(done),
                 Err(error) => Some(error.clone()),
             };
             let late = crate::branches::told_in_front(late, &shown);
@@ -272,6 +294,7 @@ impl Workspace {
         let of = |branch: &str, to: &str| Of {
             branch: branch.into(),
             to: Some(to.into()),
+            from: None,
         };
         match done {
             Pushed::Done(said) => self.did(said, repo, window, cx),
@@ -403,6 +426,7 @@ fn ask_force(
     let of = Of {
         branch,
         to: Some(to),
+        from: None,
     };
     ask_sync(&title, &detail, answers, (repo, of), window, cx)
 }

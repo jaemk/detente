@@ -139,12 +139,14 @@ fn ask_to_finish(
          now."
     );
     let answers = ["Quit When Done", "Quit Now", "Cancel"];
+    // It may end before the answer.
+    let before = crate::busy::fell_short(cx);
     let title = "Quit before your changes are put back?";
     let answer = window.prompt(PromptLevel::Warning, title, Some(&detail), &answers, cx);
     cx.spawn(async move |cx| {
         let answer = answer.await;
         cx.update(|cx| match answer {
-            Ok(0) => crate::busy::once_finished(cx, |went, cx| {
+            Ok(0) => crate::busy::once_finished(before, cx, |went, cx| {
                 if went {
                     then(false, cx)
                 }
@@ -210,7 +212,7 @@ fn quit_asking(now: bool, end: Rc<dyn Fn(&mut App)>, cx: &mut App) {
         Some(window) => {
             let _ = window.update(cx, |_, window, cx| ask_to_finish(&doing, window, cx, then));
         }
-        None => crate::busy::once_finished(cx, |went, cx| {
+        None => crate::busy::once_finished(crate::busy::fell_short(cx), cx, |went, cx| {
             if went {
                 then(false, cx)
             }

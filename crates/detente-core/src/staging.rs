@@ -830,9 +830,16 @@ impl Repo {
 
     /// The last commit's message, which amending it starts from.
     pub fn last_message(&self) -> Option<String> {
-        let log = ["log", "-1", "--no-show-signature", "--format=%B"];
+        self.last_commit().map(|(_, message)| message)
+    }
+
+    /// The commit checked out, and its message.
+    pub fn last_commit(&self) -> Option<(String, String)> {
+        let log = ["log", "-1", "--no-show-signature", "--format=%H%n%B"];
         let out = self.git(&log).ok()?;
-        Some(String::from_utf8_lossy(&out).trim_end().to_owned())
+        let out = String::from_utf8_lossy(&out);
+        let (oid, message) = out.split_once('\n')?;
+        Some((oid.to_owned(), message.trim_end().to_owned()))
     }
 }
 

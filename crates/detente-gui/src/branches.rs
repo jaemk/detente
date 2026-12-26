@@ -34,8 +34,8 @@ pub enum Choice {
     NameAt(String),
     /// Say what moving the branch checked out (its name) to this revision leaves behind, and ask.
     AskReset(String, String),
-    /// Move it there, keeping what the commits left behind changed when `true`.
-    Reset(String, bool),
+    /// Move it there, keeping what the commits left behind changed when `true`, if it is as it was.
+    Reset(String, bool, Left),
     /// Take back this commit, the last one, keeping what it changed.
     UndoCommit(String),
     /// Ask for the name of a tag to make at this revision.
@@ -46,8 +46,9 @@ pub enum Choice {
     Detach(String),
     /// Start this operation with this branch or commit (GITOPS-5).
     Start(Operation, String),
-    /// [`Choice::Start`] with the changes in its way set aside, and put back after it.
-    StashAndStart(Operation, String),
+    /// [`Choice::Start`] with the changes in its way set aside, and put back after it, if this
+    /// branch, or none, is still what is checked out.
+    StashAndStart(Operation, String, Option<String>),
     /// List the commits from this one on, to rebase them as they are edited.
     Edit(String),
     /// Set the changes aside, as this message.
@@ -180,7 +181,7 @@ fn ask_reset(
             _ => return,
         };
         let _ = this.update_in(cx, |this, window, cx| {
-            this.git_choice(Choice::Reset(rev, keep), repo, window, cx)
+            this.git_choice(Choice::Reset(rev, keep, left), repo, window, cx)
         });
     })
     .detach();
@@ -517,7 +518,11 @@ impl Workspace {
             Choice::AskReset(branch, rev) => {
                 let read = {
                     let rev = rev.clone();
-                    move |repo: &Repo| repo.left_by(&rev)
+                    let branch = branch.clone();
+                    move |repo: &Repo| {
+                        let left = repo.left_by(&rev)?;
+                        repo.still_on(Some(&branch)).map(|()| left)
+                    }
                 };
                 self.with_repo(
                     repo,
@@ -528,8 +533,8 @@ impl Workspace {
                     move |_, left, repo, window, cx| ask_reset(branch, rev, left, repo, window, cx),
                 );
             }
-            Choice::Reset(rev, keep) => {
-                let work = move |repo: &Repo| repo.reset_to(&rev, keep);
+            Choice::Reset(rev, keep, left) => {
+                let work = move |repo: &Repo| repo.reset_to(&rev, keep, &left);
                 self.with_repo(repo, "Resetting...", window, cx, work, Self::did);
             }
             Choice::UndoCommit(oid) => {
@@ -581,8 +586,8 @@ impl Workspace {
                     |this, done, repo, window, cx| this.switched(done, choice, repo, window, cx),
                 );
             }
-            Choice::Start(op, rev) => self.start(op, rev, false, repo, window, cx),
-            Choice::StashAndStart(op, rev) => self.start(op, rev, true, repo, window, cx),
+            Choice::Start(op, rev) => self.start(op, rev, None, repo, window, cx),
+            Choice::StashAndStart(op, rev, on) => self.start(op, rev, Some(on), repo, window, cx),
             Choice::Edit(from) => self.edit_commits(Some(from), window, cx),
             Choice::Stash(message) => self.stash(message, None, repo, window, cx),
             Choice::StashThen(message, next) => self.stash(message, Some(*next), repo, window, cx),
@@ -644,8 +649,7 @@ impl Workspace {
             return;
         };
         let read = |repo: &Repo| {
-            let oid = repo.head_id().ok_or("there is no commit to undo")?;
-            let message = repo.last_message().unwrap_or_default();
+            let (oid, message) = repo.last_commit().ok_or("there is no commit to undo")?;
             let subject = message.lines().next().unwrap_or_default().to_owned();
             Ok((oid, subject, repo.is_pushed()))
         };
@@ -802,13 +806,13 @@ impl Workspace {
         self.with_repo(repo, STASHING, window, cx, work, done)
     }
 
-    /// Starts `op` with `rev`, setting changes in its way aside when told to `stash`, and asking
-    /// whether to otherwise.
+    /// Starts `op` with `rev`, asking whether to set changes in its way aside, or doing so when that
+    /// was the answer, `stash_on` what was checked out then.
     fn start(
         &mut self,
         op: Operation,
         rev: String,
-        stash: bool,
+        stash_on: Option<Option<String>>,
         repo: Repo,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -822,33 +826,34 @@ impl Workspace {
         };
         let of = rev.clone();
         self.forget_failure();
-        let working = match stash {
-            true => {
+        let start = move |repo: &Repo| repo.start_operation(op, &of);
+        let working = match stash_on {
+            Some(on) => {
                 let work = async move {
-                    let start = |repo: &Repo| repo.start_operation(op, &of);
-                    (repo.with_changes_aside(op.command(), start), repo)
+                    let done = (repo.still_on(on.as_deref()))
+                        .and_then(|()| repo.with_changes_aside(op.command(), start));
+                    (done.map(|done| (done, on)), repo)
                 };
                 crate::busy::steps(label, false, cx, work, |(done, _)| {
-                    matches!(done, Ok(Started::Done(_)))
+                    matches!(done, Ok((Started::Done(_), _)))
                 })
             }
-            false => crate::busy::spawn(
-                label,
-                cx,
-                async move { (repo.start_operation(op, &of), repo) },
-            ),
+            None => crate::busy::spawn(label, cx, async move {
+                let on = repo.checked_out().ok();
+                (start(&repo).map(|done| (done, on)), repo)
+            }),
         };
         self.once_worked(
             working,
-            late,
+            |(done, _)| late(done),
             window,
             cx,
-            move |this, done, repo, window, cx| {
+            move |this, (done, on), repo, window, cx| {
                 if done != Started::WouldLose {
                     return this.started(done, repo, window, cx);
                 }
                 let (title, detail, yes) = stash_first(op.command(), yes);
-                let again = (Choice::StashAndStart(op, rev), repo);
+                let again = (Choice::StashAndStart(op, rev, on), repo);
                 this.ask_choice(title, detail, yes, again, window, cx)
             },
         );

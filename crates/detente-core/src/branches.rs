@@ -61,6 +61,9 @@ pub enum Deleted {
 /// What moving a branch to another commit leaves behind ([`Repo::left_by`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Left {
+    /// The branch, unless none was checked out, and the commit it was at.
+    pub branch: Option<String>,
+    pub at: String,
     /// How many of its commits the other does not have.
     pub commits: usize,
     /// How many of those no other branch, tag, or remote's branch has.
@@ -359,31 +362,48 @@ impl Repo {
     pub fn left_by(&self, rev: &str) -> Result<Left, String> {
         let failed = |e: Error| format!("could not read the commits: {}", plain(e));
         let rev = self.revision("rev-list", rev).map_err(failed)?;
+        let branch = self.checked_out().ok();
+        let at = text(self.git(&["rev-parse", "HEAD"]).map_err(failed)?);
         let count = |others: &[&str]| {
-            let args = [&["rev-list", "--count", "HEAD", "--not", rev], others].concat();
+            let args = [&["rev-list", "--count", &at, "--not", rev], others].concat();
             let out = text(self.git(&args).map_err(failed)?);
             Ok::<usize, String>(out.parse().unwrap_or(0))
         };
-        let head = self.git(&["symbolic-ref", "--short", "-q", "HEAD"]);
-        let exclude = format!("--exclude={}", head.map(text).unwrap_or_default());
+        let exclude = format!("--exclude={}", branch.as_deref().unwrap_or_default());
         Ok(Left {
+            branch: branch.clone(),
+            at: at.clone(),
             commits: count(&[])?,
             alone: count(&[&exclude, "--branches", "--remotes", "--tags"])?,
         })
     }
 
-    /// Moves the branch checked out to commit `rev`. With `keep`, what the commits left behind
-    /// changed stays in the work tree, staged. Without, it goes, and changes that are not
-    /// committed stay: it is refused when that would lose some.
-    pub fn reset_to(&self, rev: &str, keep: bool) -> Result<String, String> {
+    /// Refuses what was asked about `branch`, or about a commit with none checked out when `None`,
+    /// once something else is.
+    pub fn still_on(&self, branch: Option<&str>) -> Result<(), String> {
+        let now = self.checked_out().ok();
+        match (branch, now) {
+            (branch, now) if now.as_deref() == branch => Ok(()),
+            (Some(branch), _) => Err(format!("{branch} is not checked out any more")),
+            (None, now) => Err(format!("{} is checked out now", now.unwrap_or_default())),
+        }
+    }
+
+    /// Moves the branch checked out to commit `rev`, when it is as it was with that `left` behind.
+    /// With `keep`, what those commits changed stays in the work tree, staged. Without, it goes, and
+    /// changes that are not committed stay: it is refused when that would lose some.
+    pub fn reset_to(&self, rev: &str, keep: bool, left: &Left) -> Result<String, String> {
         let short = rev.get(..8).unwrap_or(rev);
         let failed = |why: String| format!("could not reset to {short}: {why}");
         if let Some(op) = self.operation() {
             return Err(failed(format!("a {op} is in progress")));
         }
         let rev = self.revision("reset", rev).map_err(|e| failed(plain(e)))?;
-        let was = self.git(&["rev-parse", "--short=8", "HEAD"]);
-        let was = was.map(text).map_err(|e| failed(plain(e)))?;
+        self.still_on(left.branch.as_deref()).map_err(failed)?;
+        let was = left.at.get(..8).unwrap_or(&left.at);
+        if self.head_id().as_ref() != Some(&left.at) {
+            return Err(failed(format!("it is not at {was} any more")));
+        }
         let how = if keep { "--soft" } else { "--keep" };
         self.git(&["reset", "--quiet", how, rev, "--"])
             .map_err(|e| {
@@ -1299,14 +1319,22 @@ mod tests {
         commit(d, "three\n");
         let at = |rev: &str| git(d, &["rev-parse", rev]);
         let (first, second, third) = (at("HEAD~2"), at("HEAD~1"), at("HEAD"));
-        let left = |commits, alone| Ok(Left { commits, alone });
+        let left = |commits, alone| {
+            Ok(Left {
+                branch: Some("main".into()),
+                at: at("HEAD"),
+                commits,
+                alone,
+            })
+        };
+        let reset = |rev: &str, keep| repo.reset_to(rev, keep, &repo.left_by(rev).unwrap());
         // The second is on `kept` too.
         assert_eq!(repo.left_by(&first), left(2, 1));
         assert_eq!(repo.left_by(&second), left(1, 1));
         assert_eq!(repo.left_by(&third), left(0, 0));
         assert!(repo.left_by("--all").is_err());
 
-        let said = repo.reset_to(&second, true).unwrap();
+        let said = reset(&second, true).unwrap();
         assert_eq!(
             said,
             format!("reset to {}, was at {}", &second[..8], &third[..8])
@@ -1315,21 +1343,40 @@ mod tests {
         assert_eq!(git(d, &["diff", "--cached", "--name-only"]), "a");
         assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "three\n");
         // What is not committed is not lost.
-        let refused = repo.reset_to(&first, false).unwrap_err();
+        let refused = reset(&first, false).unwrap_err();
         assert!(refused.contains("would be lost"), "{refused}");
         assert_eq!(at("main"), second);
         git(d, &["checkout", "-q", "HEAD", "--", "a"]);
         std::fs::write(d.join("b"), "mine\n").unwrap();
-        repo.reset_to(&first, false).unwrap();
+        reset(&first, false).unwrap();
         assert_eq!(at("main"), first);
         assert_eq!(git(d, &["status", "--porcelain"]), "?? b");
         assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "one\n");
         // Forward too.
-        repo.reset_to(&third, false).unwrap();
+        reset(&third, false).unwrap();
         assert_eq!(at("main"), third);
 
+        // Only the branch that was asked about, as it was then.
+        let asked = repo.left_by(&first).unwrap();
+        git(d, &["switch", "-q", "kept"]);
+        let refused = repo.reset_to(&first, false, &asked).unwrap_err();
+        assert!(
+            refused.ends_with("main is not checked out any more"),
+            "{refused}"
+        );
+        git(d, &["switch", "-q", "--detach"]);
+        let detached = repo.left_by(&first).unwrap();
+        assert_eq!(detached.branch, None);
+        git(d, &["switch", "-q", "main"]);
+        let refused = repo.reset_to(&first, false, &detached).unwrap_err();
+        assert!(refused.ends_with("main is checked out now"), "{refused}");
+        commit(d, "four\n");
+        let refused = repo.reset_to(&first, false, &asked).unwrap_err();
+        let said = format!("it is not at {} any more", &third[..8]);
+        assert!(refused.ends_with(&said), "{refused}");
+
         std::fs::write(d.join(".git/MERGE_HEAD"), &first).unwrap();
-        let refused = repo.reset_to(&first, true).unwrap_err();
+        let refused = reset(&first, true).unwrap_err();
         assert!(refused.ends_with("a merge is in progress"), "{refused}");
     }
 

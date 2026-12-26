@@ -709,8 +709,8 @@ impl DiffView {
         cx.notify();
         let repo = self.repo.clone();
         let reading = cx.background_spawn(async move {
-            let message = repo.last_message().unwrap_or_default();
-            (message, repo.head_id(), repo.is_pushed())
+            let (commit, message) = repo.last_commit().unzip();
+            (message.unwrap_or_default(), commit, repo.is_pushed())
         });
         cx.spawn_in(window, async move |this, cx| {
             let (last, commit, pushed) = reading.await;
