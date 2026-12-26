@@ -5051,6 +5051,124 @@ fn diffs_are_limited_to_commits_or_the_changes_since_a_review(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn what_only_the_base_branch_changed_since_a_review_is_left_out(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (_, reviewed, _) = forked(d);
+    // main has c.rs meanwhile. The branch is rebased onto it, then has a commit more.
+    git(d, &["checkout", "-q", "fix"]);
+    git(d, &["rebase", "-q", "main"]);
+    std::fs::write(d.join("d.rs"), "d\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "add d"]);
+    let head = git(d, &["rev-parse", "HEAD"]);
+    let main = git(d, &["rev-parse", "main"]);
+
+    let mut pull = pull(&main, &head, "Fix");
+    pull.reviewed_oid = Some(reviewed.clone());
+    let added = PullFile {
+        path: "d.rs".into(),
+        ..pull.files[0].clone()
+    };
+    pull.files.push(added);
+    pull.timeline = vec![TimelineItem {
+        at: "2026-12-01T00:00:00Z".into(),
+        actor: Some("me".into()),
+        event: Event::ForcePushed {
+            before: Some(reviewed.clone()),
+            after: Some(head.clone()),
+        },
+    }];
+    let open = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: main,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let files = |vcx: &mut VisualTestContext, diff: &gpui::Entity<detente_gui::diff::DiffView>| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let files = diff.read(cx).files.iter();
+            files
+                .map(|f| f.path.display().to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+
+    let count = vcx.update(|_, cx| diff.read(cx).pr.since_review);
+    assert_eq!(count, Some(1), "said on the button");
+    let button = vcx.debug_bounds("since-review").unwrap();
+    vcx.simulate_click(button.center(), gpui::Modifiers::none());
+    assert_eq!(files(vcx, &diff), ["d.rs"]);
+    let said = vcx.update(|_, cx| diff.read(cx).limited_to());
+    let ends = format!("{}..{}", &reviewed[..7], &head[..7]);
+    let expected = format!("since your review: {ends}, without 1 file only main changed");
+    assert_eq!(said, expected);
+    // Its lines are the head's: they take comments.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_draft(window, cx)))
+        .unwrap();
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.close_draft(window, cx);
+            d.limit(None, window, cx).unwrap();
+        })
+    });
+    assert_eq!(files(vcx, &diff), ["a.rs", "b.rs", "d.rs"]);
+    let since = vcx.update(|_, cx| diff.read(cx).pr.since.clone());
+    assert_eq!(since, None);
+
+    // As what the force-push itself changed does.
+    let pushed = vcx.debug_bounds("pushed-0").expect("the force-push");
+    vcx.simulate_click(pushed.center(), gpui::Modifiers::none());
+    assert_eq!(files(vcx, &diff), ["d.rs"]);
+    let said = vcx.update(|_, cx| diff.read(cx).limited_to());
+    let expected = format!("in the force-push: {ends}, without 1 file only main changed");
+    assert_eq!(said, expected);
+}
+
+#[gpui::test]
+fn a_branch_only_brought_up_to_date_has_no_changes_since_a_review(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (_, reviewed, main) = forked(d);
+    git(d, &["checkout", "-q", "fix"]);
+    git(d, &["merge", "-q", "--no-edit", "main"]);
+    let head = git(d, &["rev-parse", "HEAD"]);
+    let mut pull = pull(&main, &head, "Fix");
+    pull.reviewed_oid = Some(reviewed);
+    let open = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: main,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let count = vcx.update(|_, cx| diff.read(cx).pr.since_review);
+    assert_eq!(count, Some(0));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.since_review(window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let (error, limited) = vcx.update(|_, cx| {
+        let d = diff.read(cx);
+        (d.pr.sync_error.clone(), d.pr.full_range.is_some())
+    });
+    let why = "only the base branch changed since your review";
+    assert_eq!(error.as_deref(), Some(why));
+    assert!(!limited, "all the changes still show");
+}
+
+#[gpui::test]
 fn commits_are_stepped_through_quickly_past_an_empty_one(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();

@@ -1391,14 +1391,11 @@ impl DiffView {
                         }))
                 })
                 .when_some(pushed, |d, range| {
-                    d.cursor_pointer()
+                    d.debug_selector(move || format!("pushed-{i}"))
+                        .cursor_pointer()
                         .hover(|d| d.bg(theme.list_hover))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            let ends = [range.0.as_str(), range.1.as_str()];
-                            let result = match this.unready(&ends) {
-                                Some(why) => Err(why.into()),
-                                None => this.limit(Some(range.clone()), window, cx),
-                            };
+                            let result = this.in_force_push(range.clone(), window, cx);
                             this.report(result, cx);
                         }))
                 })

@@ -115,7 +115,7 @@ impl DiffView {
                     this.pr.opening = None;
                     this.base = base;
                     this.show_read(read, window, cx);
-                    this.count_since_left(cx);
+                    this.count_since(cx);
                 }
             });
         })
@@ -311,7 +311,7 @@ impl DiffView {
     pub(crate) fn recall(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.read_left(cx);
         self.go_to_left(window, cx);
-        self.count_since_left(cx);
+        self.count_since(cx);
         self.read_stack(cx);
         self.read_waiting_runs(cx);
         self.read_about(cx);
@@ -331,29 +331,50 @@ impl DiffView {
         true
     }
 
-    /// Counts, off the UI thread, the files changed between the head the user last had open and
-    /// the one shown, when they are two.
-    pub(super) fn count_since_left(&mut self, cx: &mut Context<Self>) {
-        self.pr.since_left = None;
-        let (Some(from), Some(pull)) = (self.pr.left_head.clone(), &self.pull) else {
+    /// Counts, off the UI thread, the files changed since the head the user last had open and
+    /// since the one they reviewed, where the one shown is another, without those only the base
+    /// branch changed ([`detente_core::git::Repo::since`]).
+    pub(super) fn count_since(&mut self, cx: &mut Context<Self>) {
+        (self.pr.since_left, self.pr.since_review) = (None, None);
+        let Some(pull) = &self.pull else {
             return;
         };
-        let (repo, head) = (self.repo.clone(), pull.head_oid.clone());
-        if from == head {
+        let head = pull.head_oid.clone();
+        let left = (self.pr.left_head.clone()).filter(|left| *left != head);
+        let reviewed = (pull.reviewed_oid.clone())
+            .filter(|reviewed| *reviewed != head && self.unready(&[reviewed.as_str()]).is_none());
+        if left.is_none() && reviewed.is_none() {
             return;
         }
-        let (since, to) = (from.clone(), head.clone());
+        let base = (self.pr.full_range.as_ref()).map_or(&self.base, |(base, _)| base);
+        let (repo, base, to) = (self.repo.clone(), base.clone(), head.clone());
+        let (from, since_review) = (left.clone(), reviewed.clone());
         // None when the commit is no longer here, as after its branch was pushed over.
         let counted = cx.background_spawn(async move {
-            changed(&repo, &since, Some(&to), None).map_or(0, |files| files.len())
+            let count = |earlier: String| {
+                let since = repo.since(&earlier, &base, &to).ok()?;
+                Some(since.changed.len())
+            };
+            let same = from == since_review;
+            let review = since_review.and_then(count);
+            let left = match same {
+                true => review,
+                false => from.and_then(count),
+            };
+            (left, review)
         });
         cx.spawn(async move |this, cx| {
-            let files = counted.await;
+            let (files, review) = counted.await;
             let _ = this.update(cx, |this, cx| {
-                if files > 0 && this.pull.as_ref().is_some_and(|p| p.head_oid == head) {
-                    this.pr.since_left = Some(SinceLeft { from, files });
-                    cx.notify();
-                }
+                let pull = this.pull.as_ref().filter(|pull| pull.head_oid == head);
+                let Some(pull) = pull else {
+                    return;
+                };
+                // Reviewed again meanwhile, that is of another commit.
+                this.pr.since_review = review.filter(|_| pull.reviewed_oid == reviewed);
+                this.pr.since_left = (left.zip(files.filter(|files| *files > 0)))
+                    .map(|(from, files)| SinceLeft { from, files });
+                cx.notify();
             });
         })
         .detach();

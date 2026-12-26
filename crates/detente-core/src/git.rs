@@ -400,6 +400,17 @@ impl Repo {
     /// The files that would conflict if commit `from` were merged into commit `into`, by path.
     /// None too when git cannot tell: before 2.38, or for commits with nothing in common.
     pub fn conflicting(&self, into: &str, from: &str) -> Result<Vec<String>, Error> {
+        let merged = self.merged(into, from)?;
+        Ok(merged.map(|(_, conflicts)| conflicts).unwrap_or_default())
+    }
+
+    /// The tree commit `from` merged into commit `into` makes, touching no file, and the files
+    /// that conflict in it, by path. `None` when git cannot tell ([`Repo::conflicting`]).
+    pub(crate) fn merged(
+        &self,
+        into: &str,
+        from: &str,
+    ) -> Result<Option<(String, Vec<String>)>, Error> {
         let into = self.revision("merge-tree", into)?;
         let from = self.revision("merge-tree", from)?;
         let args = [
@@ -418,12 +429,13 @@ impl Repo {
             .output()
             .map_err(|e| not_run(&self.root, "merge-tree", &e))?;
         // 1 is a merge with conflicts: the tree it made, then the files.
-        if out.status.code() != Some(1) {
-            return Ok(Vec::new());
+        if !matches!(out.status.code(), Some(0 | 1)) {
+            return Ok(None);
         }
         let text = String::from_utf8_lossy(&out.stdout);
-        let files = text.split('\0').skip(1).filter(|path| !path.is_empty());
-        Ok(files.map(str::to_owned).collect())
+        let mut parts = text.split('\0').filter(|part| !part.trim().is_empty());
+        let tree = parts.next().map(|tree| tree.trim().to_owned());
+        Ok(tree.map(|tree| (tree, parts.map(str::to_owned).collect())))
     }
 
     /// Switches the work tree to branch `branch` at commit `oid` (e.g. a pull request's head),
@@ -723,15 +735,7 @@ impl Repo {
                 if let Some(head) = &head {
                     args.extend(["-p", head.as_str()]);
                 }
-                // The snapshot is detente's own: it needs no identity of the user's.
-                let me = Path::new("detente");
-                let identity = [
-                    ("GIT_AUTHOR_NAME", me),
-                    ("GIT_AUTHOR_EMAIL", me),
-                    ("GIT_COMMITTER_NAME", me),
-                    ("GIT_COMMITTER_EMAIL", me),
-                ];
-                text(self.git_with(&args, &identity, b"")?)
+                text(self.git_with(&args, &own_identity(), b"")?)
             }
         };
         self.git(&[
@@ -929,6 +933,17 @@ impl Repo {
         texts.resize(paths.len(), None);
         Ok(texts)
     }
+}
+
+/// Who a commit of detente's own is by, for `git commit-tree`: it needs no identity of the user's.
+pub(crate) fn own_identity() -> [(&'static str, &'static Path); 4] {
+    let me = Path::new("detente");
+    [
+        ("GIT_AUTHOR_NAME", me),
+        ("GIT_AUTHOR_EMAIL", me),
+        ("GIT_COMMITTER_NAME", me),
+        ("GIT_COMMITTER_EMAIL", me),
+    ]
 }
 
 /// The environment git runs in: commands that would open an editor (a merge or rebase
