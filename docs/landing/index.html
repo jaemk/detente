@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>detente - review code beside your coding agent</title>
-  <meta name="description" content="A native code review window for working beside a coding agent: IDE navigation, diffs, GitHub pull requests, and merge conflicts, all of it driven by agents over MCP." />
+  <title>detente - review code changes and pull requests</title>
+  <meta name="description" content="A desktop app for reviewing code changes and GitHub pull requests, with the navigation of an editor. Coding agents can control all of it over MCP." />
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="styles.css" />
   <noscript><style>
@@ -33,9 +33,9 @@
     <section class="hero">
       <h1>detente</h1>
       <p class="tagline">
-        A native code review window for working beside a coding agent. It navigates code like an
-        IDE, reviews diffs and GitHub pull requests, and resolves merge conflicts, and an agent
-        can drive all of it over MCP while you read along, answer, and steer.
+        A desktop app for reviewing code changes and GitHub pull requests, on your own or with a
+        coding agent. It moves through code as an editor does, and an agent can control all of it
+        over MCP or from the shell. For macOS and Linux, with a web app for phones.
       </p>
       <div class="actions">
         <a class="button primary" href="guide/quickstart.html">Quickstart</a>
@@ -123,38 +123,38 @@ brew install --cask detente">Copy</button>
 
     <section class="features">
       <article>
-        <h3>Driven by agents</h3>
-        <p>Over MCP an agent opens files, diffs, and pull requests, annotates lines, asks
-           questions, runs tours, lists findings, proposes patches, writes reviews, and settles
-           conflicts. Each session gets its own window, and what you select, answer, and send
-           goes back to it.</p>
-        <a href="guide/agents.html">Working with an agent</a>
-      </article>
-      <article>
-        <h3>IDE navigation</h3>
-        <p>A file tree with git status, go to definition, references, hover, and diagnostics
-           from language servers, find everywhere, an outline, a command palette, split panes,
-           and a vim mode.</p>
-        <a href="guide/views.html">Code and diff views</a>
-      </article>
-      <article>
-        <h3>Code review</h3>
-        <p>Word-level and side-by-side diffs, generated files collapsed, highlights with notes,
-           and review snapshots that show only what changed since you last looked.</p>
+        <h3>Changes</h3>
+        <p>The work tree, a commit, or a branch as a diff, in one column or side by side, with the
+           changed words and moved code marked. Tick files as you read them, and see only what
+           changed since you last looked.</p>
         <a href="guide/views.html#diff-view">Diff view</a>
       </article>
       <article>
-        <h3>GitHub</h3>
-        <p>Pull requests without a checkout: viewed files synced, threads under their lines,
-           pending reviews, suggestions, checks, and review since your last one across
-           force-pushes. Also issues.</p>
+        <h3>Pull requests</h3>
+        <p>GitHub's pull requests without a checkout: those waiting for you, the conversation,
+           checks, and threads beside the code, comments and suggestions, approving, and merging.
+           Issues and Actions runs too.</p>
         <a href="guide/review.html">Pull requests</a>
       </article>
       <article>
-        <h3>Merge conflicts</h3>
-        <p>A magic wand settles the obvious conflicts, merging by lines and then by words, and
-           you step through the rest, then continue the merge or rebase.</p>
-        <a href="guide/conflicts.html">Merge conflicts</a>
+        <h3>Navigation</h3>
+        <p>Definitions, references, hover, and problems from the language's server, or a search by
+           name where there is none. Find everywhere, split panes, a file tree, a command palette,
+           a vim mode, and editing.</p>
+        <a href="guide/views.html">Code and diffs</a>
+      </article>
+      <article>
+        <h3>Git and conflicts</h3>
+        <p>Stage, commit, push, branch, stash, and rebase. A magic wand settles the obvious merge
+           conflicts, and you step through the rest.</p>
+        <a href="guide/git.html">Git</a> | <a href="guide/conflicts.html">Merge conflicts</a>
+      </article>
+      <article>
+        <h3>Agents</h3>
+        <p>An agent opens code and diffs in a window of its own, marks lines, asks questions about
+           them, walks you through a change, lists findings, and proposes patches. What you select,
+           answer, and write goes back to it.</p>
+        <a href="guide/agents.html">Working with an agent</a>
       </article>
     </section>
 
@@ -162,8 +162,7 @@ brew install --cask detente">Copy</button>
       <div>
         <h2>Web app</h2>
         <p><a href="https://detente.kominick.com">detente.kominick.com</a> reviews pull requests in
-           a browser, with nothing to install. It is made for a phone, and works on a wide screen
-           too.</p>
+           a phone's browser, with nothing to install. It works on a wide screen too.</p>
         <ul>
           <li>The description, checks, commits, conversation, and diffs in one scroll</li>
           <li>Line comments, suggestions, approvals, and merging</li>
@@ -171,8 +170,8 @@ brew install --cask detente">Copy</button>
           <li>A run's logs, running it again, and approving a deployment</li>
           <li>Issues, files, history, and releases</li>
         </ul>
-        <p>Sign in with GitHub there. It keeps no data, and does not reach your work tree or an
-           agent.</p>
+        <p>Sign in with GitHub there. It is separate from the desktop app: it keeps no data, and
+           does not reach your work tree or an agent.</p>
         <div class="actions">
           <a class="button primary" href="guide/web.html">Docs</a>
           <a class="button" href="https://detente.kominick.com">Open the web app</a>
