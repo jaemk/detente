@@ -6,6 +6,8 @@ use crate::declarations::outline;
 use crate::navigate::Symbol;
 use crate::results::{Runner, quoted, runner, words};
 
+pub mod outcomes;
+
 /// How a file's tests are run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -152,6 +154,12 @@ impl Test {
     /// The test at `line` (0-based) of the file at `path`, which holds `text`. `None` for a file
     /// that has no tests detente can run by themselves.
     pub fn at(path: &Path, text: &str, line: usize) -> Option<Test> {
+        let lines: Vec<&str> = text.lines().collect();
+        Test::in_lines(path, &lines, &outline(path, text), line)
+    }
+
+    /// [`Self::at`], of a file of these `lines`, which declares `symbols`.
+    fn in_lines(path: &Path, lines: &[&str], symbols: &[Symbol], line: usize) -> Option<Test> {
         let kind = Kind::of(path)?;
         let mut test = Test {
             kind,
@@ -162,16 +170,15 @@ impl Test {
             cases: false,
             ignored: false,
         };
-        let lines: Vec<&str> = text.lines().collect();
         // A test's own lines start with what is said of it: `#[test]`, a decorator.
-        let around = || -> Vec<Symbol> {
-            let holds = |s: &Symbol| (first_line(&lines, s.line)..=s.end).contains(&line);
-            outline(path, text).into_iter().filter(holds).collect()
+        let around = || {
+            let holds = |s: &&Symbol| (first_line(lines, s.line)..=s.end).contains(&line);
+            symbols.iter().filter(holds).cloned()
         };
         match kind {
             Kind::Rust => {
                 for symbol in around() {
-                    let above = &lines[first_line(&lines, symbol.line)..symbol.line];
+                    let above = &lines[first_line(lines, symbol.line)..symbol.line];
                     match (symbol.kind, rust_test(above)) {
                         ("mod", _) => test.names.push(symbol.name),
                         ("fn", Some(cases)) if !test.one => {
@@ -184,8 +191,7 @@ impl Test {
                 }
             }
             Kind::Go => {
-                let mut around = around().into_iter();
-                if let Some(found) = around.find(|s| is_go_test(path, &lines, s)) {
+                if let Some(found) = around().find(|s| is_go_test(path, lines, s)) {
                     (test.names, test.one) = (vec![found.name], true);
                 }
             }
@@ -201,7 +207,7 @@ impl Test {
                     return None;
                 }
             }
-            Kind::Script => (test.names, test.one) = script_names(&lines, line),
+            Kind::Script => (test.names, test.one) = script_names(lines, line),
             // By their line.
             Kind::Elixir | Kind::Ruby => {}
         }

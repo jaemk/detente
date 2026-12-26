@@ -37,6 +37,8 @@ pub struct Results {
     summed: Tally,
     /// Of the tests named one by one since the last of those.
     counted: Tally,
+    /// Whether Go said that the tests of a package passed, which it does without their number.
+    package: bool,
     failures: Vec<Failure>,
     /// Pytest's headings over why a test failed, which come before its names.
     headings: Vec<(String, usize)>,
@@ -62,6 +64,11 @@ impl Results {
         tally
     }
 
+    /// Whether tests ran and passed.
+    pub fn any_passed(&self) -> bool {
+        self.package || self.tally().passed > 0
+    }
+
     /// The tests that failed, in the order the output names them.
     pub fn failures(&self) -> &[Failure] {
         &self.failures
@@ -75,6 +82,8 @@ impl Results {
             return;
         }
         let bare = line.trim();
+        let empty = ["[no test files]", "[no tests to run]"];
+        self.package |= line.starts_with("ok  \t") && !empty.iter().any(|end| line.ends_with(end));
         if let Some((name, end)) = cargo_test(line) {
             match end {
                 "ok" => self.counted.passed += 1,

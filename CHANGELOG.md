@@ -22,6 +22,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Run Test Here (`ctrl-shift-r`, `cmd-shift-r` on macOS) runs the test at the cursor, or those of its file,
   in a file or in a diff, as does a click on the mark beside a test's line. For `cargo test`,
   `cargo nextest`, Go, pytest, Jest, Vitest, `mix test`, and RSpec.
+- The mark beside a test's line is a tick once the test passed and a cross once it failed.
 - The settings tab finds settings by name, description, or key (`ctrl-f`, `cmd-f` on macOS), marks the
   ones the settings file changes, shows only those with Changed, and puts one back with Default.
 - Settings `wrap_lines` (whether files open with long lines wrapped) and `diff.all_files` (whether diffs
