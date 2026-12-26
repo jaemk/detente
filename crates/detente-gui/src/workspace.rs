@@ -5868,6 +5868,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &crate::FocusFileTree, window, cx| {
                 this.focus_file_tree(window, cx)
             }))
+            .on_action(crate::chrome::do_named)
             // A code view handles these itself.
             .on_action(cx.listener(|this, _: &crate::FindEverywhere, window, cx| {
                 this.find_anywhere(crate::code::Search::Text, window, cx)

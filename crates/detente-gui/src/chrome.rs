@@ -888,6 +888,62 @@ pub(crate) fn in_text(window: &gpui::Window) -> bool {
     window.context_stack().last().is_some_and(input)
 }
 
+/// The items of a right-click menu in a group: what each says and does.
+pub(crate) type Items = Vec<(&'static str, Box<dyn gpui::Action>)>;
+
+/// The right-click menu of `groups`, for what has the focus.
+pub(crate) fn menu_of(groups: Vec<Items>, window: &gpui::Window, cx: &App) -> NativeMenu {
+    let groups = groups.into_iter().map(|items| {
+        let enabled = items
+            .into_iter()
+            .map(|(label, action)| (label, true, action));
+        enabled.collect()
+    });
+    fill_menu(NativeMenu::new(), groups.collect(), window, cx)
+}
+
+/// Items of a menu: what each says, whether it is enabled, and what it does.
+pub(crate) type MaybeItems = Vec<(&'static str, bool, Box<dyn gpui::Action>)>;
+
+/// `menu` with `groups` of items. The kit shows the first key alone of an action's keys, so where
+/// there are more the item says them.
+pub(crate) fn fill_menu(
+    mut menu: NativeMenu,
+    groups: Vec<MaybeItems>,
+    window: &gpui::Window,
+    cx: &App,
+) -> NativeMenu {
+    let place = window.focused(cx);
+    for (i, items) in groups.into_iter().enumerate() {
+        if i > 0 {
+            menu = menu.separator();
+        }
+        for (label, enabled, action) in items {
+            let binding = (place.as_ref()).and_then(|place| {
+                window.highest_precedence_binding_for_action_in(action.as_ref(), place)
+            });
+            let chord = binding.filter(|binding| binding.keystrokes().len() > 1);
+            menu = match chord {
+                Some(chord) => {
+                    let label = format!("{label} ({})", crate::palette::binding_text(&chord, cx));
+                    let name = action.name();
+                    menu.menu_with_disabled(label, !enabled, Box::new(crate::DoNamed { name }))
+                }
+                None => menu.menu_with_disabled(label.to_owned(), !enabled, action),
+            };
+        }
+    }
+    menu
+}
+
+/// Does what an item of [`fill_menu`] that says its keys itself is for.
+pub(crate) fn do_named(named: &crate::DoNamed, window: &mut gpui::Window, cx: &mut App) {
+    match cx.build_action(named.name, None) {
+        Ok(action) => window.dispatch_action(action, cx),
+        Err(error) => log::warn!("{}: {error}", named.name),
+    }
+}
+
 /// `panel`, `width` wide, over the middle of `window`.
 pub(crate) fn over_window(
     panel: gpui::Stateful<gpui::Div>,
