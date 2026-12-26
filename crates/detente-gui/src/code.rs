@@ -292,6 +292,12 @@ const FIND_LIMIT: usize = 500;
 /// How long typing in a search everywhere waits before searching.
 const FIND_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
+/// The code views of every window, for one to know what the others have not saved.
+#[derive(Default)]
+struct Views(Vec<WeakEntity<CodeView>>);
+
+impl gpui::Global for Views {}
+
 /// The last search everywhere, which the next one starts with when nothing is selected.
 struct LastFind(String, Matching);
 
@@ -505,9 +511,9 @@ pub struct CodeView {
     find_error: Option<String>,
     /// The box holding what replaces it.
     pub replace_box: Entity<InputState>,
-    /// The code actions the picker lists, while it lists them, and the server offering them.
+    /// The code actions the picker lists, while it lists them, and what they were offered for.
     pub actions: Vec<detente_core::lsp::CodeAction>,
-    acting_with: Option<Arc<detente_core::lsp::Client>>,
+    offered: Option<refactor::Offered>,
     /// The marks of the job's log shown, when one is.
     log: Option<Rc<job_log::Marked>>,
     /// How many of the first choices are files whose path matched rather than lines.
@@ -743,10 +749,15 @@ impl CodeView {
             state
         });
         cx.observe(&editor, |_, _, cx| cx.notify()).detach();
-        // The server reads the shown file from disk again once the view is gone. A scratch
+        let this = cx.entity().downgrade();
+        let views = &mut cx.default_global::<Views>().0;
+        views.retain(|view| view.upgrade().is_some());
+        views.push(this);
+        // The server reads the view's files from disk again once the view is gone. A scratch
         // view never gave the server its file.
         cx.on_release(|this: &mut Self, cx| {
             this.release_pictures(cx);
+            this.drop_unsaved(cx);
             if !this.scratch
                 && this.unreadable.is_none()
                 && let Some(root) = this.server_root(cx)
@@ -851,7 +862,7 @@ impl CodeView {
             find_error: None,
             replace_box: replace::replace_box(window, cx),
             actions: Vec::new(),
-            acting_with: None,
+            offered: None,
             log: None,
             name_matches: 0,
             found_query: String::new(),
@@ -2291,9 +2302,10 @@ impl CodeView {
                 continue;
             };
             let text = keep_crlf(saved, edited.clone());
-            match self.write_file(&path, saved, &text, None, cx) {
+            match self.write_file(&path, saved, &text, None) {
                 Ok(()) => {
                     self.unsaved.remove(&path);
+                    crate::lsp::saved(self.repo.root(), &path, &text, true, cx);
                 }
                 Err(error) => refuse(&path, error),
             }
@@ -2320,7 +2332,8 @@ impl CodeView {
         let text = keep_crlf(&self.saved, typed.clone());
         let path = self.shown.borrow().clone();
         let saved = self.saved.clone();
-        self.write_file(&path, &saved, &text, overwrite, cx)?;
+        self.write_file(&path, &saved, &text, overwrite)?;
+        crate::lsp::saved(self.repo.root(), &path, &text, false, cx);
         self.overwrite = None;
         self.gone = false;
         if crate::lsp::running(self.repo.root(), &path, cx).is_some() {
@@ -2342,7 +2355,6 @@ impl CodeView {
         saved: &str,
         text: &str,
         overwrite: Option<&[u8]>,
-        cx: &mut Context<Self>,
     ) -> Result<(), SaveError> {
         let file = self.repo.root().join(path);
         if let Ok(disk) = std::fs::read(&file)
@@ -2356,19 +2368,30 @@ impl CodeView {
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent).map_err(SaveError::Write)?;
         }
-        std::fs::write(&file, text).map_err(SaveError::Write)?;
-        // The server checks the saved file (NAVIGA-10).
-        if let Some(client) = crate::lsp::running(self.repo.root(), path, cx) {
-            let (text, path) = (text.to_string(), path.to_path_buf());
-            cx.background_spawn(async move {
-                let saved = client.sync(&path, &text).and_then(|()| client.saved(&path));
-                if let Err(error) = saved {
-                    log::debug!("language server: {error}");
-                }
-            })
-            .detach();
+        std::fs::write(&file, text).map_err(SaveError::Write)
+    }
+
+    /// Drops the unsaved edits of the files navigated away from.
+    pub(crate) fn drop_unsaved(&mut self, cx: &mut App) {
+        let root = self.repo.root().to_owned();
+        for (path, _) in self.unsaved.drain() {
+            crate::lsp::close(&root, &path, cx);
         }
-        Ok(())
+    }
+
+    /// Whether another view of the work tree, in any window, has unsaved edits of `path`.
+    fn unsaved_elsewhere(&self, path: &Path, cx: &Context<Self>) -> bool {
+        let this = cx.entity_id();
+        (cx.try_global::<Views>().into_iter())
+            .flat_map(|views| &views.0)
+            .filter(|view| view.entity_id() != this)
+            .filter_map(WeakEntity::upgrade)
+            .any(|view| {
+                let view = view.read(cx);
+                view.rev.is_none()
+                    && view.repo.root() == self.repo.root()
+                    && view.unsaved_in(path, cx).is_some()
+            })
     }
 
     /// Gives each lone `\n` of the editor's text, `typed`, its `\r`, as [`keep_crlf`] wrote the
@@ -2560,13 +2583,15 @@ impl CodeView {
                     self.release_pictures(cx);
                     let unread = self.unreadable.take().is_some();
                     let was = self.shown.replace(to.path.clone());
-                    // The server reads the file left from disk again: its unsaved edits are gone.
                     let root = self.server_root(cx);
                     if let Some(root) = root.as_ref().filter(|_| was != to.path || unread) {
-                        crate::lsp::showing(root, &to.path, cx);
+                        // One left with unsaved edits stayed open there.
+                        if !restored {
+                            crate::lsp::showing(root, &to.path, cx);
+                        }
                         // A file not shown was never given to the server.
                         if !unread {
-                            crate::lsp::close(root, &was, cx);
+                            self.leave_in_server(root, &was, cx);
                         }
                     }
                     self.vim_text_replaced();
@@ -2605,6 +2630,17 @@ impl CodeView {
             window.set_window_title(&self.title());
         }
         true
+    }
+
+    /// Leaves `path`, navigated away from, in its server: open with the text its unsaved edits
+    /// made, else closed, for the server to read it from disk again.
+    fn leave_in_server(&self, root: &Path, path: &Path, cx: &mut App) {
+        let Some((_, edited)) = self.unsaved.get(path) else {
+            return crate::lsp::close(root, path, cx);
+        };
+        if let Some(client) = crate::lsp::running(root, path, cx) {
+            crate::lsp::give(client, path.to_owned(), edited.clone(), cx);
+        }
     }
 
     /// Names `to`'s file, which `error` kept from being read as text, and reads its size and

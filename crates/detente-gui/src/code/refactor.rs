@@ -3,7 +3,9 @@
 //! from, else in the work tree's file, written.
 
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
 
 use detente_core::lsp::{Client, FileEdit};
 use detente_core::navigate::Location;
@@ -16,6 +18,28 @@ use gpui::{
 use lsp_types::TextEdit;
 
 use super::CodeView;
+
+/// What the code actions listed were offered for: they are made only while it is as it was.
+pub(super) struct Offered {
+    client: Arc<Client>,
+    /// The shown file and its text.
+    path: PathBuf,
+    text: String,
+    /// The other files they change, with the size and modification time of each.
+    others: Vec<(PathBuf, Option<(u64, SystemTime)>)>,
+}
+
+/// A file's text before and after the edits made to it.
+struct Made {
+    path: PathBuf,
+    before: String,
+    after: String,
+}
+
+/// Gives `client` the texts `edited`, of files that a view left with unsaved edits. Blocks.
+fn give_all(client: &Client, edited: &[(PathBuf, String)]) -> Result<(), String> {
+    (edited.iter()).try_for_each(|(path, text)| client.sync(path, text))
+}
 
 impl CodeView {
     /// Opens the box to type a new name for the cursor's symbol in (`Rename`), holding its
@@ -89,7 +113,7 @@ impl CodeView {
     /// False when they change nothing.
     fn apply_format(
         &mut self,
-        client: &Client,
+        client: &Arc<Client>,
         path: PathBuf,
         edits: Vec<TextEdit>,
         window: &mut Window,
@@ -152,8 +176,10 @@ impl CodeView {
             return;
         }
         let asked = (client.clone(), path.clone(), text.clone());
+        let left = self.left_edited(&client, cx);
         let found = cx.background_spawn(async move {
             let (client, path, text) = asked;
+            give_all(&client, &left)?;
             client.rename(&path, &text, offset, &name, crate::lsp::WAIT)
         });
         self.status = "renaming...".into();
@@ -180,8 +206,19 @@ impl CodeView {
     }
 
     /// Whether the view shows `path` holding `text`, as it did when a server was asked.
-    fn still_shows(&self, path: &std::path::Path, text: &str, cx: &Context<Self>) -> bool {
+    fn still_shows(&self, path: &Path, text: &str, cx: &Context<Self>) -> bool {
         *self.shown.borrow() == path && *self.editor.read(cx).text() == text
+    }
+
+    /// The files of `client`'s navigated away from with unsaved edits, and their texts.
+    fn left_edited(&self, client: &Arc<Client>, cx: &Context<Self>) -> Vec<(PathBuf, String)> {
+        (self.unsaved.iter())
+            .filter(|(path, _)| {
+                crate::lsp::running(self.repo.root(), path, cx)
+                    .is_some_and(|running| Arc::ptr_eq(&running, client))
+            })
+            .map(|(path, (_, edited))| (path.clone(), edited.clone()))
+            .collect()
     }
 
     /// The rename box by the name it is for, while it is open.
@@ -244,8 +281,10 @@ impl CodeView {
         };
         let range = self.editor.read(cx).selected_range();
         let asked = (client.clone(), path.clone(), text.clone());
+        let left = self.left_edited(&client, cx);
         let found = cx.background_spawn(async move {
             let (client, path, text) = asked;
+            give_all(&client, &left)?;
             client.code_actions(&path, &text, range, crate::lsp::WAIT)
         });
         let cursor = self.editor.read(cx).cursor_position();
@@ -271,8 +310,17 @@ impl CodeView {
                         this.found_query.clear();
                         let titles = actions.iter().map(|a| a.title.clone()).collect();
                         this.list(vec![at.clone(); actions.len()], Some(titles), cx);
+                        let others = (actions.iter().flat_map(|action| &action.edits))
+                            .filter(|file| file.path != path)
+                            .map(|file| (file.path.clone(), this.disk_stamp_of(&file.path)))
+                            .collect();
                         this.actions = actions;
-                        this.acting_with = Some(client);
+                        this.offered = Some(Offered {
+                            client,
+                            path,
+                            text,
+                            others,
+                        });
                         this.lay_choices(cx);
                         this.status = match this.actions.len() {
                             1 => "1 code action".into(),
@@ -289,8 +337,8 @@ impl CodeView {
         .detach();
     }
 
-    /// Makes the edits of code action `ix` of those listed, closing the picker. False when
-    /// the picker lists no code actions.
+    /// Makes the edits of code action `ix` of those listed, closing the picker, unless the files
+    /// changed since. False when the picker lists no code actions.
     pub(super) fn take_action(
         &mut self,
         ix: usize,
@@ -301,14 +349,19 @@ impl CodeView {
             return false;
         }
         let actions = std::mem::take(&mut self.actions);
-        let client = self.acting_with.take();
+        let offered = self.offered.take();
         self.clear_choices();
-        let (Some(action), Some(client)) = (actions.get(ix), client) else {
+        let (Some(action), Some(offered)) = (actions.get(ix), offered) else {
             return true;
         };
-        self.status = match self.apply_file_edits(&client, &action.edits, window, cx) {
-            Ok(_) => action.title.clone(),
-            Err(error) => error,
+        let unchanged = self.still_shows(&offered.path, &offered.text, cx)
+            && (offered.others.iter()).all(|(path, stamp)| self.disk_stamp_of(path) == *stamp);
+        self.status = match unchanged {
+            true => match self.apply_file_edits(&offered.client, &action.edits, window, cx) {
+                Ok(_) => action.title.clone(),
+                Err(error) => error,
+            },
+            false => "the files changed meanwhile; ask for code actions again".into(),
         };
         self.editor.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
@@ -320,42 +373,73 @@ impl CodeView {
     /// Nothing is changed when one cannot be made.
     pub(crate) fn apply_file_edits(
         &mut self,
-        client: &Client,
+        client: &Arc<Client>,
         files: &[FileEdit],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(usize, usize), String> {
         let shown = self.shown.borrow().clone();
-        let root = self.repo.root().to_owned();
-        let mut made: Vec<(PathBuf, String)> = Vec::new();
+        let mut made = Vec::new();
         for file in files.iter().filter(|f| !f.edits.is_empty()) {
-            let text = match (file.path == shown, self.unsaved.get(&file.path)) {
-                (true, _) => self.editor.read(cx).text().to_string(),
-                (false, Some((_, edited))) => edited.clone(),
-                (false, None) => std::fs::read_to_string(root.join(&file.path))
-                    .map_err(|e| format!("could not read {}: {e}", file.path.display()))?,
-            };
-            made.push((file.path.clone(), client.apply(&text, &file.edits)?));
+            let before = self.text_given(client, &file.path, cx)?;
+            made.push(Made {
+                path: file.path.clone(),
+                after: client.apply(&before, &file.edits)?,
+                before,
+            });
         }
-        for (path, text) in &made {
+        let on_disk = |path: &Path| *path != *shown && !self.unsaved.contains_key(path);
+        let written: Vec<&Made> = made.iter().filter(|m| on_disk(&m.path)).collect();
+        write_files(self.repo.root(), &written)?;
+        for Made {
+            path,
+            before,
+            after,
+        } in &made
+        {
             if *path == shown {
-                let before = self.editor.read(cx).text().to_string();
                 let edits = files.iter().find(|f| f.path == *path);
                 let moves = edits
-                    .and_then(|f| client.byte_edits(&before, &f.edits).ok())
+                    .and_then(|f| client.byte_edits(before, &f.edits).ok())
                     .unwrap_or_default();
                 let moves: Vec<(Range<usize>, usize)> =
                     moves.into_iter().map(|(r, with)| (r, with.len())).collect();
-                self.replace_changed(&before, text, &moves, window, cx);
-            } else if let Some((_, edited)) = self.unsaved.get_mut(path) {
-                edited.clone_from(text);
-            } else {
-                std::fs::write(root.join(path), text)
-                    .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+                self.replace_changed(before, after, &moves, window, cx);
+                continue;
+            }
+            if let Some((_, edited)) = self.unsaved.get_mut(path) {
+                edited.clone_from(after);
+            }
+            // The server reads no file it has open from disk.
+            if client.is_open(path) {
+                crate::lsp::give(client.clone(), path.clone(), after.clone(), cx);
             }
         }
         let edits = files.iter().map(|f| f.edits.len()).sum();
         Ok((edits, made.len()))
+    }
+
+    /// The text of `path` that the edits `client` answered with are made to. An error when they
+    /// may be of another text: another view has unsaved edits of the file, or the file changed.
+    fn text_given(
+        &self,
+        client: &Arc<Client>,
+        path: &Path,
+        cx: &Context<Self>,
+    ) -> Result<String, String> {
+        let text = match self.unsaved.get(path) {
+            _ if *self.shown.borrow() == path => self.editor.read(cx).text().to_string(),
+            Some((_, edited)) => edited.clone(),
+            None if self.unsaved_elsewhere(path, cx) => return Err(crate::files::unsaved(path)),
+            None => std::fs::read_to_string(self.repo.root().join(path))
+                .map_err(|e| format!("could not read {}: {e}", path.display()))?,
+        };
+        if client.is_open(path) && !client.holds(path, &text) {
+            // For it to be asked again.
+            crate::lsp::give(client.clone(), path.to_owned(), text, cx);
+            return Err(format!("{} changed meanwhile; try again", path.display()));
+        }
+        Ok(text)
     }
 
     /// Replaces the shown text `before` with `after` as one edit, over the bytes between
@@ -379,6 +463,22 @@ impl CodeView {
             state.set_selected_range_with_direction(cursor..cursor, false, cx);
         });
     }
+}
+
+/// Writes `files` in the work tree at `root`. When one cannot be written, those before it are put
+/// back as they were.
+fn write_files(root: &Path, files: &[&Made]) -> Result<(), String> {
+    for (i, file) in files.iter().enumerate() {
+        if let Err(error) = std::fs::write(root.join(&file.path), &file.after) {
+            for file in &files[..=i] {
+                if let Err(error) = std::fs::write(root.join(&file.path), &file.before) {
+                    log::warn!("could not put {} back: {error}", file.path.display());
+                }
+            }
+            return Err(format!("could not write {}: {error}", file.path.display()));
+        }
+    }
+    Ok(())
 }
 
 /// The bytes of `before` that differ from `after`, between what both start and end with,
@@ -443,6 +543,24 @@ mod tests {
         assert_eq!(changed_span("same", "same"), (4..4, ""));
         assert_eq!(changed_span("aéb", "aèb"), (1..3, "è"), "whole characters");
         assert_eq!(changed_span("ab", "aab"), (1..1, "a"));
+    }
+
+    #[test]
+    fn files_written_are_put_back_when_another_cannot_be() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.rs"), "a\n").unwrap();
+        std::fs::create_dir(dir.path().join("b.rs")).unwrap();
+        let made = ["a.rs", "b.rs"].map(|path| Made {
+            path: path.into(),
+            before: "a\n".into(),
+            after: "b\n".into(),
+        });
+        let error = write_files(dir.path(), &[&made[0], &made[1]]).unwrap_err();
+        assert!(error.starts_with("could not write b.rs"), "{error}");
+        let text = || std::fs::read_to_string(dir.path().join("a.rs")).unwrap();
+        assert_eq!(text(), "a\n");
+        write_files(dir.path(), &[&made[0]]).unwrap();
+        assert_eq!(text(), "b\n");
     }
 
     #[test]

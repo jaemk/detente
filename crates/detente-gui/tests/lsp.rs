@@ -1,6 +1,7 @@
 //! Language servers in the code view, with a fake server in the test's process (ARCH-4,
 //! NAVIGA-1, NAVIGA-2, NAVIGA-7, NAVIGA-8, NAVIGA-10).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command as Std;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -356,6 +357,219 @@ fn renames_and_code_actions_edit_the_text_and_the_work_tree(cx: &mut TestAppCont
         assert!(!v.renaming);
         assert_eq!(v.status, "rename is for the work tree");
     });
+}
+
+/// The app's servers: fakes that rename `helper` to `assist` where `lib.rs` and `main.rs` have
+/// it, in the text of each that they were given, or for one not open the disk's. A code action
+/// does the same.
+fn renaming() -> Arc<Servers> {
+    let start = |_: &[String], root: &Path, _: &Value| {
+        let dir = root.to_owned();
+        let open: Mutex<HashMap<String, String>> = Mutex::default();
+        let (client, _) = fake::client(root, "utf-16", move |method, params| {
+            let mut open = open.lock().unwrap();
+            let document = &params["textDocument"];
+            let uri = document["uri"].as_str().unwrap_or_default().to_owned();
+            let given = |text: &Value| text.as_str().unwrap().to_owned();
+            match method {
+                "textDocument/didOpen" => {
+                    open.insert(uri, given(&document["text"]));
+                }
+                "textDocument/didChange" => {
+                    open.insert(uri, given(&params["contentChanges"][0]["text"]));
+                }
+                "textDocument/didClose" => {
+                    open.remove(&uri);
+                }
+                _ => {}
+            }
+            let edits = ["lib.rs", "main.rs"].map(|file| {
+                let uri = file_uri(&dir.join(file));
+                let disk = || std::fs::read_to_string(dir.join(file)).unwrap();
+                let text = open.get(&uri).cloned().unwrap_or_else(disk);
+                let edits: Vec<Value> = (text.lines().enumerate())
+                    .filter_map(|(line, text)| Some((line as u32, text.find("helper")? as u32)))
+                    .map(|(line, at)| text_edit(line, at, at + 6, "assist"))
+                    .collect();
+                (uri, json!(edits))
+            });
+            let edit = json!({"changes": serde_json::Map::from_iter(edits)});
+            match method {
+                "textDocument/rename" => Some(edit),
+                "textDocument/codeAction" => {
+                    Some(json!([{"title": "Rename to assist", "edit": edit}]))
+                }
+                _ => Some(Value::Null),
+            }
+        })?;
+        Ok(client)
+    };
+    Arc::new(Servers::with_starter(Lsp::default(), Box::new(start)))
+}
+
+fn text_of(view: &Entity<CodeView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |v, cx| v.editor.read(cx).text().to_string())
+}
+
+/// Types `text` at the start of the shown file.
+fn add_above(view: &Entity<CodeView>, text: &'static str, cx: &mut VisualTestContext) {
+    view.update_in(cx, |v, window, cx| {
+        let focused = window.focused(cx);
+        v.editor.update(cx, |state, cx| {
+            state.set_cursor_position(gpui::component::input::Position::new(0, 0), window, cx);
+            state.replace(text, window, cx);
+        });
+        // Moving the cursor takes the keys.
+        if let Some(focused) = focused {
+            window.focus(&focused, cx);
+        }
+    });
+    cx.run_until_parked();
+}
+
+/// Renames `helper`, on the second line of the shown `main.rs`, to `assist`.
+fn rename_helper(view: &Entity<CodeView>, cx: &mut VisualTestContext) {
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("main.rs", 1, 6), window, cx)
+    });
+    cx.simulate_keystrokes("f2");
+    cx.simulate_input("assist");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_rename_edits_the_unsaved_text_of_a_file_left(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let servers = renaming();
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    let disk = || std::fs::read_to_string(root.join("lib.rs")).unwrap();
+
+    // lib.rs, left with a line typed above what is renamed, stays open in the server as it is.
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("lib.rs", 0, 0), window, cx)
+    });
+    add_above(&view, "// added\n", cx);
+    rename_helper(&view, cx);
+    let lib = Path::new("lib.rs");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "renamed 2 places in 2 files");
+        assert_eq!(v.unsaved[lib].1, "// added\npub fn assist() {}\n");
+    });
+    assert_eq!(text_of(&view, cx), "fn main() {\n    assist();\n}\n");
+    assert_eq!(disk(), "pub fn helper() {}\n", "not written");
+    assert!(client.holds(lib, "// added\npub fn assist() {}\n"));
+
+    // Saved, it is closed there.
+    view.update_in(cx, |v, window, cx| v.save_all(window, cx).unwrap());
+    cx.run_until_parked();
+    assert_eq!(disk(), "// added\npub fn assist() {}\n");
+    assert!(!client.is_open(lib));
+    assert!(client.is_open(Path::new("main.rs")));
+}
+
+#[gpui::test]
+fn a_rename_leaves_a_file_unsaved_in_another_view(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let servers = renaming();
+    let (a, cx) = open(cx, &servers, repo.clone(), None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let opening = cx.update(|_, cx| code::open(repo, None, at("lib.rs", 0, 0), cx));
+    let (handle, b) = cx
+        .foreground_executor()
+        .block_test(opening)
+        .expect("open a window");
+    let bcx = VisualTestContext::from_window(handle, cx).into_mut();
+    bcx.run_until_parked();
+    add_above(&b, "// added\n", bcx);
+    let disk = || std::fs::read_to_string(root.join("lib.rs")).unwrap();
+
+    rename_helper(&a, cx);
+    a.read_with(cx, |v, _| {
+        assert_eq!(v.status, "lib.rs has unsaved edits: save it first");
+    });
+    assert_eq!(text_of(&a, cx), "fn main() {\n    helper();\n}\n");
+    assert_eq!(disk(), "pub fn helper() {}\n");
+
+    // Once saved it is renamed in too, and again after that: the server is given what is written.
+    b.update_in(bcx, |v, window, cx| v.save(window, cx));
+    bcx.run_until_parked();
+    rename_helper(&a, cx);
+    a.read_with(cx, |v, _| {
+        assert_eq!(v.status, "renamed 2 places in 2 files")
+    });
+    assert_eq!(disk(), "// added\npub fn assist() {}\n");
+    let client = servers.running(&root, Path::new("lib.rs")).unwrap();
+    assert!(client.holds(Path::new("lib.rs"), &disk()));
+}
+
+#[gpui::test]
+fn a_rename_leaves_a_file_the_server_has_another_text_of(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let servers = renaming();
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    let lib = Path::new("lib.rs");
+    client.sync(lib, "pub fn helper() {}\n").unwrap();
+    std::fs::write(root.join(lib), "// added\npub fn helper() {}\n").unwrap();
+    let disk = || std::fs::read_to_string(root.join(lib)).unwrap();
+
+    rename_helper(&view, cx);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "lib.rs changed meanwhile; try again")
+    });
+    assert_eq!(disk(), "// added\npub fn helper() {}\n");
+    rename_helper(&view, cx);
+    assert_eq!(disk(), "// added\npub fn assist() {}\n");
+}
+
+#[gpui::test]
+fn a_code_action_is_made_only_in_the_text_it_was_offered_for(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let servers = renaming();
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let disk = || std::fs::read_to_string(root.join("lib.rs")).unwrap();
+    let offer = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| v.code_actions_start(window, cx));
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert_eq!(v.previews, ["Rename to assist"]));
+    };
+    let refused = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.status,
+                "the files changed meanwhile; ask for code actions again"
+            );
+            assert!(v.actions.is_empty() && v.choices.is_empty());
+        });
+    };
+
+    // The shown text changes while they are listed, then the other file.
+    offer(cx);
+    add_above(&view, "// added\n", cx);
+    refused(cx);
+    offer(cx);
+    std::fs::write(root.join("lib.rs"), "// more\npub fn helper() {}\n").unwrap();
+    refused(cx);
+    let main = "// added\nfn main() {\n    helper();\n}\n";
+    assert_eq!(text_of(&view, cx), main);
+    assert_eq!(disk(), "// more\npub fn helper() {}\n");
+
+    offer(cx);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(text_of(&view, cx), main.replace("helper", "assist"));
+    assert_eq!(disk(), "// more\npub fn assist() {}\n");
 }
 
 #[gpui::test]
@@ -822,9 +1036,13 @@ fn two_views_of_a_file_share_its_server_document(cx: &mut TestAppContext) {
     poll(cx, &client, 2);
     assert_eq!(b.read_with(bcx, |v, cx| v.problem_counts(cx)), (1, 0));
     assert_eq!(a.read_with(cx, |v, cx| v.problem_counts(cx)), (0, 0));
+    let a_text = text_of(&a, cx);
 
-    // One leaving the file keeps it open in the server for the other.
+    // One leaving the file, with nothing unsaved in it, keeps it open in the server for the other.
     b.update_in(bcx, |v, window, cx| {
+        let saved = a_text.clone();
+        v.editor
+            .update(cx, |state, cx| state.set_value(saved, window, cx));
         v.navigate(at("lib.rs", 0, 0), window, cx)
     });
     bcx.run_until_parked();

@@ -374,7 +374,7 @@ impl Workspace {
 
 impl CodeView {
     /// A file at or in `path` with unsaved edits, shown here or navigated away from.
-    fn unsaved_in(&self, path: &Path, cx: &gpui::App) -> Option<PathBuf> {
+    pub(crate) fn unsaved_in(&self, path: &Path, cx: &gpui::App) -> Option<PathBuf> {
         let shown = (self.modified(cx)).then_some(&self.location.path);
         (shown.into_iter().chain(self.unsaved.keys()))
             .find(|file| file.starts_with(path))
