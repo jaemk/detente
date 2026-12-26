@@ -97,7 +97,9 @@ with git's progress and a Cancel in the activity indicator (WORKSP-15), which en
 pull's `git fetch`, `ssh`, a hook), as ctrl-c does: an interrupt, for a hook to clean up after, then after 5 s
 a request to end, and 2 s later a kill (`git.rs`, `end`). What git or a hook said by then is said after
 "cancelled". A pull that merges or rebases what it fetched is left to finish then
-(`Repo::git_pull`), and one that fails is taken back only when it had begun to. What each did shows in
+(`Repo::git_pull`), and one that fails is taken back only when it had begun to. None is begun while a merge,
+rebase, or other operation is in progress: its conflicts are shown, or it is named. Git is waited for, not
+what a hook leaves running in the background (`git.rs`, `Printed`). What each did shows in
 the notice bar, a failure until it is dismissed or other git work begins. In the file tree's header, also when it
 lists what changed, the count of commits the branch is ahead of its upstream is a button that pushes, and the
 count behind one that pulls. An up arrow without a count

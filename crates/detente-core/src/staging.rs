@@ -807,7 +807,7 @@ impl Repo {
         let now = self.head_id();
         match done {
             Ok(_) => now.ok_or_else(|| "git said it committed, and HEAD has no commit".into()),
-            Err(e) if e.message.lines().next() == Some(CANCELLED) => match now {
+            Err(e) if e.cancelled() => match now {
                 // It was made: a hook that runs after it was ended.
                 Some(now) if before.as_ref() != Some(&now) => Ok(now),
                 _ => Err(e.message.replacen(CANCELLED, "the commit was cancelled", 1)),

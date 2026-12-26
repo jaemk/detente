@@ -159,7 +159,7 @@ fn clone_from(urls: &[String], to: &Path, is: impl Fn(&Repo) -> bool) -> Result<
                 std::fs::rename(&into, to).map_err(failed)?;
                 return Repo::discover(to).map_err(|e| e.to_string());
             }
-            Err(error) if error.message == crate::wait::CANCELLED => return Err(error.message),
+            Err(error) if error.cancelled() => return Err(crate::wait::CANCELLED.into()),
             Err(error) => errors.push(format!("{url}: {}", error.message)),
         }
     }

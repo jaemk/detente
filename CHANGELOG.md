@@ -411,6 +411,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Cancel ends git as ctrl-c does, so that a hook can clean up after itself, and shows what the hook said. It
   killed them.
 - Cancel ends the wait it is beside. It ended every slow one, and a newer wait took its place over it.
+- A commit, push, or merge ends once git does. One whose hook leaves something running in the background (e.g. an
+  index of tags being made) lasted until that ended too.
 - A `git` or `ssh` that wants a passphrase asks in its window, or fails saying to run `ssh-add`, also when
   detente was started from a terminal. It asked in the terminal, unseen, and the push or fetch went on waiting.
 - Toggle Comment keeps the blanks at the end of a line it uncomments.
