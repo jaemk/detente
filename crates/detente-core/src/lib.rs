@@ -57,6 +57,8 @@ pub mod results;
 pub mod runs;
 pub mod saved;
 pub mod settings;
+#[cfg(unix)]
+pub mod shell_env;
 pub mod since;
 pub mod staging;
 pub mod stand_in;

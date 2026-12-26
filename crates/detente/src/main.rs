@@ -278,6 +278,10 @@ enum Command {
     /// Run the app with no window, serving `detente open` and agents.
     #[command(hide = true)]
     Serve,
+    /// Write the environment, for the app to have the one the user's shell gives.
+    #[cfg(unix)]
+    #[command(hide = true, name = detente_core::shell_env::COMMAND)]
+    ShellEnv,
     /// Send one command to the app as JSON, e.g. `{"command":"get_layout"}`, and print its
     /// outcome as JSON. For scripts and the acceptance suite.
     #[command(hide = true)]
@@ -919,6 +923,13 @@ fn main() -> ExitCode {
             }
         }
         Some(Command::Serve) => serve(),
+        #[cfg(unix)]
+        Some(Command::ShellEnv) => {
+            match detente_core::shell_env::write(&mut std::io::stdout().lock()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::from(2),
+            }
+        }
         Some(Command::Completions { shell }) => {
             let mut cli = <Cli as clap::CommandFactory>::command();
             clap_complete::generate(shell, &mut cli, "detente", &mut std::io::stdout());
@@ -2208,8 +2219,33 @@ fn start_app(_log: &std::path::Path) -> std::io::Result<std::process::Child> {
     ))
 }
 
+/// Before windows are opened here: refuses without a display to open them on, and starts over with
+/// the environment of the user's shell when no shell started this (CLI-17).
+#[cfg(feature = "gui")]
+fn before_windows() -> Result<(), ExitCode> {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    if ["WAYLAND_DISPLAY", "DISPLAY"]
+        .iter()
+        .all(|name| std::env::var_os(name).is_none_or(|value| value.is_empty()))
+    {
+        eprintln!(
+            "error: no display to open a window on: neither WAYLAND_DISPLAY nor DISPLAY is set"
+        );
+        return Err(ExitCode::from(2));
+    }
+    #[cfg(unix)]
+    if let Err(error) = detente_core::shell_env::take() {
+        // Programs outside the short `PATH` are not found then, which each says itself.
+        eprintln!("warning: {error}");
+    }
+    Ok(())
+}
+
 #[cfg(feature = "gui")]
 fn serve() -> ExitCode {
+    if let Err(code) = before_windows() {
+        return code;
+    }
     match detente_gui::serve() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -2275,6 +2311,9 @@ fn open_gui(path: Option<PathBuf>) -> ExitCode {
                 ExitCode::from(2)
             }
         };
+    }
+    if let Err(code) = before_windows() {
+        return code;
     }
     detente_gui::run(path.as_deref());
     ExitCode::SUCCESS

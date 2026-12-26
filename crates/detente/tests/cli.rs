@@ -265,3 +265,71 @@ fn install_desktop_writes_an_entry_that_runs_this_binary() {
     assert!(!entry.exists() && !icon.exists());
     run(&["--remove"]).stdout("");
 }
+
+/// What the app reads through the user's shell (CLI-17).
+#[cfg(unix)]
+#[test]
+fn the_environment_is_written_between_marks() {
+    let out = detente()
+        .arg("shell-env")
+        .env_clear()
+        .envs([("A", "1=2"), ("B", "two\nlines")])
+        .assert()
+        .success();
+    let written = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    let vars = (written.strip_prefix("\0detente-env\0"))
+        .and_then(|vars| vars.strip_suffix("\0detente-env\0"))
+        .unwrap();
+    // macOS gives every program one of its own.
+    let own = |var: &&str| !var.starts_with("__CF_USER_TEXT_ENCODING=");
+    let mut vars: Vec<&str> = vars.split_terminator('\0').filter(own).collect();
+    vars.sort_unstable();
+    assert_eq!(vars, ["A=1=2", "B=two\nlines"]);
+}
+
+#[cfg(all(target_os = "linux", feature = "gui"))]
+#[test]
+fn without_a_display_no_window_is_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    for args in [&["serve"][..], &[]] {
+        detente()
+            .args(args)
+            .current_dir(dir.path())
+            .env("DETENTE_SOCKET", dir.path().join("detente.sock"))
+            .env_remove("WAYLAND_DISPLAY")
+            .env("DISPLAY", "")
+            .assert()
+            .code(2)
+            .stderr(predicate::str::starts_with("error: no display to open"));
+    }
+}
+
+/// Started as from a desktop menu, without `TERM`: this shell's startup files have no display, so
+/// what is said tells whose environment was used.
+#[cfg(all(target_os = "linux", feature = "gui"))]
+#[test]
+fn the_app_has_the_environment_of_the_user_s_shell() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (shell, asked) = (dir.path().join("shell"), dir.path().join("asked"));
+    let text = format!(
+        "#!/bin/sh\necho \"$1 $2 $3\" >>'{}'\nexport DISPLAY=\neval \"$4\"\n",
+        asked.display()
+    );
+    std::fs::write(&shell, text).unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    detente()
+        .arg("serve")
+        .env("DETENTE_SOCKET", dir.path().join("detente.sock"))
+        .env("SHELL", &shell)
+        .env("DISPLAY", ":nowhere")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DETENTE_SHELL_ENV")
+        .env_remove("TERM")
+        .assert()
+        .code(2)
+        .stderr(predicate::str::starts_with("error: no display to open"));
+    let asked = std::fs::read_to_string(asked).unwrap();
+    assert_eq!(asked, "-l -i -c\n", "once");
+}
