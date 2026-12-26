@@ -74,6 +74,14 @@ pub enum Started {
     StashConflicts(String),
     /// It is not begun: changes that are not committed are in the way.
     WouldLose,
+    /// A pull is not begun: `branch` has `ours` and its `upstream` has `theirs`, commits the other
+    /// does not have, and nothing says how to join them ([`crate::remotes::Join`]).
+    Apart {
+        branch: String,
+        upstream: String,
+        ours: usize,
+        theirs: usize,
+    },
 }
 
 /// What is said of [`Started::StashConflicts`], after what was done.

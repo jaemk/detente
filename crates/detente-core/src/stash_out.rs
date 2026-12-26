@@ -38,7 +38,11 @@ impl Repo {
         let index = self.git(&["write-tree"]).map(text);
         match self.git(&[&["stash", "apply", "--quiet"], args, &[oid]].concat()) {
             Ok(_) => Ok(false),
-            Err(error) if !self.has_unmerged() => Err(error),
+            Err(error) if !self.has_unmerged() => {
+                // git leaves the untracked files it brought, which would be in the way of a retry.
+                let _ = self.delete_untracked_of(oid);
+                Err(error)
+            }
             Err(_) => {
                 if let (Ok(index), Some(head)) = (index, self.head_id()) {
                     // Without it, what conflicts is still there to resolve.

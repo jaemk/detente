@@ -276,8 +276,11 @@ mod tests {
         let (_dir, d, first) = repo();
         let repo = Repo::at(&d);
         let (folder, _) = repo.check_out_beside("fix", &first).unwrap();
-        let in_folder = Ok(Deleted::InFolder(folder.clone()));
-        assert_eq!(repo.delete_branch("fix", true), in_folder);
+        let in_folder = |alone| Ok(Deleted::InFolder(folder.clone(), alone));
+        assert_eq!(repo.delete_branch("fix", true), in_folder(0));
+        git(&folder, &["commit", "-q", "--allow-empty", "-m", "alone"]);
+        assert_eq!(repo.delete_branch("fix", false), in_folder(1));
+        git(&folder, &["reset", "-q", "--hard", "HEAD^"]);
         std::fs::write(folder.join("built"), "").unwrap();
         std::fs::write(folder.join("new"), "").unwrap();
         let kept = repo.remove_folder(&folder).unwrap_err();

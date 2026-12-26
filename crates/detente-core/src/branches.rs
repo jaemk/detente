@@ -52,8 +52,9 @@ pub enum Deleted {
     Done(String),
     /// It is not: this many of its commits are on no other branch.
     Unmerged(usize),
-    /// It is not: it is checked out in this folder, which [`Repo::remove_folder`] removes.
-    InFolder(PathBuf),
+    /// It is not: it is checked out in this folder, which [`Repo::remove_folder`] removes, and
+    /// this many of its commits are on no other branch.
+    InFolder(PathBuf, usize),
 }
 
 /// What moving a branch to another commit leaves behind ([`Repo::left_by`]).
@@ -85,6 +86,16 @@ pub enum Applied {
 
 fn text(out: Vec<u8>) -> String {
     String::from_utf8_lossy(&out).trim_end().to_owned()
+}
+
+/// ` in a.rs and 2 more`, for the files git lists in `message`, each after a tab.
+fn in_files(message: &str) -> String {
+    let mut files = message.lines().filter_map(|line| line.strip_prefix('\t'));
+    match (files.next(), files.count()) {
+        (None, _) => String::new(),
+        (Some(file), 0) => format!(" in {file}"),
+        (Some(file), more) => format!(" in {file} and {more} more"),
+    }
 }
 
 fn plain(error: Error) -> String {
@@ -243,21 +254,8 @@ impl Repo {
     /// is deleted only with `force`, and one with a folder of its own only once that is gone.
     pub fn delete_branch(&self, name: &str, force: bool) -> Result<Deleted, String> {
         let failed = |e: Error| format!("could not delete {name}: {}", plain(e));
-        if let Some(folder) = self.folder_of(name) {
-            return Ok(Deleted::InFolder(folder));
-        }
         let full = format!("refs/heads/{name}");
-        let at = text(
-            self.git(&[
-                "rev-parse",
-                "--short",
-                "--verify",
-                "--end-of-options",
-                &full,
-            ])
-            .map_err(failed)?,
-        );
-        if !force {
+        let alone = || {
             // Not a stash made on it, which `--all` would count.
             let exclude = format!("--exclude={name}");
             let args = [
@@ -272,7 +270,23 @@ impl Repo {
                 "HEAD",
             ];
             let alone = text(self.git(&args).map_err(failed)?);
-            let alone = alone.parse().unwrap_or(0);
+            Ok::<usize, String>(alone.parse().unwrap_or(0))
+        };
+        if let Some(folder) = self.folder_of(name) {
+            return Ok(Deleted::InFolder(folder, alone()?));
+        }
+        let at = text(
+            self.git(&[
+                "rev-parse",
+                "--short",
+                "--verify",
+                "--end-of-options",
+                &full,
+            ])
+            .map_err(failed)?,
+        );
+        if !force {
+            let alone = alone()?;
             if alone > 0 {
                 return Ok(Deleted::Unmerged(alone));
             }
@@ -450,6 +464,12 @@ impl Repo {
         match self.apply_keeping(&[], oid) {
             Ok(false) => {}
             Ok(true) => return Ok(Applied::Conflicts),
+            Err(error) if error.of_changes_in_the_way() => {
+                return failed(&format!(
+                    "your changes{} are in its way: commit, stash, or discard them first",
+                    in_files(&error.message)
+                ));
+            }
             Err(error) => return failed(&plain(error)),
         }
         if drop {
@@ -707,6 +727,9 @@ mod tests {
         let oids = |all: &[Stash]| all.iter().map(|s| s.oid.clone()).collect::<Vec<_>>();
         assert_eq!(oids(&left), oids(&all[..1]));
         assert!(repo.drop_stash(&all[1].oid).is_err());
+        let refused = "could not apply the stash: your changes in a are in its way: commit, stash, \
+             or discard them first";
+        assert_eq!(repo.apply_stash(&all[0].oid, true), Err(refused.into()));
         git(d, &["checkout", "-q", "."]);
         assert_eq!(
             repo.apply_stash(&all[0].oid, false),

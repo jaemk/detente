@@ -96,8 +96,9 @@ front (also of conflicts and of an issue) or the last one's when it is of none. 
 with git's progress and a Cancel in the activity indicator (WORKSP-15), which ends what git started too (a
 pull's `git fetch`, `ssh`, a hook). A pull that merges or rebases what it fetched is left to finish then
 (`Repo::git_pull`). What each did shows in
-the notice bar, a failure until it is dismissed. In the file tree's header, the count of commits the branch is ahead of its
-upstream is a button that pushes, and the count behind one that pulls. An up arrow without a count
+the notice bar, a failure until it is dismissed or other git work begins. In the file tree's header, also when it
+lists what changed, the count of commits the branch is ahead of its upstream is a button that pushes, and the
+count behind one that pulls. An up arrow without a count
 is for a branch with no upstream, or whose upstream is gone, which the push makes again. Fetch shows that:
 it prunes the remote's branches that are gone there (`--prune`, not tags), unless `fetch.prune` or a remote's
 `prune` is set, or a remote is fetched into something other than `refs/remotes/`, as a mirror is.
@@ -105,8 +106,9 @@ it prunes the remote's branches that are gone there (`--prune`, not tags), unles
 - When every commit the branch is behind by was once its own, by its reflog, and it is ahead too
   (`Head::replaced`), it was amended, rebased, or reset since: one button is in the place of both, which is
   Push with Force. A branch that was only moved back can be pulled.
-- A pull is `git pull`, so it merges or rebases as configured. A branch with commits its upstream
-  does not have, with neither configured, is left as it is, saying how to choose. One that
+- A pull is `git pull`, so it merges or rebases as configured. For a branch with commits its upstream
+  does not have, with neither configured (`pull.ff=only` counts as neither), it asks which: Merge or
+  Rebase, saying how many commits each has and what to configure (`Started::Apart`, `Join`). One that
   conflicts opens the conflict view (GITOPS-6), also when only the changes git stashed for it do
   (GITOPS-5). With uncommitted changes in its way it offers to stash them (GITOPS-5). One that stops for
   another reason is taken back.
@@ -118,9 +120,12 @@ it prunes the remote's branches that are gone there (`--prune`, not tags), unles
   elsewhere (`gh pr checkout`), how far it is from the fork's is not known until it is fetched or pushed:
   the up arrow has no count. A branch made at a pull request's head with nothing set, as detente did
   before, is asked about before it becomes a new branch of the remote (`Pushed::OfPull`).
+- A push that is refused for what the remote has (`Pushed::Refused`) asks to do what it needs: Pull, for
+  commits the branch does not have; Push with Force, for those it had before it was amended, rebased, or
+  reset; Fetch, for a push with force over commits that were not seen here.
 - Push with Force asks first, naming the branch and the repository, and replaces only what was last seen
   here (`--force-with-lease=NAME:COMMIT`): it is refused when the remote has more. When it has commits the
-  branch never had, by its reflog (`Pushed::Replaces`), it says how many, names the first 5, and offers
+  branch never had, by its reflog (`Pushed::Replaces`), it says how many, names the first 5 with their authors, and offers
   Replace. The notice says the commit the remote's branch was at.
 - git never prompts. Missing credentials fail with what to run.
 
@@ -143,8 +148,9 @@ list in the palette (WORKSP-12):
   another branch, a remote's, a tag, or `HEAD` is deleted at once, saying the commit it was at. For
   one with commits of its own it asks, saying how many.
 - A branch checked out in another folder (`git worktree`, as REVIEW-8 makes) is listed with it. Switching
-  to it, here or in the commit graph, shows that folder in a window. Deleting it asks, then removes the folder first
-  (`Repo::remove_folder`), which is kept, as is the branch, when it has changes that are not committed.
+  to it, here or in the commit graph, shows that folder in a window. Deleting it asks once, naming the folder and
+  how many commits are lost with it, then removes the folder first (`Repo::remove_folder`), which is kept, as
+  is the branch, when it has changes that are not committed.
 
 In the commit graph (GITOPS-8), a commit's menu makes a tag there (`Repo::create_tag`, with no
 message) and deletes one there, saying what it was at (`Repo::delete_tag`), neither on a remote. Reset
@@ -257,7 +263,8 @@ asked twice in a row, puts the files the stash changed back as they were before 
 work tree, and deletes the untracked ones it brought unless they were changed since
 (`detente_core::stash_out`). What that needs is kept in the git directory when the stash is applied, and is
 used only until something is committed or the stash is dropped. None is applied while files are unmerged, nor one with an untracked
-file that is there again, which git would leave out: it is refused by name. A stash is known by its
+file that is there again, which git would leave out: it is refused by name. One that git refuses for changes
+in its way names their files, and the untracked files git had put back by then are taken away again. A stash is known by its
 commit, so one made or dropped meanwhile does not change which is meant.
 
 ## GITOPS-8 History

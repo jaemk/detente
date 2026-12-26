@@ -118,6 +118,21 @@ fn the_counts_beside_the_branch_pull_and_push(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("tree-pull").is_none());
     assert_eq!(std::fs::read_to_string(ours.join("a.rs")).unwrap(), "two\n");
 
+    // Beside the changed files too, where a commit is made.
+    git(&ours, &["commit", "-q", "--allow-empty", "-m", "ours"]);
+    std::fs::write(ours.join("a.rs"), "three\n").unwrap();
+    for action in [
+        &detente_gui::ShowChanges as &dyn gpui::Action,
+        &detente_gui::FetchBranch,
+    ] {
+        vcx.update(|window, cx| window.dispatch_action(action.boxed_clone(), cx));
+        vcx.run_until_parked();
+    }
+    assert!(vcx.debug_bounds("commit-box").is_some());
+    click(vcx, "tree-push");
+    assert_eq!(notice(vcx, &ws), "pushed 1 commit to origin/main");
+    assert!(vcx.debug_bounds("tree-push").is_none());
+
     // A branch on no remote can be pushed, and has an upstream from then on.
     git(&ours, &["switch", "-qc", "fix"]);
     vcx.dispatch_action(detente_gui::FetchBranch);
@@ -145,18 +160,17 @@ fn the_counts_beside_the_branch_pull_and_push(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_forced_push_is_asked_about(cx: &mut TestAppContext) {
     let (_dir, ours, _) = clones();
-    let (ws, vcx) = open(cx, &ours);
+    let (_ws, vcx) = open(cx, &ours);
     git(&ours, &["commit", "-q", "--amend", "-m", "better"]);
+    let there = || git(&ours, &["log", "-1", "--format=%s", "origin/main"]);
     vcx.dispatch_action(detente_gui::PushBranch);
     vcx.run_until_parked();
-    let refused = notice(vcx, &ws);
-    let why = "had before it was amended, rebased, or reset. Replace them with Push with Force";
-    assert!(refused.ends_with(why), "{refused}");
-    // What failed stays to be read.
-    vcx.executor().advance_clock(Duration::from_secs(60));
+    let (title, detail) = vcx.pending_prompt().expect("a question");
+    assert_eq!(title, "Replace what origin/main has?");
+    assert!(detail.ends_with("amended, rebased, or reset."), "{detail}");
+    vcx.simulate_prompt_answer("Cancel");
     vcx.run_until_parked();
-    assert_eq!(notice(vcx, &ws), refused);
-    let there = || git(&ours, &["log", "-1", "--format=%s", "origin/main"]);
+    assert_eq!(there(), "one");
 
     vcx.dispatch_action(detente_gui::ForcePush);
     vcx.run_until_parked();
@@ -175,6 +189,59 @@ fn a_forced_push_is_asked_about(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(there(), "better");
     assert!(vcx.debug_bounds("tree-force-push").is_none());
+}
+
+#[gpui::test]
+fn a_push_leads_to_the_pull_or_fetch_it_needs(cx: &mut TestAppContext) {
+    let (_dir, ours, theirs) = clones();
+    commit(&theirs, "theirs\n");
+    git(&theirs, &["push", "-q"]);
+    std::fs::write(ours.join("b.rs"), "b\n").unwrap();
+    git(&ours, &["add", "."]);
+    git(&ours, &["commit", "-qm", "ours"]);
+    git(&ours, &["config", "--unset", "pull.rebase"]);
+    git(&ours, &["config", "pull.ff", "only"]);
+    let (ws, vcx) = open(cx, &ours);
+    let asked = |vcx: &mut VisualTestContext, answer: &str| {
+        vcx.run_until_parked();
+        let (title, _) = vcx.pending_prompt().expect("a question");
+        vcx.simulate_prompt_answer(answer);
+        vcx.run_until_parked();
+        title
+    };
+    let log = |rev: &str| git(&ours, &["log", "--format=%s", rev]);
+
+    // With force it is not known what would be lost, and without there is something to pull.
+    vcx.dispatch_action(detente_gui::ForcePush);
+    assert_eq!(asked(vcx, "Push with Force"), "Push main with force?");
+    assert_eq!(asked(vcx, "Cancel"), "Fetch from origin/main first?");
+    assert_eq!(log("origin/main"), "one");
+    vcx.dispatch_action(detente_gui::PushBranch);
+    assert_eq!(asked(vcx, "Pull"), "Pull from origin/main first?");
+    assert_eq!(log("origin/main"), "theirs\none");
+    assert_eq!(log("main"), "ours\none");
+    assert_eq!(asked(vcx, "Rebase"), "Merge or rebase main?");
+    assert_eq!(log("main"), "ours\ntheirs\none");
+    vcx.dispatch_action(detente_gui::PushBranch);
+    vcx.run_until_parked();
+    assert_eq!(notice(vcx, &ws), "pushed 1 commit to origin/main");
+}
+
+#[gpui::test]
+fn what_failed_stays_until_something_is_begun_again(cx: &mut TestAppContext) {
+    let (_dir, ours, _) = clones();
+    git(&ours, &["branch", "--unset-upstream"]);
+    let (ws, vcx) = open(cx, &ours);
+    vcx.dispatch_action(detente_gui::PullBranch);
+    vcx.run_until_parked();
+    let refused = "could not pull: main has no upstream";
+    vcx.executor().advance_clock(Duration::from_secs(60));
+    vcx.run_until_parked();
+    assert_eq!(notice(vcx, &ws), refused);
+    vcx.dispatch_action(detente_gui::ForcePush);
+    vcx.run_until_parked();
+    assert!(vcx.pending_prompt().is_some());
+    assert_eq!(notice(vcx, &ws), "");
 }
 
 #[gpui::test]
@@ -339,7 +406,10 @@ fn a_forced_push_asks_about_the_commits_of_others(cx: &mut TestAppContext) {
     let (title, detail) = force(vcx);
     assert_eq!(title, "Replace 6 commits of origin/main?");
     let lines: Vec<_> = detail.lines().collect();
-    assert!(lines[1].ends_with(" 6") && lines.len() == 7, "{detail}");
+    assert!(
+        lines[1].ends_with(" 6 (by Me)") && lines.len() == 7,
+        "{detail}"
+    );
     assert_eq!(lines[6], "and 1 more");
     vcx.simulate_prompt_answer("Cancel");
     vcx.run_until_parked();
