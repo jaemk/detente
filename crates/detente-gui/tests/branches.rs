@@ -165,6 +165,53 @@ fn branches_are_switched_made_renamed_and_deleted(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_branch_in_a_folder_of_its_own_is_shown_there_and_deleted_with_it(cx: &mut TestAppContext) {
+    let (dir, beside) = (repo(), tempfile::tempdir().unwrap());
+    let d = dir.path();
+    let folder = std::fs::canonicalize(beside.path()).unwrap().join("old");
+    git(
+        d,
+        &["worktree", "add", "-q", folder.to_str().unwrap(), "old"],
+    );
+    let (ws, vcx) = open(cx, d);
+    list(vcx, detente_gui::SwitchBranch);
+    choose(vcx, &ws, "old");
+    assert_eq!(head(d), "main");
+    let roots = vcx.update(|_, cx| {
+        let windows = &cx.global::<Instance>().windows;
+        let root =
+            |w: &detente_gui::instance::WorkspaceWindow| w.workspace.read(cx).tree_repository(cx);
+        windows.iter().map(root).collect::<Vec<_>>()
+    });
+    assert_eq!(roots[1..], [Some(folder.clone())]);
+
+    // Not with what is not committed there.
+    commit(&folder, "three\n");
+    std::fs::write(folder.join("new"), "").unwrap();
+    let delete = |vcx: &mut VisualTestContext| {
+        list(vcx, detente_gui::DeleteBranch);
+        choose(vcx, &ws, "old");
+        let (title, _) = vcx.pending_prompt().unwrap();
+        assert_eq!(title, "Delete old and its folder?");
+        vcx.simulate_prompt_answer("Delete Both");
+        vcx.run_until_parked();
+    };
+    delete(vcx);
+    let kept = notice(vcx, &ws);
+    assert!(kept.contains("is kept: it has changes"), "{kept}");
+    assert!(folder.join("new").exists());
+    std::fs::remove_file(folder.join("new")).unwrap();
+    delete(vcx);
+    assert!(!folder.exists());
+    // Its commit is on no other branch, which is asked about too.
+    let (title, _) = vcx.pending_prompt().unwrap();
+    assert_eq!(title, "Delete old?");
+    vcx.simulate_prompt_answer("Delete");
+    vcx.run_until_parked();
+    assert_eq!(git(d, &["branch", "--format=%(refname:short)"]), "main");
+}
+
+#[gpui::test]
 fn what_was_asked_of_one_repository_is_not_done_in_another(cx: &mut TestAppContext) {
     let (dir, other) = (repo(), repo());
     let branches = |d: &Path| git(d, &["branch", "--format=%(refname:short)"]);

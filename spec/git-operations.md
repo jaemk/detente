@@ -105,6 +105,9 @@ list in the palette (WORKSP-12):
 - DeleteBranch lists the local branches that are not checked out. One whose commits are all on
   another branch, a remote's, a tag, or `HEAD` is deleted at once, saying the commit it was at. For
   one with commits of its own it asks, saying how many.
+- A branch checked out in another folder (`git worktree`, as REVIEW-8 makes) is listed with it. Switching
+  to it shows that folder in a window. Deleting it asks, then removes the folder first
+  (`Repo::remove_folder`), which is kept, as is the branch, when it has changes that are not committed.
 
 In the commit graph (GITOPS-8), a commit's menu makes a tag there (`Repo::create_tag`, with no
 message) and deletes one there, saying what it was at (`Repo::delete_tag`), neither on a remote. Reset

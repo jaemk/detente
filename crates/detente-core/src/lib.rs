@@ -70,3 +70,4 @@ pub mod update;
 pub mod vim;
 pub mod wait;
 pub mod within;
+pub mod work_trees;

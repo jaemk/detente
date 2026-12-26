@@ -14,7 +14,7 @@ use detente_core::github::{
 use detente_core::resolution::{Choice, State};
 use detente_core::settings::Settings;
 use detente_gui::diff::{GitHub, Item, PeopleChange, PullAction, new_thread};
-use detente_gui::instance::Instance;
+use detente_gui::instance::{Instance, WorkspaceWindow};
 use detente_gui::picker;
 use gpui::{
     App, Focusable, Modifiers, SystemNotificationResponse, TestAppContext, VisualTestContext,
@@ -1671,6 +1671,42 @@ fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppC
     vcx.run_until_parked();
     assert_eq!(shown(vcx).1.as_deref(), Some("switched to branch fix"));
     assert_eq!(git(d, &["branch", "--show-current"]), "fix");
+
+    // It is not checked out twice.
+    let beside = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| diff.update(cx, |d, cx| d.show_actions(true, cx)));
+        vcx.run_until_parked();
+        let button = vcx.debug_bounds("check-out-beside").unwrap();
+        vcx.simulate_click(button.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        shown(vcx)
+    };
+    let windows = |vcx: &mut VisualTestContext| {
+        let folder = |window: &WorkspaceWindow, cx: &gpui::App| {
+            let root = window.workspace.read(cx).tree_repository(cx);
+            root.and_then(|root| Some(root.file_name()?.to_string_lossy().into_owned()))
+        };
+        vcx.update(|_, cx| {
+            let windows = &cx.global::<Instance>().windows;
+            (windows.iter().map(|window| folder(window, cx))).collect::<Vec<_>>()
+        })
+    };
+    let (_, _, refused) = beside(vcx);
+    assert!(refused.unwrap().ends_with("it is checked out here"));
+    assert_eq!(windows(vcx).len(), 1);
+    // In a folder of its own it has a window, the same one the next time.
+    git(d, &["switch", "-q", "main"]);
+    let name = format!("{}-fix", d.file_name().unwrap().to_string_lossy());
+    let folder = d.with_file_name(&name);
+    for said in ["checked out fix in ", "fix is checked out in "] {
+        let (open, notice, error) = beside(vcx);
+        assert_eq!((open, error), (false, None));
+        assert!(notice.unwrap().starts_with(said));
+        assert_eq!(windows(vcx)[1..], [Some(name.clone())]);
+    }
+    assert_eq!(git(&folder, &["branch", "--show-current"]), "fix");
+    assert_eq!(git(d, &["branch", "--show-current"]), "main");
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[gpui::test]

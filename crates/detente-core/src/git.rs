@@ -443,6 +443,26 @@ impl Repo {
     /// left alone and the switch refused. Changes in the work tree carry over as `git switch`
     /// carries them, and it refuses when they would be lost. Returns what was done, in a line.
     pub fn check_out(&self, branch: &str, oid: &str) -> Result<String, Error> {
+        let (there, oid) = self.branch_at(branch, oid)?;
+        if !there {
+            self.git(&["switch", "-c", branch, &oid])?;
+            let short = oid.get(..7).unwrap_or(&oid);
+            return Ok(format!(
+                "made branch {branch} at {short} and switched to it"
+            ));
+        }
+        let head = self.git(&["symbolic-ref", "-q", "HEAD"]).ok();
+        let full = format!("refs/heads/{branch}");
+        if head.is_some_and(|h| String::from_utf8_lossy(&h).trim() == full) {
+            return Ok(format!("already on branch {branch}"));
+        }
+        self.git(&["switch", branch])?;
+        Ok(format!("switched to branch {branch}"))
+    }
+
+    /// Whether there is a branch `branch`, which is then at commit `oid`, and that commit's full
+    /// id. An error when it is at another, and for what git does not take as a branch's name.
+    pub(crate) fn branch_at(&self, branch: &str, oid: &str) -> Result<(bool, String), Error> {
         let branch = self.revision("switch", branch)?;
         let oid = self.revision("switch", oid)?;
         self.git(&["check-ref-format", "--branch", branch])?;
@@ -463,21 +483,7 @@ impl Repo {
                     short(&wanted)
                 ),
             }),
-            Some(_) => {
-                let head = self.git(&["symbolic-ref", "-q", "HEAD"]).ok();
-                if head.is_some_and(|h| String::from_utf8_lossy(&h).trim() == full) {
-                    return Ok(format!("already on branch {branch}"));
-                }
-                self.git(&["switch", branch])?;
-                Ok(format!("switched to branch {branch}"))
-            }
-            None => {
-                self.git(&["switch", "-c", branch, &wanted])?;
-                Ok(format!(
-                    "made branch {branch} at {} and switched to it",
-                    short(&wanted)
-                ))
-            }
+            at => Ok((at.is_some(), wanted)),
         }
     }
 

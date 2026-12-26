@@ -484,6 +484,8 @@ actions!(
         ShowThreads,
         /// Check out the shown pull request's branch (REVIEW-8).
         CheckOutPull,
+        /// Check out the shown pull request's branch in a folder of its own, and show that (REVIEW-8).
+        CheckOutPullBeside,
         /// Start a language server on the shown pull request's code, checked out beside the
         /// work tree, or stop it (NAVIGA-8).
         TogglePullServer,
@@ -1660,6 +1662,7 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Previous in the Stack", PullBelow),
                 MenuItem::separator(),
                 MenuItem::action("Check Out Pull Request", CheckOutPull),
+                MenuItem::action("Check Out in a New Folder", CheckOutPullBeside),
                 MenuItem::action("Start or Stop Its Language Server", TogglePullServer),
             ],
         ),

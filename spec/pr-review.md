@@ -692,6 +692,12 @@ none, switches to it when it is at the head, and refuses when it is elsewhere, l
 alone; changes in the work tree carry over as `git switch` carries them, and it refuses when
 they would be lost (`Repo::check_out`). No upstream is set.
 
+In a new folder, beside it (`CheckOutPullBeside`), leaves the work tree alone: the branch is checked out
+in a work tree of its own (`Repo::check_out_beside`, `git worktree add`), `NAME-BRANCH` beside the
+repository's first one, or `BRANCH` beside the shown one when the repository is bare. That opens in a
+window (`start::show_folder`), or in the one that shows it already, as it does when the branch has a
+folder. GITOPS-4 has how it goes away again.
+
 ## REVIEW-9 Opening a new pull request
 
 From the branch checked out, with a title and description, after pushing it.

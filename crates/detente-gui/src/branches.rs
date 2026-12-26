@@ -1,6 +1,8 @@
 //! Branches (GITOPS-4) and stashes (GITOPS-7) of the shown repository, picked, named, and acted
 //! on in the palette's list.
 
+use std::path::PathBuf;
+
 use detente_core::branches::{Applied, Branch, Deleted, Left, Stash, Switched};
 use detente_core::git::Repo;
 use detente_core::operation::{Operation, Started};
@@ -26,6 +28,8 @@ pub enum Choice {
     Rename(String, String),
     /// Delete this branch, also with commits no other has when `true`.
     Delete(String, bool),
+    /// Remove the folder this branch is checked out in, then delete it.
+    DeleteWithFolder(String, PathBuf),
     /// Ask for the name of a branch to make at this revision.
     NameAt(String),
     /// Say what moving the branch checked out (its name) to this revision leaves behind, and ask.
@@ -67,8 +71,12 @@ fn entry(repo: &Repo, choice: Choice, title: impl Into<String>, doc: impl Into<S
 const STASHING: &str = "Stashing the changes...";
 
 fn about(branch: &Branch) -> String {
-    let current = if branch.current { "checked out, " } else { "" };
-    format!("{current}{}: {}", branch.age, branch.subject)
+    let place = match &branch.folder {
+        Some(folder) => format!("in {}, ", crate::start::home_relative(folder)),
+        None if branch.current => "checked out, ".to_owned(),
+        None => String::new(),
+    };
+    format!("{place}{}: {}", branch.age, branch.subject)
 }
 
 /// Which branches are listed, and for what.
@@ -325,6 +333,17 @@ impl Workspace {
             Choice::Switch(branch) if branch.current => {
                 self.tell(format!("{} is checked out", branch.name), cx)
             }
+            Choice::Switch(Branch {
+                folder: Some(folder),
+                ..
+            }) => cx
+                .spawn(async move |this, cx| {
+                    let shown = cx.update(|cx| crate::start::show_folder(folder, cx));
+                    if let Err(error) = shown.await {
+                        let _ = this.update(cx, |this, cx| this.tell_failed(error, cx));
+                    }
+                })
+                .detach(),
             Choice::Switch(ref branch) => {
                 let branch = branch.clone();
                 let label = format!("Switching to {}...", branch.name);
@@ -371,30 +390,30 @@ impl Workspace {
                 self.with_repo(repo, "Renaming the branch...", window, cx, work, Self::did);
             }
             Choice::Delete(name, force) => {
-                let work = {
-                    let name = name.clone();
-                    move |repo: &Repo| repo.delete_branch(&name, force)
-                };
+                let of = name.clone();
+                let work = move |repo: &Repo| repo.delete_branch(&of, force);
                 self.with_repo(
                     repo,
                     "Deleting the branch...",
                     window,
                     cx,
                     work,
-                    move |this, done, repo, window, cx| match done {
-                        Deleted::Done(said) => this.did(said, repo, window, cx),
-                        Deleted::Unmerged(count) => {
-                            let commits = crate::remotes::commits(count);
-                            this.ask_choice(
-                                format!("Delete {name}?"),
-                                format!("It has {commits} no other branch has."),
-                                "Delete",
-                                (Choice::Delete(name, true), repo),
-                                window,
-                                cx,
-                            )
-                        }
-                    },
+                    |this, done, repo, window, cx| this.deleted(name, done, repo, window, cx),
+                );
+            }
+            Choice::DeleteWithFolder(name, folder) => {
+                let of = name.clone();
+                let work = move |repo: &Repo| {
+                    repo.remove_folder(&folder)?;
+                    repo.delete_branch(&of, false)
+                };
+                self.with_repo(
+                    repo,
+                    "Removing the folder...",
+                    window,
+                    cx,
+                    work,
+                    |this, done, repo, window, cx| this.deleted(name, done, repo, window, cx),
                 );
             }
             Choice::NameAt(rev) => self.name_branch_of(repo, Some(rev), window, cx),
@@ -523,6 +542,37 @@ impl Workspace {
                 self.with_repo(repo, "Dropping the stash...", window, cx, work, Self::did);
             }
         }
+    }
+
+    /// Says that branch `name` is deleted, or asks about what stands in the way of it.
+    fn deleted(
+        &mut self,
+        name: String,
+        done: Deleted,
+        repo: Repo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (title, detail, yes, choice) = match done {
+            Deleted::Done(said) => return self.did(said, repo, window, cx),
+            Deleted::Unmerged(count) => {
+                let commits = crate::remotes::commits(count);
+                let detail = format!("It has {commits} no other branch has.");
+                let choice = Choice::Delete(name.clone(), true);
+                (format!("Delete {name}?"), detail, "Delete", choice)
+            }
+            Deleted::InFolder(folder) => {
+                let detail = format!(
+                    "It is checked out in {}. The files git ignores there go too. With changes that \
+                     are not committed, both are kept.",
+                    crate::start::home_relative(&folder)
+                );
+                let title = format!("Delete {name} and its folder?");
+                let choice = Choice::DeleteWithFolder(name, folder);
+                (title, detail, "Delete Both", choice)
+            }
+        };
+        self.ask_choice(title, detail, yes, (choice, repo), window, cx)
     }
 
     /// Asks `title`, and does `choice` in its repository when `yes` is the answer.

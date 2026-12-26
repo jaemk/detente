@@ -333,6 +333,25 @@ pub fn open_window(repo: Repo, file: Option<PathBuf>, cx: &mut App) -> Task<Resu
     })
 }
 
+/// Shows the work tree in `folder`: brings the window that shows it forward, else opens one.
+pub(crate) fn show_folder(folder: PathBuf, cx: &mut App) -> Task<Result<(), String>> {
+    let shows = |window: &&crate::instance::WorkspaceWindow| {
+        let shown = window.workspace.read(cx).shown_repo(cx);
+        shown.is_some_and(|repo| repo.root() == folder)
+    };
+    let windows = &cx.global::<crate::instance::Instance>().windows;
+    match windows.iter().find(shows).map(|window| window.handle) {
+        Some(handle) => {
+            let shown = handle.update(cx, |_, window, cx| {
+                window.activate_window();
+                cx.activate(true);
+            });
+            Task::ready(shown.map_err(|e| e.to_string()))
+        }
+        None => open_window(Repo::at(folder), None, cx),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
