@@ -295,6 +295,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Quote put text into a box that was out of view.
 - An open issue is read again when its tab is chosen, or its window is come back to, a minute or more after it
   was read. What is written and where it is scrolled to stay.
+- Apps such as `github-actions` are shown with their picture, not a letter.
 
 ### Fixed
 
