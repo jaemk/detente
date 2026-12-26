@@ -197,7 +197,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Merge Branch... and Rebase onto Branch... list `origin/main` after a local `main` when it is at another
   commit.
 - A pull, merge, rebase, cherry-pick, or revert with uncommitted changes in its way offers to stash them,
-  and puts them back after it, what was staged staged again.
+  and puts them back after it, what was staged staged again. Quitting meanwhile asks first.
 - While a pull request is merged, closed, or checked out, or anything else of it is changed, its header
   says so with a spinner in place of the panel with the buttons, and it shows as merged as soon as GitHub
   has merged it.
