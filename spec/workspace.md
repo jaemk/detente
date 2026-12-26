@@ -630,7 +630,8 @@ is diffed before the command answers.
 ToggleSplit, or the Side by side checkbox in the diff's heading, shows the old version beside
 the new: each run of removed rows beside the run of added rows after it, row for row, with the
 shorter side blank; unchanged rows show on both sides. The cursor, selection, folds, notes, and
-threads work by row as in the unified diff (`crates/detente-gui/tests/diff.rs`). The choice is
+threads work by row as in the unified diff (`crates/detente-gui/tests/diff.rs`). The cursor's row, if
+in view, stays where it is on the screen (test `side_by_side_keeps_the_cursors_line_where_it_is`). The choice is
 the view's; views opened after it start the same way, until the app quits or the setting
 `diff.side_by_side` (how views start, unified by default) changes (`crates/detente-gui/tests/diff.rs`).
 

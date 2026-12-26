@@ -24,9 +24,9 @@ use gpui::component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex,
 };
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Focusable, Global,
-    ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
-    Point, SharedString, Task, UniformListScrollHandle, Window, div, list, prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Focusable,
+    Global, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Pixels, Point, SharedString, Task, UniformListScrollHandle, Window, div, list, prelude::*, px,
     relative, uniform_list,
 };
 
@@ -1520,6 +1520,45 @@ impl DiffView {
                 offset_in_item: px(0.),
             });
         }
+    }
+
+    /// Where the cursor's row is drawn, from the view's top, if it is in view.
+    fn cursor_bounds(&self) -> Option<Bounds<Pixels>> {
+        let item = self.first_item()? + self.item_of_row.get(self.cursor)?;
+        let (row, view) = (
+            self.lines.bounds_for_item(item)?,
+            self.lines.viewport_bounds(),
+        );
+        let seen = row.bottom() > view.top() && row.top() < view.bottom();
+        seen.then(|| row - view.origin)
+    }
+
+    /// Scrolls the cursor's row to where it was drawn, at `was` ([`Self::cursor_bounds`]), after the
+    /// list was laid out again. The items above it count as rows as high as it, until they are
+    /// measured two frames on.
+    fn put_cursor_at(&self, was: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(first), Some(&item)) = (self.first_item(), self.item_of_row.get(self.cursor))
+        else {
+            return;
+        };
+        let above = (was.top() / was.size.height).max(0.).ceil();
+        let (item_ix, offset_in_item) = match (first + item).checked_sub(above as usize) {
+            Some(item_ix) => (item_ix, was.size.height * above - was.top().max(px(0.))),
+            None => (0, px(0.)),
+        };
+        self.lines.scroll_to(ListOffset {
+            item_ix,
+            offset_in_item,
+        });
+        cx.on_next_frame(window, move |_, window, cx| {
+            cx.on_next_frame(window, move |this, _, cx| {
+                if let Some(row) = this.cursor_bounds() {
+                    this.lines.scroll_by(row.top() - was.top());
+                    cx.notify();
+                }
+            });
+            cx.notify();
+        });
     }
 
     /// The shown file's path, after the path it was renamed from when it was: `old -> new`.
@@ -4087,15 +4126,19 @@ impl DiffView {
     }
 
     /// Shows the diff side by side, or unified again; diff views opened after this one open
-    /// the same way.
-    pub fn toggle_split(&mut self, cx: &mut Context<Self>) {
+    /// the same way. The cursor's row stays where it is in the view.
+    pub fn toggle_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.split = !self.split;
         let setting = crate::settings::settings(cx).diff.side_by_side;
         cx.set_global(LastSplit {
             split: self.split,
             setting,
         });
+        let was = self.cursor_bounds();
         self.lay_out();
+        if let Some(was) = was {
+            self.put_cursor_at(was, window, cx);
+        }
         cx.notify();
     }
 
@@ -4787,7 +4830,9 @@ impl Render for DiffView {
                             .icon(IconName::Columns2)
                             .selected(self.split)
                             .tooltip_with_action("Side by side", &crate::ToggleSplit, context)
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_split(cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.toggle_split(window, cx)),
+                            ),
                     )
                     .children(viewed),
             )
@@ -5134,7 +5179,11 @@ impl Render for DiffView {
             }))
             .on_action(cx.listener(|this, _: &crate::CaretLeft, _, cx| this.move_caret(true, cx)))
             .on_action(cx.listener(|this, _: &crate::CaretRight, _, cx| this.move_caret(false, cx)))
-            .on_action(cx.listener(|this, _: &crate::ToggleSplit, _, cx| this.toggle_split(cx)))
+            .on_action(
+                cx.listener(|this, _: &crate::ToggleSplit, window, cx| {
+                    this.toggle_split(window, cx)
+                }),
+            )
             .on_action(|_: &crate::NextImageMode, _, cx| ImageCompare::next(cx))
             .on_action(
                 cx.listener(|this, _: &crate::ToggleAllFiles, _, cx| this.toggle_all_files(cx)),

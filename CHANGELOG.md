@@ -383,6 +383,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In vim mode an operator followed by keys that are no command (`dgx`, `d[{`, `dx`) does nothing. It ran
   with the last of them, or on the line. `gx` and the like do nothing either.
 - Vim's `d*` and `d#` delete to the word they find.
+- `alt-s` in a diff keeps the cursor's line where it is on the screen. It could leave it out of view.
 - A commit that a hook or a passphrase window holds up can be cancelled. Once a hook refused a commit, Skip
   hooks is beside Sign off.
 - Cancel on a pull or fetch ends all that git started for it. The fetch of a pull went on. Once a pull
