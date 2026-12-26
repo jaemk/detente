@@ -1079,14 +1079,25 @@ impl DiffView {
     /// Moves the cursor to the first line of thread `index` of the pull request, when it is on
     /// the shown file and not outdated.
     pub fn show_thread(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let rows = self
-            .threads()
-            .into_iter()
-            .find(|(i, _)| *i == index)
-            .and_then(|(_, rows)| rows);
-        if let Some(rows) = rows {
-            self.move_to(rows.start, window, cx);
+        if let Some(rows) = self.rows_of_thread(index) {
+            self.jump_to(rows, window, cx);
         }
+    }
+
+    /// [`Self::show_thread`] for a click in the thread: what is in view stays there.
+    fn pick_thread(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(rows) = self.rows_of_thread(index) {
+            self.clear_selection(cx);
+            self.close_hover(cx);
+            self.stop_following();
+            self.cursor = rows.start;
+        }
+    }
+
+    /// The rows of the shown file that thread `index` is on.
+    fn rows_of_thread(&self, index: usize) -> Option<Range<usize>> {
+        let threads = self.threads();
+        threads.into_iter().find(|(i, _)| *i == index)?.1
     }
 
     /// Whether the user marked file `path` viewed: on GitHub for a pull request, here for a
@@ -2220,9 +2231,8 @@ impl DiffView {
                     )
                     .children(toggle.map(|t| div().flex_none().child(t)))
                     .when(rows.is_some(), |d| {
-                        d.cursor_pointer().on_click(
-                            cx.listener(move |this, _, window, cx| this.show_thread(i, window, cx)),
-                        )
+                        d.cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| this.pick_thread(i, cx)))
                     })
                     .into_any_element();
             }
@@ -2304,9 +2314,8 @@ impl DiffView {
                 .children(comments)
                 .child(self.thread_actions(i, thread.resolved, false, cx))
                 .when(rows.is_some(), |d| {
-                    d.cursor_pointer().on_click(
-                        cx.listener(move |this, _, window, cx| this.show_thread(i, window, cx)),
-                    )
+                    d.cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| this.pick_thread(i, cx)))
                 })
                 .into_any_element()
         }

@@ -197,6 +197,16 @@ pub enum Item {
     Pair(Option<usize>, Option<usize>),
 }
 
+impl Item {
+    /// Whether it is a line of rows, or over one, and not what is under the row before.
+    fn is_of_rows(&self) -> bool {
+        matches!(
+            self,
+            Item::Row(_) | Item::Fold(_) | Item::Pair(..) | Item::Moved(..)
+        )
+    }
+}
+
 /// A comment on lines of a diff that is not a pull request's, sent to the agent (AGENT-9) and
 /// shown under them until the agent reads it.
 #[derive(Debug, Clone, PartialEq)]
@@ -1522,6 +1532,61 @@ impl DiffView {
         }
     }
 
+    /// The changed rows from `row` to the end of its change, or it alone when it did not change.
+    fn change_from(&self, row: usize) -> Range<usize> {
+        let changed = |row: &&Row| !matches!(row, Row::Same { .. });
+        let rows = self.diff.rows.iter().skip(row).take_while(changed).count();
+        row..row + rows.max(1)
+    }
+
+    /// The items of the rows `rows` and of what is under their last one: its threads, notes, and
+    /// boxes.
+    fn items_of(&self, rows: &Range<usize>) -> Option<Range<usize>> {
+        let of_rows = self.item_of_row.get(rows.clone())?;
+        let (first, last) = (*of_rows.iter().min()?, *of_rows.iter().max()?);
+        let under = self.items.iter().skip(last + 1);
+        let under = under.take_while(|item| !item.is_of_rows()).count();
+        Some(first..last + 1 + under)
+    }
+
+    /// Whether the rows `rows` and what is under their last one are all in view.
+    fn in_view(&self, rows: &Range<usize>) -> bool {
+        let (Some(first), Some(items)) = (self.first_item(), self.items_of(rows)) else {
+            return false;
+        };
+        let bounds = |item| self.lines.bounds_for_item(first + item);
+        let (Some(top), Some(bottom)) = (bounds(items.start), bounds(items.end - 1)) else {
+            return false;
+        };
+        let view = self.lines.viewport_bounds();
+        top.top() >= view.top() && bottom.bottom() <= view.bottom()
+    }
+
+    /// Moves the cursor to the first of the rows `rows`, for a step or a jump there. Unless they
+    /// and what is under them are all in view already, it is drawn near the view's top, for them
+    /// to be.
+    fn jump_to(&mut self, rows: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let in_view = self.in_view(&rows);
+        self.move_to(rows.start, window, cx);
+        if in_view {
+            return;
+        }
+        let item = self.item_of_row.get(self.cursor).copied();
+        let (Some(first), Some(item)) = (self.first_item(), item) else {
+            return;
+        };
+        let covered = if self.all.is_some() { UNDER_HEADER } else { 0 };
+        let above = (self.items[..item].iter().rev().enumerate())
+            .take(CONTEXT_ABOVE)
+            // What is under a row can be higher than the view.
+            .take_while(|(i, item)| *i < covered || item.is_of_rows())
+            .count();
+        self.lines.scroll_to(ListOffset {
+            item_ix: (first + item - above).max(first.saturating_sub(1)),
+            offset_in_item: px(0.),
+        });
+    }
+
     /// Where the cursor's row is drawn, from the view's top, if it is in view.
     fn cursor_bounds(&self) -> Option<Bounds<Pixels>> {
         let item = self.first_item()? + self.item_of_row.get(self.cursor)?;
@@ -1856,7 +1921,7 @@ impl DiffView {
     ) {
         self.show(index, computed, window, cx);
         if at_last && let Some(last) = self.diff.hunks().last().copied() {
-            self.move_to(last, window, cx);
+            self.jump_to(self.change_from(last), window, cx);
         }
     }
 
@@ -1999,8 +2064,10 @@ impl DiffView {
             })
         });
         let first = || self.diff.hunks().first().copied();
-        if let Some(row) = row.or_else(|| shown.then(first).flatten()) {
-            self.move_to(row, window, cx);
+        if let Some(row) = row {
+            self.jump_to(row..row + 1, window, cx);
+        } else if let Some(row) = shown.then(first).flatten() {
+            self.jump_to(self.change_from(row), window, cx);
         }
         Ok(())
     }
@@ -2212,7 +2279,7 @@ impl DiffView {
                 "line {line} is not in the new version of {}",
                 self.path().display()
             ))?;
-        self.move_to(row, window, cx);
+        self.jump_to(row..row + 1, window, cx);
         Ok(())
     }
 
@@ -2493,7 +2560,7 @@ impl DiffView {
             self.diff.hunks()
         };
         match hunks.into_iter().find(|&h| h > at) {
-            Some(row) => self.move_to(row, window, cx),
+            Some(row) => self.jump_to(self.change_from(row), window, cx),
             None => self.step_file(1, window, cx),
         }
     }
@@ -2507,7 +2574,7 @@ impl DiffView {
             self.diff.hunks()
         };
         match hunks.into_iter().rfind(|&h| h < at) {
-            Some(row) => self.move_to(row, window, cx),
+            Some(row) => self.jump_to(self.change_from(row), window, cx),
             None => self.step_file_to(-1, true, window, cx),
         }
     }
@@ -2816,7 +2883,7 @@ impl DiffView {
             false => found.iter().rfind(|&&row| row < at).or(found.last()),
         };
         match next {
-            Some(&row) => self.move_to(row, window, cx),
+            Some(&row) => self.jump_to(row..row + 1, window, cx),
             None => {
                 self.status = Some("no problems in this file".into());
                 cx.notify();
@@ -3192,7 +3259,7 @@ impl DiffView {
                         Change::Added => green,
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.move_to(start, window, cx);
+                        this.jump_to(this.change_from(start), window, cx);
                         window.focus(&this.focus, cx);
                     }))
                     .into_any_element()
@@ -3235,7 +3302,7 @@ impl DiffView {
                     .bg(crate::lsp::severity_color(severity, cx))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.move_to(row, window, cx);
+                        this.jump_to(row..row + 1, window, cx);
                         window.focus(&this.focus, cx);
                     }))
                     .into_any_element()

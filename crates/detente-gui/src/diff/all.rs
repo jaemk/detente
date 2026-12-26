@@ -534,7 +534,7 @@ impl DiffView {
         self.sync_all(cx);
         let hunks = self.diff.hunks();
         let row = if at_last { hunks.last() } else { hunks.first() };
-        self.move_to(row.copied().unwrap_or(0), window, cx);
+        self.jump_to(self.change_from(row.copied().unwrap_or(0)), window, cx);
         if !at_last {
             self.scroll_to_header();
         }
