@@ -405,7 +405,7 @@ impl DiffView {
     /// Shows the view as pull request `pull`.
     pub fn set_pull(&mut self, mut pull: PullRequest, window: &mut Window, cx: &mut Context<Self>) {
         // The reply box stays on its thread, found by id: thread indexes change with the list.
-        let replying = self.pr.replying.and_then(|i| self.thread_id(i).ok());
+        let replying = self.replied_thread();
         self.pr.replying = replying.and_then(|id| pull.threads.iter().position(|t| t.id == id));
         if self.pr.replying.is_none() {
             self.pr.reply_in_panel = false;
@@ -1202,6 +1202,11 @@ impl DiffView {
         Ok(thread.id.clone())
     }
 
+    /// The node id of the thread the reply box is on: its index changes with the threads.
+    pub(super) fn replied_thread(&self) -> Option<String> {
+        self.pr.replying.and_then(|i| self.thread_id(i).ok())
+    }
+
     /// Whether thread `index` of the pull request shows one line: resolved, not expanded, and
     /// not being replied to.
     pub fn collapsed(&self, index: usize) -> bool {
@@ -1353,7 +1358,7 @@ impl DiffView {
     /// Closes the reply box, keeping what was typed there for when its thread is replied to
     /// again.
     pub(super) fn set_reply_aside(&mut self, cx: &App) {
-        let Some(id) = self.pr.replying.and_then(|i| self.thread_id(i).ok()) else {
+        let Some(id) = self.replied_thread() else {
             return;
         };
         let text = self.reply_text(cx);
@@ -1466,7 +1471,8 @@ impl DiffView {
                 }
                 // Closed only while it holds what was posted: text typed while it was sent
                 // stays, in the box still open.
-                if this.pr.replying == Some(index) && this.reply_text(cx).trim() == sent_body {
+                let open = this.replied_thread().as_ref() == Some(&id);
+                if open && this.reply_text(cx).trim() == sent_body {
                     this.pr.replying = None;
                     this.pr.reply_in_panel = false;
                     this.pr

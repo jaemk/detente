@@ -94,11 +94,12 @@ pub async fn run(
             reading.await?
         }
         Command::ReviewFindings => {
-            let reading = cx.update(|cx| {
+            let (window, reading) = cx.update(|cx| {
                 let window = window(request.target, false, cx)?;
-                window.workspace.read(cx).off_head(cx)
+                let reading = window.workspace.read(cx).off_head(cx)?;
+                Ok::<_, String>((window, reading))
             })?;
-            Read::OffHead(reading.await?)
+            Read::OffHead(window, reading.await?)
         }
         _ => Read::Nothing,
     };
@@ -469,8 +470,9 @@ enum Read {
     Patch(Repo, Box<crate::proposals::Patched>),
     /// `draft_pull_request`: the repository, whose checked out branch can be read.
     Draft(Repo),
-    /// `review_findings`: the files of the work tree that are not as at the pull request's head.
-    OffHead(Vec<PathBuf>),
+    /// `review_findings`: the window, and the files of the work tree that are not as at the head
+    /// of the pull request it shows.
+    OffHead(WorkspaceWindow, crate::findings::OffHead),
 }
 
 /// Finds what `link` is to in the repository at `repo`, else in the first of `places` that has
@@ -988,10 +990,9 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             })
         }
         Command::ReviewFindings => {
-            let Read::OffHead(off_head) = read else {
+            let Read::OffHead(target, off_head) = read else {
                 return Err("the pull request's files were not read".into());
             };
-            let target = window(request.target, false, cx)?;
             let workspace = target.workspace.clone();
             let (findings, refused) = target
                 .handle
@@ -999,9 +1000,9 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                     workspace.update(cx, |ws, cx| ws.review_findings(&off_head, window, cx))
                 })
                 .map_err(|e| e.to_string())??;
-            target
-                .workspace
-                .update(cx, |ws, cx| ws.record_review(None, findings.len(), cx));
+            target.workspace.update(cx, |ws, cx| {
+                ws.record_review(off_head.number, findings.len(), cx)
+            });
             Ok(Outcome::ReviewingFindings {
                 window: target.workspace.read(cx).id,
                 findings,
@@ -1021,7 +1022,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .map_err(|e| e.to_string())??;
             target
                 .workspace
-                .update(cx, |ws, cx| ws.record_review(Some(pull), sending, cx));
+                .update(cx, |ws, cx| ws.record_review(pull, sending, cx));
             Ok(Outcome::Reviewing {
                 window: target.workspace.read(cx).id,
                 pull,

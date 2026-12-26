@@ -4758,6 +4758,47 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
     assert_eq!(review(vcx), Ok((vec![9], Vec::new())));
     assert_eq!(state(vcx).0, [1, 2, 8, 9, 10]);
 
+    // They go to the pull request they were sent for, though another has the focus by the time
+    // the work tree is read.
+    let other = vcx.update(|_, cx| {
+        let mut tabs = ws.read(cx).tabs();
+        let other = tabs.find(|tab| {
+            let pull = tab.view.diff().and_then(|d| d.read(cx).pull.as_ref());
+            pull.is_some_and(|pull| pull.number == 13)
+        });
+        other.unwrap().id
+    });
+    let mut either = finding("b.rs", 1, 1);
+    either.place.pull = None;
+    let findings = vec![either.clone(), either];
+    run(vcx, Command::AddFindings { findings }).unwrap();
+    accept(vcx, 11);
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.focus_view(Some(1), None, window, cx).unwrap();
+            ws.send_findings(window, cx);
+            ws.focus_view(Some(other), None, window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    assert_eq!(state(vcx).0, [1, 2, 8, 9, 10, 11]);
+    assert_eq!(state(vcx).2, 6);
+    let theirs = vcx.update(|_, cx| ws.read(cx).diff(other).unwrap().read(cx).pending_count());
+    assert_eq!(theirs, 0);
+    // Nor do they go to another when its tab was closed by then.
+    accept(vcx, 12);
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.send_findings(window, cx);
+            ws.close(other, window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    assert_eq!(state(vcx).0, [1, 2, 8, 9, 10, 11]);
+    let notice = vcx.update(|_, cx| ws.read(cx).notice.clone());
+    let closed = "the tab of pull request #13 was closed";
+    assert_eq!(notice.as_deref(), Some(closed));
+
     let sent = sent.lock().unwrap();
     let query = sent[5]["query"].as_str().unwrap();
     assert!(query.contains("subjectType: FILE"), "{query}");
@@ -4791,6 +4832,7 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
             json!(["b.rs", null, null, null, "**about b.rs**\n\n**why**"]),
             json!(["a.rs", null, null, null, "**about a.rs**\n\n**why**"]),
             json!(["a.rs", null, 1, "RIGHT", "**about a.rs**\n\n**why**"]),
+            json!(["b.rs", null, 1, "RIGHT", "**about b.rs**\n\n**why**"]),
         ]
     );
     assert_eq!(

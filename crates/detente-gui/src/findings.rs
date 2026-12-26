@@ -41,6 +41,15 @@ impl Found {
     }
 }
 
+/// The files of the work tree that are not as at the head of a pull request, and the view of the
+/// pull request they were read for: another may have the focus by then.
+pub(crate) struct OffHead {
+    diff: Entity<DiffView>,
+    pub(crate) number: u64,
+    head: String,
+    files: Vec<PathBuf>,
+}
+
 /// What the panel is asking to remove.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Removing {
@@ -138,43 +147,56 @@ impl Workspace {
             .collect()
     }
 
-    /// The files of the work tree that are not as at the head of the pull request shown, read
-    /// off the UI thread.
-    pub(crate) fn off_head(&self, cx: &App) -> Result<Task<Result<Vec<PathBuf>, String>>, String> {
+    /// Reads [`OffHead`] for the pull request shown, off the UI thread.
+    pub(crate) fn off_head(&self, cx: &App) -> Result<Task<Result<OffHead, String>>, String> {
         let diff = self.pull_view(cx).ok_or("no pull request is shown")?;
-        let diff = diff.read(cx);
-        let head = (diff.pull.as_ref()).map(|pull| pull.head_oid.clone());
-        let (repo, head) = (diff.repo().clone(), head.unwrap_or_default());
+        let view = diff.read(cx);
+        let pull = view.pull.as_ref().ok_or("no pull request is shown")?;
+        let (number, head, repo) = (pull.number, pull.head_oid.clone(), view.repo().clone());
         Ok(cx.background_spawn(async move {
-            let changed = repo.changed(&head, None, None);
+            let changed = repo.changed(&head, None, None).map_err(|e| e.to_string())?;
             let paths = |of: Changed| [Some(of.path), of.from].into_iter().flatten();
-            changed
-                .map(|changed| changed.into_iter().flat_map(paths).collect())
-                .map_err(|e| e.to_string())
+            Ok(OffHead {
+                diff,
+                number,
+                head,
+                files: changed.into_iter().flat_map(paths).collect(),
+            })
         }))
     }
 
-    /// Adds the accepted findings on the shown pull request's files to its pending review as
-    /// comments (starting a review when there is none), for the user to submit (REVIEW-6).
-    /// Those GitHub takes are marked as in the review and are not added again. Those on lines
-    /// of the work tree are left out where it is not as at the pull request's head, in the
-    /// files [`Self::off_head`] read. Returns the ids of those being sent, and why others are
-    /// not.
-    pub fn review_findings(
+    /// Adds the accepted findings on the files of the pull request `off_head` was read for to
+    /// its pending review as comments (starting a review when there is none), for the user to
+    /// submit (REVIEW-6). Those GitHub takes are marked as in the review and are not added
+    /// again. Those on lines of the work tree are left out in the files that are not as at the
+    /// pull request's head. Returns the ids of those being sent, and why others are not.
+    pub(crate) fn review_findings(
         &mut self,
-        off_head: &[PathBuf],
+        off_head: &OffHead,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(Vec<u64>, Vec<String>), String> {
-        let diff = self.pull_view(cx).ok_or("no pull request is shown")?;
-        let number = (diff.read(cx).pull.as_ref()).map_or(0, |pull| pull.number);
+        let OffHead {
+            diff,
+            number,
+            head,
+            files,
+        } = off_head;
+        if !self.tabs().any(|tab| tab.view.diff() == Some(diff)) {
+            return Err(format!("the tab of pull request #{number} was closed"));
+        }
+        if (diff.read(cx).pull.as_ref()).is_none_or(|pull| pull.head_oid != *head) {
+            return Err(format!(
+                "pull request #{number} got new commits meanwhile: add the findings again"
+            ));
+        }
         let misplaced = |found: &&Found| {
             let place = &found.finding.place;
             let of_work_tree = place.lines.is_some() && place.rev.is_none() && place.pull.is_none();
-            of_work_tree && off_head.contains(&place.path)
+            of_work_tree && files.contains(&place.path)
         };
         let (mut ids, mut new, mut refused) = (Vec::new(), Vec::new(), Vec::new());
-        for (id, thread) in self.reviewable(&diff, cx) {
+        for (id, thread) in self.reviewable(diff, cx) {
             let found = self.findings.iter().find(|found| found.id == id);
             match found.filter(misplaced) {
                 Some(found) => refused.push(format!(
@@ -232,19 +254,13 @@ impl Workspace {
     }
 
     /// Adds an activity entry (WORKSP-10) for `comments` comments added to the pending review
-    /// of pull request `pull` (the one [`Self::pull_view`] picks when `None`), in its view.
-    pub fn record_review(&mut self, pull: Option<u64>, comments: usize, cx: &mut Context<Self>) {
-        let shown = self.pull_view(cx);
-        let found = self.tabs().find_map(|tab| {
-            let diff = tab.view.diff()?;
-            let number = diff.read(cx).pull.as_ref()?.number;
-            let wanted = match pull {
-                Some(pull) => pull == number,
-                None => shown.as_ref() == Some(diff),
-            };
-            wanted.then_some((tab.id, number))
-        });
-        if let Some((view, number)) = found {
+    /// of pull request `number`, in its view.
+    pub fn record_review(&mut self, number: u64, comments: usize, cx: &mut Context<Self>) {
+        let of_pull = |diff: &Entity<DiffView>| {
+            (diff.read(cx).pull.as_ref()).is_some_and(|pull| pull.number == number)
+        };
+        let found = (self.tabs()).find(|tab| tab.view.diff().is_some_and(of_pull));
+        if let Some(view) = found.map(|tab| tab.id) {
             let did = crate::activity::Did::Reviewed { number, comments };
             self.record(view, None, did, cx);
         }

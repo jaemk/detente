@@ -62,7 +62,7 @@ impl DiffView {
 
     /// Puts what waits in the pull request shown, in place of what waited before.
     pub(super) fn show_waiting(&mut self, cx: &mut Context<Self>) {
-        let waiting = self.waiting(cx);
+        let (waiting, replying) = (self.waiting(cx), self.replied_thread());
         let Some(pull) = self.pull.as_mut() else {
             return;
         };
@@ -76,13 +76,12 @@ impl DiffView {
         if waiting.is_empty() && !had {
             return;
         }
-        let replying = (self.pr.replying).and_then(|i| Some(pull.threads.get(i)?.id.clone()));
         let author = match crate::account::current(cx) {
             Some(Ok(account)) => account.login.clone(),
             _ => "you".to_owned(),
         };
         outbox::show(pull, &waiting, Some(&author));
-        self.pr.replying = replying.and_then(|id| pull.threads.iter().position(|t| t.id == id));
+        self.pr.replying = replying.and_then(|id| self.thread_index(&id).ok());
         self.lay_out();
         cx.notify();
     }
@@ -136,6 +135,7 @@ impl DiffView {
     /// Takes what became of a write that waited, when it is of this pull request.
     fn sent_later(&mut self, sent: &Sent, cx: &mut Context<Self>) {
         let (Sent::Taken(waiting, _) | Sent::Refused(waiting, _)) = sent;
+        let replying = self.replied_thread();
         let Some(pull) = self.pull.as_mut().filter(|pull| {
             pull.number == waiting.number && pull.repository.same(&waiting.repository)
         }) else {
@@ -188,6 +188,7 @@ impl DiffView {
                     // The next read shows it.
                     Written::Before(_) => self.pr.held = true,
                 }
+                self.pr.replying = replying.and_then(|id| self.thread_index(&id).ok());
                 self.lay_out();
                 self.show_waiting(cx);
                 if review {

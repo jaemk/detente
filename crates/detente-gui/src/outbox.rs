@@ -32,6 +32,10 @@ pub struct Outbox {
     path: PathBuf,
     /// In the order they were written.
     waiting: Vec<Waiting>,
+    /// The highest number given to one: none is given twice, as views go by it.
+    last: u64,
+    /// How many times GitHub's answer to one was lost, or said nothing.
+    unknown: HashMap<u64, u32>,
     /// The one being sent.
     going: Option<u64>,
     /// Those being edited, by the view they are in: they are not sent meanwhile.
@@ -63,8 +67,11 @@ pub fn init(cx: &mut App) {
 /// Keeps what waits in the file at `path`, and sends what is in it.
 pub fn init_at(path: PathBuf, cx: &mut App) {
     let outbox = cx.new(|cx| {
+        let waiting = outbox::load(&path);
         let mut outbox = Outbox {
-            waiting: outbox::load(&path),
+            last: waiting.iter().map(|w| w.id).max().unwrap_or(0),
+            waiting,
+            unknown: HashMap::new(),
             path,
             going: None,
             held: HashMap::new(),
@@ -141,7 +148,8 @@ impl Outbox {
         if let Write::Viewed { path, .. } = &write {
             self.forget_viewed(&pull.repository, pull.number, path, cx);
         }
-        let id = self.waiting.iter().map(|w| w.id).max().unwrap_or(0) + 1;
+        self.last += 1;
+        let id = self.last;
         self.waiting.push(Waiting {
             id,
             repository: pull.repository.clone(),
@@ -321,15 +329,16 @@ impl Outbox {
         }));
     }
 
-    /// The next to send, to a host not in `lost`. One being edited waits, unless GitHub may have
-    /// it: it is looked for as it was sent.
+    /// The next to send, to a host not in `lost`: the first of those GitHub failed at least
+    /// often, as it may fail at one each time. One being edited waits, unless GitHub may have it:
+    /// it is looked for as it was sent.
     fn next(&mut self, lost: &HashSet<String>) -> Option<Waiting> {
-        let next = self.waiting.iter().find(|w| {
+        let ready = self.waiting.iter().filter(|w| {
             w.refused.is_none()
                 && !lost.contains(&w.repository.host)
                 && (w.unanswered || !self.held.values().any(|held| *held == w.id))
         });
-        let next = next.cloned();
+        let next = ready.min_by_key(|w| self.unknown.get(&w.id)).cloned();
         self.going = next.as_ref().map(|w| w.id);
         next
     }
@@ -352,13 +361,15 @@ impl Outbox {
             }
             Err((error, asked)) if !asked || Failure::of(&error) != Failure::Refused => {
                 let failure = asked.then(|| Failure::of(&error));
-                // A comment GitHub may have is not to be there twice; a mark can be made again.
-                if failure == Some(Failure::Unknown)
-                    && !matches!(sent.write, Write::Viewed { .. })
-                    && let Some(at) = at.filter(|at| !self.waiting[*at].unanswered)
-                {
-                    self.waiting[at].unanswered = true;
-                    self.changed(cx);
+                if failure == Some(Failure::Unknown) {
+                    *self.unknown.entry(sent.id).or_default() += 1;
+                    // A comment GitHub may have is not to be there twice; a mark can be made again.
+                    if !matches!(sent.write, Write::Viewed { .. })
+                        && let Some(at) = at.filter(|at| !self.waiting[*at].unanswered)
+                    {
+                        self.waiting[at].unanswered = true;
+                        self.changed(cx);
+                    }
                 }
                 // Without a connection there is no more to say, unless another server answered.
                 let offline = failure == Some(Failure::Unreached) && !error.contains("certificate");
