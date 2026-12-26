@@ -1083,13 +1083,15 @@ impl Repo {
     }
 
     /// [`Self::git_transfer`] for a `pull`, which is left to finish once it merges or rebases what
-    /// it fetched: ended then, it could leave files half changed.
-    pub(crate) fn git_pull(&self, args: &[&str]) -> Result<(), Error> {
+    /// it fetched: ended then, it could leave files half changed. With an error, says whether it
+    /// did.
+    pub(crate) fn git_pull(&self, args: &[&str]) -> Result<(), (Error, bool)> {
         let steps = self.git_path("detente/pull-steps").ok().filter(|path| {
             let _ = std::fs::remove_file(path);
             (path.parent()).is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
         });
-        let done = transfer(&self.root, args, steps.as_deref());
+        let done = transfer(&self.root, args, steps.as_deref())
+            .map_err(|error| (error, steps.as_deref().is_some_and(joins)));
         if let Some(steps) = steps {
             let _ = std::fs::remove_file(steps);
         }
@@ -1224,7 +1226,7 @@ fn git_command() -> Command {
 fn transfer(dir: &Path, args: &[&str], steps: Option<&Path>) -> Result<(), Error> {
     let command = args.join(" ");
     let Some(wait) = Wait::current() else {
-        let out = quiet(dir, args).map_err(|e| not_run(dir, &command, &e))?;
+        let out = quiet(dir, args, steps).map_err(|e| not_run(dir, &command, &e))?;
         let message = said_in_all(&out.stdout, &String::from_utf8_lossy(&out.stderr));
         return finish(command, out)
             .map(drop)
@@ -1243,9 +1245,7 @@ fn transfer(dir: &Path, args: &[&str], steps: Option<&Path>) -> Result<(), Error
         arg => arg,
     });
     let mut git = git_in_group(dir);
-    if let Some(steps) = steps {
-        git.env("GIT_TRACE2_EVENT", steps);
-    }
+    git.envs(steps.map(|steps| (STEPS, steps)));
     let mut child = (git.args(args).stdin(std::process::Stdio::null()))
         .spawn()
         .map_err(|e| failed(e.to_string()))?;
@@ -1272,8 +1272,11 @@ fn transfer(dir: &Path, args: &[&str], steps: Option<&Path>) -> Result<(), Error
     )))
 }
 
-/// Whether a `git pull` that writes its `steps` there (`GIT_TRACE2_EVENT`) merges or rebases what
-/// it fetched, or did.
+/// Where git writes its steps.
+const STEPS: &str = "GIT_TRACE2_EVENT";
+
+/// Whether a `git pull` that writes its `steps` there ([`STEPS`]) merges or rebases what it
+/// fetched, or did.
 fn joins(steps: &Path) -> bool {
     let steps = std::fs::read(steps).unwrap_or_default();
     let steps = String::from_utf8_lossy(&steps);
@@ -1349,13 +1352,14 @@ fn read_progress(stderr: impl std::io::Read, wait: &Wait) -> String {
 /// keep the message git prepared instead.
 fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
     let command = args.join(" ");
-    let out = quiet(dir, args).map_err(|e| not_run(dir, &command, &e))?;
+    let out = quiet(dir, args, None).map_err(|e| not_run(dir, &command, &e))?;
     finish(command, out)
 }
 
-/// What `git args` in `dir` came to.
-fn quiet(dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
+/// What `git args` in `dir` came to, which writes its `steps` there ([`STEPS`]).
+fn quiet(dir: &Path, args: &[&str], steps: Option<&Path>) -> std::io::Result<std::process::Output> {
     git_command()
+        .envs(steps.map(|steps| (STEPS, steps)))
         .args(args)
         .current_dir(dir)
         .stdin(std::process::Stdio::null())
@@ -1382,25 +1386,36 @@ fn git_in_group(dir: &Path) -> Command {
         .stderr(std::process::Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    // ssh would ask for a passphrase on the terminal the app was started in, if any, which stops
+    // a group that is not in its foreground.
+    let asks = "SSH_ASKPASS_REQUIRE";
+    if std::env::var_os(asks).is_none() {
+        command.env(asks, "force");
+    }
     command
 }
 
-/// How long git has to end once told to: it removes its locks and what it received in part.
-#[cfg(unix)]
-const ENDS_IN: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// Ends `child`, a [`git_in_group`], and what it started.
+/// Ends `child`, a [`git_in_group`], and what it started. All of it is told to as by ctrl-c first:
+/// git removes its locks and what it received in part, and a hook puts back the changes it set
+/// aside.
 fn end(child: &mut std::process::Child) {
     #[cfg(unix)]
     if let Some(group) = (i32::try_from(child.id()).ok()).and_then(rustix::process::Pid::from_raw) {
-        use rustix::process::{Signal, kill_process_group};
-        let _ = kill_process_group(group, Signal::TERM);
-        let told = std::time::Instant::now();
-        while told.elapsed() < ENDS_IN {
-            if !matches!(child.try_wait(), Ok(None)) {
-                return;
+        use rustix::process::{Signal, kill_process_group, test_kill_process_group};
+        use std::time::{Duration, Instant};
+        for (signal, given) in [(Signal::INT, 5), (Signal::TERM, 2)] {
+            let _ = kill_process_group(group, signal);
+            // One that is stopped takes it once it goes on.
+            let _ = kill_process_group(group, Signal::CONT);
+            let told = Instant::now();
+            while told.elapsed() < Duration::from_secs(given) {
+                // git ends before a hook does.
+                let ended = !matches!(child.try_wait(), Ok(None));
+                if ended && test_kill_process_group(group).is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let _ = kill_process_group(group, Signal::KILL);
     }
@@ -1431,7 +1446,7 @@ fn ended(
 }
 
 /// [`run`] for a command that may take long, with `input` on its standard input: it is ended when
-/// `wait` is cancelled.
+/// `wait` is cancelled, and its error then has what it said after the line [`CANCELLED`].
 fn run_long(dir: &Path, args: &[&str], input: &[u8], wait: &Wait) -> Result<Vec<u8>, Error> {
     let command = args.join(" ");
     let mut child = (git_in_group(dir).args(args))
@@ -1446,7 +1461,17 @@ fn run_long(dir: &Path, args: &[&str], input: &[u8], wait: &Wait) -> Result<Vec<
     let (stdout, stderr) = (reader(child.stdout.take()), reader(child.stderr.take()));
     let status = match ended(&mut child, wait, || true) {
         Ok(status) => status,
-        Err(message) => return Err(Error { command, message }),
+        Err(why) => {
+            // Not waited for long: something it started and that was not ended may keep it open.
+            let ended = std::time::Instant::now();
+            while !stderr.is_finished() && ended.elapsed().as_millis() < 200 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let said = (stderr.is_finished()).then(|| stderr.join().unwrap_or_default());
+            let said = String::from_utf8_lossy(&said.unwrap_or_default()).into_owned();
+            let message = format!("{why}\n{said}").trim_end().to_owned();
+            return Err(Error { command, message });
+        }
     };
     let stdout = stdout.join().unwrap_or_default();
     let stderr = stderr.join().unwrap_or_default();

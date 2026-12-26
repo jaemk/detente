@@ -305,7 +305,7 @@ fn without_a_display_no_window_is_opened() {
 }
 
 /// Started as from a desktop menu, without `TERM`: this shell's startup files have no display, so
-/// what is said tells whose environment was used.
+/// what is said tells whose environment was used. The app leads a session of its own by then.
 #[cfg(all(target_os = "linux", feature = "gui"))]
 #[test]
 fn the_app_has_the_environment_of_the_user_s_shell() {
@@ -314,13 +314,14 @@ fn the_app_has_the_environment_of_the_user_s_shell() {
     let dir = tempfile::tempdir().unwrap();
     let (shell, asked) = (dir.path().join("shell"), dir.path().join("asked"));
     let text = format!(
-        "#!/bin/sh\necho \"$1 $2 $3\" >>'{}'\nexport DISPLAY=\neval \"$4\"\n",
+        "#!/bin/sh\necho \"$1 $2 $3\" $((PPID - $(cut -d ' ' -f 6 /proc/$$/stat))) >>'{}'\n\
+         export DISPLAY=\neval \"$4\"\n",
         asked.display()
     );
     std::fs::write(&shell, text).unwrap();
     std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
     detente()
-        .arg("serve")
+        .args(["serve", "--detached"])
         .env("DETENTE_SOCKET", dir.path().join("detente.sock"))
         .env("SHELL", &shell)
         .env("DISPLAY", ":nowhere")
@@ -331,5 +332,5 @@ fn the_app_has_the_environment_of_the_user_s_shell() {
         .code(2)
         .stderr(predicate::str::starts_with("error: no display to open"));
     let asked = std::fs::read_to_string(asked).unwrap();
-    assert_eq!(asked, "-l -i -c\n", "once");
+    assert_eq!(asked, "-l -i -c 0\n", "once");
 }
