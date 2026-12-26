@@ -575,6 +575,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 |------|--------|------|
 | `ctrl-[` | `vim::Normal` | Return to normal mode (`escape`). |
 | `ctrl-o` | `vim::NormalOnce` | Run one normal mode command, then return to insert mode (`ctrl-o` in insert mode). |
+| `ctrl-r` | `vim::InsertRegister` | Type the text of the register named next (`ctrl-r` in insert mode). |
 | `ctrl-w` | `input::DeleteToPreviousWordStart` |  |
 | `ctrl-u` | `input::DeleteToBeginningOfLine` |  |
 | `ctrl-h` | `input::Backspace` |  |

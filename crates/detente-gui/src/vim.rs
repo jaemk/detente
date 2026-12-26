@@ -364,6 +364,8 @@ actions!(
         ExCommand,
         /// Run one normal mode command, then return to insert mode (`ctrl-o` in insert mode).
         NormalOnce,
+        /// Type the text of the register named next (`ctrl-r` in insert mode).
+        InsertRegister,
         /// Enter insert mode at the cursor (`i`).
         Insert,
         /// Enter insert mode after the cursor (`a`).
@@ -466,6 +468,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         // Insert mode's keys, over the editor's and the window's.
         KeyBinding::new("ctrl-[", Normal, Some(INSERT_EDITOR_CONTEXT)),
         KeyBinding::new("ctrl-o", NormalOnce, Some(INSERT_EDITOR_CONTEXT)),
+        KeyBinding::new("ctrl-r", InsertRegister, Some(INSERT_EDITOR_CONTEXT)),
         KeyBinding::new(
             "ctrl-w",
             DeleteToPreviousWordStart,
@@ -932,6 +935,8 @@ pub enum Pending {
     Mark,
     /// `"`
     Register,
+    /// `ctrl-r` in insert mode: the register to type.
+    InsertRegister,
     /// `r`, with the count typed before it.
     Replace(Option<usize>),
     /// `f F t T`: forward, and before (or after) the character; with the count typed before.
@@ -2186,7 +2191,7 @@ impl CodeView {
         keystroke: &gpui::Keystroke,
         cx: &mut Context<Self>,
     ) {
-        if !self.vim.insert || self.vim.replacing.is_none() {
+        if !self.vim.insert || self.vim.replacing.is_none() || self.vim.pending.is_some() {
             return;
         }
         let typed = keystroke
@@ -2668,6 +2673,36 @@ impl CodeView {
         }
     }
 
+    /// Types the text of register `name` at the cursor, in replace mode over the characters there.
+    fn vim_insert_register(&mut self, name: char, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(register) = self.vim_register(Some(name), cx) else {
+            return self.vim_fail(format!("register {name} is empty"));
+        };
+        let new = register.text;
+        let mut range = self.editor.read(cx).selected_range();
+        if let Some(mut replaced) = self.vim.replacing.take() {
+            let (text, at) = self.vim_at(cx);
+            let mut over = text[at..].chars().take_while(|c| *c != '\n');
+            range = at..at;
+            let typed = new.char_indices().map(|(i, c)| {
+                let line_break = c == '\n';
+                let was = if line_break { None } else { over.next() };
+                range.end += was.map_or(0, char::len_utf8);
+                Replaced {
+                    at: at + i,
+                    was,
+                    line_break,
+                }
+            });
+            replaced.extend(typed);
+            self.vim.replacing = Some(replaced);
+        }
+        self.editor.update(cx, |state, cx| {
+            state.set_selected_range_with_direction(range, false, cx);
+            state.replace(&new, window, cx);
+        });
+    }
+
     /// Puts a register's text (`p`, or `P` when `before`): see [`vim::paste`]. In a visual mode
     /// it replaces the selection, which the register then holds.
     pub fn vim_put(&mut self, before: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -2904,19 +2939,19 @@ impl CodeView {
             }
             return true;
         }
-        if pending == Pending::Register {
-            return match (chars.next(), chars.next()) {
+        if matches!(pending, Pending::Register | Pending::InsertRegister) {
+            match (chars.next(), chars.next()) {
                 (Some(name), None)
                     if name.is_ascii_alphanumeric() || ['"', '+', '*', '_'].contains(&name) =>
                 {
-                    self.vim.register = Some(name);
-                    true
+                    match pending {
+                        Pending::Register => self.vim.register = Some(name),
+                        _ => self.vim_insert_register(name, window, cx),
+                    }
                 }
-                _ => {
-                    self.vim_fail(format!("not a register: {key}"));
-                    true
-                }
-            };
+                _ => self.vim_fail(format!("not a register: {key}")),
+            }
+            return true;
         }
         let jump = pending != Pending::SetMark && matches!(key, "'" | "`");
         let known = |c: &char| c.is_alphabetic() || jump;
@@ -3275,6 +3310,20 @@ impl CodeView {
                 };
                 self.navigate(to, window, cx);
             }
+            vim::Ex::GoTo(line) => {
+                let text = self.editor.read(cx).text().to_string();
+                match self.vim_ex_lines(&text, Some((line, line)), false, cx) {
+                    Ok((line, _)) => {
+                        let to = Location {
+                            path: self.location.path.clone(),
+                            line,
+                            column: 0,
+                        };
+                        self.navigate(to, window, cx);
+                    }
+                    Err(why) => self.vim_fail(why),
+                }
+            }
             // The result editor applies its text, or closes unchanged.
             vim::Ex::Write { .. }
             | vim::Ex::WriteQuit { .. }
@@ -3377,7 +3426,7 @@ impl CodeView {
             }
             vim::Ex::Put { range, to, copy } => {
                 let above = match to.address {
-                    Some(address) => lines(Some((address, address)), false)?.0 + 1,
+                    Some(address) => lines(Some((address.into(), address.into())), false)?.0 + 1,
                     None => 0,
                 };
                 let above = above.checked_add_signed(to.by).filter(|n| *n <= end + 1);
@@ -3456,7 +3505,7 @@ impl CodeView {
         cx: &App,
     ) -> Result<(usize, usize), String> {
         let cursor = vim::line_column(text, self.editor.read(cx).cursor()).0;
-        let last = text.matches('\n').count();
+        let last = last_line(text);
         let Some((a, b)) = range else {
             return Ok(match all {
                 true => (0, last),
@@ -3466,7 +3515,7 @@ impl CodeView {
         let visual = self.vim.history.last_visual;
         let first_line = self.first_line;
         // A conflict's result editor has only its own lines of the file.
-        let outside = |address: vim::Address| match address {
+        let outside = |line: vim::Line| match line.address {
             vim::Address::Line(line) if line < first_line || line > first_line + last => Some(line),
             _ => None,
         };
@@ -3476,17 +3525,33 @@ impl CodeView {
                 line + 1
             ));
         }
-        let resolve = |address: vim::Address| match address {
-            vim::Address::Line(line) => Some(line.saturating_sub(first_line).min(last)),
-            vim::Address::Current => Some(cursor),
-            vim::Address::Last => Some(last),
-            vim::Address::VisualStart => visual.map(|v| v.anchor.min(v.head).0.min(last)),
-            vim::Address::VisualEnd => visual.map(|v| v.anchor.max(v.head).0.min(last)),
+        let resolve = |line: vim::Line| -> Result<usize, String> {
+            let at = match line.address {
+                vim::Address::Line(line) => line.saturating_sub(first_line),
+                vim::Address::Current => cursor.min(last),
+                vim::Address::Last => last,
+                vim::Address::VisualStart | vim::Address::VisualEnd => {
+                    let selected = visual.ok_or("no visual selection")?;
+                    match line.address {
+                        vim::Address::VisualStart => selected.anchor.min(selected.head).0,
+                        _ => selected.anchor.max(selected.head).0,
+                    }
+                }
+                vim::Address::Mark(mark) => {
+                    let set = self.vim.marks.get(&self.mark_key(mark));
+                    let set = set.filter(|at| at.path == self.location.path);
+                    set.ok_or_else(|| format!("mark {mark} is not set in this file"))?
+                        .line
+                }
+            };
+            match line.by {
+                0 => Ok(at.min(last)),
+                by => (at.checked_add_signed(by).filter(|at| *at <= last))
+                    .ok_or_else(|| "no such line".to_owned()),
+            }
         };
-        match (resolve(a), resolve(b)) {
-            (Some(a), Some(b)) => Ok((a.min(b), a.max(b))),
-            _ => Err("no visual selection".into()),
-        }
+        let (a, b) = (resolve(a)?, resolve(b)?);
+        Ok((a.min(b), a.max(b)))
     }
 
     /// `:e` with no file: reads the shown one from disk again, `:e!` dropping unsaved edits.
@@ -3763,6 +3828,8 @@ impl CodeView {
         let control_bracket = keystroke.key == "[" && keystroke.modifiers.control;
         if keystroke.key != "escape" && !control_bracket {
             self.vim.indented = match keystroke.key.as_str() {
+                // The name of a register, say.
+                _ if self.vim.pending.is_some() => false,
                 "o" | "c" | "enter" => true,
                 key => key == "s" && keystroke.modifiers.shift,
             };
@@ -4002,7 +4069,10 @@ impl CodeView {
             return;
         };
         let (range, flags) = match everywhere {
-            true => (Some((vim::Address::Line(0), vim::Address::Last)), last),
+            true => {
+                let all = (vim::Address::Line(0).into(), vim::Address::Last.into());
+                (Some(all), last)
+            }
             false => (None, Default::default()),
         };
         self.vim_substitute(range, &pattern, &replacement, flags, window, cx);
@@ -4679,6 +4749,9 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         }))
         .on_action(cx.listener(|this, _: &NormalOnce, _, cx| {
             this.vim_normal_once(cx);
+        }))
+        .on_action(cx.listener(|this, _: &InsertRegister, _, cx| {
+            this.vim_pend(Pending::InsertRegister, cx);
         }))
         .on_action(cx.listener(|this, _: &ReselectVisual, window, cx| {
             this.vim_reselect(window, cx);

@@ -2706,7 +2706,7 @@ mod tests {
         assert_eq!(
             parse_ex("%s/a\\/b/[&]/gi"),
             Ok(Ex::Substitute {
-                range: Some((Address::Line(0), Address::Last)),
+                range: Some((Address::Line(0).into(), Address::Last.into())),
                 pattern: "a/b".into(),
                 replacement: "[&]".into(),
                 flags: SubstituteFlags {
@@ -2719,7 +2719,7 @@ mod tests {
         assert_eq!(
             parse_ex("'<,'>s#x#y"),
             Ok(Ex::Substitute {
-                range: Some((Address::VisualStart, Address::VisualEnd)),
+                range: Some((Address::VisualStart.into(), Address::VisualEnd.into())),
                 pattern: "x".into(),
                 replacement: "y".into(),
                 flags: SubstituteFlags::default(),
@@ -2736,8 +2736,9 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(range("s/a/b/"), None);
-        assert_eq!(range("3,$s/a/b/"), Some((Address::Line(2), Address::Last)));
-        assert_eq!(range(".s/a/b/"), Some((Address::Current, Address::Current)));
+        let lines = |a: Address, b: Address| Some((a.into(), b.into()));
+        assert_eq!(range("3,$s/a/b/"), lines(Address::Line(2), Address::Last));
+        assert_eq!(range(".s/a/b/"), lines(Address::Current, Address::Current));
         assert!(parse_ex("retab").is_err());
         assert!(parse_ex("s/a/b/z").is_err());
         assert!(parse_ex("3w").is_err());
@@ -2754,10 +2755,38 @@ mod tests {
         assert_eq!(to("t$"), Some((Some(Address::Last), 0)));
         assert_eq!(to("co.+2"), Some((Some(Address::Current), 2)));
         assert_eq!(to("m-2"), Some((Some(Address::Current), -2)));
+        assert_eq!(to("m'a-"), Some((Some(Address::Mark('a')), -1)));
         for bad in ["m", "t x", "m 3 4", "sort x", "d 2 x", "g/a/s/a/b/", "g/a"] {
             assert!(parse_ex(bad).is_err(), "{bad}");
         }
         assert_eq!(parse_ex("d"), Ok(Ex::Delete { range: None }));
+        let deleted = |typed: &str| match parse_ex(typed) {
+            Ok(Ex::Delete {
+                range: Some((a, b)),
+            }) => ((a.address, a.by), (b.address, b.by)),
+            other => panic!("{typed}: {other:?}"),
+        };
+        let here = |by| (Address::Current, by);
+        assert_eq!(deleted(".,+3d"), (here(0), here(3)));
+        assert_eq!(deleted("-2,.d"), (here(-2), here(0)));
+        assert_eq!(deleted("++d"), (here(2), here(2)));
+        assert_eq!(deleted(".+1+2-d"), (here(2), here(2)));
+        let (a, b) = (Address::Mark('a'), Address::Mark('b'));
+        assert_eq!(deleted("'a,'b-1d"), ((a, 0), (b, -1)));
+        let (third, last) = (Address::Line(2), Address::Last);
+        assert_eq!(deleted("3+1,$-1d"), ((third, 1), (last, -1)));
+        assert_eq!(deleted("3 , + d"), ((third, 0), here(1)));
+        // A line left out is the cursor's.
+        assert_eq!(deleted(",3d"), (here(0), (third, 0)));
+        assert_eq!(deleted("3,d"), ((third, 0), here(0)));
+        // With no command, a range goes to its last line.
+        let line = |address, by| Ok(Ex::GoTo(Line { address, by }));
+        assert_eq!(parse_ex("+3"), line(Address::Current, 3));
+        assert_eq!(parse_ex("$"), line(last, 0));
+        assert_eq!(parse_ex("'a,'b-1"), line(b, -1));
+        for bad in ["'1d", "+3!", "2;+3d", "'"] {
+            assert!(parse_ex(bad).is_err(), "{bad}");
+        }
         let by = SortBy {
             reverse: true,
             unique: true,
@@ -3548,7 +3577,7 @@ mod tests {
     }
 }
 
-/// A line an ex command's range names.
+/// What an ex command names a line by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Address {
     /// A line number, from 0.
@@ -3561,10 +3590,25 @@ pub enum Address {
     VisualStart,
     /// `'>`: its last line.
     VisualEnd,
+    /// `'a`: the line of a mark.
+    Mark(char),
+}
+
+/// A line of an ex command's range: the one `by` lines after `address` (`.+3`, `'a-1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Line {
+    pub address: Address,
+    pub by: isize,
+}
+
+impl From<Address> for Line {
+    fn from(address: Address) -> Line {
+        Line { address, by: 0 }
+    }
 }
 
 /// The first and last lines an ex command's range names.
-pub type LineRange = (Address, Address);
+pub type LineRange = (Line, Line);
 
 /// Where `:m` and `:t` put lines: below the line `by` lines after `address`, or above the first
 /// line when that is `None` (`0`).
@@ -3603,6 +3647,8 @@ pub struct SubstituteFlags {
 pub enum Ex {
     /// A line number, and a column, e.g. `42` or `42:5`; from 0.
     Line(usize, usize),
+    /// A line named another way: `$`, `+3`, `'a`; of a range, its last.
+    GoTo(Line),
     /// `w`, or `w!` (`force`) over a file changed on disk.
     Write { force: bool },
     /// `q`, or `q!` (`force`).
@@ -3712,34 +3758,75 @@ pub fn parse_ex(typed: &str) -> Result<Ex, String> {
         }),
         "g" | "global" => global_command(range, unforced, force),
         "v" | "vglobal" => global_command(range, args, true),
-        "" => Err(format!("not a command: {typed}")),
+        "" => match range {
+            Some((_, line)) if args.is_empty() => Ok(Ex::GoTo(line)),
+            _ => Err(format!("not a command: {typed}")),
+        },
         _ => Err(format!("not supported: {typed}")),
     }
 }
 
 /// `42` or `42:5` (from 1), as lines and columns from 0.
 fn line_and_column(typed: &str) -> Option<(usize, usize)> {
+    // A number with a sign counts from the cursor's line.
+    typed.strip_prefix(|c: char| c.is_ascii_digit())?;
     let (line, column) = typed.split_once(':').unwrap_or((typed, "1"));
     let line: usize = line.trim().parse().ok()?;
     let column: usize = column.trim().parse().ok()?;
     Some((line.saturating_sub(1), column.saturating_sub(1)))
 }
 
-/// The range before an ex command, and the rest.
+/// The range before an ex command, and the rest. As in vim, a line left out by a comma is the
+/// cursor's.
 fn ex_range(typed: &str) -> Result<(Option<LineRange>, &str), String> {
     if let Some(rest) = typed.strip_prefix('%') {
-        return Ok((Some((Address::Line(0), Address::Last)), rest));
+        let all = (Address::Line(0).into(), Address::Last.into());
+        return Ok((Some(all), rest.trim_start()));
     }
-    let Some((first, rest)) = address(typed)? else {
-        return Ok((None, typed));
-    };
+    let (first, rest) = range_line(typed)?;
     let Some(rest) = rest.strip_prefix(',') else {
-        return Ok((Some((first, first)), rest));
+        return Ok((first.map(|line| (line, line)), rest));
     };
-    match address(rest)? {
-        Some((last, rest)) => Ok((Some((first, last)), rest)),
-        None => Err(format!("no line after the comma: {typed}")),
+    let (last, rest) = range_line(rest)?;
+    let [first, last] = [first, last].map(|line| line.unwrap_or(Address::Current.into()));
+    Ok((Some((first, last)), rest))
+}
+
+/// The line that `typed` starts with, if it does with one, and the rest.
+fn range_line(typed: &str) -> Result<(Option<Line>, &str), String> {
+    let typed = typed.trim_start();
+    let (address, rest) = match address(typed)? {
+        Some((address, rest)) => (Some(address), rest),
+        None => (None, typed),
+    };
+    let (by, rest) = offset(rest)?;
+    let line = (address.is_some() || by.is_some()).then(|| Line {
+        address: address.unwrap_or(Address::Current),
+        by: by.unwrap_or(0),
+    });
+    Ok((line, rest))
+}
+
+/// How many lines after an address the offsets that `typed` starts with say (`+3`, `-`, `+1-2`), if
+/// it does with any, and the rest.
+fn offset(typed: &str) -> Result<(Option<isize>, &str), String> {
+    let mut by = None;
+    let mut rest = typed.trim_start();
+    while let Some(after) = rest.strip_prefix(['+', '-']) {
+        let end = after.find(|c: char| !c.is_ascii_digit());
+        let (digits, next) = after.split_at(end.unwrap_or(after.len()));
+        let lines = match digits {
+            "" => 1,
+            digits => (digits.parse::<isize>()).map_err(|_| format!("not a line: {typed}"))?,
+        };
+        let lines = match rest.starts_with('-') {
+            true => -lines,
+            false => lines,
+        };
+        by = Some(by.unwrap_or(0isize).saturating_add(lines));
+        rest = next.trim_start();
     }
+    Ok((by, rest))
 }
 
 fn address(typed: &str) -> Result<Option<(Address, &str)>, String> {
@@ -3752,6 +3839,11 @@ fn address(typed: &str) -> Result<Option<(Address, &str)>, String> {
         if let Some(rest) = typed.strip_prefix(prefix) {
             return Ok(Some((address, rest)));
         }
+    }
+    if let Some(rest) = typed.strip_prefix('\'') {
+        let mark = rest.chars().next().filter(|c| c.is_alphabetic());
+        let mark = mark.ok_or_else(|| format!("not a mark: {typed}"))?;
+        return Ok(Some((Address::Mark(mark), &rest[mark.len_utf8()..])));
     }
     let digits = typed
         .find(|c: char| !c.is_ascii_digit())
@@ -3768,20 +3860,19 @@ fn address(typed: &str) -> Result<Option<(Address, &str)>, String> {
     )))
 }
 
-/// The line `:m` or `:t` puts lines below: `0`, `3`, `$`, `.+1`, `-2` (from the cursor's).
+/// The line `:m` or `:t` puts lines below: `0`, `3`, `$`, `'a`, `.+1`, `-2` (from the cursor's).
 fn below(typed: &str) -> Result<Below, String> {
-    let (address, by) = match address(typed)? {
-        Some((_, by)) if typed.starts_with('0') => (None, by),
-        Some((address, by)) => (Some(address), by),
+    let (address, rest) = match address(typed)? {
+        Some((_, rest)) if typed.starts_with('0') => (None, rest),
+        Some((address, rest)) => (Some(address), rest),
         None => (Some(Address::Current), typed),
     };
-    let by = match by {
-        "" if !typed.is_empty() => Ok(0),
-        by => by.parse(),
-    };
-    match by {
-        Ok(by) => Ok(Below { address, by }),
-        Err(_) => Err(format!("give a line to put them below, not \"{typed}\"")),
+    match offset(rest)? {
+        (by, "") if !typed.is_empty() => Ok(Below {
+            address,
+            by: by.unwrap_or(0),
+        }),
+        _ => Err(format!("give a line to put them below, not \"{typed}\"")),
     }
 }
 

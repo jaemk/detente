@@ -3799,6 +3799,95 @@ fn vim_ex_commands_write_and_substitute(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn vim_ranges_count_lines_from_marks_and_the_cursor(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source: String = (1..=10).map(|n| format!("{n}\n")).collect();
+    std::fs::write(dir.path().join("n.txt"), &source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("n.txt", 1, 0));
+    vim(cx);
+    // Marks `a` and `b` on the lines 2 and 6, and the cursor on 4.
+    cx.simulate_keystrokes("m a 4 j m b 2 k");
+    cx.run_until_parked();
+    let mut ex = |command: &str| {
+        cx.simulate_keystrokes(":");
+        cx.simulate_input(command);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let status = view.read_with(cx, |v, _| v.status.clone());
+        let (new, line) = (text(&view, cx), cursor(&view, cx).0 + 1);
+        cx.simulate_keystrokes("u 4 shift-g");
+        cx.run_until_parked();
+        let left: Vec<String> = (source.lines())
+            .filter(|n| !new.lines().any(|line| line == *n))
+            .map(String::from)
+            .collect();
+        (left.join(" "), line, status)
+    };
+    for (command, deleted) in [
+        (".,+3d", "4 5 6 7"),
+        ("'a,'b-1d", "2 3 4 5"),
+        ("$-1,$d", "9 10"),
+        (",+1d", "4 5"),
+        ("9,d", "4 5 6 7 8 9"),
+        ("100-95d", "5"),
+        ("$s/10/x/", "10"),
+    ] {
+        assert_eq!(ex(command).0, deleted, "{command}");
+    }
+    for (command, why) in [
+        (".,+100d", "no such line"),
+        ("-9d", "no such line"),
+        ("'c,.d", "mark c is not set in this file"),
+        ("'<,.d", "no visual selection"),
+    ] {
+        assert_eq!(ex(command), (String::new(), 4, why.to_owned()), "{command}");
+    }
+    // Alone, a range goes to its last line.
+    for (command, line) in [("+3", 7), ("$", 10), ("'a", 2), ("'a,'b-1", 5), ("$-2", 8)] {
+        assert_eq!(ex(command).1, line, "{command}");
+    }
+}
+
+#[gpui::test]
+fn vim_ctrl_r_types_a_register_in_insert_mode(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "one two\nthree\n";
+    std::fs::write(dir.path().join("r.txt"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("r.txt", 0, 0));
+    vim(cx);
+    let run = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        text(&view, cx)
+    };
+    run("\" a y i w w \" b y y", cx);
+    assert_eq!(run("shift-a ctrl-r a !", cx), "one twoone!\nthree\n");
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("INSERT")));
+    // One change with the rest typed, which `.` makes again.
+    assert_eq!(run("escape j .", cx), "one twoone!\nthreeone!\n");
+    assert_eq!(run("u u", cx), source);
+    // Whole lines with their line break; `\"` is the last yank's.
+    let twice = "one twoone two\n\nthree\n";
+    assert_eq!(run("g g shift-a ctrl-r b escape", cx), twice);
+    assert_eq!(run("u", cx), source);
+    assert_eq!(run("g g shift-a ctrl-r \" escape", cx), twice);
+    assert_eq!(run("u", cx), source);
+
+    // Escape, a register with nothing, and what is none leave it in insert mode.
+    run("g g 0 i ctrl-r escape", cx);
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("INSERT")));
+    assert_eq!(run("ctrl-r z", cx), source);
+    view.read_with(cx, |v, _| assert_eq!(v.status, "register z is empty"));
+    assert_eq!(run("ctrl-r & x", cx), format!("x{source}"));
+    run("escape u", cx);
+
+    // In replace mode it goes over the characters, which backspace puts back.
+    assert_eq!(run("0 shift-r x ctrl-r a", cx), "xonetwo\nthree\n");
+    assert_eq!(run("backspace backspace", cx), "xoe two\nthree\n");
+    assert_eq!(run("backspace backspace", cx), source);
+}
+
+#[gpui::test]
 fn vim_substitute_asks_at_each_match(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let source = format!("a a a\nb\n  a a\n{}a\n", "c\n".repeat(200));
