@@ -1387,11 +1387,14 @@ impl DiffView {
             .ghost()
             .small()
             .icon(IconName::GitBranch)
-            .label(format!("Check out {branch}"))
-            .tooltip(
-                "Switch the work tree to the pull request's branch, moved forward to its newest \
-                 commit",
-            )
+            .label(format!(
+                "Check out {}",
+                crate::chrome::cut_name(&branch, 32)
+            ))
+            .tooltip(format!(
+                "Switch the work tree to the pull request's branch {branch}, moved forward to its \
+                 newest commit"
+            ))
             .on_click(cx.listener(|this, _, window, cx| {
                 let result = this.check_out_pull(window, cx);
                 this.report(result, cx);

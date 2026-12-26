@@ -5152,10 +5152,13 @@ impl Render for DiffView {
                 if this.staging.asking.take().is_some() || left {
                     return cx.notify();
                 }
-                // With nothing selected, escape closes the find bar's fills.
-                match this.anchor.is_none() && this.find.open {
-                    true => this.close_find(window, cx),
-                    false => this.clear_selection(cx),
+                // With nothing selected, escape closes the find bar's fills, then what is open
+                // under the pull request's header.
+                match this.anchor.is_none() {
+                    true if this.find.open => this.close_find(window, cx),
+                    true if this.pr.actions_open => this.show_actions(false, cx),
+                    true if this.pr.finishing => this.open_finish(false, window, cx),
+                    _ => this.clear_selection(cx),
                 }
             }))
             .on_action(cx.listener(|this, _: &CopyRows, _, cx| this.copy(cx)))

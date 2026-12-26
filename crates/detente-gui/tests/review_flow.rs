@@ -1723,3 +1723,39 @@ fn a_comment_is_written_on_when_a_question_closes(cx: &mut TestAppContext) {
     let written = vcx.update(|_, cx| diff.read(cx).draft_text(cx));
     assert_eq!(written, "why not ever");
 }
+
+#[gpui::test]
+fn escape_closes_what_is_open_under_the_header(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    github(cx, |_, _| None);
+    let dir = tempfile::tempdir().unwrap();
+    let (pull, base) = repository(dir.path());
+    let (diff, vcx) = open(cx, dir.path(), pull, base);
+    vcx.run_until_parked();
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let pr = &diff.read(cx).pr;
+            [pr.actions_open, pr.finishing]
+        })
+    };
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            window.focus(&d.focus_handle(cx), cx);
+            d.show_actions(true, cx);
+        })
+    });
+    assert_eq!(shown(vcx), [true, false]);
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(shown(vcx), [false, false]);
+
+    // From the review's box, first back to the diff. What was written is kept.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_finish(true, window, cx)));
+    assert_eq!(shown(vcx), [false, true]);
+    vcx.simulate_input("fine");
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(shown(vcx), [false, true]);
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(shown(vcx), [false, false]);
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).summary_text(cx)), "fine");
+}

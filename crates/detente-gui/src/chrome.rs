@@ -966,6 +966,14 @@ pub(crate) fn link_target(url: &str, base: Option<&str>) -> Option<String> {
     Some(format!("{origin}/{}{slash}{tail}", parts.join("/")))
 }
 
+/// `name` cut after `most` characters, for a button's label.
+pub(crate) fn cut_name(name: &str, most: usize) -> String {
+    match name.char_indices().nth(most) {
+        Some((end, _)) => format!("{}...", &name[..end]),
+        None => name.to_owned(),
+    }
+}
+
 /// The middle of a side panel's section: it scrolls when there is not room for all of it, so that
 /// the section's heading and [`section_foot`] stay in view. It is scrolled to its start for each
 /// new `id`.
@@ -1049,6 +1057,12 @@ pub(crate) fn fill_over(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_name_is_cut() {
+        assert_eq!(cut_name("fix/caf\u{e9}", 8), "fix/caf\u{e9}");
+        assert_eq!(cut_name("fix/caf\u{e9}s", 8), "fix/caf\u{e9}...");
+    }
 
     #[test]
     fn the_first_parts_with_room_are_shown() {
