@@ -219,8 +219,13 @@ fn short(oid: &str) -> &str {
     oid.get(..7).unwrap_or(oid)
 }
 
+/// The login in `name`, "login" or "login (Name)".
+fn login(name: &str) -> &str {
+    name.split_once(" (").map_or(name, |(login, _)| login)
+}
+
 /// `timeline` in rows: labels one account added (or removed) one after the other are in one, and
-/// so are the reviews it requested, and the people it assigned.
+/// so are the reviews it requested, the people it assigned, and its force-pushes.
 pub fn rows(timeline: &[TimelineItem]) -> impl Iterator<Item = &[TimelineItem]> {
     timeline.chunk_by(|a, b| {
         a.actor == b.actor
@@ -230,6 +235,7 @@ pub fn rows(timeline: &[TimelineItem]) -> impl Iterator<Item = &[TimelineItem]> 
                     | (Event::Unlabeled { .. }, Event::Unlabeled { .. })
                     | (Event::ReviewRequested { .. }, Event::ReviewRequested { .. })
                     | (Event::Assigned { .. }, Event::Assigned { .. })
+                    | (Event::ForcePushed { .. }, Event::ForcePushed { .. })
             )
     })
 }
@@ -251,11 +257,41 @@ pub fn row_labels(row: &[TimelineItem]) -> Option<(bool, Vec<(&str, &str)>)> {
     Some((added, labels))
 }
 
+/// The commits before and after the force-pushes of `row`, one of [`rows`]; `None` when it is about
+/// something else, or GitHub does not say.
+pub fn row_pushed(row: &[TimelineItem]) -> Option<(&str, &str)> {
+    let (Event::ForcePushed { before, .. }, Event::ForcePushed { after, .. }) =
+        (&row.first()?.event, &row.last()?.event)
+    else {
+        return None;
+    };
+    before.as_deref().zip(after.as_deref())
+}
+
+/// A reviewer asked for whom GitHub does not name: it names a team only to its organization.
+const UNNAMED_REVIEWER: &str = "a team";
+
 /// What happened in `row`, one of [`rows`], in a line: as [`TimelineItem::summary`], or "ann
-/// requested reviews from bob and cy", "ann assigned bob and cy", or "ann added the labels bug and
-/// ui".
-pub fn row_summary(row: &[TimelineItem]) -> String {
-    let mut named: Vec<&str> = Vec::new();
+/// requested reviews from bob and cy", "ann assigned bob and cy", "ann added the labels bug and
+/// ui", or "ann force-pushed 3 times, 1234567..89abcde". With `brief`, people are named by their
+/// login alone.
+pub fn row_summary(row: &[TimelineItem], brief: bool) -> String {
+    let named_so = |name: &str| if brief { login(name) } else { name }.to_owned();
+    let who = row.first().and_then(|first| first.actor.as_deref());
+    let who = named_so(who.unwrap_or("ghost"));
+    if row.len() > 1
+        && let (Event::ForcePushed { before, .. }, Event::ForcePushed { after, .. }) =
+            (&row[0].event, &row[row.len() - 1].event)
+    {
+        let oid = |oid: &Option<String>| oid.as_deref().map_or("?", short).to_owned();
+        let count = row.len();
+        return format!(
+            "{who} force-pushed {count} times, {}..{}",
+            oid(before),
+            oid(after)
+        );
+    }
+    let mut named: Vec<String> = Vec::new();
     let mut did = "";
     for item in row {
         let (does, name) = match &item.event {
@@ -266,17 +302,20 @@ pub fn row_summary(row: &[TimelineItem]) -> String {
             _ => continue,
         };
         did = does;
-        let name = name.unwrap_or("someone");
+        let unnamed = match item.event {
+            Event::ReviewRequested { .. } => UNNAMED_REVIEWER,
+            _ => "someone",
+        };
+        let name = name.map_or(unnamed.to_owned(), &named_so);
         if !named.contains(&name) {
             named.push(name);
         }
     }
-    match (row, &named[..]) {
-        ([first, ..], [names @ .., last]) if !names.is_empty() => {
-            let who = first.actor.as_deref().unwrap_or("ghost");
+    match &named[..] {
+        [names @ .., last] if !names.is_empty() => {
             format!("{who} {did} {} and {last}", names.join(", "))
         }
-        _ => row.first().map_or_else(String::new, TimelineItem::summary),
+        _ => (row.first()).map_or_else(String::new, |item| item.summary_with(&named_so)),
     }
 }
 
@@ -284,8 +323,14 @@ impl TimelineItem {
     /// What happened, in a line, e.g. "ann requested changes" or "bob force-pushed
     /// 1234567..89abcde". Review and comment bodies are not included.
     pub fn summary(&self) -> String {
-        let who = self.actor.as_deref().unwrap_or("ghost");
-        let someone = |r: &Option<String>| r.clone().unwrap_or("someone".into());
+        self.summary_with(&str::to_owned)
+    }
+
+    /// [`Self::summary`], with each person called what `named` makes of their name.
+    fn summary_with(&self, named: &dyn Fn(&str) -> String) -> String {
+        let who = named(self.actor.as_deref().unwrap_or("ghost"));
+        let someone = |r: &Option<String>| named(r.as_deref().unwrap_or("someone"));
+        let reviewer = |r: &Option<String>| (r.as_deref()).map_or(UNNAMED_REVIEWER.into(), named);
         let oid = |o: &Option<String>| o.as_deref().map_or("?", short).to_owned();
         let stack = |n: &Option<u64>| n.map_or("a stack".to_owned(), |n| format!("stack {n}"));
         let because = |why: &Option<String>| {
@@ -304,11 +349,11 @@ impl TimelineItem {
                 _ => format!("{who} reviewed"),
             },
             Event::Comment { .. } => format!("{who} commented"),
-            Event::ReviewRequested { reviewer } => {
-                format!("{who} requested a review from {}", someone(reviewer))
+            Event::ReviewRequested { reviewer: of } => {
+                format!("{who} requested a review from {}", reviewer(of))
             }
-            Event::ReviewRequestRemoved { reviewer } => {
-                format!("{who} removed the review request for {}", someone(reviewer))
+            Event::ReviewRequestRemoved { reviewer: of } => {
+                format!("{who} removed the review request for {}", reviewer(of))
             }
             Event::Labeled { label, .. } => format!("{who} added the label {label}"),
             Event::Unlabeled { label, .. } => format!("{who} removed the label {label}"),
@@ -1065,7 +1110,7 @@ mod tests {
             ),
             (
                 item(Some("ann"), Event::ReviewRequested { reviewer: None }),
-                "ann requested a review from someone",
+                "ann requested a review from a team",
             ),
             (
                 item(
@@ -1219,6 +1264,10 @@ mod tests {
             label: "bug".into(),
             color: String::new(),
         };
+        let push = |actor, before: &str, after: Option<&str>| {
+            let (before, after) = (Some(before.to_owned()), after.map(str::to_owned));
+            item(actor, Event::ForcePushed { before, after })
+        };
         let timeline = [
             label("ann", "bug"),
             label("ann", "ui"),
@@ -1233,8 +1282,13 @@ mod tests {
             item("ann", closed()),
             ask(Some("cy")),
             ask(Some("cy")),
-            assign("bob"),
+            assign("bob (Bob B)"),
             assign("cy"),
+            push("ann (Ann Lee)", "11111111", Some("22222222")),
+            push("ann (Ann Lee)", "22222222", Some("33333333")),
+            push("bob", "33333333", Some("44444444")),
+            push("cy", "44444444", Some("55555555")),
+            push("cy", "55555555", None),
         ];
         let rows: Vec<_> = rows(&timeline).collect();
         let labels: Vec<_> = rows.iter().map(|row| row_labels(row)).collect();
@@ -1242,18 +1296,27 @@ mod tests {
         assert_eq!(labels[0], Some((true, vec![("bug", red), ("ui", red)])));
         assert_eq!(labels[1], Some((true, vec![("bug", red)])));
         assert_eq!(labels[2], Some((false, vec![("bug", "")])));
-        assert_eq!(labels[3..], [None, None, None, None, None]);
-        assert_eq!(row_summary(rows[0]), "ann added the labels bug and ui");
-        assert_eq!(row_summary(rows[1]), "bob added the label bug");
-        let said: Vec<_> = rows[3..].iter().map(|row| row_summary(row)).collect();
+        assert!(labels[3..].iter().all(Option::is_none));
+        let said = |row: &[TimelineItem]| row_summary(row, false);
+        assert_eq!(said(rows[0]), "ann added the labels bug and ui");
+        assert_eq!(said(rows[1]), "bob added the label bug");
+        let pushed: Vec<_> = rows[7..].iter().map(|row| row_pushed(row)).collect();
+        let (first, second) = (("11111111", "33333333"), ("33333333", "44444444"));
+        assert_eq!(pushed, [None, Some(first), Some(second), None]);
+        assert_eq!(row_summary(rows[7], true), "ann assigned bob and cy");
+        let brief = row_summary(rows[8], true);
+        assert_eq!(brief, "ann force-pushed 2 times, 1111111..3333333");
         assert_eq!(
-            said,
+            rows[3..].iter().map(|row| said(row)).collect::<Vec<_>>(),
             [
-                "ann requested reviews from bob, someone and cy",
+                "ann requested reviews from bob, a team and cy",
                 "ann closed it",
                 "ann closed it",
                 "ann requested a review from cy",
-                "ann assigned bob and cy",
+                "ann assigned bob (Bob B) and cy",
+                "ann (Ann Lee) force-pushed 2 times, 1111111..3333333",
+                "bob force-pushed 3333333..4444444",
+                "cy force-pushed 2 times, 4444444..?",
             ]
         );
     }

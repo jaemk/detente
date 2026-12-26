@@ -460,6 +460,35 @@ fn label_box(hex: &str, cx: &App) -> gpui::Div {
         .bg(color.opacity(0.2))
 }
 
+/// How wide [`field`] names what it shows, so that those under each other are in line.
+const FIELD_NAME: Pixels = px(84.);
+
+/// A row of a card about a pull request or an issue: `name`, and `shown` of it beside that, on as
+/// many lines as it takes. A button to change it goes after it, at the right.
+pub(crate) fn field(name: &'static str, shown: Vec<gpui::AnyElement>, cx: &App) -> gpui::Div {
+    let muted = cx.theme().muted_foreground;
+    // As high as a button in the row.
+    let line = px(20.);
+    let name = h_flex().flex_none().w(FIELD_NAME).h(line).child(name);
+    let shown = (h_flex().flex_1().min_w_0().min_h(line))
+        .flex_wrap()
+        .gap_1()
+        .children(shown);
+    h_flex()
+        .w_full()
+        .items_start()
+        .gap_2()
+        .text_xs()
+        .child(name.text_color(muted))
+        .child(shown)
+}
+
+/// What [`field`] shows where there is nothing.
+pub(crate) fn none(cx: &App) -> gpui::AnyElement {
+    let muted = cx.theme().muted_foreground;
+    div().text_color(muted).child("none").into_any_element()
+}
+
 /// The least room a label cut short is shown in.
 const LABEL_LEAST: Pixels = px(48.);
 

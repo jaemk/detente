@@ -1889,6 +1889,17 @@ impl Workspace {
                 })
             };
             let details = shown.about.clone();
+            let people = (about.is_some() || labels.is_some()).then(|| {
+                (v_flex()
+                    .gap_1()
+                    .p_2()
+                    .rounded_md()
+                    .bg(cx.theme().background))
+                .border_1()
+                .border_color(border)
+                .children(about)
+                .children(labels)
+            });
             let over = match wide {
                 true => {
                     aside = Some(
@@ -1897,27 +1908,13 @@ impl Workspace {
                             .capture_any_mouse_down(
                                 cx.listener(move |this, _, _, _| this.issue_at = here.clone()),
                             )
-                            .children(about)
-                            .children(labels)
+                            .children(people)
                             .children(details)
                             .into_any_element(),
                     );
                     None
                 }
-                false => Some(
-                    v_flex()
-                        .gap_2()
-                        .child(
-                            h_flex()
-                                .flex_wrap()
-                                .items_start()
-                                .gap_x_4()
-                                .gap_y_1()
-                                .children(about)
-                                .children(labels),
-                        )
-                        .children(details),
-                ),
+                false => Some(v_flex().gap_2().children(people).children(details)),
             };
             let apart = shown.repository.as_ref().filter(|_| shown.apart);
             body = body
@@ -2100,8 +2097,7 @@ impl Workspace {
         issue: &Issue,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let theme = cx.theme();
-        let (muted, fg) = (theme.muted_foreground, theme.foreground);
+        let fg = cx.theme().foreground;
         let may = issue.may_triage();
         if issue.assignees.is_empty() && !may {
             return None;
@@ -2128,7 +2124,7 @@ impl Workspace {
                 }))
                 .into_any_element()
         });
-        let assigned: Vec<AnyElement> = assigned.collect();
+        let mut assigned: Vec<AnyElement> = assigned.collect();
         let picking = shown.picking.as_ref();
         let picking = picking.filter(|picking| picking.of == Pick::Assignee);
         let add = may.then(|| {
@@ -2136,38 +2132,26 @@ impl Workspace {
                 this.pick_for_issue(Pick::Assignee, window, cx)
             })
         });
-        let viewer = issue.viewer.as_ref().filter(|_| may && assigned.is_empty());
-        let yourself = viewer.map(|viewer| {
-            let viewer = Choice::from(viewer.clone());
-            picker::assign_yourself(cx, move |this: &mut Self, _, cx| {
-                let change = PeopleChange::adding(Pick::Assignee, viewer.clone());
-                this.change_issue_people(change, cx)
-            })
-        });
+        if assigned.is_empty() {
+            let viewer = issue.viewer.clone().filter(|_| may).map(Choice::from);
+            assigned.push(match viewer {
+                Some(viewer) => picker::assign_yourself(cx, move |this: &mut Self, _, cx| {
+                    let change = PeopleChange::adding(Pick::Assignee, viewer.clone());
+                    this.change_issue_people(change, cx)
+                }),
+                None => crate::chrome::none(cx),
+            });
+        }
         let list = picking.map(|picking| {
             let applied = |id: &str, _: &str| issue.assignee_ids.iter().any(|a| a == id);
             picking.list(applied, cx, |this: &mut Self, user, _, cx| {
                 this.change_issue_people(PeopleChange::adding(Pick::Assignee, user), cx)
             })
         });
-        let row = h_flex()
-            .flex_wrap()
-            .gap_1()
-            .items_center()
-            .text_xs()
-            .text_color(muted)
-            .child(match assigned.is_empty() {
-                true => "assignees",
-                false => "assigned to",
-            })
-            .children(assigned)
-            .children(yourself)
-            .children(add);
+        let row = crate::chrome::field("Assignees", assigned, cx).children(add);
         Some(
             v_flex()
                 .gap_1()
-                // The list takes the panel's width, and the row no more than it needs.
-                .when(list.is_some(), |d| d.w_full())
                 .child(row)
                 .children(list)
                 .into_any_element(),
@@ -2182,7 +2166,6 @@ impl Workspace {
         issue: &Issue,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let muted = cx.theme().muted_foreground;
         let may = issue.may_triage();
         if issue.labels.is_empty() && !may {
             return None;
@@ -2207,7 +2190,10 @@ impl Workspace {
                 }))
                 .into_any_element()
         });
-        let labels: Vec<AnyElement> = labels.collect();
+        let mut labels: Vec<AnyElement> = labels.collect();
+        if labels.is_empty() {
+            labels.push(crate::chrome::none(cx));
+        }
         let picking = shown.picking.as_ref();
         let picking = picking.filter(|picking| picking.of == Pick::Label);
         let add = may.then(|| {
@@ -2221,21 +2207,10 @@ impl Workspace {
                 this.change_issue_people(PeopleChange::adding(Pick::Label, label), cx)
             })
         });
-        let none = labels.is_empty().then_some("labels");
-        let row = h_flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .text_xs()
-            .text_color(muted)
-            .children(none)
-            .children(labels)
-            .children(add);
+        let row = crate::chrome::field("Labels", labels, cx).children(add);
         Some(
             v_flex()
                 .gap_1()
-                // The list takes the panel's width, and the row no more than it needs.
-                .when(list.is_some(), |d| d.w_full())
                 .child(row)
                 .children(list)
                 .into_any_element(),

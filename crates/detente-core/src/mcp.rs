@@ -786,7 +786,7 @@ impl<'a> Server<'a> {
         let issue = github::issue(&dir, number, &mut client)?;
         // A line each: most are of labels and mentions, which take no more to say.
         let events: Vec<String> = github::rows(&issue.events)
-            .map(|row| format!("{} {}", row[0].at, github::row_summary(row)))
+            .map(|row| format!("{} {}", row[0].at, github::row_summary(row, false)))
             .collect();
         let mut issue = serde_json::to_value(issue).map_err(|e| e.to_string())?;
         // Node ids are for writes, which no tool makes.

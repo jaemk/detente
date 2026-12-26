@@ -39,7 +39,7 @@ pub use rules::Rules;
 pub use stack::{Branches, Joining, Merging, Stack, StackPlace, Stacked, stack_order};
 pub use tasks::{Described, Task, task_at};
 pub use timeline::{
-    Check, Event, Label, Person, Reviewer, TimelineItem, row_labels, row_summary, rows,
+    Check, Event, Label, Person, Reviewer, TimelineItem, row_labels, row_pushed, row_summary, rows,
 };
 
 /// The host of GitHub itself.

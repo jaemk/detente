@@ -1,10 +1,11 @@
 //! A pull request's labels, assignees, and reviewers changed on GitHub (REVIEW-2).
 
-use detente_core::github::{Label, PullRequest};
+use detente_core::github::PullRequest;
 use gpui::assets::IconName;
-use gpui::component::Sizable;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::{AnyElement, Context, InteractiveElement, Window, div, prelude::*};
+use gpui::component::tooltip::Tooltip;
+use gpui::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use gpui::{AnyElement, Context, InteractiveElement, SharedString, Window, div, prelude::*};
 
 use crate::picker::{self, Changes, Choice, PeopleChange, Pick, Picking};
 
@@ -27,7 +28,7 @@ fn applied(pull: &PullRequest, of: Pick, id: &str, name: &str) -> bool {
 }
 
 impl DiffView {
-    /// Lists what can be added of `of` under its card, or hides the list: with `None`, or when
+    /// Lists what can be added of `of` under its row, or hides the list: with `None`, or when
     /// it is the one shown.
     pub fn pick(
         &mut self,
@@ -126,8 +127,110 @@ impl DiffView {
         Ok(())
     }
 
-    /// The card's button that lists what can be added of `of`, when the viewer may add it.
-    pub(super) fn add_button(&self, of: Pick, cx: &Context<Self>) -> Option<AnyElement> {
+    /// Who reviews the pull request, who it is assigned to, and its labels, a row each, with what
+    /// can be added to one under it while that is listed. Rows with nothing in them are for a
+    /// viewer who may add to them.
+    pub(super) fn people_rows(&self, pull: &PullRequest, cx: &Context<Self>) -> Vec<AnyElement> {
+        let row = |of: Pick, name: &'static str, mut shown: Vec<AnyElement>| {
+            let add = self.add_button(of, cx);
+            if shown.is_empty() {
+                add.as_ref()?;
+                shown.push(match of {
+                    Pick::Assignee => {
+                        (self.assign_yourself(pull, cx)).unwrap_or_else(|| crate::chrome::none(cx))
+                    }
+                    Pick::Label | Pick::Reviewer => crate::chrome::none(cx),
+                });
+            }
+            let row = crate::chrome::field(name, shown, cx).children(add);
+            let list = self.picker_list(of, cx);
+            Some(
+                v_flex()
+                    .gap_1()
+                    .child(row)
+                    .children(list)
+                    .into_any_element(),
+            )
+        };
+        let reviewers = row(Pick::Reviewer, "Reviewers", self.reviewers(pull, cx));
+        let assignees = row(Pick::Assignee, "Assignees", self.assignee_pills(pull, cx));
+        let labels = row(Pick::Label, "Labels", self.label_pills(pull, cx));
+        [reviewers, assignees, labels]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// The reviewers, each with an icon for what their review says, or that it is waited for.
+    fn reviewers(&self, pull: &PullRequest, cx: &Context<Self>) -> Vec<AnyElement> {
+        let muted = cx.theme().muted_foreground;
+        let each = pull.reviewers.iter().map(|reviewer| {
+            let state = match reviewer.still_against {
+                true => "changes_requested",
+                false => reviewer.state.as_deref().unwrap_or("requested"),
+            };
+            let icon = match state {
+                "approved" => IconName::CircleCheck,
+                "changes_requested" => IconName::CircleX,
+                "requested" => IconName::Clock,
+                "dismissed" => IconName::CircleDashed,
+                _ => IconName::MessageSquare,
+            };
+            let did = match state {
+                "approved" => "approved",
+                "changes_requested" => "requested changes",
+                "requested" => "is asked to review",
+                "dismissed" => "reviewed, which was dismissed",
+                _ => "commented",
+            };
+            let asked = match reviewer.still_against {
+                true => ", and is asked to review again",
+                false => "",
+            };
+            let said = SharedString::from(format!("{} {did}{asked}", reviewer.name));
+            // A team's name can be another account's login, and have spaces.
+            let account = reviewer.state.is_some() || reviewer.user_id.is_some();
+            let (badge, login) = match account {
+                true => (
+                    self.badge(&reviewer.name),
+                    crate::chrome::login(&reviewer.name),
+                ),
+                false => (crate::avatars::badge(&reviewer.name), &*reviewer.name),
+            };
+            let login = login.to_owned();
+            let user = reviewer.user_id.clone();
+            let again = user.filter(|_| reviewer.state.is_some()).map(|user| {
+                Button::new(SharedString::from(format!("re-request-{user}")))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::RefreshCw)
+                    .tooltip("Request their review again")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let result = this.request_review(&user, cx);
+                        this.report(result, cx);
+                    }))
+            });
+            let waits = div().debug_selector(|| "asked-again".into());
+            let waits = waits.child(Icon::from(IconName::Clock).xsmall().text_color(muted));
+            let selector = format!("reviewer-{login}-{state}");
+            h_flex()
+                .id(SharedString::from(format!("reviewer-{login}")))
+                .debug_selector(move || selector)
+                .gap_1()
+                .max_w_full()
+                .child(badge)
+                .child(div().min_w_0().truncate().child(login))
+                .child((Icon::from(icon).xsmall()).text_color(super::state_color(state, cx)))
+                .children(reviewer.still_against.then_some(waits))
+                .children(again)
+                .tooltip(move |window, cx| Tooltip::new(said.clone()).build(window, cx))
+                .into_any_element()
+        });
+        each.collect()
+    }
+
+    /// The button that lists what can be added of `of`, when the viewer may add it.
+    fn add_button(&self, of: Pick, cx: &Context<Self>) -> Option<AnyElement> {
         self.pull.as_ref().filter(|p| p.may_triage())?;
         let open = self.pr.picking.as_ref().is_some_and(|p| p.of == of);
         Some(picker::add_button(of, open, cx, move |this, window, cx| {
@@ -137,11 +240,7 @@ impl DiffView {
     }
 
     /// The button that assigns the viewer, while nobody is assigned.
-    pub(super) fn assign_yourself(
-        &self,
-        pull: &PullRequest,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
+    fn assign_yourself(&self, pull: &PullRequest, cx: &Context<Self>) -> Option<AnyElement> {
         let may = pull.may_triage() && pull.assignees.is_empty();
         let viewer = Choice::from(pull.viewer.clone().filter(|_| may)?);
         Some(picker::assign_yourself(cx, move |this, window, cx| {
@@ -152,7 +251,7 @@ impl DiffView {
     }
 
     /// The list of what can be added of `of`, while it is open.
-    pub(super) fn picker_list(&self, of: Pick, cx: &Context<Self>) -> Option<AnyElement> {
+    fn picker_list(&self, of: Pick, cx: &Context<Self>) -> Option<AnyElement> {
         let picking = self.pr.picking.as_ref().filter(|p| p.of == of)?;
         let pull = self.pull.as_ref()?;
         let applied = |id: &str, name: &str| applied(pull, of, id, name);
@@ -163,11 +262,11 @@ impl DiffView {
     }
 
     /// The assignees as pills, which remove them when the viewer may.
-    pub(super) fn assignee_pills(&self, pull: &PullRequest, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn assignee_pills(&self, pull: &PullRequest, cx: &Context<Self>) -> Vec<AnyElement> {
         let pills = pull.assignees.iter().enumerate().map(|(i, person)| {
             if !pull.may_triage() {
-                return div()
-                    .text_sm()
+                return (h_flex().gap_1())
+                    .child(self.badge(&person.login))
                     .child(person.login.clone())
                     .into_any_element();
             }
@@ -187,27 +286,25 @@ impl DiffView {
         pills.collect()
     }
 
-    /// The button on a label that removes it, when the viewer may.
-    pub(super) fn remove_label(
-        &self,
-        i: usize,
-        label: &Label,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        self.pull.as_ref().filter(|p| p.may_triage())?;
-        let label = Choice::from(label.clone());
-        let selector = format!("remove-label-{}", label.id);
-        let button = Button::new(("remove-label", i))
-            .xsmall()
-            .ghost()
-            .icon(IconName::X)
-            .tooltip("Remove the label")
-            .on_click(cx.listener(move |this, _, window, cx| {
-                let (label, add) = (label.clone(), false);
-                let result = this.change_people(PeopleChange::Label { label, add }, window, cx);
-                this.report(result, cx);
-            }));
-        let name = div().debug_selector(move || selector);
-        Some(name.child(button).into_any_element())
+    /// The labels, which a click takes off when the viewer may.
+    fn label_pills(&self, pull: &PullRequest, cx: &Context<Self>) -> Vec<AnyElement> {
+        let pills = pull.labels.iter().enumerate().map(|(i, label)| {
+            let (name, color) = (&label.name, &label.color);
+            if !pull.may_triage() {
+                return crate::chrome::label(name.clone(), color, cx).into_any_element();
+            }
+            let selector = format!("remove-label-{}", label.id);
+            let label = Choice::from(label.clone());
+            let tip = "Remove the label";
+            picker::label_pill(("remove-label", i), name, color, IconName::X, tip, cx)
+                .debug_selector(move || selector)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let (label, add) = (label.clone(), false);
+                    let result = this.change_people(PeopleChange::Label { label, add }, window, cx);
+                    this.report(result, cx);
+                }))
+                .into_any_element()
+        });
+        pills.collect()
     }
 }

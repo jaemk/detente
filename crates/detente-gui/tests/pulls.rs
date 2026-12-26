@@ -3087,6 +3087,68 @@ fn text_is_kept_by_its_box_and_discard_and_close_ask(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn reviewers_assignees_and_labels_are_a_row_each(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.can_edit = true;
+    let reviewer = |name: &str, state: Option<&str>, still_against| Reviewer {
+        name: name.into(),
+        state: state.map(Into::into),
+        user_id: None,
+        still_against,
+    };
+    pull.reviewers = vec![
+        reviewer("bob (Bob B)", Some("approved"), false),
+        reviewer("cy", Some("changes_requested"), true),
+        reviewer("The Core Team", None, false),
+    ];
+    let opens = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: fork,
+        pane: None,
+    };
+    run(cx, opens).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let mut at = |name: &'static str| vcx.debug_bounds(name).expect(name);
+    let (people, bob) = (at("people"), at("reviewer-bob-approved"));
+    let team = at("reviewer-The Core Team-requested");
+    at("reviewer-cy-changes_requested");
+    at("asked-again");
+    assert!(people.contains(&bob.center()) && people.contains(&team.center()));
+    // Those with nothing in them say so in a line, in line with the rest, with a button to add.
+    let (assignees, labels) = (at("add-assignee"), at("add-label"));
+    assert!(bob.bottom() < labels.bottom() && assignees.bottom() < labels.top());
+    assert!(labels.bottom() - people.top() < gpui::px(120.));
+    assert_eq!(assignees.left(), labels.left());
+
+    // One who may not add to them is shown only what there is.
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            d.pull.as_mut().unwrap().can_edit = false;
+            cx.notify();
+        })
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("reviewer-bob-approved").is_some());
+    assert!(vcx.debug_bounds("add-label").is_none());
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            d.pull.as_mut().unwrap().reviewers.clear();
+            cx.notify();
+        })
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("people").is_none());
+}
+
+#[gpui::test]
 fn sections_of_the_conversation_fold_to_their_headings(cx: &mut TestAppContext) {
     let state = tempfile::tempdir().unwrap();
     let file = state.path().join("layout.json");
@@ -3130,14 +3192,7 @@ fn sections_of_the_conversation_fold_to_their_headings(cx: &mut TestAppContext) 
     click(vcx, "fold-Checks");
     assert!(top(vcx, "check-0").is_none(), "only the heading is left");
 
-    // Folded, a section has no button to add to it.
-    let labels = top(vcx, "fold-Labels").expect("the labels");
-    let add = "add-label";
-    assert!(top(vcx, add).is_some());
-    click(vcx, "fold-Reviewers");
-    click(vcx, "fold-Labels");
-    assert!(top(vcx, "fold-Labels").unwrap() <= labels);
-    assert!(top(vcx, add).is_none());
+    click(vcx, "fold-Details");
 
     // It is kept for the next pull request and run.
     vcx.executor()
@@ -3147,8 +3202,7 @@ fn sections_of_the_conversation_fold_to_their_headings(cx: &mut TestAppContext) 
     let wanted = detente_core::recent::Folded {
         description: true,
         checks: true,
-        reviewers: true,
-        labels: true,
+        details: true,
         ..Default::default()
     };
     assert_eq!(folded, wanted);

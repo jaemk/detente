@@ -147,9 +147,6 @@ pub enum Section {
     /// The pull requests it is stacked with.
     Stack,
     Checks,
-    Reviewers,
-    Assignees,
-    Labels,
     /// The milestone, links, and notifications.
     Details,
     Threads,
@@ -162,9 +159,6 @@ pub struct Folded {
     pub description: bool,
     pub stack: bool,
     pub checks: bool,
-    pub reviewers: bool,
-    pub assignees: bool,
-    pub labels: bool,
     pub details: bool,
     pub threads: bool,
 }
@@ -185,9 +179,6 @@ impl Folded {
             Section::Description => &mut self.description,
             Section::Stack => &mut self.stack,
             Section::Checks => &mut self.checks,
-            Section::Reviewers => &mut self.reviewers,
-            Section::Assignees => &mut self.assignees,
-            Section::Labels => &mut self.labels,
             Section::Details => &mut self.details,
             Section::Threads => &mut self.threads,
         }
