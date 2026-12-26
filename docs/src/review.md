@@ -103,7 +103,7 @@ When the pull request conflicts with its base, Actions has Resolve conflicts: it
 
 ### Without a connection
 
-Comments, replies, and viewed marks made while GitHub cannot be reached are kept and marked `not sent yet`. They are sent once it is reached again, also after a restart. Send now, in the header, tries at once. Until then a comment can be edited or deleted as usual. When GitHub refuses one, it is marked `refused`: point at the mark to see why, then edit it, delete it, or send it again. Submitting a review and resolving threads need a connection.
+Comments, replies, and viewed marks made while GitHub cannot be reached are kept and marked `not sent yet`. They are sent once it is reached again, also after a restart. Send now, in the header, tries at once. Until then a comment can be edited or deleted as usual. A comment goes to the lines you read, also when the pull request changed meanwhile, and a file that changed is not marked viewed. When GitHub refuses one, it is marked `refused`: point at the mark to see why, then edit it, delete it, or send it again. Submitting a review and resolving threads need a connection.
 
 ## Opening a pull request
 

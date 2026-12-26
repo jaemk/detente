@@ -447,6 +447,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   tab is in front opens behind that.
 - What `detente` prints of a title, a path, or a branch's name has its control characters escaped, so that
   none of it drives the terminal. Ending what reads it (`detente config keys | head`) is no panic.
+- What was written without a connection is sent as of the commit that was read. A comment went to the same
+  line of whatever was pushed since, and a file that had changed was marked viewed.
+- Viewed marks and comments that wait for a connection keep waiting when a network's sign-in page or a
+  failing GitHub answers. They were called refused, and the marks were dropped.
+- A comment whose answer from GitHub was lost is looked for before it is sent again, so it is not there
+  twice. Send now sends what GitHub refused of the shown pull request only.
+- Editing a comment while it was sent lost what was typed, and discarding a review left its comments that
+  were not sent yet, which then started another.
 
 ## [0.16.0] - 2026-12-24
 

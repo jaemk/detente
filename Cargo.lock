@@ -1729,6 +1729,7 @@ name = "detente-core"
 version = "0.16.1-dev"
 dependencies = [
  "emojis",
+ "jiff 1.1.1",
  "keyring",
  "lsp-types",
  "objc2-foundation 0.3.2",

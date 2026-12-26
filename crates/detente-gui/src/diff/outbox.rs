@@ -1,7 +1,7 @@
 //! Comments, replies, and viewed marks of a pull request made without a connection: shown in it
 //! as not sent yet until GitHub has them (REVIEW-13, [`crate::outbox`]).
 
-use detente_core::github::Event;
+use detente_core::github::{Event, Failure};
 use detente_core::outbox::{self, Waiting, Write, Written};
 use gpui::component::Sizable;
 use gpui::component::button::{Button, ButtonVariants};
@@ -39,16 +39,20 @@ impl DiffView {
         outbox.of(&pull.repository, pull.number).cloned().collect()
     }
 
-    /// Has `write` wait when `error`, which sending it gave, says there was no connection: its
-    /// number, once the pull request shows it. `None` when the error is to be reported.
+    /// Has `write` wait when `error`, which sending it gave, says there was no connection, or, for
+    /// a viewed mark, which can be sent twice, that GitHub's answer was lost: its number, once the
+    /// pull request shows it. `None` when the error is to be reported.
     pub(super) fn wait(
         &mut self,
         error: &str,
         write: Write,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
-        if !github::unreached(error) {
-            return None;
+        let mark = matches!(write, Write::Viewed { .. });
+        match Failure::of(error) {
+            Failure::Unreached => {}
+            Failure::Unknown if mark => {}
+            _ => return None,
         }
         let pull = self.pull.clone().filter(|pull| !pull.id.is_empty())?;
         let id = shared(cx)?.update(cx, |outbox, cx| outbox.add(&pull, write, cx));
@@ -111,6 +115,18 @@ impl DiffView {
             .filter_map(|c| outbox::waiting_id(&c.id))
     }
 
+    /// Drops the comments with numbers `ids`, of a review that was discarded, from what waits.
+    pub(super) fn drop_waiting(&self, ids: Vec<u64>, cx: &mut Context<Self>) {
+        if let Some(outbox) = shared(cx).filter(|_| !ids.is_empty()) {
+            outbox.update(cx, |outbox, cx| {
+                for id in ids {
+                    // One being sent goes into a review of its own.
+                    let _ = outbox.remove(id, cx);
+                }
+            });
+        }
+    }
+
     /// Whether thread `index` is not sent yet.
     pub(super) fn thread_waits(&self, index: usize) -> bool {
         self.thread_id(index)
@@ -130,6 +146,23 @@ impl DiffView {
         match sent {
             Sent::Taken(_, Written::Viewed) => {}
             Sent::Taken(waiting, written) => {
+                // A box opened on it while it was sent goes on with GitHub's comment.
+                let given = match written {
+                    Written::Thread(thread) => thread.comments.first().map(|c| c.id.clone()),
+                    Written::Reply { comment, .. } => Some(comment.id.clone()),
+                    Written::Comment(item) => match &item.event {
+                        Event::Comment { id, .. } => Some(id.clone()),
+                        _ => None,
+                    },
+                    Written::Before(id) => Some(id.clone()),
+                    Written::Viewed => None,
+                };
+                if let Some((edited, _)) = &mut self.pr.editing
+                    && outbox::waiting_id(edited) == Some(waiting.id)
+                    && let Some(given) = given
+                {
+                    *edited = given;
+                }
                 outbox::strip(pull);
                 let review = waiting.write.in_review();
                 match written.clone() {
@@ -152,6 +185,8 @@ impl DiffView {
                         }
                     }
                     Written::Viewed => {}
+                    // The next read shows it.
+                    Written::Before(_) => self.pr.held = true,
                 }
                 self.lay_out();
                 self.show_waiting(cx);
@@ -225,9 +260,10 @@ impl DiffView {
             .ghost()
             .xsmall()
             .label("Send now")
-            .on_click(cx.listener(|_, _, _, cx| {
-                if let Some(outbox) = shared(cx) {
-                    outbox.update(cx, |outbox, cx| outbox.send_now(cx));
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let (Some(outbox), Some(pull)) = (shared(cx), &this.pull) {
+                    let (repository, number) = (pull.repository.clone(), pull.number);
+                    outbox.update(cx, |outbox, cx| outbox.send_now(&repository, number, cx));
                 }
             }));
         Some((said.join(". ").into(), button.into_any_element()))

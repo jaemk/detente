@@ -19,9 +19,15 @@ pub struct Waiting {
     pub number: u64,
     /// The pull request's node id.
     pub pull: String,
+    /// The head commit of the pull request read then, whose lines and files it is about.
+    #[serde(default)]
+    pub head: Option<String>,
     /// When it was written (RFC 3339).
     pub at: String,
     pub write: Write,
+    /// Whether it was sent and the answer lost, so that GitHub may have it.
+    #[serde(default)]
+    pub unanswered: bool,
     /// Why GitHub refused it, once it did: it is not sent again until asked for.
     #[serde(default)]
     pub refused: Option<String>,
@@ -55,6 +61,27 @@ pub enum Written {
     },
     Comment(TimelineItem),
     Viewed,
+    /// GitHub had the comment already, with this node id, from when the answer was lost.
+    Before(String),
+}
+
+/// Why a file is not marked viewed.
+pub const CHANGED_SINCE: &str = "it changed since";
+
+/// How much a comment GitHub has may be older than one written here, by GitHub's clock, and still
+/// be that one.
+const CLOCKS_APART: i64 = 10 * 60;
+
+impl Waiting {
+    /// Sends it, unless GitHub has it already.
+    pub fn send(&self, client: &mut Client) -> Result<Written, String> {
+        if self.unanswered
+            && let Some(id) = self.write.there(client, &self.pull, &self.at)?
+        {
+            return Ok(Written::Before(id));
+        }
+        self.write.send(client, &self.pull, self.head.as_deref())
+    }
 }
 
 impl Write {
@@ -81,22 +108,78 @@ impl Write {
         )
     }
 
-    /// Sends it, to the pull request with node id `pull`. A comment for the pending review
-    /// starts one when there is none.
-    pub fn send(&self, client: &mut Client, pull: &str) -> Result<Written, String> {
+    /// The node id of the comment when GitHub has it: one with its text that the user wrote since
+    /// `at`, in the pull request with node id `pull`. `None` for a viewed mark, which can be made
+    /// again.
+    fn there(&self, client: &mut Client, pull: &str, at: &str) -> Result<Option<String>, String> {
+        const FIELDS: &str = "id body createdAt viewerDidAuthor";
+        let (id, of, body) = match self {
+            Write::Thread { new, .. } => (
+                pull,
+                format!(
+                    "... on PullRequest {{ reviewThreads(last: 100) {{ nodes {{ path \
+                     comments(first: 1) {{ nodes {{ {FIELDS} }} }} }} }} }}"
+                ),
+                &new.body,
+            ),
+            Write::Reply { thread, body, .. } => (
+                thread.as_str(),
+                format!(
+                    "... on PullRequestReviewThread {{ comments(last: 50) {{ nodes {{ {FIELDS} }} }} }}"
+                ),
+                body,
+            ),
+            Write::Comment { body } => (
+                pull,
+                format!("... on PullRequest {{ comments(last: 50) {{ nodes {{ {FIELDS} }} }} }}"),
+                body,
+            ),
+            Write::Viewed { .. } => return Ok(None),
+        };
+        let query = format!("query($id: ID!) {{ node(id: $id) {{ {of} }} }}");
+        let data = client.graphql(&query, serde_json::json!({ "id": id }))?;
+        let nodes = |of: &serde_json::Value| of["nodes"].as_array().cloned().unwrap_or_default();
+        let comments = match self {
+            Write::Thread { new, .. } => (nodes(&data["node"]["reviewThreads"]).iter())
+                .filter(|thread| thread["path"] == new.path.as_str())
+                .flat_map(|thread| nodes(&thread["comments"]))
+                .collect(),
+            _ => nodes(&data["node"]["comments"]),
+        };
+        let seconds = |at: &str| at.parse::<jiff::Timestamp>().ok().map(|at| at.as_second());
+        let since = seconds(at).unwrap_or(i64::MIN).saturating_sub(CLOCKS_APART);
+        let plain = |text: &str| text.replace("\r\n", "\n").trim().to_owned();
+        let there = comments.iter().find(|comment| {
+            let created = comment["createdAt"].as_str().and_then(seconds);
+            comment["viewerDidAuthor"] == true
+                && created.is_none_or(|created| created >= since)
+                && comment["body"].as_str().map(plain) == Some(plain(body))
+        });
+        Ok(there.and_then(|comment| Some(comment["id"].as_str()?.to_owned())))
+    }
+
+    /// Sends it, to the pull request with node id `pull`, as of its commit `head` (its latest when
+    /// `None`). A comment for the pending review starts one when there is none. A file that
+    /// changed since `head` is not marked viewed ([`CHANGED_SINCE`]).
+    pub fn send(
+        &self,
+        client: &mut Client,
+        pull: &str,
+        head: Option<&str>,
+    ) -> Result<Written, String> {
         let review = |client: &mut Client, wanted: bool| {
             if !wanted {
                 return Ok(None);
             }
             match client.pending_review(pull)? {
                 Some(review) => Ok(Some(review)),
-                None => client.start_review(pull, None).map(Some),
+                None => client.start_review(pull, head).map(Some),
             }
         };
         match self {
             Write::Thread { new, in_review } => match review(client, *in_review)? {
                 Some(review) => client.add_thread(&review, new),
-                None => client.comment(pull, None, new),
+                None => client.comment(pull, head, new),
             }
             .map(Written::Thread),
             Write::Reply {
@@ -112,9 +195,16 @@ impl Write {
                 })
             }
             Write::Comment { body } => client.add_comment(pull, body).map(Written::Comment),
-            Write::Viewed { path, viewed } => client
-                .set_viewed(pull, path, *viewed)
-                .map(|()| Written::Viewed),
+            Write::Viewed { path, viewed } => {
+                if let Some(head) = head.filter(|_| *viewed)
+                    && client.changed_since(pull, path, head)?
+                {
+                    return Err(CHANGED_SINCE.into());
+                }
+                client
+                    .set_viewed(pull, path, *viewed)
+                    .map(|()| Written::Viewed)
+            }
         }
     }
 }
@@ -144,8 +234,8 @@ pub fn strip(pull: &mut PullRequest) {
 }
 
 /// Shows those of `waiting` that are for `pull` in it, in place of those it showed: comments
-/// by `author`, with the ids of [`node_id`], and viewed marks. A reply whose thread is gone is
-/// left out.
+/// by `author`, with the ids of [`node_id`], and viewed marks of files of the same head. A reply
+/// whose thread is gone is left out.
 pub fn show(pull: &mut PullRequest, waiting: &[Waiting], author: Option<&str>) {
     strip(pull);
     let ours = (waiting.iter())
@@ -203,6 +293,11 @@ pub fn show(pull: &mut PullRequest, waiting: &[Waiting], author: Option<&str>) {
                 },
             }),
             Write::Viewed { path, viewed } => {
+                // Of a head pushed since, the file may have changed.
+                let same = (waiting.head.as_ref()).is_none_or(|head| *head == pull.head_oid);
+                if !same && viewed {
+                    continue;
+                }
                 if let Some(file) = pull.files.iter_mut().find(|f| f.path == path) {
                     file.viewed = match viewed {
                         true => Viewed::Viewed,
@@ -270,8 +365,10 @@ mod tests {
             repository: repository(),
             number: 5,
             pull: "PR_5".into(),
+            head: Some("abc".into()),
             at: "2026-12-22T00:00:00Z".into(),
             write,
+            unanswered: false,
             refused: None,
         }
     }
@@ -397,8 +494,8 @@ mod tests {
                     return Err("could not reach GitHub: no route".into());
                 })
             }));
-            let error = on_line(Some(3), true)
-                .send(&mut client, "PR_5")
+            let error = waiting(1, on_line(Some(3), true))
+                .send(&mut client)
                 .unwrap_err();
             assert!(crate::github::unreached(&error), "{error}");
             let sent = sent.lock().unwrap();
@@ -407,6 +504,99 @@ mod tests {
                 assert!(body["query"].as_str().unwrap().contains(query), "{query}");
             }
             assert_eq!(sent.last().unwrap()["variables"]["review"], "R_1");
+            if sent.len() == 3 {
+                assert_eq!(sent[1]["variables"]["commit"], "abc", "what was read");
+            }
+        }
+    }
+
+    #[test]
+    fn a_mark_is_of_the_version_that_was_read() {
+        for (now, marked) in [("1", true), ("2", false)] {
+            let sent = Arc::new(Mutex::new(0));
+            let count = sent.clone();
+            let mut client = Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap();
+                if query.starts_with("mutation") {
+                    *count.lock().unwrap() += 1;
+                    return Ok(json!({"data": {}}));
+                }
+                assert_eq!(body["variables"]["was"], "abc");
+                Ok(json!({"data": {"node": {
+                    "commits": {"nodes": [{"commit": {"oid": "def", "file": {"oid": now}}}]},
+                    "repository": {"was": {"oid": "abc", "file": {"oid": "1"}}}}}}))
+            }));
+            let answer = waiting(1, viewed("a.rs")).send(&mut client);
+            let expected = match marked {
+                true => Ok(Written::Viewed),
+                false => Err(CHANGED_SINCE.to_owned()),
+            };
+            assert_eq!(answer, expected);
+            assert_eq!(*sent.lock().unwrap(), usize::from(marked));
+        }
+
+        let mut pull = PullRequest::unread(repository(), 5);
+        pull.files = vec![crate::github::PullFile {
+            path: "a.rs".into(),
+            additions: 1,
+            deletions: 1,
+            viewed: Viewed::Dismissed,
+        }];
+        let all = [waiting(1, viewed("a.rs"))];
+        pull.head_oid = "def".into();
+        show(&mut pull, &all, None);
+        assert_eq!(pull.files[0].viewed, Viewed::Dismissed, "another version");
+        pull.head_oid = "abc".into();
+        show(&mut pull, &all, None);
+        assert_eq!(pull.files[0].viewed, Viewed::Viewed);
+    }
+
+    #[test]
+    fn a_comment_whose_answer_was_lost_is_looked_for_before_it_is_sent_again() {
+        let comment = |body: &str, at: &str, mine: bool| json!({"id": "C_1", "body": body, "createdAt": at, "viewerDidAuthor": mine});
+        let ours = comment("done\r\n", "2026-12-21T23:59:00Z", true);
+        let others = [
+            comment("done", "2026-12-22T00:01:00Z", false),
+            comment("done", "2026-12-20T00:00:00Z", true),
+            comment("also", "2026-12-22T00:01:00Z", true),
+        ];
+        let listed = |nodes: Vec<Value>| json!({"comments": {"nodes": nodes}});
+        let thread =
+            |path: &str, first: &Value| json!({"path": path, "comments": {"nodes": [first]}});
+        let mut on_line = on_line(Some(3), false);
+        *on_line.body_mut().unwrap() = "done".into();
+        let whole = Write::Comment {
+            body: "done".into(),
+        };
+        for (write, node, there) in [
+            (reply("T_1"), listed(vec![ours.clone()]), true),
+            (reply("T_1"), listed(others.to_vec()), false),
+            (whole.clone(), listed(vec![ours.clone()]), true),
+            (whole, listed(Vec::new()), false),
+            (
+                on_line.clone(),
+                json!({"reviewThreads": {"nodes": [thread("a.rs", &ours)]}}),
+                true,
+            ),
+            (
+                on_line,
+                json!({"reviewThreads": {"nodes": [thread("b.rs", &ours)]}}),
+                false,
+            ),
+        ] {
+            let mut client = Client::new(Box::new(move |body: Value| {
+                match body["query"].as_str().unwrap().starts_with("mutation") {
+                    true => Err("sent again".into()),
+                    false => Ok(json!({"data": {"node": node}})),
+                }
+            }));
+            let mut waiting = waiting(1, write);
+            waiting.unanswered = true;
+            let expected = match there {
+                true => Ok(Written::Before("C_1".into())),
+                false => Err("sent again".into()),
+            };
+            assert_eq!(waiting.send(&mut client), expected);
         }
     }
 
