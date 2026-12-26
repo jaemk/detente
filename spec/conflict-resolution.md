@@ -8,7 +8,10 @@ Resolving the unmerged files of a merge, rebase, cherry-pick, or revert. Tests:
 
 The conflict view, a workspace tab (WORKSP-3), lists the unmerged files with each one's state (conflicts left, resolved, or a
 non-text conflict, CONFLI-7) and names the operation in progress with Continue and Abort
-actions (GITOPS-6). The list is read again after Continue, Skip, and Abort, and when the index
+actions (GITOPS-6). A file's row has its whole path in its tooltip. The list's right edge is
+dragged to resize it, between 120 pixels and what leaves the columns 320 (`conflicts_width` in
+the layout, WORKSP-1). A narrow view leaves the code the room of the chip naming what settled a
+result. The list is read again after Continue, Skip, and Abort, and when the index
 changes on disk (checked each second, and before an agent command for the view): a file no
 longer unmerged that the view did not stage was added with git and leaves the list; a file whose
 versions changed is read again and loses its choices; other files keep theirs, also when a branch
@@ -170,8 +173,8 @@ a conflict changed in between (`FileResolution::stray_marker`, test
 A work tree file edited by hand (as in CLI-3) is overwritten only when marked resolved a second
 time. One that was also added with git is left as it is.
 
-While marking would overwrite edits, or save a marker, the toolbar has "Confirm: ..." and Not yet
-in place of Mark resolved; the key pressed again confirms too.
+While marking would overwrite edits, or save a marker, a line under the toolbar has "Confirm: ..."
+and Not yet, and Mark resolved stays where it is, selected; the key pressed again confirms too.
 
 ## CONFLI-6 Exploring while resolving
 
@@ -207,6 +210,11 @@ and deleted on theirs, only on one side, deleted on both, a binary file, a symbo
 submodule), and Ours and Theirs buttons. A button keeps that side's version as it is (its
 index entry, written to the work tree) or, when that side has none, deletes the file, and stages
 the result at once (`Repo::keep`); a rename/rename conflict is settled one path at a time.
+The choice is undone with the key and button of the others, in their order: the index stages
+and the work tree's file, or its absence, are put back as they were (`Repo::read_unmerged`,
+`Repo::restore_unmerged`). The row stays in its place, marked kept or deleted with no buttons,
+until it is undone or the list is read again after the view was closed, so nothing moves under
+the pointer.
 Continue waits until each has a side kept, and each counts as a conflict left in the view's tab,
 list, status, and `get_conflicts` (`Session::left`). An agent keeps a side with `resolve_conflict`
 (AGENT-8), taking `ours` or `theirs` for the file's one conflict, 0

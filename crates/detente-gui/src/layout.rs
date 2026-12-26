@@ -82,6 +82,18 @@ pub fn widths(cx: &App) -> (Option<f32>, Option<f32>) {
     )
 }
 
+/// The conflict view's file list's width, when it was dragged.
+pub fn conflicts_width(cx: &App) -> Option<f32> {
+    (cx.try_global::<Saved>())
+        .and_then(|s| s.layout)
+        .and_then(|l| l.conflicts_width)
+}
+
+/// Keeps the conflict view's file list's width, and `window`'s size and place.
+pub fn conflicts_width_changed(width: f32, window: &Window, cx: &mut App) {
+    update(window, cx, |layout| layout.conflicts_width = Some(width));
+}
+
 /// Keeps `window`'s size and place.
 pub fn bounds_changed(window: &Window, cx: &mut App) {
     update(window, cx, |_| {});
@@ -156,6 +168,7 @@ fn keep(cx: &mut App, change: impl FnOnce(&mut Layout)) {
         height: 0.,
         side_width: None,
         tree_width: None,
+        conflicts_width: None,
         tree_hidden: false,
         side_hidden: false,
         maximized: false,
