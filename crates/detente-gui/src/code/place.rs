@@ -7,8 +7,10 @@
 //! beside it. The editor follows its cursor itself, but only one in view, with the keys.
 
 use std::cell::Cell;
+use std::path::Path;
 use std::rc::Rc;
 
+use detente_core::files;
 use detente_core::line_shift::LineShift;
 use detente_core::navigate::Location;
 use gpui::base::input::RopeExt;
@@ -206,6 +208,20 @@ impl CodeView {
             }
         }
         self.vim_shift(&path, &shift);
+    }
+
+    /// Has the places kept in the files at or in `from`, moved to `to`, go with them. Not those in
+    /// the history of a file deleted before, whose text is only here.
+    pub(super) fn follow_paths(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
+        for place in self.back.iter_mut().chain(&mut self.forward) {
+            if !self.unsaved.contains_key(&place.at.path)
+                && let Some(path) = files::moved(&place.at.path, from, to)
+            {
+                place.at.path = path;
+            }
+        }
+        self.vim_moved(from, to);
+        self.follow_lines(cx);
     }
 
     /// The place the view is at, to come back to.

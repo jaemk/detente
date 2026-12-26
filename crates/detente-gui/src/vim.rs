@@ -1,6 +1,7 @@
 //! Vim mode in code views (WORKSP-12): with the `vim` setting on, a code view is in normal
 //! mode, where keys move the cursor, until a key enters insert mode.
 
+use detente_core::files;
 use detente_core::git::Repo;
 use detente_core::line_shift::LineShift;
 use detente_core::navigate::Location;
@@ -3598,6 +3599,45 @@ impl CodeView {
         self.vim.history.changed = true;
         self.follow_lines(cx);
         self.vim_text_replaced();
+    }
+
+    /// Has the marks of the files at or in `from`, moved to `to`, and the changes `u` and `ctrl-r`
+    /// know of, go with them.
+    pub(crate) fn vim_moved(&mut self, from: &Path, to: &Path) {
+        let moved = |path: &mut PathBuf| {
+            if let Some(there) = files::moved(path, from, to) {
+                *path = there;
+            }
+        };
+        let follow = |marks: &mut Marks| {
+            let kept = std::mem::take(marks).into_iter();
+            marks.extend(kept.map(|((mut path, letter), mut mark)| {
+                moved(&mut path);
+                moved(&mut mark.path);
+                ((path, letter), mark)
+            }));
+        };
+        let vim = &mut self.vim;
+        follow(&mut vim.marks);
+        for history in vim.left.values_mut().chain([&mut vim.history]) {
+            history.marks_before.iter_mut().for_each(follow);
+            for (before, after) in history.undo_marks.iter_mut().chain(&mut history.redo_marks) {
+                follow(before);
+                follow(after);
+            }
+        }
+        let left = std::mem::take(&mut vim.left).into_iter();
+        vim.left = left
+            .map(|(mut path, history)| {
+                moved(&mut path);
+                (path, history)
+            })
+            .collect();
+        // The file shown was left at its old path to be shown at the new one.
+        if let Some(history) = vim.left.remove(&self.location.path) {
+            vim.history = history;
+            vim.history.changed = true;
+        }
     }
 
     /// Adds the shown file's reload to its history.

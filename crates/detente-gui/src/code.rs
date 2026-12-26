@@ -337,6 +337,19 @@ pub(crate) fn save_work_tree(root: &Path, window: &mut Window, cx: &mut App) -> 
     saved
 }
 
+/// Has what is kept of the files at or in `from` of the work tree at `root`, moved to `to`, go with
+/// them: the places the views of every window go back to, their marks and changes, and the
+/// results last listed.
+pub(crate) fn follow_paths(root: &Path, from: &Path, to: &Path, cx: &mut App) {
+    results::follow_paths(root, from, to, cx);
+    let views = (cx.try_global::<Views>()).map_or_else(Vec::new, |views| views.0.clone());
+    for view in views.iter().filter_map(WeakEntity::upgrade) {
+        if view.read(cx).rev.is_none() && view.read(cx).repo.root() == root {
+            view.update(cx, |view, cx| view.follow_paths(from, to, cx));
+        }
+    }
+}
+
 /// What the status says of a file deleted on disk.
 const DELETED: &str = "deleted on disk; saving writes it again";
 

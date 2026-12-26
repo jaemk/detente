@@ -1,6 +1,8 @@
 //! Going through the places last listed once their list is closed (NAVIGA-2): definitions,
 //! references, and the like, or the lines a search everywhere found.
 
+use detente_core::files;
+
 use super::*;
 
 /// The places last listed, in any window.
@@ -75,6 +77,27 @@ pub(super) fn follow_lines(
     for at in last.places.iter_mut().filter(|at| at.path == path) {
         at.line = shift.nearest(at.line);
     }
+}
+
+/// Has the places last listed in the files at or in `from` of the work tree at `root`, moved to `to`,
+/// go with them.
+pub(crate) fn follow_paths(root: &Path, from: &Path, to: &Path, cx: &mut App) {
+    if !cx.has_global::<Results>() {
+        return;
+    }
+    let last = cx.global_mut::<Results>();
+    if last.rev.is_some() || last.repo.root() != root {
+        return;
+    }
+    for at in &mut last.places {
+        if let Some(path) = files::moved(&at.path, from, to) {
+            at.path = path;
+        }
+    }
+    let texts = std::mem::take(&mut last.texts).into_iter();
+    last.texts = texts
+        .map(|(path, text)| (files::moved(&path, from, to).unwrap_or(path), text))
+        .collect();
 }
 
 impl CodeView {

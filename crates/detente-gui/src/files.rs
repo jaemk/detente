@@ -365,6 +365,7 @@ impl Workspace {
                 for (_, view) in self.views_in(root, from, cx) {
                     view.update(cx, |view, cx| view.follow(from, to, window, cx));
                 }
+                crate::code::follow_paths(root, from, to, cx);
             }
             Change::Trash(path) => {
                 for (id, view) in self.views_in(root, path, cx) {
@@ -399,13 +400,8 @@ impl CodeView {
     }
 
     /// Shows the file at its new path, once `from` has moved to `to`, with the cursor where it
-    /// was. Going back and forward finds it there too.
+    /// was.
     fn follow(&mut self, from: &Path, to: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        for place in self.back.iter_mut().chain(&mut self.forward) {
-            if let Some(path) = files::moved(&place.at.path, from, to) {
-                place.at.path = path;
-            }
-        }
         let here = self.here(cx);
         if let Some(path) = files::moved(&here.path, from, to) {
             self.show_moved(Location { path, ..here }, window, cx);
