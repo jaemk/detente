@@ -56,7 +56,7 @@ export DETENTE_SHELL_ENV=1
 lvp=/usr/share/vulkan/icd.d/lvp_icd.json
 export VK_ICD_FILENAMES=$lvp VK_DRIVER_FILES=$lvp
 profile=${GUI_PROFILE:-debug}
-bin=${GUI_BIN:-$root/target/$profile/detente}
+bin=${GUI_BIN:-${CARGO_TARGET_DIR:-$root/target}/$profile/detente}
 
 alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
 

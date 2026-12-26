@@ -357,7 +357,7 @@ cask "detente" do
 
   url "{url}"
   name "{APP}"
-  desc "Code review GUI driven by coding agents over MCP"
+  desc "Review code changes and GitHub pull requests, alone or with a coding agent"
   homepage "{homepage}"
 
   app "{APP}.app"
