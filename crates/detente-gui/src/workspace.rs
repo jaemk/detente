@@ -6119,12 +6119,12 @@ impl Render for Workspace {
                 }),
             )
             .on_action(
-                cx.listener(|this, set: &crate::appearance::SetSetting, window, cx| {
+                cx.listener(|this, set: &crate::appearance::SetSetting, _, cx| {
                     match crate::settings::choose(&set.choice, cx) {
                         Err(error) => {
                             this.tell(format!("could not change the setting: {error}"), cx)
                         }
-                        Ok(()) if set.choice.is_of_token() => this.signed_in(window, cx),
+                        Ok(()) if set.choice.is_of_token() => crate::sign_in::everywhere(cx),
                         Ok(()) => {}
                     }
                 }),

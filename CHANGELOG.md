@@ -565,6 +565,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - What is typed after Quote goes after the quoted lines, not before them.
 - A setting typed was lost when its tab, its window, or detente closed before the box was left. Closing asks
   about one that is refused, and about a language server's settings that are not TOML.
+- Signing in reads again what failed in every window, not only in the one it was done in.
 
 ## [0.16.0] - 2026-12-24
 

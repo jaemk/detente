@@ -380,3 +380,49 @@ fn the_notice_and_the_pull_request_offer_it(cx: &mut TestAppContext) {
     assert_eq!(error(vcx).as_deref(), Some(down));
     assert!(vcx.debug_bounds("pull-sign-in").is_none());
 }
+
+#[gpui::test]
+fn every_window_is_read_again_once_one_signs_in(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Arc::new(Fake::default());
+    let (first, vcx) = window(dir.path(), &fake, cx);
+    let request = Request {
+        id: 2,
+        target: Target::New,
+        session: None,
+        named: false,
+        command: Command::Open {
+            repo: dir.path().to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    };
+    let running = vcx.update(|_, cx| {
+        cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await)
+    });
+    vcx.foreground_executor().block_test(running).unwrap();
+    vcx.run_until_parked();
+    let windows = vcx.update(|_, cx| cx.global::<Instance>().windows.clone());
+    let workspaces: Vec<_> = windows.into_iter().map(|w| w.workspace).collect();
+    assert_eq!(workspaces.len(), 2);
+    vcx.update(|_, cx| {
+        for ws in &workspaces {
+            ws.update(cx, |ws, cx| ws.list_pulls(cx)).unwrap();
+        }
+    });
+    vcx.run_until_parked();
+    let errors = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let error = |ws: &Entity<Workspace>| ws.read(cx).pull_list.as_ref()?.error.clone();
+            workspaces.iter().filter_map(error).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(errors(vcx), [NO_TOKEN, NO_TOKEN]);
+    vcx.update(|window, cx| first.update(cx, |ws, cx| ws.sign_in(window, cx)));
+    vcx.run_until_parked();
+    fake.then_poll(done());
+    pass(vcx, 5);
+    assert_eq!(errors(vcx), ["GitHub is down", "GitHub is down"]);
+}

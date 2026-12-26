@@ -98,7 +98,8 @@ open has Open on GitHub, which goes to its page there.
 
 Whose token github.com is asked with (`github::account`: the login, where the token comes from,
 and whether it is the GitHub App's) is read once the list of pull requests, a pull request, or
-the settings tab is shown, and again when the token changes (`detente_gui::account`). The list's
+the settings tab is shown, and again when the token changes (`detente_gui::account`). Then every window
+reads again what failed for want of a token (`sign_in::everywhere`). The list's
 header shows the login, which opens the settings tab, and that says where the token comes from,
 with Sign Out... for one in the keychain (`SignOut`, also Review > "Sign Out of GitHub...",
 which asks first), else Sign In to GitHub... (tests in `crates/detente-gui/tests/account.rs`).
