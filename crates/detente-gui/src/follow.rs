@@ -200,9 +200,7 @@ impl Workspace {
                 .py_1()
                 .text_sm()
                 .bg(theme.info.opacity(0.15))
-                .border_b_1()
-                .border_color(theme.border)
-                .child(div().flex_1().child(format!("The agent moved to {place}")))
+                .child(div().min_w_0().child(format!("The agent moved to {place}")))
                 .child(
                     Button::new("pending-go")
                         .ghost()
