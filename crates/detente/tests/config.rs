@@ -21,10 +21,10 @@ fn path_and_show_name_the_settings_file() {
         .assert()
         .success()
         .stdout(format!("{}\n", path.display()));
-    config(&path, &[])
-        .assert()
-        .code(1)
-        .stderr(format!("no settings file at {}\n", path.display()));
+    config(&path, &[]).assert().code(1).stderr(format!(
+        "no settings file at {}, so the defaults: `detente config edit` writes one\n",
+        path.display()
+    ));
     std::fs::write(&path, "theme = \"dark\"\n").unwrap();
     config(&path, &["show"])
         .assert()

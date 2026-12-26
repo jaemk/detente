@@ -63,9 +63,13 @@ fn bindings_pair_up_across_platforms() {
     assert_eq!(find("FindEverywhere"), Some("secondary-shift-f"));
     assert_eq!(find("OpenInGitHub"), Some("ctrl-cmd-b / ctrl-shift-b"));
     assert_eq!(find("vim::NextWord"), Some("w"));
-    assert!(
-        detente_gui::keys::text()
-            .lines()
-            .any(|l| l.contains("FindEverywhere"))
-    );
+    let text = detente_gui::keys::text();
+    assert!(text.lines().any(|l| l.contains("FindEverywhere")));
+    // Those without keys are last, and those that keys can't be given are left out.
+    let without: Vec<_> = (text.lines().filter(|l| l.starts_with("- ")))
+        .filter_map(|l| l.split_whitespace().last())
+        .collect();
+    assert!(without.contains(&"ReportIssue"), "{without:?}");
+    assert!(!without.contains(&"FindEverywhere") && !without.contains(&"OpenPath"));
+    assert!(text.ends_with(&format!("{}\n", without[without.len() - 1])));
 }

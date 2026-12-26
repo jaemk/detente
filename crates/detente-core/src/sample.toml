@@ -1,5 +1,6 @@
 ## detente settings. To change one, remove the "# " in front of it and set its value.
 ## Each is shown with its default; colors and keys show examples. Changes apply when saved.
+## Settings of this first part go above [font]: below a [table], one would be the table's.
 ## https://jaemk.github.io/detente/guide/settings.html
 
 # theme = "system"      # or "light", "dark"
@@ -60,7 +61,8 @@
 [github]
 # token = "auto"       # where the token comes from: "gh", "env", or "keychain"
 # token_env = "GITHUB_TOKEN"
-# read_ahead = true    # false: pull requests asking for your review are read only when opened
+# read_ahead = true    # false: pull requests asking for your review, and your own you opened
+                       # before, are read only when opened
 # avatars = true       # false: a letter in place of the pictures of github.com's accounts
 
 ## A GitHub Enterprise host, with a token of its own: github.com's is never sent to it.

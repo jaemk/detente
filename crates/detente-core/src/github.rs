@@ -160,6 +160,26 @@ fn remote_repository(
         })
 }
 
+/// The host of a remote URL that names `OWNER/NAME` on one that may be GitHub Enterprise.
+fn enterprise_host(url: &str) -> Option<String> {
+    let others = [
+        "bitbucket.org",
+        "codeberg.org",
+        "gitlab.com",
+        "ssh.dev.azure.com",
+    ];
+    let url = match ssh_remote(url) {
+        Some((host, path)) => format!("https://{host}/{path}"),
+        None => {
+            let rest = url.strip_prefix("https://")?;
+            let (authority, path) = rest.split_once('/')?;
+            format!("https://{}/{path}", authority.rsplit('@').next()?)
+        }
+    };
+    let host = crate::clones::parse_repository(&url)?.host;
+    (host != GITHUB && !others.contains(&&*host)).then_some(host)
+}
+
 /// The Enterprise hosts the settings file lists; none when it cannot be read, which
 /// [`token_for`] says.
 fn listed_hosts() -> Vec<String> {
@@ -471,6 +491,13 @@ impl Repo {
     /// The remotes that name a repository on GitHub, with it: `upstream` first (where a
     /// fork's pull requests live), then `origin`, then the others in order.
     fn github_remotes(&self) -> Result<Vec<(String, Repository)>, String> {
+        let named = (self.remote_urls()?.into_iter())
+            .filter_map(|(remote, url)| Some((remote, named_repository(&url)?)));
+        Ok(named.collect())
+    }
+
+    /// The remotes and their URLs, in the order of [`Repo::github_remotes`].
+    fn remote_urls(&self) -> Result<Vec<(String, String)>, String> {
         let out = self.git(&["remote"]).map_err(|e| e.to_string())?;
         let mut remotes: Vec<String> = String::from_utf8_lossy(&out)
             .lines()
@@ -482,11 +509,11 @@ impl Repo {
             _ => 2,
         };
         remotes.sort_by_key(rank);
-        let named = remotes.into_iter().filter_map(|remote| {
+        let with_urls = remotes.into_iter().filter_map(|remote| {
             let url = self.git(&["remote", "get-url", "--", &remote]).ok()?;
-            Some((remote, named_repository(&String::from_utf8_lossy(&url))?))
+            Some((remote, String::from_utf8_lossy(&url).trim().to_owned()))
         });
-        Ok(named.collect())
+        Ok(with_urls.collect())
     }
 
     /// The work tree's repository on GitHub and the remote naming it, the first of
@@ -499,7 +526,19 @@ impl Repo {
             true => GITHUB,
             false => "GitHub",
         };
-        Err(format!("{} has no {on} remote", self.root().display()))
+        let remotes = self.remote_urls()?;
+        let elsewhere = (remotes.iter()).find_map(|(r, url)| Some((r, enterprise_host(url)?)));
+        let hint = elsewhere.map(|(remote, host)| {
+            format!(
+                ": `{remote}` is on {host}. If that is GitHub Enterprise, add \
+                 `[github.hosts.\"{host}\"]` to the settings"
+            )
+        });
+        let root = self.root().display();
+        Err(format!(
+            "{root} has no {on} remote{}",
+            hint.unwrap_or_default()
+        ))
     }
 
     /// The remote that names `repository`, when one does.
@@ -5081,6 +5120,25 @@ mod tests {
     }
 
     #[test]
+    fn a_host_that_may_be_an_enterprise_one_is_named() {
+        for url in [
+            "https://me@ghe.example.com/o/n.git",
+            "ssh://git@ghe.example.com:2222/o/n.git",
+            "git@ghe.example.com:o/n",
+        ] {
+            assert_eq!(enterprise_host(url).as_deref(), Some("ghe.example.com"));
+        }
+        for url in [
+            "https://gitlab.com/o/n.git",
+            "git@work:o/n.git",
+            "/srv/n.git",
+            "https://ghe.example.com/n.git",
+        ] {
+            assert_eq!(enterprise_host(url), None, "{url}");
+        }
+    }
+
+    #[test]
     fn the_repository_comes_from_upstream_then_origin() {
         let dir = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
@@ -5102,6 +5160,11 @@ mod tests {
                 .ends_with("has no github.com remote")
         );
         git(&["remote", "add", "mirror", "https://example.com/m.git"]);
+        git(&["remote", "add", "work", "git@git.example.com:me/n.git"]);
+        assert!(repo.github().unwrap_err().ends_with(
+            "has no github.com remote: `work` is on git.example.com. If that is GitHub \
+             Enterprise, add `[github.hosts.\"git.example.com\"]` to the settings"
+        ));
         git(&["remote", "add", "origin", "git@github.com:me/n.git"]);
         let mine = Repository::new("me", "n");
         assert_eq!(repo.github(), Ok(("origin".into(), mine)));

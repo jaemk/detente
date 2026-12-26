@@ -777,7 +777,7 @@ follow in the focused context and their actions' titles (`Workspace::key_hint`, 
 pending input). The docs' key page (`docs/src/keys.md`) is written from the default keymap
 (`keys::markdown`, `key_bindings_for` on each platform) and a test fails when it is not current;
 `detente config keys` prints the defaults on this platform (`keys::text`) and the settings file's
-`[keys]`; Help > Key Bindings (`OpenKeyBindings`) opens the page.
+`[keys]`; both list the actions without a default key last (`keys::without_keys`); Help > Key Bindings (`OpenKeyBindings`) opens the page.
 
 Key bindings map keystrokes, including multi-key sequences (`g g`, `] a`), to actions, per
 context (code view, conflicts, picker). The defaults are the bindings of CONFLI-4 and NAVIGA-*;

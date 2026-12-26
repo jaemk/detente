@@ -1090,7 +1090,7 @@ impl Workspace {
                     Button::new("open-settings")
                         .ghost()
                         .xsmall()
-                        .label("Open Settings")
+                        .label("Open Settings File")
                         .on_click(|_, window, cx| {
                             window.dispatch_action(Box::new(crate::OpenSettings), cx)
                         }),

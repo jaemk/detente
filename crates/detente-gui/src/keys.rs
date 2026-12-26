@@ -1,6 +1,8 @@
 //! The default key bindings as a reference: the docs' key page (`docs/src/keys.md`, which a
 //! test keeps current) and `detente config keys` (WORKSP-12).
 
+use std::collections::HashSet;
+
 use gpui::{App, KeyBinding, OperatingSystem};
 
 /// One default binding.
@@ -60,31 +62,39 @@ pub(crate) fn bound(cx: &App) -> Vec<Bound> {
             continue;
         }
         let (context, keys) = at;
-        let name = binding.action().name();
         rows.push(Bound {
             context,
             keys,
-            action: name.strip_prefix("detente::").unwrap_or(name).to_owned(),
+            action: name_of(binding.action().name()).to_owned(),
             own: false,
         });
     }
-    let has: std::collections::HashSet<String> = rows.iter().map(|r| r.action.clone()).collect();
-    let mut without: Vec<Bound> = (cx.all_action_names().iter())
-        .filter(|name| name.starts_with("detente::") || name.starts_with("vim::"))
-        // One that acts on something it is given has no keys.
-        .filter(|name| cx.build_action(name, None).is_ok())
-        .map(|name| name.strip_prefix("detente::").unwrap_or(name))
-        .filter(|name| !has.contains(*name))
-        .map(|name| Bound {
-            context: crate::WORKSPACE_CONTEXT.to_owned(),
-            keys: String::new(),
-            action: name.to_owned(),
-            own: false,
-        })
-        .collect();
-    without.sort_by(|a, b| a.action.cmp(&b.action));
-    rows.extend(without);
+    let has: HashSet<String> = rows.iter().map(|r| r.action.clone()).collect();
+    rows.extend(without_keys(&has).into_iter().map(|action| Bound {
+        context: crate::WORKSPACE_CONTEXT.to_owned(),
+        keys: String::new(),
+        action,
+        own: false,
+    }));
     rows
+}
+
+/// The actions that keys can be given and that are not among those that `has` some, by name.
+fn without_keys(has: &HashSet<String>) -> Vec<String> {
+    let mut without: Vec<String> = gpui::generate_list_of_all_registered_actions()
+        .filter(|action| action.name.starts_with("detente::") || action.name.starts_with("vim::"))
+        // One that acts on something it is given has no keys.
+        .filter(|action| (action.build)(serde_json::json!({})).is_ok())
+        .map(|action| name_of(action.name).to_owned())
+        .filter(|name| !has.contains(name))
+        .collect();
+    without.sort();
+    without
+}
+
+/// An action's name as the settings file has it.
+fn name_of(action: &str) -> &str {
+    action.strip_prefix("detente::").unwrap_or(action)
 }
 
 fn keys_of(binding: &KeyBinding, os: OperatingSystem) -> String {
@@ -116,18 +126,18 @@ pub fn reference() -> Vec<Row> {
             } else {
                 format!("{on_mac} / {elsewhere}")
             };
-            let name = mac.action().name();
             Row {
                 context: mac.predicate().map_or("global".into(), |p| p.to_string()),
                 keys,
-                action: name.strip_prefix("detente::").unwrap_or(name).to_owned(),
+                action: name_of(mac.action().name()).to_owned(),
             }
         })
         .collect()
 }
 
 /// The reference as the docs' key page: a table per context, in the order the contexts first
-/// appear, with each action's first sentence from `docs` (its documentation by action name).
+/// appear, with each action's first sentence from `docs` (its documentation by action name),
+/// then one of the actions without keys.
 pub fn markdown(docs: impl Fn(&str) -> Option<String>) -> String {
     let rows = reference();
     let mut contexts: Vec<&str> = Vec::new();
@@ -143,30 +153,42 @@ pub fn markdown(docs: impl Fn(&str) -> Option<String>) -> String {
          Every default binding, by the key context it applies in. `secondary` is Cmd on macOS \
          and Ctrl elsewhere; `A / B` is A on macOS and B elsewhere. The \
          [command palette](views.md#command-palette) shows the keys in effect, and \
-         [settings](settings.md#key-bindings) change them.\n",
+         [settings](settings.md#key-bindings) change them. The actions [without \
+         keys](#without-keys) are last.\n",
     );
+    let does = |action: &str| {
+        let name = match action.contains("::") {
+            true => action.to_owned(),
+            false => format!("detente::{action}"),
+        };
+        docs(&name).unwrap_or_default().replace('|', "\\|")
+    };
     for context in contexts {
         out.push_str(&format!(
             "\n## `{context}`\n\n| Keys | Action | Does |\n|------|--------|------|\n"
         ));
         for row in rows.iter().filter(|r| r.context == context) {
-            let name = match row.action.contains("::") {
-                true => row.action.clone(),
-                false => format!("detente::{}", row.action),
-            };
-            let does = docs(&name).unwrap_or_default().replace('|', "\\|");
             out.push_str(&format!(
-                "| `{}` | `{}` | {does} |\n",
+                "| `{}` | `{}` | {} |\n",
                 row.keys.replace('|', "\\|"),
-                row.action
+                row.action,
+                does(&row.action)
             ));
         }
+    }
+    out.push_str(
+        "\n## Without keys\n\nThese are in the menus or the command palette, and can be given \
+         keys.\n\n| Action | Does |\n|--------|------|\n",
+    );
+    let has = rows.into_iter().map(|row| row.action).collect();
+    for action in without_keys(&has) {
+        out.push_str(&format!("| `{action}` | {} |\n", does(&action)));
     }
     out
 }
 
 /// The reference on this platform as text, a binding a line: context, keys, and action, in
-/// columns.
+/// columns. The actions without keys are last, with `-` for both.
 pub fn text() -> String {
     let mac = cfg!(target_os = "macos");
     let os = if mac {
@@ -174,17 +196,19 @@ pub fn text() -> String {
     } else {
         OperatingSystem::Linux
     };
-    let rows: Vec<(String, String, String)> = crate::key_bindings_for(mac)
+    let mut rows: Vec<(String, String, String)> = crate::key_bindings_for(mac)
         .iter()
         .map(|b| {
-            let name = b.action().name();
             (
                 b.predicate().map_or("global".into(), |p| p.to_string()),
                 keys_of(b, os),
-                name.strip_prefix("detente::").unwrap_or(name).to_owned(),
+                name_of(b.action().name()).to_owned(),
             )
         })
         .collect();
+    let has = rows.iter().map(|row| row.2.clone()).collect();
+    let without = without_keys(&has).into_iter();
+    rows.extend(without.map(|action| ("-".into(), "-".into(), action)));
     let width = |f: fn(&(String, String, String)) -> usize| rows.iter().map(f).max().unwrap_or(0);
     let (context, keys) = (width(|r| r.0.len()), width(|r| r.1.len()));
     rows.iter()

@@ -147,7 +147,7 @@ fn reports_delete_modify_conflicts() {
     git(d, &["merge", "-q", "topic"]);
     detente(d).arg("resolve").assert().code(2).stderr(
         "error: file: deleted on our side and changed on theirs; keep a side with \
-             `detente resolve --keep ours|theirs`\n",
+             `detente resolve --keep ours|theirs FILE`\n",
     );
 }
 
