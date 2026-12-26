@@ -361,7 +361,11 @@ fn options_can_show_changes(cx: &mut TestAppContext) {
             cx,
             ask(vec![choice("x", Some(changes("b.rs")))], false, false)
         ),
-        Err("option 0: b.rs did not change".into())
+        Err(
+            "option 0: b.rs did not change from HEAD to the work tree: give base to compare from \
+             another revision, e.g. for a branch's changes"
+                .into()
+        )
     );
     run(
         cx,

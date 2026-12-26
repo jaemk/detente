@@ -378,6 +378,7 @@ pub struct Workspace {
     pub(crate) next_highlight: u64,
     /// The focus highlight `open` placed in each view, by view id; the next open replaces it.
     opened_at: HashMap<u64, u64>,
+    pub(crate) followed: crate::findings::Followed,
     /// Questions asked in the window (AGENT-4), oldest first, answered ones included.
     pub questions: Vec<Asked>,
     pub(crate) next_question: u64,
@@ -619,6 +620,7 @@ impl Workspace {
             agent_views: Default::default(),
             next_highlight: 1,
             opened_at: HashMap::new(),
+            followed: Default::default(),
             questions: Vec::new(),
             next_question: 1,
             tours: Vec::new(),
@@ -1417,8 +1419,10 @@ impl Workspace {
         if let Some(old) = self.opened_at.remove(&view) {
             let _ = self.clear(Some(view), Some(old), None, cx);
         }
-        let highlight =
-            lines.and_then(|lines| self.highlight(view, lines, None, Style::Focus, cx).ok());
+        let highlight = lines.and_then(|lines| {
+            self.highlight(view, None, lines, None, Style::Focus, cx)
+                .ok()
+        });
         if let Some(id) = highlight {
             self.opened_at.insert(view, id);
         }
@@ -1454,28 +1458,90 @@ impl Workspace {
             .ok_or(format!("view {id} is a diff, not a file"))
     }
 
+    /// The changed file of diff view `view` that `path` names, or the one it shows without.
+    /// `None` when the view shows one file, which `path` may name too.
+    fn marked_file(
+        &self,
+        view: u64,
+        path: Option<&std::path::Path>,
+        cx: &gpui::App,
+    ) -> Result<Option<std::path::PathBuf>, String> {
+        let Some(diff) = self.diff(view) else {
+            let Some(path) = path else {
+                return Ok(None);
+            };
+            let code = self.code_view(view)?;
+            let code = code.read(cx);
+            let shown = &code.location.path;
+            return match crate::instance::within(code.repo(), path)? == *shown {
+                true => Ok(None),
+                false => Err(format!("view {view} shows {}", shown.display())),
+            };
+        };
+        let diff = diff.read(cx);
+        let Some(path) = path else {
+            return Ok(Some(diff.path().to_path_buf()));
+        };
+        let path = crate::instance::within(diff.repo(), path)?;
+        match diff.files.iter().any(|file| file.path == path) {
+            true => Ok(Some(path)),
+            false => Err(format!("{} did not change in view {view}", path.display())),
+        }
+    }
+
+    /// Checks that `lines` are in the new version of `path`, a changed file of diff view `view`,
+    /// as it is read when it is not the one shown.
+    pub(crate) fn check_lines(
+        &self,
+        view: u64,
+        path: &std::path::Path,
+        lines: Lines,
+        cx: &gpui::App,
+    ) -> Result<gpui::Task<Result<(), String>>, String> {
+        let path = self.marked_file(view, Some(path), cx)?;
+        let (Some(path), Some(diff)) = (path, self.diff(view)) else {
+            return Ok(gpui::Task::ready(Ok(())));
+        };
+        let diff = diff.read(cx);
+        // `mark` checks these.
+        if path == diff.path() || diff.rev.is_none() {
+            return Ok(gpui::Task::ready(Ok(())));
+        }
+        let (repo, rev) = (diff.repo().clone(), diff.rev.clone());
+        Ok(cx.background_spawn(async move {
+            crate::instance::check_new_lines(&repo, rev.as_deref(), &path, lines)
+        }))
+    }
+
     /// Highlights `lines` of the file view `view` shows; for a diff view, of the new version of
-    /// the file it shows. With `columns`, only those characters of the lines, in a code view.
+    /// changed file `path`, else of the one it shows. With `columns`, only those characters of
+    /// the lines.
     pub fn highlight(
         &mut self,
         view: u64,
+        path: Option<&std::path::Path>,
         lines: Lines,
         columns: Option<command::Columns>,
         style: Style,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
         let Some(columns) = columns else {
-            return self.mark(view, lines, style, Owner::Agent, None, cx);
+            return self.mark(view, path, lines, style, Owner::Agent, None, cx);
         };
+        let file = self.marked_file(view, path, cx)?;
         let not_a_range = format!(
             "columns {}-{} are not a range of characters in lines {}-{}",
             columns.start, columns.end, lines.start, lines.end
         );
         if let Some(diff) = self.diff(view) {
             let diff = diff.read(cx);
-            if !diff.has_lines(lines) {
-                return self.mark(view, lines, style, Owner::Agent, None, cx);
+            if let Some(file) = file.filter(|file| file != diff.path()) {
+                return Err(format!(
+                    "scroll the view to {} to highlight characters of it",
+                    file.display()
+                ));
             }
+            diff.check_lines(diff.path(), lines)?;
             if !diff.has_columns(lines, columns) {
                 return Err(not_a_range);
             }
@@ -1496,15 +1562,16 @@ impl Workspace {
         if lines.byte_range(&text).is_some() && columns.byte_range(lines, &text).is_none() {
             return Err(not_a_range);
         }
-        let id = self.mark(view, lines, style, Owner::Agent, None, cx)?;
+        let id = self.mark(view, None, lines, style, Owner::Agent, None, cx)?;
         code.update(cx, |code, cx| code.narrow(id, columns, cx));
         Ok(id)
     }
 
-    /// Highlights `lines` of the file view `view` shows, with a Markdown note (WORKSP-4).
+    /// Highlights `lines` as [`Self::highlight`] does, with a Markdown note (WORKSP-4).
     pub fn annotate(
         &mut self,
         view: u64,
+        path: Option<&std::path::Path>,
         lines: Lines,
         note: String,
         style: Style,
@@ -1513,29 +1580,23 @@ impl Workspace {
         if note.trim().is_empty() {
             return Err("the note is empty".into());
         }
-        self.mark(view, lines, style, Owner::Agent, Some(note), cx)
+        self.mark(view, path, lines, style, Owner::Agent, Some(note), cx)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn mark(
         &mut self,
         view: u64,
+        path: Option<&std::path::Path>,
         lines: Lines,
         style: Style,
         owner: Owner,
         note: Option<String>,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
-        if let Some(diff) = self.diff(view) {
-            let diff = diff.read(cx);
-            let path = diff.path().to_path_buf();
-            if !diff.has_lines(lines) {
-                return Err(format!(
-                    "lines {}-{} are not in the new version of {}",
-                    lines.start,
-                    lines.end,
-                    path.display()
-                ));
-            }
+        let file = self.marked_file(view, path, cx)?;
+        if let Some((diff, path)) = self.diff(view).zip(file) {
+            diff.read(cx).check_lines(&path, lines)?;
             let mark = crate::diff::Mark {
                 id: 0,
                 path,
@@ -1549,13 +1610,7 @@ impl Workspace {
             return self.mark_diff(view, mark, cx);
         }
         let entity = self.code_view(view)?;
-        let text = entity.read(cx).editor.read(cx).text().to_string();
-        if lines.byte_range(&text).is_none() {
-            return Err(format!(
-                "lines {}-{} are not in the file",
-                lines.start, lines.end
-            ));
-        }
+        entity.read(cx).check_lines(lines, cx)?;
         let id = self.next_highlight;
         self.next_highlight += 1;
         entity.update(cx, |code, cx| {
@@ -1892,13 +1947,7 @@ impl Workspace {
             )),
             (shown, lines, path) if self.holding => {
                 if let (View::Code(code), Some(lines)) = (&shown, lines) {
-                    let text = code.read(cx).editor.read(cx).text().to_string();
-                    if lines.byte_range(&text).is_none() {
-                        return Err(format!(
-                            "lines {}-{} are not in the file",
-                            lines.start, lines.end
-                        ));
-                    }
+                    code.read(cx).check_lines(lines, cx)?;
                 }
                 self.pending = Some(crate::follow::Pending { view, lines, path });
                 Ok(())
@@ -3782,6 +3831,7 @@ impl Workspace {
             let number = place.pull.unwrap_or_default();
             diff.update(cx, |diff, cx| diff.show_file(&place.path, line, window, cx))
                 .map_err(|e| format!("#{number}: {e}"))?;
+            self.mark_place(id, place, cx);
         }
         Ok(id)
     }
@@ -3826,8 +3876,33 @@ impl Workspace {
             self.pend_place(view, &place);
         } else if let Some(diff) = self.diff(view).cloned() {
             diff.update(cx, |diff, cx| diff.show_file(&place.path, line, window, cx))?;
+            self.mark_place(view, &place, cx);
         }
         Ok(view)
+    }
+
+    /// Highlights the lines of `place`, shown in diff view `view`, in place of those of the last
+    /// one there, as [`Self::open_text`] does in a file.
+    fn mark_place(&mut self, view: u64, place: &command::Place, cx: &mut Context<Self>) {
+        if let Some(old) = self.opened_at.remove(&view) {
+            self.clear_mark(view, old, cx);
+        }
+        let Some(lines) = place.lines else {
+            return;
+        };
+        let mark = crate::diff::Mark {
+            id: 0,
+            path: place.path.clone(),
+            lines,
+            columns: None,
+            style: Style::Focus,
+            owner: Owner::Agent,
+            note: None,
+            bookmark: None,
+        };
+        if let Ok(id) = self.mark_diff(view, mark, cx) {
+            self.opened_at.insert(view, id);
+        }
     }
 
     /// The first tab (in pane `pane`, else in the focused one, then in any) whose view `matches`:

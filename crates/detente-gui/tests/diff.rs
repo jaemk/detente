@@ -419,10 +419,14 @@ fn unchanged_rows_away_from_changes_are_folded(cx: &mut TestAppContext) {
         lines: Lines { start: 28, end: 28 },
         note: "why".into(),
         style: None,
+        path: None,
     };
     assert_eq!(
         run(vcx, annotate),
-        Ok(Outcome::Highlighted { highlight: 1 })
+        Ok(Outcome::Highlighted {
+            highlight: 1,
+            path: Some("a.rs".into())
+        })
     );
     assert_eq!(folds(vcx), [0..6, 21..26]);
     let noted = vcx.update(|_, cx| {
@@ -444,10 +448,14 @@ fn unchanged_rows_away_from_changes_are_folded(cx: &mut TestAppContext) {
         lines: Lines { start: 28, end: 28 },
         columns: None,
         style: Default::default(),
+        path: None,
     };
     assert_eq!(
         run(vcx, highlight),
-        Ok(Outcome::Highlighted { highlight: 2 })
+        Ok(Outcome::Highlighted {
+            highlight: 2,
+            path: Some("a.rs".into())
+        })
     );
     assert_eq!(folds(vcx), [0..6, 21..26]);
     let clear = Command::Clear {
@@ -764,6 +772,47 @@ fn a_work_tree_diff_follows_the_work_tree(cx: &mut TestAppContext) {
     assert_eq!(text(vcx), "one\nTWO\nthree");
 }
 
+#[gpui::test]
+fn lines_are_highlighted_in_a_file_the_diff_does_not_show(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("b.rs"), "b1\nb2\n").unwrap();
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let highlight = |path: Option<&str>, start, end| Command::Highlight {
+        view: 1,
+        path: path.map(Into::into),
+        lines: Lines { start, end },
+        columns: None,
+        style: Style::Info,
+    };
+    let marked = |id, path: &str| {
+        Ok(Outcome::Highlighted {
+            highlight: id,
+            path: Some(path.into()),
+        })
+    };
+    assert_eq!(run(cx, highlight(None, 1, 1)), marked(1, "a.rs"));
+    assert_eq!(run(cx, highlight(Some("b.rs"), 2, 2)), marked(2, "b.rs"));
+    let refused = run(cx, highlight(Some("b.rs"), 2, 3));
+    let why = "lines 2-3 are not in the new version of b.rs, which has 2 lines";
+    assert_eq!(refused, Err(why.into()));
+    let refused = run(cx, highlight(Some("c.rs"), 1, 1));
+    assert_eq!(refused, Err("c.rs did not change in view 1".into()));
+
+    // They stay on their text when the files are read again.
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let first = std::fs::read_to_string(d.join("a.rs")).unwrap();
+    std::fs::write(d.join("a.rs"), format!("new\n{first}")).unwrap();
+    look_again(vcx);
+    let at = vcx.update(|_, cx| {
+        let listed = w.workspace.read(cx).listed_highlights(cx).into_iter();
+        listed.map(|h| (h.path, h.lines.start)).collect::<Vec<_>>()
+    });
+    assert_eq!(at, [("a.rs".into(), 2), ("b.rs".into(), 2)]);
+}
+
 /// A repository whose `long.txt` of 300 lines is changed at lines 20, 150, and 280 in the work
 /// tree, and `other.txt`.
 fn long_repo() -> (tempfile::TempDir, String) {
@@ -1036,10 +1085,14 @@ fn side_by_side_pairs_removed_rows_with_added_ones(cx: &mut TestAppContext) {
         lines: Lines { start: 1, end: 1 },
         note: "why".into(),
         style: None,
+        path: None,
     };
     assert_eq!(
         run(vcx, annotate),
-        Ok(Outcome::Highlighted { highlight: 1 })
+        Ok(Outcome::Highlighted {
+            highlight: 1,
+            path: Some("a.rs".into())
+        })
     );
     assert_eq!(
         items(vcx)[..2],
@@ -1176,6 +1229,7 @@ fn replaced_lines_mark_the_words_that_differ(cx: &mut TestAppContext) {
         lines: Lines { start: 2, end: 2 },
         columns: Some(detente_core::command::Columns { start: 6, end: 9 }),
         style: Default::default(),
+        path: None,
     };
     run(vcx, highlight).unwrap();
     let marked: Vec<usize> = vcx.update(|_, cx| {
@@ -3034,14 +3088,18 @@ fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
         lines: Lines { start, end },
         columns: None,
         style: Style::Focus,
+        path: None,
     };
     assert_eq!(
         run(cx, highlight(1, 2)),
-        Err("lines 1-2 are not in the new version of new.rs".into())
+        Err("lines 1-2 are not in the new version of new.rs, which has 1 line".into())
     );
     assert_eq!(
         run(cx, highlight(1, 1)),
-        Ok(Outcome::Highlighted { highlight: 1 })
+        Ok(Outcome::Highlighted {
+            highlight: 1,
+            path: Some("new.rs".into())
+        })
     );
     assert_eq!(
         run(
@@ -3051,9 +3109,13 @@ fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
                 lines: Lines { start: 1, end: 1 },
                 note: "why".into(),
                 style: None,
+                path: None,
             }
         ),
-        Ok(Outcome::Highlighted { highlight: 2 })
+        Ok(Outcome::Highlighted {
+            highlight: 2,
+            path: Some("new.rs".into())
+        })
     );
     let ws = window(cx).workspace;
     let listed = |cx: &mut TestAppContext| {
@@ -3120,6 +3182,7 @@ fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
         lines: Lines { start: 1, end: 1 },
         columns: Some(detente_core::command::Columns { start, end }),
         style: Style::Warning,
+        path: None,
     };
     assert_eq!(
         run(cx, columns(4, 4)),
@@ -3127,11 +3190,17 @@ fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
     );
     assert_eq!(
         run(cx, columns(4, 7)),
-        Ok(Outcome::Highlighted { highlight: 3 })
+        Ok(Outcome::Highlighted {
+            highlight: 3,
+            path: Some("new.rs".into())
+        })
     );
     assert_eq!(
         run(cx, columns(10, 99)),
-        Ok(Outcome::Highlighted { highlight: 4 }),
+        Ok(Outcome::Highlighted {
+            highlight: 4,
+            path: Some("new.rs".into())
+        }),
         "columns past the line's end stop there"
     );
     let marked = cx.update(|cx| {
