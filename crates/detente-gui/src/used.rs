@@ -140,11 +140,16 @@ impl Workspace {
         let here = self.repository().map(Path::to_path_buf);
         let entries = used.into_iter().map(|used| {
             let elsewhere = used.root().filter(|root| Some(*root) != here.as_deref());
-            let doc = match elsewhere.and_then(Path::file_name) {
-                Some(name) => format!("{} in {}", used.doc, name.to_string_lossy()),
-                None => used.doc,
+            let name = elsewhere.and_then(Path::file_name);
+            let name = name.map(|name| name.to_string_lossy().into_owned());
+            // A file at the root, and a title that is not cut, are not said twice.
+            let doc = (used.doc != used.title).then_some(used.doc);
+            let doc = match (doc, name) {
+                (Some(doc), Some(name)) => Some(format!("{doc} in {name}")),
+                (None, Some(name)) => Some(format!("in {name}")),
+                (doc, None) => doc,
             };
-            Entry::new(ShowUsed(used.what), used.title, Some(doc)).found_by_doc()
+            Entry::new(ShowUsed(used.what), used.title, doc).found_by_doc()
         });
         self.palette_show(
             entries.collect(),

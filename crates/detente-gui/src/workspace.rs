@@ -4442,11 +4442,16 @@ impl Workspace {
         let tabs = pane.tabs.iter().enumerate().map(|(i, tab)| {
             let shown = i == pane.active;
             let view = tab.id;
+            // A long title is cut first when the tabs do not fit, to what a few of them can have.
+            let long = labels[i].chars().count() > SHORT_LABEL;
             let group = gpui::SharedString::from(format!("tab-{view}"));
             h_flex()
                 .id(("tab", view))
                 .debug_selector(move || format!("tab-{view}"))
-                .flex_none()
+                .map(|d| match long {
+                    true => d.flex_shrink(1.).min_w(px(LONG_TAB)),
+                    false => d.flex_none(),
+                })
                 .group(group.clone())
                 .relative()
                 .h(px(TAB_HEIGHT))
@@ -4493,7 +4498,6 @@ impl Workspace {
                 .child(
                     div()
                         .min_w_0()
-                        .max_w(px(220.))
                         .truncate()
                         .when(tab.view.gone(cx), |d| d.line_through())
                         .child(labels[i].clone()),
@@ -4584,7 +4588,7 @@ impl Workspace {
                 .on_drag(
                     DraggedTab {
                         view,
-                        label: label(&tab.view, cx),
+                        label: crate::truncate(&labels[i], SHORT_LABEL),
                     },
                     |tab, _, _, cx| cx.new(|_| tab.clone()),
                 )
@@ -4602,6 +4606,7 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .justify_center()
+                        .flex_none()
                         .size(px(18.))
                         .rounded_sm()
                         .text_color(muted)
@@ -4761,6 +4766,13 @@ fn split_side(
 
 /// A tab's height.
 const TAB_HEIGHT: f32 = 30.;
+
+/// How many characters of a title a tab's label has at most.
+const LABEL: usize = 72;
+
+/// The most a label has in a tab that keeps its width, and the least width of one with more.
+const SHORT_LABEL: usize = 30;
+const LONG_TAB: f32 = 250.;
 
 /// Why git, GitHub, and history have nothing on `path`, a library's file.
 fn outside_repository(path: &std::path::Path) -> String {
@@ -5093,7 +5105,7 @@ fn label(view: &View, cx: &gpui::App) -> String {
                 return format!(
                     "#{} {}",
                     pull.number,
-                    crate::truncate(&crate::chrome::plain_title(&pull.title), 40)
+                    crate::truncate(&crate::chrome::plain_title(&pull.title), LABEL)
                 );
             }
             if view.label.is_none()
@@ -5103,7 +5115,7 @@ fn label(view: &View, cx: &gpui::App) -> String {
                 return format!(
                     "{} {}",
                     commit.hash,
-                    crate::truncate(&crate::chrome::plain_title(commit.subject()), 40)
+                    crate::truncate(&crate::chrome::plain_title(commit.subject()), LABEL)
                 );
             }
             let scope = name(view.scope.as_deref().unwrap_or(view.repo().root()));
@@ -5117,11 +5129,15 @@ fn label(view: &View, cx: &gpui::App) -> String {
             format!("{scope} ({})", view.revs())
         }
         View::Conflicts(view) => view.read(cx).label(),
-        View::Issue(view) => crate::truncate(&crate::chrome::plain_title(&view.read(cx).title), 40),
+        View::Issue(view) => {
+            crate::truncate(&crate::chrome::plain_title(&view.read(cx).title), LABEL)
+        }
         View::Settings(_) => "Settings".to_owned(),
         View::Graph(view) => view.read(cx).title(),
         View::TestRun(view) => view.read(cx).title(),
-        View::Run(view) => crate::truncate(&crate::chrome::plain_title(&view.read(cx).title()), 40),
+        View::Run(view) => {
+            crate::truncate(&crate::chrome::plain_title(&view.read(cx).title()), LABEL)
+        }
         View::Waiting(view) => view.read(cx).title.clone(),
     }
 }

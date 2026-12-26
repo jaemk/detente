@@ -3947,9 +3947,53 @@ fn what_was_shown_lately_is_listed_to_go_back_to(cx: &mut TestAppContext) {
     let before = listed(vcx).unwrap().0;
     assert_eq!(before.len(), 3);
     assert_eq!(before[1..], titles(&["a.rs", "b.rs"]));
+    // The path of a file at the root is its name.
+    let docs = ws.read_with(vcx, |ws, _| {
+        let entries = &ws.palette.as_ref().unwrap().entries;
+        entries.iter().map(|e| e.doc.clone()).collect::<Vec<_>>()
+    });
+    assert_eq!(docs[1..], [None, None]);
     vcx.simulate_input("a.rs");
     vcx.simulate_keystrokes("enter");
     assert_eq!(shown(vcx), ("a.rs".to_owned(), Some(2)));
+}
+
+#[gpui::test]
+fn a_long_title_has_the_room_the_other_tabs_leave(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("a.rs"), "changed\n").unwrap();
+    let subject = "give a title of many words the room that the other tabs leave it";
+    git(d, &["commit", "-qam", subject]);
+    let diff = Command::OpenDiff {
+        repo: d.to_path_buf(),
+        path: None,
+        base: None,
+        rev: Some("HEAD".into()),
+        pane: None,
+    };
+    run(cx, Target::Focused, diff).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let ws = w.workspace.clone();
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let label = ws.read_with(vcx, |ws, cx| ws.active_view().unwrap().label(cx));
+    assert!(label.ends_with(subject), "{label}");
+    let width = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.debug_bounds("tab-1").expect("its tab").size.width
+    };
+    let alone = width(vcx);
+    assert!(alone > gpui::px(400.), "{alone:?}");
+
+    for i in 0..16 {
+        let name = format!("file{i}.rs");
+        std::fs::write(d.join(&name), "one\n").unwrap();
+        run(vcx, Target::Focused, open(d, &name, None, None)).unwrap();
+    }
+    let among = width(vcx);
+    assert!(among < alone && among >= gpui::px(200.), "{among:?}");
 }
 
 #[gpui::test]
