@@ -1101,6 +1101,15 @@ impl Workspace {
         self.notice_leaves = None;
     }
 
+    /// Takes away what [`Self::tell_failed`] said, which is of the past once something is begun again.
+    pub(crate) fn forget_failure(&mut self) {
+        let asks = |(why, _): &(String, _)| Some(why) == self.notice.as_ref();
+        let asks = self.notice_more.as_ref().is_some_and(asks);
+        if self.notice_leaves.is_none() && !self.notice_is_good() && !asks {
+            self.notice = None;
+        }
+    }
+
     /// The bar saying what in the settings file could not be put in effect (an unknown action
     /// in `[keys]`, a font not installed, a file that does not parse), with buttons to open the
     /// file and dismiss the bar until the error changes.
@@ -6194,7 +6203,7 @@ impl Render for Workspace {
                 this.sync(Sync::Fetch, window, cx)
             }))
             .on_action(cx.listener(|this, _: &crate::PullBranch, window, cx| {
-                this.sync(Sync::Pull, window, cx)
+                this.sync(Sync::Pull(None), window, cx)
             }))
             .on_action(cx.listener(|this, _: &crate::PushBranch, window, cx| {
                 this.sync(Sync::Push(Push::Plain), window, cx)

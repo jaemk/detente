@@ -211,7 +211,11 @@ impl Repo {
             })
             .collect();
         if steps.is_empty() {
-            return Err("the branch has no commits its upstream does not".into());
+            return Err(
+                "the branch has no commits its upstream does not. Interactive Rebase from Here... \
+                 in the menu of a commit begins at that one"
+                    .into(),
+            );
         }
         let moves = text(&["config", "--type=bool", "--get", "rebase.updateRefs"]);
         Ok(Plan {
