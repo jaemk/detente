@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use detente_core::command::{Finding, FindingState, Lines, ReviewComment, Severity, Triage};
+use detente_core::diff::Changed;
 use detente_core::github::{NewThread, ReviewThread, Side};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
@@ -137,19 +138,61 @@ impl Workspace {
             .collect()
     }
 
+    /// The files of the work tree that are not as at the head of the pull request shown, read
+    /// off the UI thread.
+    pub(crate) fn off_head(&self, cx: &App) -> Result<Task<Result<Vec<PathBuf>, String>>, String> {
+        let diff = self.pull_view(cx).ok_or("no pull request is shown")?;
+        let diff = diff.read(cx);
+        let head = (diff.pull.as_ref()).map(|pull| pull.head_oid.clone());
+        let (repo, head) = (diff.repo().clone(), head.unwrap_or_default());
+        Ok(cx.background_spawn(async move {
+            let changed = repo.changed(&head, None, None);
+            let paths = |of: Changed| [Some(of.path), of.from].into_iter().flatten();
+            changed
+                .map(|changed| changed.into_iter().flat_map(paths).collect())
+                .map_err(|e| e.to_string())
+        }))
+    }
+
     /// Adds the accepted findings on the shown pull request's files to its pending review as
     /// comments (starting a review when there is none), for the user to submit (REVIEW-6).
-    /// Those GitHub takes are marked as in the review and are not added again. Returns the
-    /// ids of those being sent.
+    /// Those GitHub takes are marked as in the review and are not added again. Those on lines
+    /// of the work tree are left out where it is not as at the pull request's head, in the
+    /// files [`Self::off_head`] read. Returns the ids of those being sent, and why others are
+    /// not.
     pub fn review_findings(
         &mut self,
+        off_head: &[PathBuf],
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<Vec<u64>, String> {
+    ) -> Result<(Vec<u64>, Vec<String>), String> {
         let diff = self.pull_view(cx).ok_or("no pull request is shown")?;
-        let (ids, new): (Vec<u64>, Vec<NewThread>) = self.reviewable(&diff, cx).into_iter().unzip();
+        let number = (diff.read(cx).pull.as_ref()).map_or(0, |pull| pull.number);
+        let misplaced = |found: &&Found| {
+            let place = &found.finding.place;
+            let of_work_tree = place.lines.is_some() && place.rev.is_none() && place.pull.is_none();
+            of_work_tree && off_head.contains(&place.path)
+        };
+        let (mut ids, mut new, mut refused) = (Vec::new(), Vec::new(), Vec::new());
+        for (id, thread) in self.reviewable(&diff, cx) {
+            let found = self.findings.iter().find(|found| found.id == id);
+            match found.filter(misplaced) {
+                Some(found) => refused.push(format!(
+                    "finding {id} ({}) is on lines of {} in the work tree, which is not as at the \
+                     head of #{number}: one with \"pull\": {number} is on the pull request's lines",
+                    found.finding.title, thread.path
+                )),
+                None => {
+                    ids.push(id);
+                    new.push(thread);
+                }
+            }
+        }
         if new.is_empty() {
-            return Err("no accepted findings are on the pull request's files".into());
+            return Err(match refused.is_empty() {
+                true => "no accepted findings are on the pull request's files".into(),
+                false => refused.join("\n"),
+            });
         }
         let sending = ids.clone();
         let sent = diff.update(cx, |diff, cx| diff.add_to_review(new, window, cx))?;
@@ -165,7 +208,27 @@ impl Workspace {
             });
         })
         .detach();
-        Ok(sending)
+        Ok((sending, refused))
+    }
+
+    /// Reads [`Self::off_head`], then [`Self::review_findings`], the window saying which are left
+    /// out.
+    pub fn send_findings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let reading = match self.off_head(cx) {
+            Ok(reading) => reading,
+            Err(error) => return self.tell(error, cx),
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match read.and_then(|off_head| this.review_findings(&off_head, window, cx)) {
+                    Ok((_, refused)) if refused.is_empty() => {}
+                    Ok((_, refused)) => this.tell(refused.join("\n"), cx),
+                    Err(error) => this.tell(error, cx),
+                }
+            });
+        })
+        .detach();
     }
 
     /// Adds an activity entry (WORKSP-10) for `comments` comments added to the pending review
@@ -841,11 +904,8 @@ impl Workspace {
                 .small()
                 .label(format!("Add {reviewable} chosen to the review"))
                 .tooltip("Comment them on the pull request's pending review")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    if let Err(error) = this.review_findings(window, cx) {
-                        this.tell(error, cx);
-                    }
-                }))
+                .debug_selector(|| "review-findings".into())
+                .on_click(cx.listener(|this, _, window, cx| this.send_findings(window, cx)))
         });
         let tour = (open > 0 && !touring).then(|| {
             Button::new("tour-findings")

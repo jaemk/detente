@@ -1637,6 +1637,63 @@ diff --git a/a.rs b/a.rs
 }
 
 #[gpui::test]
+fn a_patch_is_not_applied_over_unsaved_edits(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    // As agents write them: miscounted, and with no newline at the end.
+    let propose = Command::ProposePatch {
+        repo: d.to_path_buf(),
+        patch: "--- a/a.rs\n+++ b/a.rs\n@@ -1,9 +1,9 @@\n one\n-two\n+TWO\n three\n four".into(),
+        title: None,
+    };
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    run(cx, Target::Focused, propose).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let code = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        let tab = ws.tabs().find(|tab| tab.id == 1).unwrap();
+        tab.view.code().unwrap().clone()
+    });
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        let at = vcx.debug_bounds(selector).expect(selector).center();
+        vcx.simulate_click(at, gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|_, cx| ws.update(cx, |ws, _| ws.notice.take()))
+    };
+    let edit = |vcx: &mut VisualTestContext, text: &str| {
+        let text = text.to_owned();
+        vcx.update(|window, cx| {
+            code.update(cx, |code, cx| {
+                (code.editor).update(cx, |editor, cx| editor.set_value(text, window, cx))
+            })
+        });
+        vcx.run_until_parked();
+    };
+    let read = || std::fs::read_to_string(d.join("a.rs")).unwrap();
+    let why = Some("a.rs has unsaved edits: save it first".to_owned());
+    let (before, after) = ("one\ntwo\nthree\nfour\n", "one\nTWO\nthree\nfour\n");
+
+    edit(vcx, "mine\n");
+    assert_eq!(click(vcx, "accept-patch"), why);
+    assert_eq!(read(), before);
+    edit(vcx, before);
+    assert_eq!(click(vcx, "accept-patch"), None);
+    assert_eq!(read(), after);
+
+    // Nor is it taken back over them.
+    edit(vcx, "mine\n");
+    assert_eq!(click(vcx, "undo-patch"), why);
+    assert_eq!(read(), after);
+    edit(vcx, after);
+    assert_eq!(click(vcx, "undo-patch"), None);
+    assert_eq!(read(), before);
+}
+
+#[gpui::test]
 fn proposed_patches_are_edited_before_they_are_accepted(cx: &mut TestAppContext) {
     use detente_core::command::ProposalStatus;
     cx.update(detente_gui::init);
@@ -6044,7 +6101,8 @@ fn waiting_messages_are_changed_or_taken_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn pending_patches_are_stepped_through(cx: &mut TestAppContext) {
+fn the_panel_and_the_diff_show_the_same_patch(cx: &mut TestAppContext) {
+    use detente_core::command::ProposalStatus;
     cx.update(detente_gui::init);
     let dir = repo();
     let d = dir.path();
@@ -6056,27 +6114,99 @@ fn pending_patches_are_stepped_through(cx: &mut TestAppContext) {
         ),
         title: Some(line.into()),
     };
-    run(cx, Target::Focused, propose("TWO")).unwrap();
-    run(cx, Target::Window(1), propose("2")).unwrap();
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    run(cx, Target::Window(1), propose("TWO")).unwrap();
     let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
-    vcx.run_until_parked();
     let ws = w.workspace.clone();
+    vcx.deactivate_window();
+    run(vcx, Target::Window(1), propose("2")).unwrap();
+    // The patch in the panel, and the title of the view in front.
     let shown = |vcx: &mut VisualTestContext| {
-        vcx.update(|_, cx| ws.read(cx).shown_proposal().map(|p| p.id))
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            let front = ws.active_view().map(|view| view.title(cx));
+            (ws.shown_proposal().map(|p| p.id), front.unwrap_or_default())
+        })
     };
-    let click = |vcx: &mut VisualTestContext, id| {
-        let button = vcx.debug_bounds(id).unwrap().center();
+    let click = |vcx: &mut VisualTestContext, id: &'static str| {
+        vcx.run_until_parked();
+        let button = vcx.debug_bounds(id).expect(id).center();
         vcx.simulate_click(button, gpui::Modifiers::none());
         vcx.run_until_parked();
     };
-    assert_eq!(shown(vcx), Some(1), "the oldest");
+    let two = shown(vcx);
+    assert_eq!(two.0, Some(2), "the one that came in front");
+    assert!(two.1.contains("proposed: 2"), "{}", two.1);
+
+    // Stepping shows its diff.
     click(vcx, "next-patch");
-    assert_eq!(shown(vcx), Some(2));
-    click(vcx, "next-patch");
-    assert_eq!(shown(vcx), Some(1), "around the end");
+    let one = shown(vcx);
+    assert_eq!(one.0, Some(1), "around the end");
+    assert!(one.1.contains("proposed: TWO"), "{}", one.1);
     click(vcx, "previous-patch");
-    assert_eq!(shown(vcx), Some(2));
+    assert_eq!(shown(vcx), two);
+
+    // Going to its tab shows it in the panel.
+    let focus = |vcx: &mut VisualTestContext, view: u64| {
+        let focus = Command::Focus {
+            view: Some(view),
+            pane: None,
+        };
+        run(vcx, Target::Window(1), focus).unwrap();
+    };
+    let first = vcx.update(|_, cx| ws.read(cx).proposals[0].view);
+    focus(vcx, first);
+    assert_eq!(shown(vcx), one);
+
+    // Behind a file it stays in the panel, and is not applied unseen.
+    focus(vcx, 1);
+    let (id, title) = shown(vcx);
+    assert_eq!(id, Some(1));
+    assert!(title.contains("b.rs"), "{title}");
+    let a = || std::fs::read_to_string(d.join("a.rs")).unwrap();
+    click(vcx, "accept-patch");
+    assert_eq!(a(), "one\ntwo\nthree\nfour\n");
+    click(vcx, "show-patch");
+    assert_eq!(shown(vcx), one);
+
+    // A click on a notification goes to the patch it was about.
+    vcx.cx
+        .simulate_system_notification_response(gpui::SystemNotificationResponse {
+            tag: "window-1/patch-2".into(),
+            action_id: None,
+        });
+    assert_eq!(shown(vcx), two);
+
+    // The one waiting takes the place of the one decided.
+    click(vcx, "accept-patch");
+    assert_eq!(a(), "one\n2\nthree\nfour\n");
+    assert_eq!(shown(vcx), one);
+
+    // One that comes while the user writes why they reject this one stays behind.
+    click(vcx, "reject-patch");
+    vcx.simulate_input("no ");
+    let later = Command::ProposePatch {
+        repo: d.to_path_buf(),
+        patch: "--- a/a.rs\n+++ b/a.rs\n@@ -1,4 +1,4 @@\n one\n-2\n+3\n three\n four\n".into(),
+        title: Some("3".into()),
+    };
+    run(vcx, Target::Window(1), later).unwrap();
+    assert_eq!(shown(vcx), one);
+    vcx.simulate_input("thanks");
+    vcx.simulate_keystrokes("enter");
+    let (id, title) = shown(vcx);
+    assert_eq!(id, Some(3));
+    assert!(title.contains("proposed: 3"), "{title}");
+    let rejected = vcx.update(|_, cx| {
+        let p = &ws.read(cx).proposals[0];
+        (p.status, p.note.clone())
+    });
+    assert_eq!(
+        rejected,
+        (ProposalStatus::Rejected, Some("no thanks".into()))
+    );
 }
 
 #[gpui::test]

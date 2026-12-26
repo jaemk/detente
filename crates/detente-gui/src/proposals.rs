@@ -129,7 +129,8 @@ fn typing(editor: &Entity<TextareaState>, window: &Window, cx: &gpui::App) -> bo
 
 impl Workspace {
     /// Shows `patch` against `repo`'s work tree, as `patched` read it, as a diff in the focused
-    /// pane. Returns the proposal's id and the diff view's.
+    /// pane, behind what is there while the user is writing about another patch. Returns the
+    /// proposal's id and the diff view's.
     pub fn propose(
         &mut self,
         repo: Repo,
@@ -140,7 +141,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<(u64, u64), String> {
         let (paths, replaces) = (patched.paths.clone(), patched.replaces);
-        let view = self.proposal_diff(&repo, title.as_deref(), patched, window, cx)?;
+        let writing = |p: &Proposing| {
+            p.status == ProposalStatus::Pending && (p.editor.is_some() || p.rejecting.is_some())
+        };
+        let behind = !self.holding && self.proposals.iter().any(writing);
+        let view = self.resume(behind, window, cx, |this, window, cx| {
+            this.proposal_diff(&repo, title.as_deref(), patched, window, cx)
+        })?;
         let id = self.next_proposal;
         self.next_proposal += 1;
         self.proposals.push(Proposing {
@@ -161,6 +168,7 @@ impl Workspace {
             cancelling: false,
             deciding: false,
         });
+        self.choose_patch_in_front();
         cx.notify();
         Ok((id, view))
     }
@@ -260,6 +268,7 @@ impl Workspace {
                 if let Some(error) = failed {
                     this.tell(error, cx);
                 }
+                this.choose_patch_in_front();
                 cx.notify();
             });
         })
@@ -430,12 +439,10 @@ impl Workspace {
         if p.files.as_ref().is_some_and(Vec::is_empty) {
             return Err(format!("no files of proposal {id} are chosen"));
         }
-        if p.replaces.is_some() {
-            let files = p.files.clone().unwrap_or_else(|| p.paths.clone());
-            let root = p.repo.root().to_path_buf();
-            if let Some(path) = self.unsaved_among(&root, &files, cx) {
-                return Err(crate::files::unsaved(&path));
-            }
+        let files = p.files.clone().unwrap_or_else(|| p.paths.clone());
+        let root = p.repo.root().to_path_buf();
+        if let Some(path) = self.unsaved_among(&root, &files, cx) {
+            return Err(crate::files::unsaved(&path));
         }
         let p = self.proposing(id)?;
         p.deciding = true;
@@ -628,10 +635,18 @@ impl Workspace {
                 e.focus_handle(cx).is_focused(window)
             });
         let view = p.view;
+        let in_front = self.shown() == Some(view);
         if self.tabs().any(|t| t.id == view)
             && let Err(error) = self.close(view, window, cx)
         {
             log::warn!("{error}");
+        }
+        // The next patch waiting takes its place.
+        if in_front
+            && let Some(next) = self.shown_proposal().map(|p| p.id)
+            && let Err(error) = self.show_proposal(next, window, cx)
+        {
+            self.tell(error, cx);
         }
         if typing {
             // The box the user was typing in went: the focus moves on, held or not.
@@ -652,10 +667,15 @@ impl Workspace {
         file: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let taken = self.taken.as_mut().ok_or("no patch was accepted")?;
+        let taken = self.taken.as_ref().ok_or("no patch was accepted")?;
         if taken.undoing {
             return Err("the patch is being taken back".into());
         }
+        let files = file.as_ref().map_or(&taken.files[..], std::slice::from_ref);
+        if let Some(path) = self.unsaved_among(taken.repo.root(), files, cx) {
+            return Err(crate::files::unsaved(&path));
+        }
+        let taken = self.taken.as_mut().ok_or("no patch was accepted")?;
         taken.undoing = true;
         let (id, repo, patch) = (taken.id, taken.repo.clone(), taken.patch.clone());
         let (title, own) = (taken.title.clone(), taken.own);
@@ -809,7 +829,8 @@ impl Workspace {
             )
     }
 
-    /// The pending proposal shown: the one stepped to while it is pending, else the oldest.
+    /// The pending proposal shown: the one whose diff was in front last, or that was stepped to,
+    /// while it is pending, else the oldest.
     pub fn shown_proposal(&self) -> Option<&Proposing> {
         let pending = |p: &&Proposing| p.status == ProposalStatus::Pending;
         let chosen = (self.proposal_shown)
@@ -818,8 +839,27 @@ impl Workspace {
         chosen.or_else(|| self.proposals.iter().find(pending))
     }
 
-    /// Shows the pending proposal `by` after the shown one, around the ends.
-    pub fn step_proposal(&mut self, by: isize, cx: &mut Context<Self>) {
+    /// Has the panel show the patch whose diff is in front, when one is.
+    pub(crate) fn choose_patch_in_front(&mut self) {
+        let front = self.shown();
+        // Two of the same changes are shown in one view.
+        if self.shown_proposal().is_some_and(|p| Some(p.view) == front) {
+            return;
+        }
+        let shown = (self.proposals.iter())
+            .find(|p| p.status == ProposalStatus::Pending && Some(p.view) == front);
+        if let Some(id) = shown.map(|p| p.id) {
+            self.proposal_shown = Some(id);
+        }
+    }
+
+    /// Whether a pane shows the diff of `p`.
+    fn patch_in_view(&self, p: &Proposing) -> bool {
+        (self.panes().iter()).any(|pane| pane.tabs.get(pane.active).is_some_and(|t| t.id == p.view))
+    }
+
+    /// Shows the pending proposal `by` after the shown one, around the ends, and its diff.
+    pub fn step_proposal(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let pending: Vec<u64> = (self.proposals.iter())
             .filter(|p| p.status == ProposalStatus::Pending)
             .map(|p| p.id)
@@ -829,7 +869,18 @@ impl Workspace {
             return;
         };
         let next = (at as isize + by).rem_euclid(pending.len() as isize);
-        self.proposal_shown = Some(pending[next as usize]);
+        self.choose_proposal(pending[next as usize], window, cx);
+    }
+
+    /// Shows proposal `id` in the panel, and its diff, while it is pending.
+    pub(crate) fn choose_proposal(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if !(self.proposals.iter()).any(|p| p.id == id && p.status == ProposalStatus::Pending) {
+            return;
+        }
+        self.proposal_shown = Some(id);
+        if let Err(error) = self.show_proposal(id, window, cx) {
+            self.tell(error, cx);
+        }
         cx.notify();
     }
 
@@ -860,8 +911,8 @@ impl Workspace {
         let waiting = || (self.proposals.iter()).filter(|p| p.status == ProposalStatus::Pending);
         let pending = waiting().count();
         let at = waiting().position(|p| p.id == id).unwrap_or_default();
-        let previous = cx.listener(|this, _, _, cx| this.step_proposal(-1, cx));
-        let next = cx.listener(|this, _, _, cx| this.step_proposal(1, cx));
+        let previous = cx.listener(|this, _, window, cx| this.step_proposal(-1, window, cx));
+        let next = cx.listener(|this, _, window, cx| this.step_proposal(1, window, cx));
         let all = p.paths.len();
         let chosen = p.files.as_ref().map_or(all, Vec::len);
         let files = match all {
@@ -875,6 +926,8 @@ impl Workspace {
             None => files,
         };
         let own = p.replaces.is_some();
+        // Only what the user can see is applied.
+        let in_view = self.patch_in_view(p);
         let accept = cx.listener(move |this, _, window, cx| {
             if let Err(error) = this.decide(id, ProposalStatus::Accepted, window, cx) {
                 this.tell(error, cx);
@@ -1045,7 +1098,8 @@ impl Workspace {
                             Button::new("accept-patch")
                                 .primary()
                                 .label(if own { "Replace" } else { "Accept" })
-                                .disabled(deciding || chosen == 0)
+                                .disabled(deciding || chosen == 0 || !in_view)
+                                .when(!in_view, |button| button.tooltip("Show its diff first"))
                                 .debug_selector(|| "accept-patch".into())
                                 .on_click(accept),
                         )
@@ -1077,13 +1131,20 @@ impl Workspace {
                                     .on_click(edit),
                             )
                         })
-                        .child(Button::new("show-patch").outline().label("Show").on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                if let Err(error) = this.show_proposal(id, window, cx) {
-                                    this.tell(error, cx);
-                                }
-                            }),
-                        )),
+                        .child(
+                            Button::new("show-patch")
+                                .map(|button| match in_view {
+                                    true => button.outline(),
+                                    false => button.primary(),
+                                })
+                                .label("Show")
+                                .debug_selector(|| "show-patch".into())
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if let Err(error) = this.show_proposal(id, window, cx) {
+                                        this.tell(error, cx);
+                                    }
+                                })),
+                        ),
                 )
                 .into_any_element(),
         )

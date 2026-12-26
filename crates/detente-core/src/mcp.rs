@@ -1789,6 +1789,7 @@ pub fn tools() -> Value {
         fields.remove("view");
     }
     mark["note"]["description"] = json!("Markdown, listed below the file.");
+    let pull_place = json!({ "type": "integer", "description": "The number of a pull request shown in the window (open_pr): show the file's changes in its view; lines are in the new version. Pass it for every place in a pull request's review: without it, lines are the work tree's. Not with rev or base." });
     let mut choice = json!({
         "label": { "type": "string" },
         "path": { "type": "string", "description": "Code this option is about, as for open (PATH:START-END works)." },
@@ -1796,13 +1797,12 @@ pub fn tools() -> Value {
         "repo": { "type": "string" },
         "diff": { "type": "boolean", "description": "Show the file's changes from base to rev instead of the file; lines are in the new version." },
         "base": { "type": "string", "description": "With diff, the revision to compare from; as for open_diff." },
-        "pull": { "type": "integer", "description": "The number of a pull request shown in the window (open_pr): show the file's changes in its view; lines are in the new version. Not with rev or base." },
+        "pull": pull_place,
         "patch": { "type": "string", "description": "Instead of path: a unified diff against the work tree, as for propose_patch, shown as a diff when the user picks the option. It is not applied." },
     });
     for (key, value) in lines.as_object().into_iter().flatten() {
         choice[key] = value.clone();
     }
-    let pull_place = json!({ "type": "integer", "description": "The number of a pull request shown in the window (open_pr): show the file's changes in its view; lines are in the new version. Not with rev or base." });
     let step_highlights = json!({
         "type": "array",
         "description": "More lines of the file to highlight while the step is shown, e.g. the callers of the step's lines; with diff, lines of the new version, their notes listed with the step.",
@@ -1811,7 +1811,7 @@ pub fn tools() -> Value {
     let review_findings = json!({
         "name": "review_findings",
         "title": "Add accepted findings to the review",
-        "description": "Add this session's accepted findings to the pending GitHub review of the pull request the window shows (starting a review when there is none), each as a comment on its lines in the new version (on the whole file for one without lines) with its title, body, and the user's comment. Only findings in files the pull request changes are added; nothing is published until the review is submitted (by the user, or submit_review when the user asks). Returns the findings being sent; list_findings shows in_review on each once GitHub has it. Fails when no pull request is shown or no accepted finding is on its files.",
+        "description": "Add this session's accepted findings to the pending GitHub review of the pull request the window shows (starting a review when there is none), each as a comment on its lines in the new version (on the whole file for one without lines) with its title, body, and the user's comment. Only findings in files the pull request changes are added; nothing is published until the review is submitted (by the user, or submit_review when the user asks). One added without pull is on lines of the work tree, so it is left out, and named in refused, where the file is not as at the pull request's head: add findings on a pull request with its number as pull. Returns the ids of the findings being sent; list_findings shows in_review on each once GitHub has it. Fails when no pull request is shown or no accepted finding can be added.",
         "inputSchema": { "type": "object", "properties": {} },
     });
     let in_repo = json!({ "type": "string", "description": "A directory in the repository; the server's working directory when omitted." });
@@ -2796,10 +2796,15 @@ mod tests {
                         })
                         .collect(),
                 }),
-                (Target::Window(window), Command::ListFindings | Command::ReviewFindings) => {
-                    Ok(Outcome::Findings {
+                (Target::Window(window), Command::ListFindings) => Ok(Outcome::Findings {
+                    window,
+                    findings: Vec::new(),
+                }),
+                (Target::Window(window), Command::ReviewFindings) => {
+                    Ok(Outcome::ReviewingFindings {
                         window,
-                        findings: Vec::new(),
+                        findings: vec![2],
+                        refused: Vec::new(),
                     })
                 }
                 (Target::Window(window), Command::AddReviewComments { pull, comments }) => {
@@ -4303,7 +4308,7 @@ mod tests {
         let done = call(&mut server, 3, "review_findings", json!({}));
         assert_eq!(
             done["structuredContent"],
-            json!({"outcome": "findings", "window": 5, "findings": []})
+            json!({"outcome": "reviewing_findings", "window": 5, "findings": [2]})
         );
         assert_eq!(
             sent.borrow()[1],

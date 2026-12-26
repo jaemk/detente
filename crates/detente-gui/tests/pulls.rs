@@ -4521,10 +4521,12 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
     vcx.run_until_parked();
     let ws = w.workspace.clone();
     let diff = vcx.update(|_, cx| ws.read(cx).diff(1).unwrap().clone());
-    let review = |vcx: &mut VisualTestContext| {
-        let sent = vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.review_findings(window, cx)));
-        vcx.run_until_parked();
-        sent
+    let review = |vcx: &mut VisualTestContext| match run(vcx, Command::ReviewFindings) {
+        Ok(Outcome::ReviewingFindings {
+            findings, refused, ..
+        }) => Ok((findings, refused)),
+        Ok(other) => panic!("{other:?}"),
+        Err(error) => Err(error),
     };
     assert_eq!(
         review(vcx),
@@ -4546,7 +4548,7 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
             }),
             diff: false,
             base: None,
-            pull: None,
+            pull: (path != "c.rs").then_some(12),
         },
     };
     let findings = vec![
@@ -4587,7 +4589,7 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
     let mut other_pull = finding("a.rs", 1, 1);
     other_pull.place.pull = Some(13);
     let mut other_rev = finding("a.rs", 1, 1);
-    other_rev.place.rev = Some(base_tip.clone());
+    (other_rev.place.rev, other_rev.place.pull) = (Some(base_tip.clone()), None);
     let findings = vec![other_pull, other_rev];
     run(vcx, Command::AddFindings { findings }).unwrap();
     vcx.update(|_, cx| {
@@ -4598,7 +4600,7 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
         })
     });
 
-    assert_eq!(review(vcx), Ok(vec![1, 2, 5]));
+    assert_eq!(review(vcx), Ok((vec![1, 2, 5], Vec::new())));
     let state = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| {
             let in_review: Vec<u64> = ws
@@ -4631,16 +4633,12 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
     );
 
     // The one refused is sent again, in the same review; with none left there is nothing to add.
-    // The command does the same and lists those being sent.
-    let Ok(Outcome::Findings { findings, .. }) = run(vcx, Command::ReviewFindings) else {
-        panic!("the command did not list the findings");
-    };
-    assert_eq!(findings.iter().map(|f| f.id).collect::<Vec<_>>(), [5]);
+    assert_eq!(review(vcx), Ok((vec![5], Vec::new())));
     assert_eq!(state(vcx).0, [1, 2]);
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.triage(5, Triage::Dismissed, cx)))
         .unwrap();
     assert_eq!(
-        run(vcx, Command::ReviewFindings),
+        review(vcx),
         Err("no accepted findings are on the pull request's files".into())
     );
     // One without lines is a comment on its whole file.
@@ -4650,10 +4648,40 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
     run(vcx, Command::AddFindings { findings }).unwrap();
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.triage(8, Triage::Accepted, cx)))
         .unwrap();
-    assert_eq!(review(vcx), Ok(vec![8]));
+    assert_eq!(review(vcx), Ok((vec![8], Vec::new())));
     assert_eq!(state(vcx).0, [1, 2, 8]);
+
+    // Lines of the work tree are the pull request's only where it is as at the head: `main` is
+    // checked out.
+    let mut here = finding("a.rs", 1, 1);
+    here.place.pull = None;
+    let mut file_here = here.clone();
+    file_here.place.lines = None;
+    let findings = vec![here, file_here];
+    run(vcx, Command::AddFindings { findings }).unwrap();
+    let accept = |vcx: &mut VisualTestContext, id| {
+        vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.triage(id, Triage::Accepted, cx)))
+            .unwrap()
+    };
+    accept(vcx, 9);
+    let why = "finding 9 (about a.rs) is on lines of a.rs in the work tree, which is not as at \
+               the head of #12: one with \"pull\": 12 is on the pull request's lines";
+    assert_eq!(review(vcx), Err(why.into()));
+    // The panel's button says so too.
+    vcx.run_until_parked();
+    let button = vcx.debug_bounds("review-findings").expect("the button");
+    vcx.simulate_click(button.center(), Modifiers::none());
+    vcx.run_until_parked();
+    let notice = vcx.update(|_, cx| ws.read(cx).notice.clone());
+    assert_eq!(notice.as_deref(), Some(why));
+    accept(vcx, 10);
+    assert_eq!(review(vcx), Ok((vec![10], vec![why.into()])));
+    git(d, &["checkout", "-q", "fix"]);
+    assert_eq!(review(vcx), Ok((vec![9], Vec::new())));
+    assert_eq!(state(vcx).0, [1, 2, 8, 9, 10]);
+
     let sent = sent.lock().unwrap();
-    let query = sent.last().unwrap()["query"].as_str().unwrap();
+    let query = sent[5]["query"].as_str().unwrap();
     assert!(query.contains("subjectType: FILE"), "{query}");
     let calls: Vec<Value> = sent
         .iter()
@@ -4683,6 +4711,8 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
             json!(["a.rs", null, 9, "RIGHT", "**about a.rs**\n\n**why**"]),
             json!(["a.rs", null, 9, "RIGHT", "**about a.rs**\n\n**why**"]),
             json!(["b.rs", null, null, null, "**about b.rs**\n\n**why**"]),
+            json!(["a.rs", null, null, null, "**about a.rs**\n\n**why**"]),
+            json!(["a.rs", null, 1, "RIGHT", "**about a.rs**\n\n**why**"]),
         ]
     );
     assert_eq!(

@@ -182,8 +182,10 @@ request shown (the focused pane's, else the first), the panel's "Add N chosen to
 adds the accepted findings in files it changes to its pending review, starting one
 when there is none: each a comment on the finding's lines in the new version, or on the whole
 file without them, of the title, the body, and the user's comment. Those GitHub takes are listed as `in_review` and are not added again;
-the rest stay accepted with the refusal shown (`crates/detente-gui/tests/pulls.rs`). The
-command and MCP tool `review_findings` do the same and return the findings being sent.
+the rest stay accepted with the refusal shown (`crates/detente-gui/tests/pulls.rs`). A finding on
+lines of the work tree (with neither `pull` nor `rev`) is left out, by name, where the file is
+not as at the pull request's head. The command and MCP tool `review_findings` do the same and
+return the ids of the findings being sent and, in `refused`, why others are not.
 
 ## AGENT-7 Proposed patches
 
@@ -196,21 +198,27 @@ Built: the commands `propose_patch`, `get_proposal`, and `cancel_proposal`, and 
 `propose_patch`, `await_patch`, and `cancel_patch`, which wait as in AGENT-4. The patch is
 checked with `git apply --check` and diffed from the work tree before it to after it (trees
 written through a temporary index, so nothing changes) in a tab named after the patch's title.
-The side panel shows one pending patch, the oldest at first, with buttons stepping to the others
-when several are pending: its title, how many files it changes, and Accept,
-Reject, and Show; Accept applies it, and if that fails it stays pending with the error. A patch of several files
+The side panel shows one pending patch, the one whose diff was in front last, with buttons
+stepping to the others and their diffs when several are pending: its title, how many files it
+changes, and Accept, Reject, and Show; Accept applies it, and if that fails it stays pending with
+the error. While no pane shows its diff, Accept is disabled and Show is the button to press. Once
+it is decided, the next one's diff takes its place, and one proposed while the user writes about
+another opens behind it. A patch of several files
 lists them with checkboxes, all ticked, and All and None over them; Accept applies the ticked ones
 (`git apply --include`), is disabled with none, and the result names them in `files` when not
 all. Reject opens a box for a note; Enter, or Reject again, rejects with what it holds, which
 may be nothing, and the result carries it as `note`. Checking,
 reading, and applying run off the UI thread (ARCH-5): the buttons wait meanwhile, and a command
-that would decide a patch being applied is refused. The
+that would decide a patch being applied is refused. Accept is refused while a file it would change
+has unsaved edits in the window, by name, as is Undo below. The
 result is the status (`pending`, `accepted`, `rejected`, or `cancelled`) and any error; the diff
 view closes once the patch is decided (`crates/detente-core/src/patch.rs`,
 `crates/detente-gui/tests/workspace.rs`, `crates/detente-core/src/mcp.rs`). Edit opens the
 patch in a text box in the panel; Save checks it as when proposed (keeping the box open with the
 error when it fails), shows it in the diff view, and from then on the result carries it as
-`edited`, which Accept applies. A question's options can show patches too (AGENT-4).
+`edited`, which Accept applies. A question's options can show patches too (AGENT-4). A hunk whose
+header says another number of lines than it has is counted anew, and a final newline left out is
+added.
 
 The patch accepted last stays in the panel, with Undo and a button dismissing it, until the next
 is accepted. Undo applies it, the same files of it, in reverse (`git apply --reverse`), changing nothing when that does

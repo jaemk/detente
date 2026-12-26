@@ -301,7 +301,12 @@ impl Workspace {
             return;
         };
         let next = (at as isize + by).rem_euclid(open.len() as isize);
-        self.question_shown = Some(open[next as usize]);
+        self.show_question(open[next as usize], window, cx);
+    }
+
+    /// Shows question `id` while it is open, and gives its box the focus.
+    pub(crate) fn show_question(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.question_shown = Some(id);
         self.focus_after_question(window, cx);
         cx.notify();
     }

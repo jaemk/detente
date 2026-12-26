@@ -310,8 +310,8 @@ A window that is not active sends a desktop notification for an agent's `ask`, `
 `propose_patch` in it (`notify.agent`), titled "detente: the agent asks" with the first line of
 the question, the tour's first note, or the patch's title, and when the checks of the pull request
 in front finish (`notify.checks`, REVIEW-1). Its tag is `window-ID/question-ID`, `tour-ID`,
-`patch-ID`, or `pull-NUMBER`; clicking it activates the window and shows that side panel section
-or pull request. On macOS they are sent only from an app bundle
+`patch-ID`, or `pull-NUMBER`; clicking it activates the window and shows that side panel section,
+at the question or patch it was about, or the pull request. On macOS they are sent only from an app bundle
 (`crates/detente-gui/tests/questions.rs`).
 
 With `notify.reviews` the app asks GitHub every 3 minutes (15 after it could not) what others did

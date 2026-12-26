@@ -468,6 +468,16 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   run that waits to deploy can be approved while its other jobs run.
 - Staging lines of a renamed file says that it is staged as a whole, or does so with all of them selected. It
   said that the file was edited after it was staged.
+- An agent's patch, or your edit of one, whose hunks say the wrong number of lines or that ends without a
+  newline is taken. Git refused it, or left lines of it out.
+- An agent's findings on lines of the work tree went into a pull request's review as comments on those line
+  numbers, also with another branch checked out. They are left out, by name, where the file is not as at the
+  pull request's head.
+- With several patches of an agent waiting, Accept applied the oldest one also while the diff of another was in
+  front. The side panel is about the one in front, its arrows go to the others' diffs, and only a patch whose
+  diff is in view can be accepted. A click on a notification goes to the patch or question it was about.
+- An agent's patch is not applied to a file with unsaved edits, nor taken back from one: either the edits or
+  what the patch changed was lost.
 
 ## [0.16.0] - 2026-12-24
 

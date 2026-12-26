@@ -1,7 +1,8 @@
 //! Proposed patches (AGENT-7): a unified diff shown against the work tree without applying it,
 //! and applied with `git apply` once accepted.
 
-use std::path::PathBuf;
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::git::{Error, Repo};
@@ -25,14 +26,89 @@ new file mode 100644
 +b
 ";
 
+/// `patch` with a final newline, and with each hunk's header saying how many lines the hunk has:
+/// written by hand or by an agent it often says otherwise, and git then refuses the patch or
+/// leaves lines of it out. Git's own `--recount` refuses patches that are right, as it takes a
+/// blank line after the last hunk, or the next file's `---` line, for the hunk's.
+fn counted(patch: &str) -> String {
+    let end = if patch.ends_with('\n') { "" } else { "\n" };
+    let patch = format!("{patch}{end}");
+    let lines: Vec<&str> = patch.split_inclusive('\n').collect();
+    let counted = lines.iter().enumerate().map(|(at, line)| {
+        let header = Header::read(line).and_then(|header| {
+            let (old, new) = hunk_counts(&lines[at + 1..], header.counts);
+            let Header { from, to, rest, .. } = header;
+            ((old, new) != header.counts).then(|| format!("@@ -{from},{old} +{to},{new} @@{rest}"))
+        });
+        header.map_or(Cow::Borrowed(*line), Cow::Owned)
+    });
+    counted.collect()
+}
+
+/// The header of a hunk: its first old and new lines, how many of each it says there are, and
+/// what follows.
+struct Header<'a> {
+    from: usize,
+    to: usize,
+    counts: (usize, usize),
+    rest: &'a str,
+}
+
+impl<'a> Header<'a> {
+    fn read(line: &'a str) -> Option<Self> {
+        let (old, rest) = line.strip_prefix("@@ -")?.split_once(" +")?;
+        let (new, rest) = rest.split_once(" @@")?;
+        let range = |range: &str| {
+            let (start, count) = range.split_once(',').unwrap_or((range, "1"));
+            Some((start.parse().ok()?, count.parse().ok()?))
+        };
+        let ((from, old), (to, new)) = (range(old)?, range(new)?);
+        Some(Header {
+            from,
+            to,
+            counts: (old, new),
+            rest,
+        })
+    }
+}
+
+/// How many old and new lines the hunk has that `lines` start with, its header having `said` so
+/// many.
+fn hunk_counts(lines: &[&str], said: (usize, usize)) -> (usize, usize) {
+    // The next file's header, where no `diff` line is before it.
+    let next_file = |at: usize| {
+        let mut starts = ["--- ", "+++ ", "@@ "].iter().zip(at..);
+        starts.all(|(start, at)| lines.get(at).is_some_and(|l| l.starts_with(start)))
+    };
+    let ends = |at: usize| !lines[at].starts_with([' ', '-', '+', '\\', '\n', '\r']);
+    let end = (0..lines.len()).find(|&at| ends(at) || next_file(at));
+    let hunk = &lines[..end.unwrap_or(lines.len())];
+    let after = hunk.iter().rev();
+    let blank = (after.take_while(|line| matches!(**line, "\n" | "\r\n"))).count();
+    let (mut old, mut new) = (0, 0);
+    for line in &hunk[..hunk.len() - blank] {
+        // The end of a patch that is a mail.
+        if *line == "-- \n" && (old, new) == said {
+            break;
+        }
+        old += usize::from(!line.starts_with(['+', '\\']));
+        new += usize::from(!line.starts_with(['-', '\\']));
+    }
+    // Blank lines at the end are the file's only as far as the header counts them.
+    let missing = said.0.saturating_sub(old);
+    if missing <= blank && (old + missing, new + missing) == said {
+        return said;
+    }
+    (old, new)
+}
+
 impl Repo {
     /// The trees of the work tree before and after `patch` is applied to it, made in a
     /// temporary index so neither the work tree nor the index changes. Only the files the patch
     /// touches differ from `HEAD` in them, so a diff of the two shows the patch. Fails when the
     /// patch does not apply to the work tree.
     pub fn patch_trees(&self, patch: &str) -> Result<(String, String), Error> {
-        let input = patch.as_bytes();
-        self.git_with(&["apply", "--check"], &[], input)?;
+        self.git_apply(&["--check"], &[], patch)?;
         // A renamed or copied file is listed by its new name, and by its old one when the
         // patch is read in reverse.
         let mut paths = self.patch_paths(patch)?;
@@ -64,7 +140,7 @@ impl Repo {
             git(&update, b"")?;
             let tree = |out: Vec<u8>| String::from_utf8_lossy(&out).trim_end().to_owned();
             let base = tree(git(&["write-tree"], b"")?);
-            git(&["apply", "--cached"], input)?;
+            self.git_apply(&["--cached"], &env, patch)?;
             let proposed = tree(git(&["write-tree"], b"")?);
             Ok((base, proposed))
         })();
@@ -79,8 +155,7 @@ impl Repo {
 
     /// The paths `git apply --numstat` lists for `patch`.
     fn numstat(&self, options: &[&str], patch: &str) -> Result<Vec<PathBuf>, Error> {
-        let args = [&["apply", "--numstat", "-z"], options].concat();
-        let out = self.git_with(&args, &[], patch.as_bytes())?;
+        let out = self.git_apply(&[&["--numstat", "-z"], options].concat(), &[], patch)?;
         // `added<TAB>deleted<TAB>path<NUL>` for each file.
         Ok(out
             .split(|b| *b == 0)
@@ -137,17 +212,26 @@ impl Repo {
         if only.is_some_and(|only| only.is_empty()) {
             return Ok(());
         }
-        let mut args = vec!["apply"];
-        args.extend(options);
+        let mut args = options.to_vec();
         args.extend(included.iter().map(String::as_str));
-        self.git_with(&args, &[], patch.as_bytes()).map(drop)
+        self.git_apply(&args, &[], patch).map(drop)
+    }
+
+    /// Runs `git apply args` on `patch`, its lines counted anew.
+    fn git_apply(
+        &self,
+        args: &[&str],
+        env: &[(&str, &Path)],
+        patch: &str,
+    ) -> Result<Vec<u8>, Error> {
+        let args = [&["apply"], args].concat();
+        self.git_with(&args, env, counted(patch).as_bytes())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
     use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) -> String {
@@ -342,6 +426,55 @@ rename to moved.txt
         assert!(!d.join("old.txt").exists());
         repo.revert_patch(patch, Some(&renamed)).unwrap();
         assert_eq!(all(), as_is);
+    }
+
+    #[test]
+    fn miscounted_hunks_are_counted_anew() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q"]);
+        let (a, b) = (d.join("a.txt"), d.join("b.txt"));
+        std::fs::write(&a, "one\ntwo\n\nthree\n").unwrap();
+        std::fs::write(&b, "one\n").unwrap();
+        let repo = Repo::discover(d).unwrap();
+        let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+        // Shown, applied, and taken back, alike.
+        let applies = |patch: &str, expected: (&str, &str)| {
+            let before = (read(&a), read(&b));
+            let (_, proposed) = repo.patch_trees(patch).unwrap();
+            let shown = git(d, &["show", &format!("{proposed}:a.txt")]);
+            assert_eq!(shown, expected.0, "{patch}");
+            repo.apply_patch(patch, None).unwrap();
+            assert_eq!((read(&a), read(&b)), (expected.0.into(), expected.1.into()));
+            repo.revert_patch(patch, None).unwrap();
+            assert_eq!((read(&a), read(&b)), before);
+        };
+        let hunk =
+            |header: &str, lines: &str| format!("--- a/a.txt\n+++ b/a.txt\n{header}\n{lines}");
+
+        // Too many, too few, which git leaves lines out of, and no newline at the end.
+        let changed = ("one\nTWO\nmore\n\nthree\n", "one\n");
+        let lines = " one\n-two\n+TWO\n+more\n \n three";
+        applies(&hunk("@@ -1,9 +1,9 @@ fn main", lines), changed);
+        applies(&hunk("@@ -1,2 +1,2 @@", lines), changed);
+        applies(&hunk("@@ -1 +1 @@", &format!("{lines}\n")), changed);
+        // An empty line of the file without its space, inside the hunk and at its end.
+        let bare = " one\n-two\n+TWO\n+more\n\n three\n";
+        applies(&hunk("@@ -1,1 +1,1 @@", bare), changed);
+        let end = " one\n-two\n+TWO\n+more\n\n";
+        applies(&hunk("@@ -1,3 +1,4 @@", end), changed);
+
+        // Those counted right stay so: two files with no `diff` line, a blank line at the end,
+        // and a mail's.
+        let whole = " one\n-two\n+TWO\n+more\n \n three\n";
+        let first = hunk("@@ -1,4 +1,5 @@", whole);
+        let second = "--- a/b.txt\n+++ b/b.txt\n@@ -1 +1 @@\n-one\n+ONE\n";
+        let both = ("one\nTWO\nmore\n\nthree\n", "ONE\n");
+        applies(&format!("{first}{second}"), both);
+        applies(&format!("{first}\n"), changed);
+        applies(&format!("{first}-- \n2.43.0\n\n"), changed);
+        assert_eq!(counted(&first), first);
+        assert_eq!(counted(PATCH), PATCH);
     }
 
     #[test]
