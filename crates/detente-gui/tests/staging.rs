@@ -289,8 +289,8 @@ fn what_a_hook_says_shows_and_the_message_stays(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("skip-hooks").is_none());
 }
 
-/// Shows `path` of `d` in a tab of its own and types `text` at its start, without saving.
-fn type_in(vcx: &mut VisualTestContext, d: &Path, path: &str, text: &str) {
+/// Shows the file at `path`.
+fn open_file(vcx: &mut VisualTestContext, d: &Path, path: &str) {
     let command = Command::Open {
         repo: d.to_path_buf(),
         path: path.into(),
@@ -300,6 +300,11 @@ fn type_in(vcx: &mut VisualTestContext, d: &Path, path: &str, text: &str) {
     };
     run(&mut vcx.cx, command).unwrap();
     vcx.run_until_parked();
+}
+
+/// Shows `path` of `d` in a tab of its own and types `text` at its start, without saving.
+fn type_in(vcx: &mut VisualTestContext, d: &Path, path: &str, text: &str) {
+    open_file(vcx, d, path);
     let ws = vcx.update(|_, cx| cx.global::<Instance>().windows[0].workspace.clone());
     vcx.update(|window, cx| {
         let view = ws.read(cx).active_view().unwrap().code().unwrap().clone();
@@ -715,6 +720,98 @@ fn the_last_commit_is_undone_with_its_message(cx: &mut TestAppContext) {
         assert_eq!(subjects(), left);
     }
     undone(vcx);
+}
+
+#[gpui::test]
+fn commits_undone_one_after_the_other_keep_all_their_messages(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    git(d, &["commit", "-qam", "two"]);
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "three\n\nIts body."]);
+    std::fs::write(d.join("b.rs"), "bbb\n").unwrap();
+    let (diff, vcx) = open(cx, d);
+    let message = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| diff.read(cx).staging.message.read(cx).value().to_string())
+    };
+    vcx.dispatch_action(detente_gui::UndoCommit);
+    vcx.run_until_parked();
+    assert_eq!(message(vcx).trim_end(), "three\n\nIts body.");
+    vcx.dispatch_action(detente_gui::UndoCommit);
+    vcx.run_until_parked();
+    assert_eq!(git(d, &["log", "--format=%s"]), "one\n");
+    assert_eq!(message(vcx).trim_end(), "two\n\nthree\n\nIts body.");
+
+    // What is written there since is the user's.
+    git(d, &["commit", "-qam", "two"]);
+    write(vcx, &diff, "mine");
+    vcx.dispatch_action(detente_gui::UndoCommit);
+    vcx.run_until_parked();
+    assert_eq!(git(d, &["log", "--format=%s"]), "one\n");
+    assert_eq!(message(vcx), "mine");
+}
+
+#[gpui::test]
+fn the_commit_box_says_that_a_commit_is_being_made(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let (diff, vcx) = open(cx, dir.path());
+    let ws = vcx.update(|_, cx| cx.global::<Instance>().windows[0].workspace.clone());
+    click(vcx, "stage-all");
+    write(vcx, &diff, "change");
+    // As a hook that takes its time.
+    let work = vcx.update(|_, cx| {
+        diff.update(cx, |diff, _| diff.staging.working = true);
+        detente_gui::busy::transfer(
+            "Committing...",
+            cx,
+            std::future::pending::<Result<(), String>>(),
+        )
+    });
+    for _ in 0..20 {
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        vcx.run_until_parked();
+    }
+    let shown = |vcx: &mut VisualTestContext| {
+        ["busy", "committing", "commit"].map(|name| vcx.debug_bounds(name).is_some())
+    };
+    assert_eq!(shown(vcx), [false, true, false]);
+    // With the box out of sight the sign says it.
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_all_files(true, cx)));
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx), [true, false, false]);
+    drop(work);
+}
+
+#[gpui::test]
+fn the_commit_message_is_reached_from_a_file(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    let (_, vcx) = open(cx, d);
+    let w = vcx.update(|_, cx| cx.global::<Instance>().windows[0].clone());
+    let ws = w.workspace;
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| {
+            let ws = ws.read(cx);
+            let diff = ws.active_view()?.diff()?.read(cx);
+            let message = diff.staging.message.read(cx);
+            Some((diff.stages(), message.focus_handle(cx).is_focused(window)))
+        })
+    };
+    open_file(vcx, d, "a.rs");
+    assert_eq!(shown(vcx), None);
+    vcx.dispatch_action(detente_gui::WriteCommit);
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx), Some((true, true)));
+
+    // Also with all files listed in place of the changes.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.reveal_in_tree(None, false, window, cx)));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("commit-box").is_none());
+    vcx.dispatch_action(detente_gui::WriteCommit);
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx), Some((true, true)));
+    assert!(vcx.debug_bounds("commit-box").is_some());
 }
 
 #[gpui::test]

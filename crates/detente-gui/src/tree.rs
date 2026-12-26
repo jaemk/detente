@@ -118,6 +118,8 @@ pub struct FileTree {
     /// When the marks were last read, and whether a read is running.
     marks_read: Option<std::time::Instant>,
     reading_marks: bool,
+    /// Whether the marks changed since that read began.
+    marks_again: bool,
     /// Whether Refresh asked for the files again; the open directories are kept.
     stale: bool,
     /// The tree's focus, made the first time it is drawn.
@@ -266,6 +268,7 @@ impl Default for FileTree {
             reveal: None,
             marks_read: None,
             reading_marks: false,
+            marks_again: false,
             stale: false,
             focus: None,
             cursor: None,
@@ -309,14 +312,15 @@ impl FileTree {
     }
 
     /// Whether the files listed may differ from those `marks` were read with: a marked file
-    /// that is not listed, or one untracked or deleted before that is no longer marked.
+    /// that is not listed, or one that was new, deleted, or in conflict before and is no longer
+    /// marked.
     fn files_changed(&self, marks: &BTreeMap<PathBuf, char>) -> bool {
         let listed = |path: &PathBuf| self.files.binary_search(path).is_ok();
         // A repository inside the work tree is marked as its directory, and not listed.
         let file = |path: &PathBuf| !path.as_os_str().as_encoded_bytes().ends_with(b"/");
         marks.keys().any(|path| file(path) && !listed(path))
             || self.marks.iter().any(|(path, mark)| {
-                matches!(mark, '?' | 'D') && !marks.contains_key(path) && listed(path)
+                matches!(mark, '?' | 'A' | 'D' | 'U') && !marks.contains_key(path) && listed(path)
             })
     }
 
@@ -703,6 +707,7 @@ impl Workspace {
     /// Reads the marks and what is checked out again, however lately they were.
     pub(crate) fn read_marks_now(&mut self, cx: &mut Context<Self>) {
         self.tree.marks_read = None;
+        self.tree.marks_again = self.tree.reading_marks;
         self.refresh_marks(cx);
         for tab in self.panes().iter().flat_map(|pane| &pane.tabs) {
             if let Some(graph) = tab.view.graph().cloned() {
@@ -740,7 +745,10 @@ impl Workspace {
                     && this.tree.shown.as_ref() == Some(&(root.clone(), None))
                     && this.tree.checkout.as_ref() != Some(&checkout)
                 {
-                    this.tree.checkout = Some(checkout);
+                    // Another commit can have other files with no mark to tell.
+                    let was = this.tree.checkout.replace(checkout);
+                    let commit = |of: &Option<Checkout>| of.as_ref()?.commit.clone();
+                    this.tree.stale |= commit(&was) != commit(&this.tree.checkout);
                     cx.notify();
                 }
                 this.take_marks(root, marks, cx)
@@ -761,8 +769,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.tree.reading_marks = false;
+        let again = std::mem::take(&mut self.tree.marks_again);
         if self.tree.shown.as_ref() != Some(&(root, None)) {
             return;
+        }
+        if again {
+            return self.refresh_marks(cx);
         }
         self.tree.marks_read = Some(cx.background_executor().now());
         if let Ok(marks) = read

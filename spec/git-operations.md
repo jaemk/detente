@@ -59,19 +59,20 @@ Tests: `staging.rs` in the core, `crates/detente-gui/tests/staging.rs`, and the 
 Commit the index with a message; amend; sign-off and signing follow git config.
 
 Built: a box under the list of a work tree diff's changed files holds the message (WriteCommit,
-alt-m, goes to it; secondary-enter in it commits, escape goes back to the diff), with Amend and Sign off, and a button that says how many files it commits
+alt-m, goes to it, from any view of the repository; secondary-enter in it commits, escape goes back to the diff), with Amend and Sign off, and a button that says how many files it commits
 and, when it cannot, why. Amend gives the last commit's message to edit when none is written, and says when
 a remote's branch has that commit. The
 commit runs `git commit --file=-` off the UI thread, so hooks and signing run as configured; what
-git or a hook says when it fails shows over the message, which is kept. It can be cancelled in the activity
-indicator, which ends its hooks too. After a hook refused one (`Repo::refused_by_hook`) a box, Skip hooks, is
+git or a hook says when it fails shows over the message, which is kept. While it runs the box says so in the
+place of its button, with Cancel, which ends its hooks too. After a hook refused one (`Repo::refused_by_hook`) a box, Skip hooks, is
 beside Sign off, for `--no-verify`, until a commit is made. A first line over 72
 characters is counted. A message not committed counts as unsent when the tab is closed, but not the
 one of the commit to amend as it was given.
 
 UndoCommit (Undo Last Commit, `Repo::undo_commit`) moves the branch to the commit before (`git reset
 --soft`), says the one it was, and shows the changes, staged, with its message in the box when nothing is
-written there. It asks first when a remote's branch has the commit. A merge and the first commit are refused.
+written there. The messages of commits undone one after the other are all kept, the oldest first. It asks
+first when a remote's branch has the commit. A merge and the first commit are refused.
 An amend says the commit it replaced, as a merge and a rebase (GITOPS-5) and a reset (GITOPS-4) say where the
 branch was.
 

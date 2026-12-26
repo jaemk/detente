@@ -3,7 +3,7 @@
 // Drawn byte ranges are compared as lists of ranges.
 #![allow(clippy::single_range_in_vec_init)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command as Std;
 use std::time::Duration;
 
@@ -754,21 +754,27 @@ fn a_work_tree_diff_follows_the_work_tree(cx: &mut TestAppContext) {
         Path::new("a.rs")
     );
 
-    // Nothing changed any more: said once, and the diff stays.
+    // Nothing changed any more, as when it is all stashed: it says so in place of the diff.
+    let select = |vcx: &mut VisualTestContext, index| {
+        vcx.update(|window, cx| view.update(cx, |view, cx| view.select(index, window, cx)));
+    };
+    select(vcx, 1);
     git(d, &["checkout", "-q", "--", "a.rs"]);
     std::fs::remove_file(d.join("b.rs")).unwrap();
     polled(vcx);
-    let notice = vcx.update(|_, cx| view.read(cx).notice.clone());
-    assert_eq!(
-        notice.as_deref(),
-        Some("nothing changed from HEAD to the work tree")
-    );
-    assert!(text(vcx).contains("five"));
-
-    // Changed again: the notice goes.
-    std::fs::write(d.join("a.rs"), "one\n").unwrap();
-    polled(vcx);
+    assert_eq!(listed(vcx), Vec::<PathBuf>::new());
     assert_eq!(vcx.update(|_, cx| view.read(cx).notice.clone()), None);
+    assert!(vcx.debug_bounds("nothing-changed").is_some());
+
+    // Changed again: the file shown before is.
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    std::fs::write(d.join("b.rs"), "b\n").unwrap();
+    polled(vcx);
+    assert_eq!(
+        vcx.update(|_, cx| view.read(cx).path().to_owned()),
+        Path::new("b.rs")
+    );
+    select(vcx, 0);
     assert_eq!(text(vcx), "one\nTWO\nthree");
 }
 
@@ -1412,6 +1418,14 @@ fn diffs_list_changed_files_and_keys_step_through_changes(cx: &mut TestAppContex
     assert_eq!(view(vcx).1, 2);
     vcx.simulate_keystrokes("f8");
     assert_eq!(view(vcx).1, 2, "the last file stays");
+    // A click on a file in the list gives the diff the keys.
+    vcx.update(|window, cx| filter.update(cx, |input, cx| input.focus(window, cx)));
+    let row = vcx.debug_bounds("file-row-0").unwrap();
+    vcx.simulate_click(row.center(), gpui::Modifiers::default());
+    vcx.run_until_parked();
+    assert_eq!(view(vcx).1, 0);
+    vcx.simulate_keystrokes("f8 f8");
+    assert_eq!(view(vcx).1, 2);
 
     // A file's diff is computed off the UI thread: the shown file stays until it is ready,
     // and a second step counts from the file being loaded.
