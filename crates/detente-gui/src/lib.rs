@@ -418,6 +418,9 @@ actions!(
         RenameBranch,
         /// List the shown repository's branches to delete one (GITOPS-4).
         DeleteBranch,
+        /// Take the last commit back, keeping its changes staged and its message to commit them
+        /// with; asks when it is pushed (GITOPS-2).
+        UndoCommit,
         /// Ask for a message and set the work tree's changes aside (GITOPS-7).
         StashChanges,
         /// List what was stashed, to look at, apply, or drop (GITOPS-7).
@@ -1740,6 +1743,7 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Discard File...", DiscardFile),
                 MenuItem::action("Put Back Discarded", PutBackDiscarded),
                 MenuItem::action("Write Commit Message", WriteCommit),
+                MenuItem::action("Undo Last Commit", UndoCommit),
                 MenuItem::separator(),
                 MenuItem::action("Fetch", FetchBranch),
                 MenuItem::action("Pull", PullBranch),

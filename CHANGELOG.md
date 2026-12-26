@@ -149,10 +149,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   diff or the pull request says, and `!@` those without one. A file's tooltip names its owners.
 - `f4` and `shift-f4` (Go > Next Result, Previous Result; `] q` and `[ q` in vim mode) go through the
   references, definitions, callers, or lines last listed without the list, saying which of how many it is.
+- Git > Undo Last Commit: the changes of the commit stay, staged, and its message goes back into the box. It
+  asks first when the commit is pushed. Amend, merge, and rebase say the commit the branch was at.
 
 ### Changed
 
 - Checking out a pull request asks to stash the changes in the way first, as Switch Branch does.
+- Fetch takes away the remote's branches that were deleted there (`git fetch --prune`), so a branch whose
+  upstream is gone says so. Tags stay, and so does everything when `fetch.prune` is set to `false`.
 - A submodule that a pull or a switch left at an earlier commit is not staged with the rest, which committed
   it back. Update, in the place of Discard, checks out the commit recorded for it.
 - A stash that conflicts where it is applied can be taken out again: Take the stash back out, over the
@@ -324,6 +328,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A commit that a hook or a passphrase window holds up can be cancelled. Once a hook refused a commit, Skip
+  hooks is beside Sign off.
 - Cancel on a pull or fetch ends all that git started for it. The fetch of a pull went on. Once a pull
   merges or rebases what it fetched, it finishes.
 - The arrows beside a branch checked out from a fork's pull request push to the fork and pull from it, as

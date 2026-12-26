@@ -1355,8 +1355,12 @@ impl<'a> Server<'a> {
     fn commit(&mut self, args: &Value) -> Result<Value, String> {
         let repo = self.repo(args)?;
         let message = string(args, "message")?.ok_or("commit needs a message")?;
+        let how = crate::staging::CommitAs {
+            amend: flag(args, "amend")?,
+            ..Default::default()
+        };
         let commit = repo
-            .commit_staged(&message, flag(args, "amend")?, false)
+            .commit_staged(&message, how)
             .map_err(|e| format!("could not commit: {e}"))?;
         let subject = message.trim().lines().next().unwrap_or_default().to_owned();
         let made = Command::Committed {

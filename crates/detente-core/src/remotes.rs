@@ -113,7 +113,7 @@ impl Repo {
     }
 
     /// Fetches from the branch's remote (`git fetch`), and says how far the branch is from its
-    /// upstream then.
+    /// upstream then. A remote's branch that is gone there goes here too.
     pub fn fetch(&self) -> Result<String, String> {
         self.fetching("fetch")
             .map_err(|e| format!("could not fetch: {}", said(&e)))?;
@@ -149,6 +149,9 @@ impl Repo {
             self.fetch_source(&branch, &upstream)
         });
         let mut args = vec![command, "--quiet"];
+        if command == "fetch" && from.is_none() && self.prunes() {
+            args.push("--prune");
+        }
         if let Some([remote, spec]) = &from {
             args.extend(["--no-tags", "--", remote, spec]);
         }
@@ -156,6 +159,23 @@ impl Repo {
             "pull" => self.git_pull(&args),
             _ => self.git_transfer(&args),
         }
+    }
+
+    /// Whether a fetch takes away the branches here of a remote that are gone there. Unless git is
+    /// configured about that, and only where nothing but what was fetched is kept: a fetch into
+    /// `refs/heads`, as of a mirror, would delete branches.
+    fn prunes(&self) -> bool {
+        let of_any = |key: &str| {
+            self.git(&["config", "--get-regexp", key])
+                .unwrap_or_default()
+        };
+        if !of_any(r"^(fetch|remote\..*)\.prune$").is_empty() {
+            return false;
+        }
+        let specs = of_any(r"^remote\..*\.fetch$");
+        let specs = String::from_utf8_lossy(&specs);
+        (specs.lines().filter_map(|line| line.rsplit_once(':')))
+            .all(|(_, to)| to.starts_with("refs/remotes/"))
     }
 
     /// Brings the branch up to its upstream (`git pull`), by a merge or a rebase as git is
@@ -563,7 +583,7 @@ mod tests {
     fn a_branch_whose_upstream_is_gone_is_made_there_again() {
         let (_dir, ours, theirs) = clones();
         let d = ours.root();
-        git(d, &["config", "fetch.prune", "true"]);
+        git(d, &["tag", "kept"]);
         git(d, &["switch", "-qc", "fix"]);
         commit(d, "a", "fix\n");
         pushed(&ours, Push::Plain);
@@ -578,6 +598,22 @@ mod tests {
             assert_eq!(pushed(&ours, how), said);
             assert!(!ours.head().unwrap().gone);
         }
+        assert_eq!(git(d, &["tag"]), "kept");
+
+        // As git is configured, and never where it would delete branches of the user's.
+        let prunes_with = |key: &str, value: &str| {
+            git(d, &["config", key, value]);
+            let prunes = ours.prunes();
+            git(d, &["config", "--unset", key]);
+            prunes
+        };
+        assert!(ours.prunes());
+        assert!(!prunes_with("fetch.prune", "false"));
+        assert!(!prunes_with("remote.origin.prune", "false"));
+        assert!(!prunes_with(
+            "remote.mirror.fetch",
+            "+refs/heads/*:refs/heads/*"
+        ));
     }
 
     #[test]

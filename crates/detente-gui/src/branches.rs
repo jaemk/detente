@@ -36,6 +36,8 @@ pub enum Choice {
     AskReset(String, String),
     /// Move it there, keeping what the commits left behind changed when `true`.
     Reset(String, bool),
+    /// Take back this commit, the last one, keeping what it changed.
+    UndoCommit(String),
     /// Ask for the name of a tag to make at this revision.
     TagAt(String),
     Tag(String, String),
@@ -446,6 +448,16 @@ impl Workspace {
                 let work = move |repo: &Repo| repo.reset_to(&rev, keep);
                 self.with_repo(repo, "Resetting...", window, cx, work, Self::did);
             }
+            Choice::UndoCommit(oid) => {
+                let work = move |repo: &Repo| {
+                    let undone = repo.undo_commit(&oid)?;
+                    // There are none when it changed nothing.
+                    let changes = crate::diff::Read::new(repo, "HEAD", None, None).ok();
+                    Ok((undone, changes))
+                };
+                let label = "Undoing the commit...";
+                self.with_repo(repo, label, window, cx, work, Self::undid_commit);
+            }
             Choice::TagAt(rev) => {
                 let at = format!("at {}", crate::short_rev(&rev));
                 let make = move |name: &str| {
@@ -531,6 +543,56 @@ impl Workspace {
                 self.with_repo(repo, "Dropping the stash...", window, cx, work, Self::did);
             }
         }
+    }
+
+    /// Takes the last commit back, once asked when it is pushed.
+    pub fn ask_undo_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(repo) = self.git_repo(cx) else {
+            return;
+        };
+        let read = |repo: &Repo| {
+            let oid = repo.head_id().ok_or("there is no commit to undo")?;
+            let message = repo.last_message().unwrap_or_default();
+            let subject = message.lines().next().unwrap_or_default().to_owned();
+            Ok((oid, subject, repo.is_pushed()))
+        };
+        let ask = |this: &mut Self,
+                   (oid, subject, pushed): (String, String, bool),
+                   repo,
+                   window: &mut Window,
+                   cx: &mut Context<_>| {
+            let choice = Choice::UndoCommit(oid);
+            if !pushed {
+                return this.git_choice(choice, repo, window, cx);
+            }
+            let detail = format!(
+                "\"{subject}\" is pushed. Without it here, the branch has to be pushed with force."
+            );
+            let title = "Undo the last commit?".to_owned();
+            this.ask_choice(title, detail, "Undo Commit", (choice, repo), window, cx)
+        };
+        self.with_repo(repo, "Reading the commit...", window, cx, read, ask);
+    }
+
+    /// Shows the changes of the commit taken back, with its message in the box to commit them
+    /// with.
+    fn undid_commit(
+        &mut self,
+        ((said, message), changes): ((String, String), Option<crate::diff::Read>),
+        repo: Repo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if changes.is_some() {
+            let base = "HEAD".to_owned();
+            let (of, front) = (repo.clone(), None);
+            let shown = self.open_diff_read(of, None, base, None, changes, front, window, cx);
+            let diff = shown.ok().and_then(|id| self.diff(id)).cloned();
+            if let Some(diff) = diff {
+                diff.update(cx, |diff, cx| diff.commit_undone(message, window, cx));
+            }
+        }
+        self.did(said, repo, window, cx)
     }
 
     /// Shows `folder`, which has the branch to switch to, in a window.

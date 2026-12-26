@@ -193,8 +193,12 @@ fn files_and_lines_are_staged_and_committed(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("amends-pushed").is_some());
     write(vcx, &diff, "change all of it");
     assert!(unsent(vcx));
+    let was = git(d, &["rev-parse", "--short=8", "HEAD"]);
     click(vcx, "commit");
     assert_eq!(git(d, &["log", "--format=%s"]), "change all of it\none\n");
+    let notice = vcx.update(|_, cx| diff.read(cx).notice.clone().unwrap());
+    let said = format!("change all of it, was {}", was.trim());
+    assert!(notice.ends_with(&said), "{notice}");
     // Nothing is left.
     assert_eq!(git(d, &["status", "--porcelain"]), "");
     assert_eq!(staged(vcx, &diff), []);
@@ -266,6 +270,7 @@ fn what_a_hook_says_shows_and_the_message_stays(cx: &mut TestAppContext) {
     let (diff, vcx) = open(cx, d);
     click(vcx, "stage-all");
     write(vcx, &diff, "change");
+    assert!(vcx.debug_bounds("skip-hooks").is_none());
     click(vcx, "commit");
     let said = vcx.update(|_, cx| {
         let staging = &diff.read(cx).staging;
@@ -276,6 +281,12 @@ fn what_a_hook_says_shows_and_the_message_stays(cx: &mut TestAppContext) {
     assert_eq!(said, (error, "change".into(), false));
     assert!(vcx.debug_bounds("commit-error").is_some());
     assert_eq!(git(d, &["log", "--format=%s"]), "one\n");
+
+    // Only then it can be left out, for this commit.
+    click(vcx, "skip-hooks");
+    click(vcx, "commit");
+    assert_eq!(git(d, &["log", "--format=%s"]), "change\none\n");
+    assert!(vcx.debug_bounds("skip-hooks").is_none());
 }
 
 /// Shows `path` of `d` in a tab of its own and types `text` at its start, without saving.
@@ -667,6 +678,41 @@ fn a_submodule_left_behind_is_updated_in_place_of_discarded(cx: &mut TestAppCont
     let done = vcx.update(|_, cx| diff.read(cx).notice.clone());
     assert!(done.is_some_and(|said| said.starts_with("updated sub to ")));
     assert_eq!(git(d, &["status", "--porcelain"]), "M  a.rs\n");
+}
+
+#[gpui::test]
+fn the_last_commit_is_undone_with_its_message(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    let (diff, vcx) = open(cx, d);
+    let subjects = || git(d, &["log", "--format=%s"]);
+    let undone = |vcx: &mut VisualTestContext| {
+        assert_eq!(subjects(), "one\n");
+        assert_eq!(staged(vcx, &diff), [Staged::All; 3]);
+        let message = vcx.update(|_, cx| diff.read(cx).staging.message.read(cx).value());
+        assert_eq!(message.as_str(), "change");
+    };
+    click(vcx, "stage-all");
+    write(vcx, &diff, "change");
+    click(vcx, "commit");
+    assert_eq!(staged(vcx, &diff), []);
+    vcx.dispatch_action(detente_gui::UndoCommit);
+    vcx.run_until_parked();
+    undone(vcx);
+
+    // It is asked about once it is pushed.
+    click(vcx, "commit");
+    git(d, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    for (answer, left) in [("Cancel", "change\none\n"), ("Undo Commit", "one\n")] {
+        vcx.dispatch_action(detente_gui::UndoCommit);
+        vcx.run_until_parked();
+        let (_, detail) = vcx.pending_prompt().expect("a question");
+        assert!(detail.starts_with("\"change\" is pushed."), "{detail}");
+        vcx.simulate_prompt_answer(answer);
+        vcx.run_until_parked();
+        assert_eq!(subjects(), left);
+    }
+    undone(vcx);
 }
 
 #[gpui::test]

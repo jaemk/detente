@@ -63,9 +63,17 @@ alt-m, goes to it; secondary-enter in it commits, escape goes back to the diff),
 and, when it cannot, why. Amend gives the last commit's message to edit when none is written, and says when
 a remote's branch has that commit. The
 commit runs `git commit --file=-` off the UI thread, so hooks and signing run as configured; what
-git or a hook says when it fails shows over the message, which is kept. A first line over 72
+git or a hook says when it fails shows over the message, which is kept. It can be cancelled in the activity
+indicator, which ends its hooks too. After a hook refused one (`Repo::refused_by_hook`) a box, Skip hooks, is
+beside Sign off, for `--no-verify`, until a commit is made. A first line over 72
 characters is counted. A message not committed counts as unsent when the tab is closed, but not the
 one of the commit to amend as it was given.
+
+UndoCommit (Undo Last Commit, `Repo::undo_commit`) moves the branch to the commit before (`git reset
+--soft`), says the one it was, and shows the changes, staged, with its message in the box when nothing is
+written there. It asks first when a remote's branch has the commit. A merge and the first commit are refused.
+An amend says the commit it replaced, as a merge and a rebase (GITOPS-5) and a reset (GITOPS-4) say where the
+branch was.
 
 When a file of the commit has unsaved edits, in any window, Commit first asks: Save and Commit (and stage
 them, where the file was staged whole), Commit Without Them, or Back. A stash (GITOPS-7) asks the same
@@ -89,8 +97,9 @@ pull's `git fetch`, `ssh`, a hook). A pull that merges or rebases what it fetche
 (`Repo::git_pull`). What each did shows in
 the notice bar, a failure until it is dismissed. In the file tree's header, the count of commits the branch is ahead of its
 upstream is a button that pushes, and the count behind one that pulls. An up arrow without a count
-is for a branch with no upstream, or whose upstream is gone (git shows that once a fetch prunes it),
-which the push makes again.
+is for a branch with no upstream, or whose upstream is gone, which the push makes again. Fetch shows that:
+it prunes the remote's branches that are gone there (`--prune`, not tags), unless `fetch.prune` or a remote's
+`prune` is set, or a remote is fetched into something other than `refs/remotes/`, as a mirror is.
 
 - When every commit the branch is behind by was once its own, by its reflog, and it is ahead too
   (`Head::replaced`), it was amended, rebased, or reset since: one button is in the place of both, which is

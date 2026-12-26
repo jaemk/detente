@@ -309,6 +309,14 @@ impl Repo {
         }
     }
 
+    /// [`Self::git_long`] with `input` on its standard input.
+    pub(crate) fn git_long_with(&self, args: &[&str], input: &[u8]) -> Result<Vec<u8>, Error> {
+        match Wait::current() {
+            Some(wait) => run_long(&self.root, args, input, &wait),
+            None => self.git_with(args, &[], input),
+        }
+    }
+
     /// Runs `git grep`-like `args`, where exit status 1 means no matches.
     pub(crate) fn grep(&self, args: &[&str]) -> Result<Vec<u8>, Error> {
         match run(&self.root, args) {

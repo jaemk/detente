@@ -122,9 +122,12 @@ impl Repo {
         args.push(rev);
         let before = self.head_id();
         let Err(error) = self.git(&args) else {
-            return Ok(self.went_through(match self.head_id() == before {
-                true => format!("nothing to do: {shown} is in the branch already"),
-                false => op.done(shown),
+            let moves = matches!(op, Operation::Merge | Operation::Rebase);
+            let was = before.as_deref().filter(|_| moves);
+            return Ok(self.went_through(match (self.head_id() == before, was) {
+                (true, _) => format!("nothing to do: {shown} is in the branch already"),
+                (false, Some(was)) => format!("{}, was at {}", op.done(shown), &was[..8]),
+                (false, None) => op.done(shown),
             }));
         };
         let empty = self.operation() == Some(op) && self.picks_nothing(op);
@@ -577,6 +580,10 @@ mod tests {
         let (dir, repo) = diverged();
         let d = dir.path();
         let done = |said: &str| Ok(Started::Done(said.into()));
+        let at = |rev: &str| {
+            let at = repo.git(&["rev-parse", "--short=8", rev]).unwrap();
+            String::from_utf8(at).unwrap().trim().to_owned()
+        };
         assert_eq!(
             repo.start_operation(Operation::CherryPick, "topic"),
             done("cherry-picked topic")
@@ -590,7 +597,7 @@ mod tests {
         git(d, &["switch", "-qc", "clean", "HEAD~2"]);
         assert_eq!(
             repo.start_operation(Operation::Rebase, "main"),
-            done("rebased onto main")
+            done(&format!("rebased onto main, was at {}", at("clean@{1}")))
         );
         assert_eq!(
             repo.start_operation(Operation::Merge, "main"),
@@ -602,7 +609,7 @@ mod tests {
         git(d, &["switch", "-qC", "merged", "topic~2"]);
         assert_eq!(
             repo.start_operation(Operation::Merge, "topic"),
-            done("merged topic")
+            done(&format!("merged topic, was at {}", at("topic~2")))
         );
         git(d, &["merge", "-q", "--no-ff", "--no-edit", "other"]);
         git(d, &["switch", "-qC", "clean", "topic"]);
@@ -682,7 +689,8 @@ mod tests {
             std::fs::write(d.join("g"), "side\n").unwrap();
             git(d, &["commit", "-qam", "side g"]);
             std::fs::write(d.join("f"), "mine\n").unwrap();
-            let said = format!("{done}, {STASH_CONFLICTS}");
+            let was = &repo.head_id().unwrap()[..8];
+            let said = format!("{done}, was at {was}, {STASH_CONFLICTS}");
             let started = repo.start_operation(op, "main");
             assert_eq!(started, Ok(Started::StashConflicts(said)), "{op}");
             assert_eq!(repo.operation(), None);

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use crate::diff::{Diff, Row};
 use crate::git::{Error, Repo};
+use crate::wait::CANCELLED;
 
 /// How much of a changed file is staged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -782,13 +783,13 @@ impl Repo {
 
     /// Commits what is staged with `message`, in place of the last commit with `amend`, and
     /// returns the commit. Signed as git is configured. A hook that refuses it fails with what
-    /// the hook said.
-    pub fn commit_staged(
-        &self,
-        message: &str,
-        amend: bool,
-        signoff: bool,
-    ) -> Result<String, String> {
+    /// the hook said. It can be cancelled, as when a hook does not end.
+    pub fn commit_staged(&self, message: &str, how: CommitAs) -> Result<String, String> {
+        let CommitAs {
+            amend,
+            signoff,
+            skip_hooks,
+        } = how;
         if message.trim().is_empty() {
             return Err("the commit needs a message".into());
         }
@@ -799,13 +800,31 @@ impl Repo {
         let mut args = vec!["commit", "--quiet", "--file=-", "--cleanup=whitespace"];
         args.extend(amend.then_some("--amend"));
         args.extend(signoff.then_some("--signoff"));
-        self.git_with(&args, &[], message.as_bytes())
-            .map_err(|e| match e.message.is_empty() {
-                true => "git did not commit, and did not say why".into(),
-                false => e.message,
-            })?;
-        self.head_id()
-            .ok_or_else(|| "git said it committed, and HEAD has no commit".into())
+        args.extend(skip_hooks.then_some("--no-verify"));
+        let before = self.head_id();
+        let done = self.git_long_with(&args, message.as_bytes());
+        let now = self.head_id();
+        match done {
+            Ok(_) => now.ok_or_else(|| "git said it committed, and HEAD has no commit".into()),
+            Err(e) if e.message == CANCELLED => match now {
+                // It was made: a hook that runs after it was ended.
+                Some(now) if before.as_ref() != Some(&now) => Ok(now),
+                _ => Err("the commit was cancelled".into()),
+            },
+            Err(e) if e.message.is_empty() => Err("git did not commit, and did not say why".into()),
+            Err(e) => Err(e.message),
+        }
+    }
+
+    /// Whether what a commit failed with, `error`, is from a hook that [`CommitAs::skip_hooks`]
+    /// leaves out: there is one, and git says nothing of its own after it.
+    pub fn refused_by_hook(&self, error: &str) -> bool {
+        let last = error.lines().next_back().unwrap_or_default();
+        let hook = |name: &str| {
+            let path = self.git_path(&format!("hooks/{name}"));
+            path.is_ok_and(|path| path.is_file())
+        };
+        !last.starts_with("fatal: ") && ["pre-commit", "commit-msg"].into_iter().any(hook)
     }
 
     /// The last commit's message, which amending it starts from.
@@ -843,6 +862,16 @@ pub fn staged_of(staged: &BTreeMap<PathBuf, Staged>, file: &ChangedPath) -> Stag
         (all, one) if all == one => all,
         _ => Staged::Part,
     })
+}
+
+/// How [`Repo::commit_staged`] commits.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CommitAs {
+    /// In place of the last commit.
+    pub amend: bool,
+    pub signoff: bool,
+    /// Without the hooks that can refuse it (`--no-verify`).
+    pub skip_hooks: bool,
 }
 
 /// What [`Repo::staged_and_submodules`] reads.
@@ -1564,7 +1593,15 @@ mod tests {
         let (dir, repo) = repo(&[("a", "1\n")]);
         let d = dir.path();
         std::fs::write(d.join("a"), "2\n").unwrap();
-        let commit = |message: &str, amend, signoff| repo.commit_staged(message, amend, signoff);
+        let commit = |message: &str, amend, signoff| {
+            let skip_hooks = false;
+            let how = CommitAs {
+                amend,
+                signoff,
+                skip_hooks,
+            };
+            repo.commit_staged(message, how)
+        };
         assert_eq!(
             commit(" \n", false, false).unwrap_err(),
             "the commit needs a message"
@@ -1584,6 +1621,31 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
             assert_eq!(commit("two", false, false).unwrap_err(), "no ticket");
+            assert!(repo.refused_by_hook("no ticket"));
+            assert!(!repo.refused_by_hook("error: gpg failed\nfatal: no commit"));
+            // Left out, it does not, and one that never ends can be cancelled.
+            git(d, &["branch", "before"]);
+            std::fs::write(&hook, "#!/bin/sh\ntouch begun\nexec sleep 60\n").unwrap();
+            let wait = crate::wait::Wait::default();
+            let started = std::time::Instant::now();
+            let refused = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    while !d.join("begun").exists() && started.elapsed().as_secs() < 30 {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    wait.cancel();
+                });
+                wait.during(|| commit("two", false, false))
+            });
+            assert_eq!(refused.unwrap_err(), "the commit was cancelled");
+            assert!(started.elapsed().as_secs() < 30);
+            std::fs::remove_file(d.join("begun")).unwrap();
+            let skip = CommitAs {
+                skip_hooks: true,
+                ..CommitAs::default()
+            };
+            repo.commit_staged("two", skip).unwrap();
+            git(d, &["reset", "-q", "--soft", "before"]);
         }
         std::fs::remove_file(&hook).unwrap();
 
