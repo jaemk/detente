@@ -27,7 +27,14 @@ a new file. What was discarded is first written as a patch under `.git/detente/d
 days. PutBackDiscarded applies the last one, then the one before it, until a commit is made; the
 patch changes only the files discarded, also when one was in the place of another. A file is not put
 back over another that is not discarded too: one in a directory that took its place, or one that
-took the place of its directory. A submodule is discarded in its own repository.
+took the place of its directory.
+
+A submodule at another commit than `HEAD` has for it, as a pull or a switch leaves it, has Update in the
+place of Discard: once confirmed, `git submodule update --init` checks out the commit `HEAD` has, fetching
+it when it is not here, and the commit it was at is said. One at an earlier commit than the index has, or
+that does not have that yet, is staged by its own box only, not by the one over the list nor by its
+directory (`Repo::stage_paths`): it would be committed back. Changes in a submodule are discarded in its own
+repository.
 
 Files with something staged that the list does not have (outside the part of the repository the
 diff is of, or as `HEAD` has them again) are named over Commit, and counted by it, as a commit
@@ -77,7 +84,9 @@ force-with-lease. Progress shows while running.
 Built (`detente_core::remotes`, `crates/detente-gui/src/remotes.rs`): Fetch, Pull, Push, and Push
 with Force in the Git menu act on the branch of the repository the file tree lists, that of the view in
 front (also of conflicts and of an issue) or the last one's when it is of none. They run one at a time, off the UI thread,
-with git's progress and a Cancel in the activity indicator (WORKSP-15). What each did shows in
+with git's progress and a Cancel in the activity indicator (WORKSP-15), which ends what git started too (a
+pull's `git fetch`, `ssh`, a hook). A pull that merges or rebases what it fetched is left to finish then
+(`Repo::git_pull`). What each did shows in
 the notice bar, a failure until it is dismissed. In the file tree's header, the count of commits the branch is ahead of its
 upstream is a button that pushes, and the count behind one that pulls. An up arrow without a count
 is for a branch with no upstream, or whose upstream is gone (git shows that once a fetch prunes it),

@@ -632,6 +632,44 @@ fn files_that_conflict_lead_to_the_conflicts(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_submodule_left_behind_is_updated_in_place_of_discarded(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    let sub = d.join("sub");
+    git(d, &["init", "-q", "sub"]);
+    for (key, value) in [("url", "./gone"), ("path", "sub")] {
+        let key = format!("submodule.sub.{key}");
+        git(d, &["config", "-f", ".gitmodules", &key, value]);
+    }
+    let me = ["-c", "user.name=Me", "-c", "user.email=me@example.com"];
+    let commit = ["commit", "-q", "--allow-empty", "-m", "sub"];
+    for _ in 0..2 {
+        git(&sub, &[&me[..], &commit].concat());
+        let add = ["-c", "advice.addEmbeddedRepo=false", "add", "."];
+        git(d, &add);
+        git(d, &["commit", "-qm", "all"]);
+    }
+    git(&sub, &["checkout", "-q", "HEAD~1"]);
+    std::fs::write(d.join("a.rs"), "a\n").unwrap();
+    let (diff, vcx) = open(cx, d);
+    let paths = vcx.update(|_, cx| {
+        let files = diff.read(cx).files.iter();
+        files.map(|f| f.path.clone()).collect::<Vec<_>>()
+    });
+    assert_eq!(paths, [Path::new("a.rs"), Path::new("sub")]);
+
+    // As after a pull: it would be committed back.
+    click(vcx, "stage-all");
+    assert_eq!(staged(vcx, &diff), [Staged::All, Staged::No]);
+    click(vcx, "discard-1");
+    click(vcx, "discard-yes");
+    assert_eq!(error(vcx, &diff), None);
+    let done = vcx.update(|_, cx| diff.read(cx).notice.clone());
+    assert!(done.is_some_and(|said| said.starts_with("updated sub to ")));
+    assert_eq!(git(d, &["status", "--porcelain"]), "M  a.rs\n");
+}
+
+#[gpui::test]
 fn lines_of_a_file_edited_since_are_left_alone(cx: &mut TestAppContext) {
     let dir = changed_repo();
     let d = dir.path();

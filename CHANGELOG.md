@@ -153,6 +153,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Checking out a pull request asks to stash the changes in the way first, as Switch Branch does.
+- A submodule that a pull or a switch left at an earlier commit is not staged with the rest, which committed
+  it back. Update, in the place of Discard, checks out the commit recorded for it.
 - A stash that conflicts where it is applied can be taken out again: Take the stash back out, over the
   conflicts, puts the files back as they were before it and keeps the stash.
 - Commit and Stash Changes ask whether to save first when a file they take has unsaved edits.
@@ -322,6 +324,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Cancel on a pull or fetch ends all that git started for it. The fetch of a pull went on. Once a pull
+  merges or rebases what it fetched, it finishes.
 - The arrows beside a branch checked out from a fork's pull request push to the fork and pull from it, as
   after `gh pr checkout`. The up arrow made a branch `OWNER/BRANCH` in the base repository and said that it
   was pushed. It asks first for a branch an earlier version checked out, and says so where you may not push.

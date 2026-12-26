@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use detente_core::history::is_empty_tree;
-use detente_core::staging::{ChangedLines, ChangedPath, Staged, staged_of};
+use detente_core::staging::{ChangedLines, ChangedPath, Staged, StagedAndSubmodules, staged_of};
 use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{Escape, Textarea};
 use gpui::component::tooltip::Tooltip;
@@ -17,13 +17,15 @@ use super::*;
 /// stamps of it and of the index.
 type LinesOf = (PathBuf, Stamp, Stamp);
 
-/// Changes to discard, of files or of lines of one.
+/// Changes to discard, of files, of lines of one, or of a submodule's commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Discard {
     /// A whole file, and whether `HEAD` does not have it: it is deleted.
     File(ChangedPath, bool),
     /// With the file's stamp when they were chosen: they are not those lines once it changes.
     Lines(ChangedPath, ChangedLines, Stamp),
+    /// The commit a submodule is at, for the one `HEAD` has; whether it goes forward to that.
+    Submodule(PathBuf, bool),
 }
 
 impl Discard {
@@ -39,6 +41,26 @@ impl Discard {
                     count => format!("{count} changed lines of {path}"),
                 }
             }
+            Discard::Submodule(path, _) => format!("the commit {} is at", path.display()),
+        }
+    }
+
+    /// What is asked first, and the answer that does it.
+    fn question(&self) -> (String, &'static str) {
+        match self {
+            Discard::Submodule(path, true) => {
+                let path = path.display();
+                (
+                    format!("Update {path} to the later commit recorded?"),
+                    "Update",
+                )
+            }
+            Discard::Submodule(path, false) => {
+                let path = path.display();
+                let question = format!("Update {path} to the commit recorded, and leave its own?");
+                (question, "Update")
+            }
+            _ => (format!("Discard {}?", self.what()), "Discard"),
         }
     }
 }
@@ -47,6 +69,9 @@ impl Discard {
 pub struct StagingState {
     /// How much of each changed file is staged.
     pub files: BTreeMap<PathBuf, Staged>,
+    /// The submodules at another commit than `HEAD` has for them, and whether staging one takes
+    /// its commit back.
+    submodules: BTreeMap<PathBuf, bool>,
     /// How much of each file the diff lists is, and the files with something staged that it does
     /// not list ([`DiffView::match_staged`]).
     listed: Vec<Staged>,
@@ -100,6 +125,7 @@ impl StagingState {
         .detach();
         StagingState {
             files: BTreeMap::new(),
+            submodules: BTreeMap::new(),
             listed: Vec::new(),
             unlisted: Vec::new(),
             lines: None,
@@ -125,7 +151,7 @@ impl StagingState {
 pub(super) struct ReadStaging {
     /// [`StagingState::turn`] when it was asked for.
     turn: u64,
-    files: Result<BTreeMap<PathBuf, Staged>, String>,
+    files: Result<StagedAndSubmodules, String>,
     /// The shown file's staged lines, when they were read again.
     lines: Option<(LinesOf, Option<ChangedLines>)>,
     prepared: Option<String>,
@@ -144,8 +170,8 @@ pub(super) struct Wanted {
 /// the same as the known ones. Not on the UI thread.
 pub(super) fn read(repo: &Repo, wanted: &Wanted) -> ReadStaging {
     let Wanted { turn, shown, known } = wanted;
-    let files = repo.staged().map_err(|e| e.to_string());
-    let part = (files.as_ref()).is_ok_and(|files| staged_of(files, shown) == Staged::Part);
+    let files = repo.staged_and_submodules().map_err(|e| e.to_string());
+    let part = (files.as_ref()).is_ok_and(|(files, _)| staged_of(files, shown) == Staged::Part);
     let of = part.then(|| {
         let index = repo.index_path().ok().and_then(|at| stamp(&at));
         let work = stamp(&repo.root().join(&shown.path));
@@ -238,10 +264,13 @@ impl DiffView {
         }
         self.took_prepared(read.prepared, window, cx);
         let clicked = !std::mem::take(&mut self.staging.clicked).is_empty();
-        let other = read.files.ok().filter(|files| *files != self.staging.files);
+        let same = |(files, submodules): &StagedAndSubmodules| {
+            *files == self.staging.files && *submodules == self.staging.submodules
+        };
+        let other = read.files.ok().filter(|read| !same(read));
         if clicked || other.is_some() {
             if let Some(files) = other {
-                self.staging.files = files;
+                (self.staging.files, self.staging.submodules) = files;
             }
             self.match_staged();
             cx.notify();
@@ -462,12 +491,14 @@ impl DiffView {
         cx: &mut Context<Self>,
         change: impl FnOnce(&Repo) -> Result<(), String> + Send + 'static,
     ) -> Result<(), String> {
-        self.work_on(window, cx, change, |_, (), _| {})
+        self.work_on(None, window, cx, change, |_, (), _| {})
     }
 
-    /// [`Self::change_index`], then `done` with what `work` made.
+    /// [`Self::change_index`], then `done` with what `work` made. Work that may use the network
+    /// has a `label`, shown while it lasts.
     fn work_on<T: Send + 'static>(
         &mut self,
+        label: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
         work: impl FnOnce(&Repo) -> Result<T, String> + Send + 'static,
@@ -480,7 +511,11 @@ impl DiffView {
         self.pr.sync_error = None;
         cx.notify();
         let repo = self.repo.clone();
-        let working = cx.background_spawn(async move { work(&repo) });
+        let work = async move { work(&repo) };
+        let working = match label {
+            Some(label) => crate::busy::transfer(label, cx, work),
+            None => cx.background_spawn(work),
+        };
         cx.spawn_in(window, async move |this, cx| {
             let worked = working.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -515,6 +550,10 @@ impl DiffView {
             return Err("it has a conflict: resolve it first".into());
         }
         let file = self.changed_path(index).ok_or("no such file")?;
+        if let Some(&later) = self.staging.submodules.get(&file.path) {
+            self.ask_discard(Discard::Submodule(file.path, later), cx);
+            return Ok(());
+        }
         let new = (self.files.get(index)).is_some_and(|file| file.status == Status::Added);
         self.ask_discard(Discard::File(file, new), cx);
         Ok(())
@@ -532,18 +571,28 @@ impl DiffView {
         let asked = self.staging.asking.clone();
         let asked = asked.ok_or("nothing is asked to be discarded")?;
         let what = asked.what();
-        self.work_on(
-            window,
-            cx,
-            move |repo| match &asked {
-                Discard::File(file, _) => repo.discard(std::slice::from_ref(file)),
-                Discard::Lines(file, lines, of) => {
-                    still(repo, file, *of)?;
-                    repo.discard_lines(file, lines)
-                }
-            },
-            move |this, kept, _| this.staging.discarded.push((what, kept)),
-        )?;
+        let keep = move |this: &mut Self, kept, _: &mut Context<Self>| {
+            this.staging.discarded.push((what, kept))
+        };
+        match asked {
+            Discard::File(file, _) => {
+                let discard = move |repo: &Repo| repo.discard(&[file]);
+                self.work_on(None, window, cx, discard, keep)
+            }
+            Discard::Lines(file, lines, of) => {
+                let discard = move |repo: &Repo| {
+                    still(repo, &file, of)?;
+                    repo.discard_lines(&file, &lines)
+                };
+                self.work_on(None, window, cx, discard, keep)
+            }
+            Discard::Submodule(path, _) => {
+                let label = format!("Updating {}...", path.display());
+                let update = move |repo: &Repo| repo.update_submodule(&path);
+                let done = |this: &mut Self, said, cx: &mut Context<Self>| this.say_done(said, cx);
+                self.work_on(Some(label), window, cx, update, done)
+            }
+        }?;
         self.staging.asking = None;
         Ok(())
     }
@@ -560,7 +609,7 @@ impl DiffView {
             let patch = patch.clone();
             move |repo: &Repo| repo.undiscard(&patch)
         };
-        self.work_on(window, cx, undo, move |this, (), _| {
+        self.work_on(None, window, cx, undo, move |this, (), _| {
             this.staging.discarded.retain(|(_, kept)| *kept != patch);
         })
     }
@@ -790,6 +839,10 @@ impl DiffView {
         let (icon, tooltip) = match (all, some) {
             (true, _) => (IconName::SquareCheck, "Staged: click to unstage"),
             (false, true) => (IconName::SquareMinus, "Staged in part: click to stage all"),
+            (false, false) if indexes.iter().any(|&i| self.goes_back(i)) => (
+                IconName::Square,
+                "Stage an earlier commit of the submodule (Stage All leaves it out)",
+            ),
             (false, false) => (IconName::Square, "Stage"),
         };
         let color = match some || all {
@@ -809,13 +862,32 @@ impl DiffView {
             }))
     }
 
-    /// The button that asks to discard file `index`.
+    /// Whether staging file `index` takes a submodule back to an earlier commit than the index
+    /// has, as after a pull.
+    fn goes_back(&self, index: usize) -> bool {
+        let path = self.files.get(index).map(|file| &file.path);
+        path.is_some_and(|path| self.staging.submodules.get(path) == Some(&true))
+    }
+
+    /// `indexes` without the files that are only staged when asked for by themselves.
+    pub(super) fn staged_together(&self, mut indexes: Vec<usize>) -> Vec<usize> {
+        indexes.retain(|&index| !self.goes_back(index));
+        indexes
+    }
+
+    /// The button that asks to discard file `index`, or to update it when it is a submodule.
     pub(super) fn discard_button(&self, index: usize, cx: &mut Context<Self>) -> Button {
+        let path = self.files.get(index).map(|file| &file.path);
+        let moved = path.is_some_and(|path| self.staging.submodules.contains_key(path));
+        let (icon, tooltip) = match moved {
+            true => (IconName::RefreshCw, "Update the submodule..."),
+            false => (IconName::Undo2, "Discard its changes..."),
+        };
         Button::new(("discard", index))
             .ghost()
             .xsmall()
-            .icon(Icon::from(IconName::Undo2).text_color(cx.theme().muted_foreground))
-            .tooltip("Discard its changes...")
+            .icon(Icon::from(icon).text_color(cx.theme().muted_foreground))
+            .tooltip(tooltip)
             .debug_selector(move || format!("discard-{index}"))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -832,15 +904,16 @@ impl DiffView {
         let line = || h_flex().gap_2().px_3().pb_2().text_sm();
         let rows = Some(crate::DIFF_ROWS_CONTEXT);
         let asking = self.staging.asking.as_ref().map(|asked| {
+            let (question, yes) = asked.question();
             line()
                 .debug_selector(|| "ask-discard".into())
-                .child(format!("Discard {}?", asked.what()))
+                .child(question)
                 .child(
                     Button::new("discard-yes")
                         .danger()
                         .xsmall()
-                        .label("Discard")
-                        .tooltip_with_action("Discard", &crate::Confirm, rows)
+                        .label(yes)
+                        .tooltip_with_action(yes, &crate::Confirm, rows)
                         .debug_selector(|| "discard-yes".into())
                         .on_click(cx.listener(|this, _, window, cx| {
                             let result = this.discard(window, cx);
