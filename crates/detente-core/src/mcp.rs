@@ -1490,6 +1490,12 @@ impl<'a> Server<'a> {
             title: string(args, "title")?,
             body: string(args, "body")?,
             lines: lines(args)?,
+            fixed: match string(args, "status")?.as_deref() {
+                None => false,
+                Some("fixed") => true,
+                Some(_) => return Err("status can only be fixed: the user says the rest".into()),
+            },
+            note: string(args, "note")?,
         };
         let target = self.own_window()?;
         let outcome = self.send(target, update)?;
@@ -2678,7 +2684,7 @@ pub fn tools() -> Value {
         {
             "name": "update_finding",
             "title": "Change a finding",
-            "description": "Change a finding's severity, title, or body, or the lines it is about; the user's triage stays. Lines of the work tree follow the edits to their file by themselves. Returns the finding.",
+            "description": "Change a finding's severity, title, or body, or the lines it is about; the user's triage stays. With status fixed, mark it as fixed: it stays in the list, struck through, with note under it, so do this rather than remove it. Lines of the work tree follow the edits to their file by themselves. Returns the finding.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2688,6 +2694,8 @@ pub fn tools() -> Value {
                     "body": { "type": "string" },
                     "start_line": { "type": "integer", "minimum": 1 },
                     "end_line": { "type": "integer", "minimum": 1 },
+                    "status": { "type": "string", "enum": ["fixed"], "description": "Once you fixed it." },
+                    "note": { "type": "string", "description": "With status, what you did, in Markdown." },
                 },
                 "required": ["finding"],
             },
@@ -2695,7 +2703,7 @@ pub fn tools() -> Value {
         {
             "name": "list_findings",
             "title": "Read the findings",
-            "description": "Read this session's findings with the user's triage: status open, accepted (the user ticked it to act on), or dismissed (not an issue), comment, the user's note to you about it, and sent, set on those the user has asked you to fix.",
+            "description": "Read this session's findings with the user's triage: status open, accepted (the user ticked it to act on), dismissed (not an issue), or fixed (as you marked it with update_finding, with your note), comment, the user's note to you about it, and sent, set on those the user has asked you to fix, or that you fixed, until they change their triage or comment.",
             "inputSchema": { "type": "object", "properties": {} },
         },
     ]);
@@ -2704,7 +2712,7 @@ pub fn tools() -> Value {
         {
             "name": "remove_findings",
             "title": "Remove findings",
-            "description": "Remove findings from this session's list, e.g. ones fixed or withdrawn. Returns the ids left and their count. Removes none when an id is not there.",
+            "description": "Remove findings from this session's list, e.g. ones you withdraw (mark those you fixed with update_finding instead). Returns the ids left and their count. Removes none when an id is not there.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -3249,6 +3257,7 @@ mod tests {
                             id,
                             finding,
                             status: command::Triage::Open,
+                            note: None,
                             comment: None,
                             in_review: false,
                             sent: false,
@@ -5354,6 +5363,7 @@ mod tests {
             },
             status: Default::default(),
             comment: None,
+            note: None,
             in_review: false,
             sent: false,
         };
@@ -6138,7 +6148,8 @@ mod tests {
             &mut server,
             7,
             "update_finding",
-            json!({"finding": 2, "severity": "low", "title": "names"}),
+            json!({"finding": 2, "severity": "low", "title": "names", "status": "fixed",
+                "note": "renamed"}),
         );
         assert_eq!(
             sent.borrow().last().unwrap(),
@@ -6150,8 +6161,15 @@ mod tests {
                     title: Some("names".into()),
                     body: None,
                     lines: None,
+                    fixed: true,
+                    note: Some("renamed".into()),
                 }
             )
+        );
+        let other = json!({"finding": 2, "status": "dismissed"});
+        assert_eq!(
+            call(&mut server, 8, "update_finding", other)["content"][0]["text"],
+            "status can only be fixed: the user says the rest"
         );
     }
 

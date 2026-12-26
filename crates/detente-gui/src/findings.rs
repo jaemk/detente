@@ -34,10 +34,11 @@ pub struct Found {
     pub status: Triage,
     /// The comment, saved from the comment box when the user selects another finding.
     pub comment: Option<String>,
+    /// What the agent said of its fix, while it is [`Triage::Fixed`].
+    pub note: Option<String>,
     /// Whether it was added to a pull request's review as a comment.
     pub in_review: bool,
-    /// Whether the user asked the agent to fix it, and has not changed their triage or note
-    /// since.
+    /// As [`FindingState::sent`].
     pub sent: bool,
 }
 
@@ -45,6 +46,11 @@ impl Found {
     /// Whether All and None act on it: not one in a review, or sent to the agent.
     fn choosable(&self) -> bool {
         !self.in_review && !self.sent
+    }
+
+    /// Whether nothing is left to do about it: the user dismissed it, or the agent fixed it.
+    fn settled(&self) -> bool {
+        matches!(self.status, Triage::Dismissed | Triage::Fixed)
     }
 }
 
@@ -61,7 +67,22 @@ pub(crate) struct OffHead {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Removing {
     One(u64),
-    Dismissed,
+    Settled,
+}
+
+/// Adds a line to `note` for each of `findings`, with the user's comment under it.
+fn name_findings(note: &mut String, findings: &[FindingState]) {
+    for state in findings {
+        note.push_str(&format!(
+            "\n- finding {}: {} ({})",
+            state.id,
+            state.finding.title,
+            state.finding.place.describe()
+        ));
+        if let Some(comment) = &state.comment {
+            note.push_str(&format!("\n  my note: {}", comment.replace('\n', "\n  ")));
+        }
+    }
 }
 
 /// The review comment an accepted finding becomes: its title, its body, and the user's comment
@@ -565,6 +586,7 @@ impl Workspace {
                 finding,
                 status: Triage::Open,
                 comment: None,
+                note: None,
                 in_review: false,
                 sent: false,
             });
@@ -591,6 +613,7 @@ impl Workspace {
                     (Some(comment), true) => written(comment, cx),
                     _ => f.comment.clone(),
                 },
+                note: f.note.clone(),
                 in_review: f.in_review,
                 sent: f.sent,
             })
@@ -658,6 +681,25 @@ impl Workspace {
         }
         self.watch_lines(cx);
         cx.notify();
+        self.finding_state(id, cx)
+    }
+
+    /// Marks finding `id` as fixed by the agent, with what it says of that.
+    pub fn mark_fixed(
+        &mut self,
+        id: u64,
+        note: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Result<FindingState, String> {
+        let found = self.found(id)?;
+        found.status = Triage::Fixed;
+        found.note = note;
+        found.sent = true;
+        cx.notify();
+        self.finding_state(id, cx)
+    }
+
+    fn finding_state(&self, id: u64, cx: &App) -> Result<FindingState, String> {
         self.finding_states(cx)
             .into_iter()
             .find(|s| s.id == id)
@@ -714,6 +756,7 @@ impl Workspace {
         } else {
             status
         };
+        found.note = None;
         found.sent = false;
         cx.notify();
         Ok(())
@@ -731,6 +774,7 @@ impl Workspace {
         let found = self.found(id)?;
         found.status = status;
         found.comment = comment;
+        found.note = None;
         found.sent = false;
         if self.selected_finding == Some(id) {
             self.selected_finding = None;
@@ -768,8 +812,8 @@ impl Workspace {
         }
     }
 
-    /// Chooses every finding to act on (accepts it), but those dismissed and those already in a
-    /// review; or, when `chosen` is false, chooses none (reopens the accepted ones not in one).
+    /// Chooses every finding to act on (accepts it), but those dismissed or fixed and those already
+    /// in a review; or, when `chosen` is false, chooses none (reopens the accepted ones not in one).
     /// With `severity`, only those of it.
     pub fn choose_all(&mut self, chosen: bool, severity: Option<Severity>, cx: &mut Context<Self>) {
         let listed = |f: &&mut Found| {
@@ -796,31 +840,30 @@ impl Workspace {
     }
 
     /// Sends the agent a message (AGENT-9) asking it to fix the chosen findings, each with its
-    /// id, place, title, and the user's comment. Returns how many it names.
+    /// id, place, title, and the user's comment, and with those comments on dismissed ones that
+    /// it was not sent yet. Returns how many it is to fix.
     pub fn ask_to_fix(&mut self, cx: &mut Context<Self>) -> Result<usize, String> {
         let chosen = self.chosen(cx);
         if chosen.is_empty() {
             return Err("no findings are chosen".into());
         }
+        let mut dismissed = self.finding_states(cx);
+        dismissed.retain(|f| f.status == Triage::Dismissed && f.comment.is_some() && !f.sent);
         let mut note = String::from("Fix these findings (list_findings has them in full):");
-        for state in &chosen {
-            note.push_str(&format!(
-                "\n- finding {}: {} ({})",
-                state.id,
-                state.finding.title,
-                state.finding.place.describe()
-            ));
-            if let Some(comment) = &state.comment {
-                note.push_str(&format!("\n  my note: {}", comment.replace('\n', "\n  ")));
-            }
+        name_findings(&mut note, &chosen);
+        if !dismissed.is_empty() {
+            note.push_str("\nThese are not issues:");
+            name_findings(&mut note, &dismissed);
         }
         self.messages.push(detente_core::command::Message {
             note,
             selection: None,
         });
-        for state in &chosen {
+        for state in chosen.iter().chain(&dismissed) {
             if let Ok(found) = self.found(state.id) {
-                found.status = Triage::Open;
+                if state.status == Triage::Accepted {
+                    found.status = Triage::Open;
+                }
                 // The note sent, so the box of the selected one does not read as rewritten.
                 found.comment = state.comment.clone();
                 found.sent = true;
@@ -870,8 +913,8 @@ impl Workspace {
         }
         let ids: Vec<u64> = match what {
             Removing::One(id) => vec![id],
-            Removing::Dismissed => (self.findings.iter())
-                .filter(|f| f.status == Triage::Dismissed)
+            Removing::Settled => (self.findings.iter())
+                .filter(|f| f.settled())
                 .map(|f| f.id)
                 .collect(),
         };
@@ -920,8 +963,9 @@ impl Workspace {
         let order = self.listed();
         let open = (order.iter()).any(|f| f.status == Triage::Open && !f.sent);
         let chosen = self.chosen(cx).len();
-        let dismissed = order.iter().any(|f| f.status == Triage::Dismissed);
-        // What can be done with those chosen, open, and dismissed, under the list.
+        let settled = order.iter().any(|f| f.settled());
+        let fixed = (order.iter()).filter(|f| f.status == Triage::Fixed).count();
+        // What can be done with those chosen, open, and settled, under the list.
         let fix = (chosen > 0).then(|| {
             Button::new("fix-findings")
                 .primary()
@@ -956,18 +1000,20 @@ impl Workspace {
                     }
                 }))
         });
-        let remove_dismissed = dismissed.then(|| {
-            let (name, label) = ("remove-dismissed-findings", "Remove all dismissed");
-            self.remove_button(Removing::Dismissed, name, label, cx)
+        let remove_settled = settled.then(|| {
+            let label = match fixed {
+                0 => "Remove all dismissed",
+                _ => "Remove all fixed and dismissed",
+            };
+            self.remove_button(Removing::Settled, "remove-settled-findings", label, cx)
         });
-        let acts =
-            fix.is_some() || review.is_some() || tour.is_some() || remove_dismissed.is_some();
-        // How many of each severity are not dismissed. Clicking one chooses those.
+        let acts = fix.is_some() || review.is_some() || tour.is_some() || remove_settled.is_some();
+        // How many of each severity are neither dismissed nor fixed. Clicking one chooses those.
         let counts: Vec<_> = [Severity::High, Severity::Medium, Severity::Low]
             .into_iter()
             .filter_map(|severity| {
                 let count = (order.iter())
-                    .filter(|f| f.finding.severity == severity && f.status != Triage::Dismissed)
+                    .filter(|f| f.finding.severity == severity && !f.settled())
                     .count();
                 let (label, color) = said(severity);
                 let all = !(order.iter()).any(|f| {
@@ -993,6 +1039,11 @@ impl Workspace {
                 })
             })
             .collect();
+        let fixed = (fixed > 0).then(|| {
+            div()
+                .debug_selector(|| "fixed-findings".into())
+                .child(crate::chrome::chip(format!("{fixed} fixed"), success))
+        });
         let rows: Vec<_> = order
             .into_iter()
             .map(|f| {
@@ -1002,12 +1053,13 @@ impl Workspace {
                 let status = match f.status {
                     Triage::Accepted if f.in_review => Some(("in review", success)),
                     Triage::Dismissed => Some(("not an issue", muted)),
+                    Triage::Fixed => Some(("fixed", success)),
                     _ => f.sent.then_some(("sent", success)),
                 };
                 let chosen = f.status == Triage::Accepted;
                 let choose = Checkbox::new(("choose-finding", id))
                     .checked(chosen)
-                    .disabled(f.in_review || f.sent)
+                    .disabled(f.in_review || f.sent && f.status != Triage::Fixed)
                     .tooltip("Act on this finding: fix it, or add it to the review")
                     .on_click(cx.listener(move |this, _: &bool, _, cx| {
                         if let Err(error) = this.triage(id, Triage::Accepted, cx) {
@@ -1023,13 +1075,17 @@ impl Workspace {
                     .rounded_md()
                     .when(selected, |d| d.bg(active))
                     .hover(|d| d.bg(active))
-                    .when(f.status == Triage::Dismissed, |d| d.opacity(0.6))
+                    .when(f.settled(), |d| d.opacity(0.6))
                     .child(
                         v_flex()
                             .min_w_0()
                             .flex_1()
                             .gap_0p5()
-                            .child(crate::chrome::title(&f.finding.title, cx))
+                            .child(
+                                div()
+                                    .when(f.status == Triage::Fixed, |d| d.line_through())
+                                    .child(crate::chrome::title(&f.finding.title, cx)),
+                            )
                             .child(
                                 h_flex()
                                     .gap_2()
@@ -1085,7 +1141,7 @@ impl Workspace {
                                 .ghost()
                                 .xsmall()
                                 .label("All")
-                                .tooltip("Choose every finding but those marked not an issue")
+                                .tooltip("Choose every finding but those not an issue or fixed")
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.choose_all(true, None, cx)),
                                 ),
@@ -1100,7 +1156,7 @@ impl Workspace {
                                 ),
                         ),
                 )
-                .child(h_flex().gap_1().children(counts))
+                .child(h_flex().gap_1().children(counts).children(fixed))
                 .child(
                     crate::chrome::section_body("finding-list")
                         .gap_2()
@@ -1114,7 +1170,7 @@ impl Workspace {
                                 .children(fix)
                                 .children(review)
                                 .children(tour)
-                                .children(remove_dismissed),
+                                .children(remove_settled),
                         ),
                     )
                 })
@@ -1152,6 +1208,9 @@ impl Workspace {
                     &found.finding.body,
                 ))
             })
+            .children(found.note.as_ref().map(|note| {
+                crate::markdown::text(("finding-fix", id), &format!("**Fixed:** {note}"))
+            }))
             .child(
                 h_flex()
                     .justify_between()

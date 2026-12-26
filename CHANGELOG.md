@@ -47,6 +47,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Resolve over the commit message and `merge` beside the branch in the file tree.
 - `detente config check` exits 1 with what is wrong in the settings file.
 - A click on a severity's count over the findings chooses every finding of it, or none.
+- An agent marks a finding as fixed (`update_finding` with `"status": "fixed"` and a `note`). It stays in the
+  list, struck through, and you can tick it again.
 - A patch of several files has All and None over its files.
 - Menus Pull Request and Agent, with what was at the end of a Review menu longer than the window, and
   View > Appearance, with the theme and the fonts.
@@ -635,6 +637,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   were named after `--`. Pressed a second time it ran the tests of the first time too.
 - An agent's question with a text box no longer takes the focus while you type in a file or another box: the
   rest of what you typed went into the answer.
+- "Ask the agent to fix" also sends your notes on findings that you marked "Not an issue".
 - The steps of a tour, their notes, and the places of a question's options stay on their lines while their files
   are edited, as findings do.
 - In a tour, `secondary-alt-a` and `secondary-alt-d` agree with and dismiss the step shown. They accepted or

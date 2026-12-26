@@ -199,7 +199,7 @@ the same way (`crates/detente-gui/tests/pulls.rs`).
 
 A findings view lists items with a severity, a location, a title, and a Markdown body:
 `add_findings`, `update_finding`, and `list_findings` (with the user's triage status: open,
-accepted, dismissed, and comments). A tour can step through the findings. For a pull request,
+accepted, dismissed, and comments, or that the agent fixed it). A tour can step through the findings. For a pull request,
 accepted findings become comments in the pending GitHub review (REVIEW-6), which the user
 submits.
 
@@ -217,10 +217,14 @@ shift-F10 select the next and previous finding in the list's order, and secondar
 secondary-alt-d accept and dismiss the selected one (again, reopen it), or judge the step of a tour in
 front (AGENT-5); F10 brings the list back to the front. "Ask the agent to fix N"
 queues a message (AGENT-9) naming the chosen findings, most severe first, each with its id,
-place, title, and note (`Workspace::ask_to_fix`). Those named are unticked and marked sent
+place, title, and note (`Workspace::ask_to_fix`), and then the dismissed ones with a note the agent was
+not sent yet. Those named are marked sent, the chosen ones unticked
 (`sent` in `list_findings`), which All leaves alone, until the user triages one or edits its
-note. A selected finding has Remove, and the list has Remove all dismissed, each confirmed
-first; `remove_findings` (the command and the MCP tool, which answers with the ids left) does the same, all of the ids or none,
+note. `update_finding` with `"status": "fixed"` and an optional `note` marks one as fixed
+(`Workspace::mark_fixed`): its row stays, struck through, with the note under its text, the list says
+how many there are ("2 fixed"), and ticking it again has it fixed anew. The other statuses are the
+user's to give. A selected finding has Remove, and the list has Remove all dismissed, which takes the
+fixed ones too, each confirmed first; `remove_findings` (the command and the MCP tool, which answers with the ids left) does the same, all of the ids or none,
 and a tour of a removed finding goes on. `tour_findings` (the command and the MCP tool, and the panel's "Tour the
 open findings" button) starts a tour with a step per open finding not sent to the agent, most severe first: agreeing
 with a step accepts its finding, dismissing it dismisses the finding, and the comment written

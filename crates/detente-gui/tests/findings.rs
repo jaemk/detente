@@ -221,6 +221,8 @@ fn findings_are_listed_shown_and_triaged(cx: &mut TestAppContext) {
             title: Some("renamed".into()),
             body: None,
             lines: None,
+            fixed: false,
+            note: None,
         },
     );
     let Ok(Outcome::Findings { findings, .. }) = updated else {
@@ -243,7 +245,9 @@ fn findings_are_listed_shown_and_triaged(cx: &mut TestAppContext) {
                 severity: None,
                 title: None,
                 body: None,
-                lines: None
+                lines: None,
+                fixed: false,
+                note: None,
             }
         ),
         Err("no finding 9".into())
@@ -292,6 +296,8 @@ fn findings_stay_on_their_lines_as_their_file_is_edited(cx: &mut TestAppContext)
         title: None,
         body: None,
         lines: Some(Lines { start, end }),
+        fixed: false,
+        note: None,
     };
     assert_eq!(
         run(cx, update(5, 6)),
@@ -404,7 +410,7 @@ fn findings_are_chosen_and_sent_to_the_agent_to_fix(cx: &mut TestAppContext) {
     };
     let ids =
         |vcx: &mut VisualTestContext| -> Vec<u64> { listed(vcx).iter().map(|s| s.id).collect() };
-    click(vcx, "remove-dismissed-findings");
+    click(vcx, "remove-settled-findings");
     assert_eq!(ids(vcx), [1, 2, 3], "asked first");
     click(vcx, "confirm-remove-finding");
     assert_eq!(ids(vcx), [1]);
@@ -437,6 +443,74 @@ fn findings_are_chosen_and_sent_to_the_agent_to_fix(cx: &mut TestAppContext) {
         })
     });
     assert_eq!(triage(vcx), [Triage::Open]);
+}
+
+#[gpui::test]
+fn a_fixed_finding_stays_in_the_list(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let findings = vec![
+        finding(d, Severity::High, "b.rs", 1, false),
+        finding(d, Severity::Low, "b.rs", 2, false),
+        finding(d, Severity::Low, "a.rs", 1, false),
+    ];
+    run(cx, Command::AddFindings { findings }).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let update = |finding, fixed, note: Option<&str>| Command::UpdateFinding {
+        finding,
+        severity: None,
+        title: None,
+        body: None,
+        lines: None,
+        fixed,
+        note: note.map(str::to_owned),
+    };
+    let state = |vcx: &mut VisualTestContext| -> Vec<(Triage, Option<String>, bool)> {
+        let listed = listed(vcx).into_iter();
+        listed.map(|s| (s.status, s.note, s.sent)).collect()
+    };
+
+    // The message has the note on the dismissed one too, once.
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.select_finding(2, window, cx).unwrap();
+            let comment = ws.finding_comment.clone().unwrap();
+            comment.update(cx, |c, cx| c.set_value("on purpose", window, cx));
+            ws.triage(2, Triage::Dismissed, cx).unwrap();
+            ws.triage(3, Triage::Dismissed, cx).unwrap();
+            ws.triage(1, Triage::Accepted, cx).unwrap();
+            assert_eq!(ws.ask_to_fix(cx), Ok(1));
+            ws.triage(1, Triage::Accepted, cx).unwrap();
+            assert_eq!(ws.ask_to_fix(cx), Ok(1));
+        })
+    });
+    let messages = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.take_messages(cx)));
+    let fix =
+        "Fix these findings (list_findings has them in full):\n- finding 1: about b.rs (b.rs:1)";
+    let dismissed =
+        "\nThese are not issues:\n- finding 2: about b.rs (b.rs:2)\n  my note: on purpose";
+    let notes: Vec<&str> = messages.iter().map(|m| m.note.as_str()).collect();
+    assert_eq!(notes, [&format!("{fix}{dismissed}"), fix]);
+
+    let noted = run(vcx, update(1, false, Some("so")));
+    assert_eq!(noted, Err("note goes with status fixed".into()));
+    run(vcx, update(1, true, Some("in `b1`"))).unwrap();
+    let first = (Triage::Fixed, Some("in `b1`".into()), true);
+    assert_eq!(state(vcx)[0], first);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("fixed-findings").is_some());
+    assert_eq!(vcx.debug_bounds("choose-high"), None, "none of it is left");
+
+    // All leaves it, and the user can choose it again.
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.choose_all(true, None, cx)));
+    assert_eq!(state(vcx)[0], first);
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.triage(1, Triage::Accepted, cx)))
+        .unwrap();
+    assert_eq!(state(vcx)[0], (Triage::Accepted, None, false));
 }
 
 #[gpui::test]

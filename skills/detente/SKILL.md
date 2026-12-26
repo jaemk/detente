@@ -22,7 +22,8 @@ of the task in progress (else start one), then report briefly:
   sent, ticked, or noted.
 - `fix`: fix the findings the user ticked (`accepted` in `list_findings` and not yet in the review)
   or sent to you with "Ask the agent to fix" (`sent`) and you have not fixed yet, taking their
-  `comment` notes into account, and leave the rest alone.
+  `comment` notes into account, and leave the rest alone. Mark each with `update_finding` once it
+  is fixed.
 - `review [BASE | #PULL]`: review what changed since the branch left BASE (default `main`), shown
   with `open_diff` and what `git merge-base BASE HEAD` prints as its `base`, or the pull request
   with `open_pr`. Add what you find with `add_findings`, each with the same `base` (or `pull`), and
@@ -218,12 +219,15 @@ The first pending result repeats this in its `next` field.
   lines follow the edits to the file. It answers with their ids.
 - `list_findings` reads the user's triage: `accepted` is a finding the user ticked to act on,
   `dismissed` one they marked not an issue, and `comment` their note to you about it.
-  `sent` marks those the user asked you to fix. `tour_findings` walks the user through the other
+  `sent` marks those the user asked you to fix, and `fixed` is what you marked so. `tour_findings` walks the user through the other
   open ones.
 - `update_finding`: `{"finding": 1, "severity": "low"}` changes a finding; the user's triage stays.
-- `remove_findings`: `{"ids": [1, 2]}` takes fixed or withdrawn findings off the list.
+  `{"finding": 1, "status": "fixed", "note": "Checked before the call."}` marks one you fixed: the
+  user sees it struck through, with the note. Do this rather than remove it.
+- `remove_findings`: `{"ids": [1, 2]}` takes findings you withdraw off the list.
 - The panel's "Ask the agent to fix N" sends a `get_messages` note starting "Fix these
-  findings", naming the ticked ones and the user's notes. Fix those, not the others.
+  findings", naming the ticked ones and the user's notes. Fix those, not the others. Under "These
+  are not issues" it has the user's notes on ones they dismissed.
 - Reviewing a pull request, open it (`open_pr`) and give every finding, tour step, and option
   with a place its number, e.g. `"pull": 12`. Without it, lines are the work tree's, which may
   have another branch checked out.

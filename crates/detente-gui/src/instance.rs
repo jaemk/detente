@@ -1446,10 +1446,19 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             title,
             body,
             lines,
+            fixed,
+            note,
         } => {
+            if note.is_some() && !fixed {
+                return Err("note goes with status fixed".into());
+            }
             let target = window(request.target, false, cx)?;
             let finding = target.workspace.update(cx, |ws, cx| {
-                ws.update_finding(finding, severity, title, body, lines, cx)
+                let updated = ws.update_finding(finding, severity, title, body, lines, cx)?;
+                match fixed {
+                    true => ws.mark_fixed(finding, note, cx),
+                    false => Ok(updated),
+                }
             })?;
             Ok(Outcome::Findings {
                 window: target.workspace.read(cx).id,

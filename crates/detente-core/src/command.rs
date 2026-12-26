@@ -656,7 +656,7 @@ pub struct NotText {
     pub reason: String,
 }
 
-/// The user's triage of a finding.
+/// The user's triage of a finding, or that the agent fixed it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Triage {
@@ -664,6 +664,7 @@ pub enum Triage {
     Open,
     Accepted,
     Dismissed,
+    Fixed,
 }
 
 /// A finding in a window and the user's triage of it.
@@ -676,11 +677,14 @@ pub struct FindingState {
     pub status: Triage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
+    /// What the agent said of its fix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Whether it was added to a pull request's review as a comment.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_review: bool,
-    /// Whether the user asked the agent to fix it, and has not changed their triage or note
-    /// since.
+    /// Whether the agent has it as the user left it: they asked it to fix it, or sent their note
+    /// on one dismissed, or it is fixed, and their triage and note are the same since.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sent: bool,
 }
@@ -1053,6 +1057,12 @@ pub enum Command {
         /// The lines of its file it is about now.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lines: Option<Lines>,
+        /// Marks it as [`Triage::Fixed`].
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fixed: bool,
+        /// What to say of the fix, for the user; only with `fixed`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     /// Reads the window's findings and their triage.
     ListFindings,
