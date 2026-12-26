@@ -979,8 +979,10 @@ from the usual one: what chooses packages, targets, and tests in it is replaced,
 One that is not of the file's language, or is several, gives way to the language's own. For Rust it
 names the package's manifest, the target the file is part of, and the test's whole name with
 `--exact`, but for tests that run as several and files that are parts of others, which go by the end
-or the start of their name. Elixir's and RSpec's go by their line. Tests of Node, Mocha, Java, and
-others cannot be run by themselves here.
+or the start of their name; one that is `#[ignore]`d is run too. Of Go it takes what `go test -run`
+finds: no methods, so none of a testify suite's, nor `TestMain`, nor examples without an output.
+Elixir's and RSpec's go by their line. Tests of Node, Mocha, Java, and others cannot be run by
+themselves here.
 
 ## REVIEW-17 Tickets of other trackers
 

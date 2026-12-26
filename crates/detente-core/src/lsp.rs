@@ -20,7 +20,7 @@ use lsp_types::{
 use serde_json::{Value, json};
 
 use crate::git::{self, Repo};
-use crate::navigate::{self, Declared, Location};
+use crate::navigate::{Declared, Location};
 use crate::settings;
 
 /// How a file changed on disk, as `workspace/didChangeWatchedFiles` numbers it.
@@ -1657,23 +1657,29 @@ pub fn path_of(uri: &str) -> Option<PathBuf> {
     Some(PathBuf::from(if windows { &text[1..] } else { &text }))
 }
 
-/// The symbols matching `query` in the work tree that the servers of `clients` know, asked at the same
-/// time, best first (see [`Repo::symbols`]) and cut to `limit`. `None` when none of them answered.
+/// The symbols matching `query` in the work tree that the server of each of `clients` knows, asked at
+/// the same time.
 pub fn workspace_symbols(
     clients: &[Arc<Client>],
     query: &str,
-    limit: usize,
     timeout: Duration,
-) -> Option<Vec<Declared>> {
-    let answers: Vec<Vec<Declared>> = std::thread::scope(|scope| {
+) -> Vec<Result<Vec<Declared>, String>> {
+    std::thread::scope(|scope| {
         let asked: Vec<_> = (clients.iter())
             .map(|client| scope.spawn(|| client.workspace_symbols(query, timeout)))
             .collect();
         (asked.into_iter())
-            .filter_map(|asked| asked.join().ok()?.ok())
+            .map(|asked| asked.join().unwrap_or_else(|_| Err(STOPPED.into())))
             .collect()
-    });
-    (!answers.is_empty()).then(|| navigate::ranked(answers.concat(), query, limit))
+    })
+}
+
+/// A server started for a work tree, with the languages it reads there.
+pub struct Reader {
+    pub languages: Vec<&'static Language>,
+    /// `None` while it starts, and once it failed to or stopped.
+    pub client: Option<Arc<Client>>,
+    pub starting: bool,
 }
 
 /// Where the server of a file's language is.
@@ -1997,6 +2003,32 @@ impl Servers {
             .filter_map(|(_, slot)| slot.get()?.as_ref().ok().cloned())
             .filter(|client| !client.stopped())
             .collect()
+    }
+
+    /// The servers started for the work tree at `root`, also those that do not run.
+    pub fn readers(&self, root: &Path) -> Vec<Reader> {
+        let mut readers: Vec<(Vec<String>, Reader)> = Vec::new();
+        for language in LANGUAGES {
+            let extension = language.extensions.first().map_or("", |(e, _)| *e);
+            let path = PathBuf::from(format!("a.{extension}"));
+            let Some(command) = self.command(&path) else {
+                continue;
+            };
+            if let Some((_, reader)) = readers.iter_mut().find(|(c, _)| *c == command) {
+                reader.languages.push(language);
+                continue;
+            }
+            let state = self.state(root, &path);
+            if state != State::None {
+                let reader = Reader {
+                    languages: vec![language],
+                    client: self.running(root, &path),
+                    starting: state == State::Starting,
+                };
+                readers.push((command, reader));
+            }
+        }
+        readers.into_iter().map(|(_, reader)| reader).collect()
     }
 
     /// The server for `path` in the work tree at `root` if it is running, without starting

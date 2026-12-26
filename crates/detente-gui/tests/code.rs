@@ -842,6 +842,14 @@ fn the_places_last_listed_are_gone_through_without_the_list(cx: &mut TestAppCont
     assert_eq!(step(cx, true), main);
     assert_eq!(step(cx, true), (true, at("lib.rs", 0, 7), said(1)));
     assert_eq!(step(cx, false), main);
+    // The cursor was moved onto the next one.
+    step(cx, true);
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("main.rs", 0, 0), window, cx)
+    });
+    cx.simulate_keystrokes("down right right right right");
+    assert_eq!(cursor(&view, cx), (1, 4));
+    assert_eq!(step(cx, true).2, said(2));
 
     // With the list open it closes, going on from the one chosen there.
     view.update_in(cx, |v, window, cx| v.find_references(window, cx));

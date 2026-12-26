@@ -140,10 +140,11 @@ impl CodeView {
         self.close_find();
         let editor = self.editor.focus_handle(cx);
         window.focus(&editor, cx);
-        if self.here(cx) != to {
+        let there = self.here(cx) == to || {
             self.navigate(to.clone(), window, cx);
-        }
-        self.status = match self.location == to {
+            self.location == to
+        };
+        self.status = match there {
             true => said,
             // Its file is gone, say.
             false => format!("{said}: {}", self.status),

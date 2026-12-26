@@ -177,8 +177,10 @@ impl CodeView {
         }
         let asked = (client.clone(), path.clone(), text.clone());
         let left = self.left_edited(&client, cx);
+        let tell = crate::lsp::tell_changes(self.repo.root(), cx);
         let found = cx.background_spawn(async move {
             let (client, path, text) = asked;
+            tell();
             give_all(&client, &left)?;
             client.rename(&path, &text, offset, &name, crate::lsp::WAIT)
         });
@@ -282,8 +284,10 @@ impl CodeView {
         let range = self.editor.read(cx).selected_range();
         let asked = (client.clone(), path.clone(), text.clone());
         let left = self.left_edited(&client, cx);
+        let tell = crate::lsp::tell_changes(self.repo.root(), cx);
         let found = cx.background_spawn(async move {
             let (client, path, text) = asked;
+            tell();
             give_all(&client, &left)?;
             client.code_actions(&path, &text, range, crate::lsp::WAIT)
         });

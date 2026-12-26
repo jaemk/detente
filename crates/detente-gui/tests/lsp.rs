@@ -248,6 +248,76 @@ fn go_to_symbol_asks_the_server_then_searches_names(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn go_to_symbol_searches_names_in_languages_whose_server_is_not_ready(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    std::fs::write(dir.path().join("a.py"), "def helper():\n    pass\n").unwrap();
+    std::fs::write(dir.path().join("b.py"), "def helper_two():\n    pass\n").unwrap();
+    let knows = Arc::new(AtomicBool::new(true));
+    let known = knows.clone();
+    let start = move |command: &[String], root: &Path, _: &Value| {
+        let (dir, rust) = (root.to_owned(), command[0] == "rust-analyzer");
+        let known = known.clone();
+        let (client, _) = fake::client(root, "utf-16", move |method, _| {
+            let progress = |value: Value| {
+                let params = json!({"token": 1, "value": value});
+                json!({"method": "$/progress", "params": params})
+            };
+            let helper = |file: &str, column| {
+                let at = place(&dir.join(file), 0, column);
+                json!([{"name": "helper", "kind": 12, "location": at}])
+            };
+            Some(match method {
+                "workspace/symbol" if rust => helper("lib.rs", 7),
+                // Not yet the one in b.py.
+                "workspace/symbol" if known.load(Ordering::SeqCst) => helper("a.py", 4),
+                "a/index" => progress(json!({"kind": "begin", "title": "Indexing"})),
+                "a/indexed" => progress(json!({"kind": "end"})),
+                _ => Value::Null,
+            })
+        })?;
+        Ok(client)
+    };
+    let servers = Arc::new(Servers::with_starter(Lsp::default(), Box::new(start)));
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let python = servers.get(&root, Path::new("a.py")).unwrap().unwrap();
+    cx.dispatch_action(GoToSymbol);
+    let asked = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("end");
+        cx.simulate_input("s");
+        cx.simulate_keystrokes("backspace");
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| (v.choices_title.clone(), v.choices.clone()))
+    };
+    let (a, b, lib) = (at("a.py", 0, 4), at("b.py", 0, 4), at("lib.rs", 0, 7));
+
+    python.notify("a/index", Value::Null).unwrap();
+    wait_until("it is indexing", || python.indexing().is_some());
+    let (title, found) = asked(cx);
+    assert_eq!(
+        title,
+        "Symbols: 2 from the language server, 1 by name (python's is still indexing)"
+    );
+    assert_eq!(found, [a.clone(), lib.clone(), b.clone()], "each once");
+
+    python.notify("a/indexed", Value::Null).unwrap();
+    wait_until("it is done", || python.indexing().is_none());
+    let (title, found) = asked(cx);
+    assert_eq!(title, "Symbols: 2 from the language server");
+    assert_eq!(found, [a.clone(), lib.clone()]);
+
+    knows.store(false, Ordering::SeqCst);
+    let (title, found) = asked(cx);
+    assert_eq!(
+        title,
+        "Symbols: 1 from the language server, 2 by name (python's found none)"
+    );
+    assert_eq!(found, [a, lib, b]);
+}
+
 /// A protocol text edit replacing `line`'s characters `from` to `to` with `text`.
 fn text_edit(line: u32, from: u32, to: u32, text: &str) -> Value {
     json!({"range": {"start": {"line": line, "character": from},
@@ -363,14 +433,15 @@ fn renames_and_code_actions_edit_the_text_and_the_work_tree(cx: &mut TestAppCont
 }
 
 /// The app's servers: fakes that rename `helper` to `assist` where `lib.rs` and `main.rs` have
-/// it, in the text of each that they were given, or for one not open the disk's. A code action
-/// does the same.
+/// it, in the text of each that they were given, or for one not open the disk's when they last heard
+/// of a change there. A code action does the same.
 fn renaming() -> Arc<Servers> {
     let start = |_: &[String], root: &Path, _: &Value| {
         let dir = root.to_owned();
-        let open: Mutex<HashMap<String, String>> = Mutex::default();
+        let texts: Mutex<[HashMap<String, String>; 2]> = Mutex::default();
         let (client, _) = fake::client(root, "utf-16", move |method, params| {
-            let mut open = open.lock().unwrap();
+            let mut texts = texts.lock().unwrap();
+            let [open, read] = &mut *texts;
             let document = &params["textDocument"];
             let uri = document["uri"].as_str().unwrap_or_default().to_owned();
             let given = |text: &Value| text.as_str().unwrap().to_owned();
@@ -384,12 +455,14 @@ fn renaming() -> Arc<Servers> {
                 "textDocument/didClose" => {
                     open.remove(&uri);
                 }
+                "workspace/didChangeWatchedFiles" => read.clear(),
                 _ => {}
             }
             let edits = ["lib.rs", "main.rs"].map(|file| {
                 let uri = file_uri(&dir.join(file));
                 let disk = || std::fs::read_to_string(dir.join(file)).unwrap();
-                let text = open.get(&uri).cloned().unwrap_or_else(disk);
+                let known = read.entry(uri.clone()).or_insert_with(disk);
+                let text = open.get(&uri).unwrap_or(known);
                 let edits: Vec<Value> = (text.lines().enumerate())
                     .filter_map(|(line, text)| Some((line as u32, text.find("helper")? as u32)))
                     .map(|(line, at)| text_edit(line, at, at + 6, "assist"))
@@ -472,6 +545,38 @@ fn a_rename_edits_the_unsaved_text_of_a_file_left(cx: &mut TestAppContext) {
     assert_eq!(disk(), "// added\npub fn assist() {}\n");
     assert!(!client.is_open(lib));
     assert!(client.is_open(Path::new("main.rs")));
+}
+
+#[gpui::test]
+fn edits_are_asked_for_once_the_server_heard_of_changes_on_disk(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let servers = renaming();
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let lib = root.join("lib.rs");
+    let disk = || std::fs::read_to_string(&lib).unwrap();
+    cx.update(|_, cx| detente_gui::lsp::check_disk(cx));
+    cx.run_until_parked();
+
+    // Changed just before, with nothing having looked since.
+    std::fs::write(&lib, "// added\npub fn helper() {}\n").unwrap();
+    rename_helper(&view, cx);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "renamed 2 places in 2 files")
+    });
+    assert_eq!(disk(), "// added\npub fn assist() {}\n");
+
+    std::fs::write(&lib, "// a\n// b\npub fn helper() {}\n").unwrap();
+    std::fs::write(root.join("main.rs"), "fn main() {\n    helper();\n}\n").unwrap();
+    view.update_in(cx, |v, window, cx| {
+        v.check_disk(window, cx);
+        v.code_actions_start(window, cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(disk(), "// a\n// b\npub fn assist() {}\n");
 }
 
 #[gpui::test]

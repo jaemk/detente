@@ -3,7 +3,7 @@
 //! none answers.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
@@ -11,8 +11,11 @@ use std::time::{Duration, Instant};
 
 use detente_core::command::{Command, Diagnostic, Outcome, SourcePlace, SymbolAsk};
 use detente_core::git::Repo;
-use detente_core::lsp::{Client, DiskState, Problem, Servers, State, changes_since, language_of};
+use detente_core::lsp::{
+    Client, DiskState, Problem, Reader, Servers, State, changes_since, language_of,
+};
 use detente_core::navigate::{Declared, Location};
+use detente_core::within::Within;
 use gpui::assets::IconName;
 use gpui::component::input::{HoverProvider, Rope};
 use gpui::component::tooltip::Tooltip;
@@ -102,6 +105,19 @@ fn report_changes(root: &Path, last: &mut Option<DiskState>, servers: &Servers) 
         }
     }
     *last = Some(now);
+}
+
+/// What tells the servers of the work tree at `root` what changed on disk since they last heard, to
+/// run before one is asked for edits or places: they are else told every few seconds. It blocks.
+pub(crate) fn tell_changes(root: &Path, cx: &mut App) -> impl FnOnce() + Send + use<> {
+    let (last, servers) = (watched(root, cx), servers(cx));
+    let root = root.to_owned();
+    move || {
+        if let Some(servers) = servers {
+            let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+            report_changes(&root, &mut last, &servers);
+        }
+    }
 }
 
 /// Checks each work tree with a server for changes on disk, off the UI thread. One already
@@ -813,6 +829,18 @@ impl ByName {
             ByName::FoundNone => " by name (the language server found none)",
         }
     }
+
+    /// The same of the server of `language`, one of several: `python's is starting`.
+    fn of(self, language: &str) -> String {
+        let why = match self {
+            ByName::Revision | ByName::NoServer => "does not run",
+            ByName::Starting => "is starting",
+            ByName::NoAnswer => "did not answer",
+            ByName::NoneYet => "is still indexing",
+            ByName::FoundNone => "found none",
+        };
+        format!("{language}'s {why}")
+    }
 }
 
 /// What follows what was found, by a search when `by_name`.
@@ -860,25 +888,81 @@ fn found_none(client: &Client) -> ByName {
     }
 }
 
-/// The symbols of the work tree matching `query` that `clients` know, best first, or why to search
-/// for the name instead; `none` is why when there are no clients. Blocks.
+/// The symbols matching `query` in `rev` of `repo`, best first, and how many are from where: `5 from
+/// the language server, 2 by name (python's is still indexing)`. The servers `readers` of the work
+/// tree are asked. The name is searched for in the languages of those that do not know all of theirs
+/// or find none, and in every file when no server finds any; `none` is why when none runs. Blocks.
 pub(crate) fn symbols(
-    clients: &[Arc<Client>],
+    repo: &Repo,
+    rev: Option<&str>,
+    readers: &[Reader],
     none: ByName,
     query: &str,
     limit: usize,
-) -> Result<Vec<Declared>, ByName> {
-    if clients.is_empty() {
-        return Err(none);
+) -> Result<(Vec<Declared>, String), detente_core::git::Error> {
+    let clients: Vec<_> = readers.iter().filter_map(|r| r.client.clone()).collect();
+    // Before they are asked: one that finishes meanwhile may have answered with less.
+    let indexing: Vec<bool> = clients.iter().map(|c| c.indexing().is_some()).collect();
+    let answers = detente_core::lsp::workspace_symbols(&clients, query, WAIT);
+    let mut answers = answers.into_iter().zip(indexing);
+    let mut found = Vec::new();
+    let mut left: Vec<(&Reader, ByName)> = Vec::new();
+    for reader in readers {
+        let answer = reader.client.as_ref().and_then(|_| answers.next());
+        let why = match answer {
+            None if reader.starting => ByName::Starting,
+            None => ByName::NoServer,
+            Some((Err(_), _)) => ByName::NoAnswer,
+            Some((Ok(known), indexing)) => {
+                let some = !known.is_empty();
+                found.extend(known);
+                match indexing {
+                    true => ByName::NoneYet,
+                    false if some => continue,
+                    false => ByName::FoundNone,
+                }
+            }
+        };
+        left.push((reader, why));
     }
-    let found = detente_core::lsp::workspace_symbols(clients, query, limit, WAIT);
-    let found = found.ok_or(ByName::NoAnswer)?;
-    if !found.is_empty() {
-        return Ok(found);
+    if found.is_empty() {
+        let whys = [
+            ByName::NoneYet,
+            ByName::Starting,
+            ByName::FoundNone,
+            ByName::NoAnswer,
+        ];
+        let why = (whys.into_iter())
+            .find(|why| !clients.is_empty() && left.iter().any(|(_, left)| left == why))
+            .unwrap_or(none);
+        let found = repo.symbols(rev, query, limit)?;
+        let said = format!("{}{}", found.len(), why.said());
+        return Ok((found, said));
     }
-    let mut whys = clients.iter().map(|client| found_none(client));
-    let yet = whys.find(|why| *why == ByName::NoneYet);
-    Err(yet.unwrap_or(ByName::FoundNone))
+    let place = |declared: &Declared| (declared.at.path.clone(), declared.at.line);
+    let known: HashSet<_> = found.iter().map(place).collect();
+    let by_name = |declared: &&Declared| !known.contains(&place(declared));
+    let extensions = (left.iter().flat_map(|(reader, _)| &reader.languages))
+        .flat_map(|language| language.extensions);
+    let files: Vec<String> = extensions.map(|(e, _)| format!("*.{e}")).collect();
+    if !files.is_empty() {
+        let within = Within::read(&files.join(", "));
+        let named = repo.symbols_within(rev, query, &within, limit)?;
+        found.extend(named.into_iter().filter(|declared| by_name(&declared)));
+    }
+    let found = detente_core::navigate::ranked(found, query, limit);
+    let named: Vec<&Declared> = found.iter().filter(by_name).collect();
+    let mut said = format!("{} from the language server", found.len() - named.len());
+    if !named.is_empty() {
+        let whys = left.iter().filter_map(|(reader, why)| {
+            let mut languages = named.iter().filter_map(|d| language_of(&d.at.path));
+            let (language, _) = languages.find(|(l, _)| reader.languages.contains(l))?;
+            Some(why.of(language.name))
+        });
+        let whys = whys.collect::<Vec<_>>().join(", ");
+        said += &format!(", {} by name ({whys})", named.len());
+    }
+    Ok((found, said))
 }
 
 /// [`ask`] for what no search finds: with no server, or one that cannot answer, why. Blocks.
@@ -1037,14 +1121,8 @@ pub async fn answer(command: Command, cx: &mut AsyncApp) -> Result<Outcome, Stri
     let servers = cx
         .update(|cx| servers(cx))
         .ok_or("language servers are off")?;
-    // The server is told of files changed on disk before it is asked.
-    let last = cx.update(|cx| watched(&root, cx));
-    let (at, watching) = (root.clone(), servers.clone());
-    let checked = cx.background_executor().spawn(async move {
-        let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
-        report_changes(&at, &mut last, &watching);
-    });
-    checked.await;
+    let tell = cx.update(|cx| tell_changes(&root, cx));
+    cx.background_executor().spawn(async move { tell() }).await;
     let wait = cx.update(|cx| {
         cx.try_global::<IndexWait>()
             .map_or(AGENT_WAIT, |wait| wait.0)
