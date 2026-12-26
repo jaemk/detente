@@ -708,6 +708,17 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The file tree lists the files again after another commit is checked out.
 - The changes since `HEAD` say that there are none once the last of them is committed or discarded. They kept
   the last file.
+- The conflict view names the sides of a stash (`your stash: MESSAGE`), a rebase (`onto main`, `your
+  commit 2 of 4: subject`), and a pull (`origin/main`). Ours was a commit of your own at a later stop of a
+  rebase, and theirs the commit pulled. A name cut short has a tooltip.
+- A conflict tab whose operation was continued, skipped, aborted, or ended outside the view says how in the
+  middle of the page, with Close tab and Commit Graph, in place of an empty list and a live toolbar. An
+  operation started while the tab is open is named (`merge of price-rework: 9 conflicts left`), not
+  reported as one that moved on outside the view.
+- Continue on a cherry-pick or revert with nothing left to commit says so and makes Skip the main button.
+  It asked for a message, then showed git's refusal.
+- Coming back to the conflict tab while its result is edited gives the editor the keys. Typing did nothing
+  until a click.
 
 ## [0.16.0] - 2026-12-24
 
