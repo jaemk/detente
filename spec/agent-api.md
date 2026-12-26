@@ -145,7 +145,7 @@ Answer and Dismiss buttons (also the DismissQuestion action). Answers are `answe
 and the text), `dismissed` by the user, `cancelled` by the agent, or `pending`
 (`crates/detente-gui/tests/questions.rs`, `crates/detente-core/src/mcp.rs`). An option's anchor
 is a place as for a tour step (AGENT-5): with `diff`, choosing it shows the file's changes at
-its line. Alt-1 to alt-9 (with cmd on macOS) choose the open question's options and secondary-enter
+its line. Its lines follow the edits to a file of the work tree, as a finding's do (AGENT-6). Alt-1 to alt-9 (with cmd on macOS) choose the open question's options and secondary-enter
 answers it (also from its text box). The text box of a question asked with none open takes the focus,
 unless the user is typing in another box or an editor (WORKSP-7). One the agent cancels while the
 user is at its text box, or wrote there, stays in the panel with "The agent withdrew this question",
@@ -187,7 +187,8 @@ A file step may list `highlights` (lines, a style defaulting to `info`, and a Ma
 making it an annotation, WORKSP-4) placed while the step is shown and cleared when it is left or
 the tour ends. A diff step's `highlights` are lines of the file's new version: their rows are
 filled in the diff and their notes drawn under them (WORKSP-8), and the notes are listed with
-the step in the panel. A step with `pull`
+the step in the panel. The lines of a step and of its highlights follow the edits to a file of the
+work tree, as a finding's do (AGENT-6). A step with `pull`
 (the number of a pull request the window shows, as `open_pr` opened it) shows its file in that
 pull request's view at the line in the new version, with highlights as for a diff step; it takes
 no `rev` or `base`, and is refused when the window does not show the pull request or the pull

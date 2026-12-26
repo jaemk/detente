@@ -570,7 +570,7 @@ impl Workspace {
             });
             added.push(id);
         }
-        self.watch_findings(cx);
+        self.watch_lines(cx);
         cx.notify();
         let states = self.finding_states(cx);
         Ok(states
@@ -656,7 +656,7 @@ impl Workspace {
         if let Some(body) = body {
             found.finding.body = body;
         }
-        self.watch_findings(cx);
+        self.watch_lines(cx);
         cx.notify();
         self.finding_states(cx)
             .into_iter()

@@ -89,6 +89,7 @@ impl Workspace {
             synced: Vec::new(),
             kept: false,
         });
+        self.watch_lines(cx);
         if first {
             self.show_step(id, window, cx);
         }

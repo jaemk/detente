@@ -403,6 +403,41 @@ fn options_can_show_changes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn options_stay_on_their_lines_as_their_files_are_edited(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let anchor = Anchor {
+        repo: d.to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: Some(Lines { start: 2, end: 3 }),
+        diff: false,
+        base: None,
+        pull: None,
+    };
+    let options = vec![choice("a", Some(anchor)), choice("b", None)];
+    run(cx, ask(options, false, false)).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+
+    std::fs::write(d.join("a.rs"), "zero\none\ntwo\nthree\n").unwrap();
+    vcx.executor().advance_clock(Duration::from_secs(2));
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes(&format!("{CHOOSE}-1"));
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let ws = w.workspace.read(cx);
+        let place = ws.questions[0].question.options[0].anchor.as_ref().unwrap();
+        assert_eq!(place.describe(), "a.rs:3-4", "as the option says");
+        let code = ws.active_view().unwrap().code().unwrap().read(cx);
+        let shown: Vec<Lines> = code.highlights.iter().map(|h| h.lines).collect();
+        assert_eq!(shown, [Lines { start: 3, end: 4 }]);
+    });
+}
+
+#[gpui::test]
 fn options_can_show_patches(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

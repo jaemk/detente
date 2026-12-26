@@ -270,6 +270,43 @@ fn step_highlights_show_while_the_step_does(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn steps_stay_on_their_lines_as_their_files_are_edited(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let line = |n| Lines { start: n, end: n };
+    let mut second = step(d, "a.rs", Some(line(1)), false);
+    second.highlights = vec![Mark {
+        lines: line(3),
+        style: None,
+        note: Some("the callers".into()),
+    }];
+    let steps = vec![step(d, "b.rs", None, false), second];
+    run(cx, Command::Tour { steps }).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+
+    let text = std::fs::read_to_string(d.join("a.rs")).unwrap();
+    std::fs::write(d.join("a.rs"), format!("new\nnewer\n{text}")).unwrap();
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("f9");
+    vcx.run_until_parked();
+    let marks = vcx.update(|_, cx| {
+        let ws = w.workspace.read(cx);
+        let code = ws.active_view().unwrap().code().unwrap().read(cx);
+        let marks = code.highlights.iter();
+        marks.map(|h| (h.lines, h.note.clone())).collect::<Vec<_>>()
+    });
+    assert_eq!(
+        marks,
+        [(line(3), None), (line(5), Some("the callers".into()))]
+    );
+}
+
+#[gpui::test]
 fn diff_step_highlights_show_while_the_step_does(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

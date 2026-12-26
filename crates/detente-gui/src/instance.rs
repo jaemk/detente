@@ -166,27 +166,38 @@ async fn run_once(
         request.target = Target::Window(cx.update(|cx| window.workspace.read(cx).id));
         opened = Some(window);
     }
-    // Lines given for findings, and those answered, are of their files as they are now.
-    let of_findings = matches!(
+    // Lines given for findings, a tour, or a question, and those answered, are of their files as
+    // they are now.
+    let adds = matches!(
         request.command,
-        Command::AddFindings { .. }
-            | Command::UpdateFinding { .. }
+        Command::AddFindings { .. } | Command::Tour { .. } | Command::Ask { .. }
+    );
+    let of_lines = matches!(
+        request.command,
+        Command::UpdateFinding { .. }
             | Command::ListFindings
             | Command::RemoveFindings { .. }
             | Command::TourFindings
             | Command::ReviewFindings
     );
-    if of_findings {
-        follow_findings(request.target, cx).await;
+    if adds || of_lines {
+        follow_lines(request.target, cx).await;
     }
-    let adds = matches!(request.command, Command::AddFindings { .. });
     let result = cx.update(|cx| match connection {
         Some(connection) => execute_read_on(connection, request, read, cx),
         None => execute_read(request, read, cx),
     });
     drop(turn);
-    if let (true, Ok(Outcome::Findings { window, .. })) = (adds, &result) {
-        follow_findings(Target::Window(*window), cx).await;
+    if let (
+        true,
+        Ok(
+            Outcome::Findings { window, .. }
+            | Outcome::TourStarted { window, .. }
+            | Outcome::Asked { window, .. },
+        ),
+    ) = (adds, &result)
+    {
+        follow_lines(Target::Window(*window), cx).await;
     }
     if let (Err(_), Some(window)) = (&result, opened) {
         cx.update(|cx| {
@@ -205,11 +216,11 @@ async fn run_once(
     result
 }
 
-/// Brings the findings of the window `target` names up to date with the edits to their files.
-async fn follow_findings(target: Target, cx: &mut AsyncApp) {
+/// Brings the lines held in the window `target` names up to date with the edits to their files.
+async fn follow_lines(target: Target, cx: &mut AsyncApp) {
     let following = cx.update(|cx| {
         let target = window(target, false, cx).ok()?;
-        Some((target.workspace).update(cx, |ws, cx| ws.follow_findings(cx)))
+        Some((target.workspace).update(cx, |ws, cx| ws.follow_lines(cx)))
     });
     if let Some(following) = following {
         following.await;

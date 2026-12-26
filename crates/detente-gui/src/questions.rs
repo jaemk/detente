@@ -106,6 +106,7 @@ impl Workspace {
             patch_views: Vec::new(),
             kept: false,
         });
+        self.watch_lines(cx);
         cx.notify();
         Ok(id)
     }
