@@ -1886,6 +1886,21 @@ impl CodeView {
         refused
     }
 
+    /// Has the first keys of a sequence wait for the rest however long it takes, as vim's do, when
+    /// they are no command on their own. gpui drops them after a second where text can be typed.
+    pub(crate) fn vim_wait(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = gpui::Focusable::focus_handle(self.editor.read(cx), cx);
+        if !self.vim_normal(cx) || !editor.is_focused(window) {
+            return;
+        }
+        let Some(typed) = window.pending_input_keystrokes() else {
+            return;
+        };
+        let keymap = cx.key_bindings();
+        let (alone, _) = (keymap.borrow()).bindings_for_input(typed, &window.context_stack());
+        window.set_pending_input_timeout_paused(&cx.entity(), alone.is_empty(), cx);
+    }
+
     /// Whether an operator waits, which a command that scrolls ends, doing nothing, as in vim.
     fn vim_ends_operator(&mut self, cx: &mut Context<Self>) -> bool {
         let waits = self.vim.operator.take().is_some();

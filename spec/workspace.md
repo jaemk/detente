@@ -1015,7 +1015,8 @@ swaps the case of the cursor's character (and the count's) and moves past. While
 waits the view has the `VimOperator` key context, and while `gc` does `VimComment` too. A key that is
 no motion, text object, operator, or count then ends the operator and does nothing itself, unless it
 is the window's or the editor's own (`ctrl-g`); so does each key of a sequence that is no command
-(`gx`; `CodeView::vim_refuses`), which gpui would otherwise type one by one. Text objects, after an operator or in a
+(`gx`; `CodeView::vim_refuses`), which gpui would otherwise type one by one. The first keys of a sequence
+wait for the rest without a time limit (`CodeView::vim_wait`), unless they are a command too. Text objects, after an operator or in a
 visual mode (which selects them): `iw` and `aw` (a word, run of punctuation, or blanks; `aw` with
 the blanks after, else before, or on a blank with the word after; as many as the count, over line ends
 too), `iW` and `aW` (the same with punctuation in the word), `i" a" i' a' i` a`` (the string around the cursor in its line,
