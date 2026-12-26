@@ -44,6 +44,8 @@ struct Hub {
     permission: Mutex<Option<&'static str>>,
     sent: Mutex<Vec<(String, Value)>>,
     refuses: Mutex<bool>,
+    /// Whether it takes a comment, when its answer to one is lost.
+    loses: Mutex<Option<bool>>,
 }
 
 impl Hub {
@@ -65,6 +67,15 @@ impl Hub {
             let comment = json!({"__typename": "IssueComment", "id": "C_9", "url": "c9",
                 "createdAt": "2026-12-09T00:00:00Z", "author": {"login": "me"},
                 "body": body["variables"]["body"]});
+            if let Some(takes) = *self.loses.lock().unwrap() {
+                if takes {
+                    let mut comment = comment;
+                    comment["viewerDidAuthor"] = true.into();
+                    comment["createdAt"] = "2100-01-01T00:00:00Z".into();
+                    self.comments.lock().unwrap().push(comment);
+                }
+                return Err("GitHub did not answer: timeout: global".into());
+            }
             json!({"revertPullRequest": {"revertPullRequest": {"number": 13}},
                 "addComment": {"commentEdge": {"node": comment}}})
         } else if query.contains("issueOrPullRequest(number: $number) { __typename }") {
@@ -77,6 +88,8 @@ impl Hub {
         } else if query.contains("issueOrPullRequest") {
             json!({"repository": {"id": "R_1", "viewerPermission": "WRITE",
                 "issueOrPullRequest": *self.about.lock().unwrap()}})
+        } else if query.contains("... on Issue { comments(last: 50)") {
+            json!({"node": {"comments": {"nodes": *self.comments.lock().unwrap()}}})
         } else if query.contains("milestones(") {
             json!({"repository": {"milestones": {"nodes": [
                 {"id": "MI_1", "number": 1, "title": "1.0"},
@@ -848,4 +861,46 @@ fn an_issue_is_closed_with_what_is_written(cx: &mut TestAppContext) {
     );
     let sent: Vec<_> = hub.sent().into_iter().map(|(name, _)| name).collect();
     assert_eq!(sent, ["addComment"]);
+}
+
+#[gpui::test]
+fn a_comment_on_an_issue_whose_answer_was_lost_is_looked_for(cx: &mut TestAppContext) {
+    let hub = Arc::new(Hub::default());
+    let (_dir, ws, vcx) = show_issue(cx, &hub);
+    let post = |vcx: &mut VisualTestContext, text: &str| {
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                let shown = ws.pull_list.as_ref().unwrap().issue.as_ref();
+                let reply = shown.unwrap().reply.clone();
+                reply.update(cx, |reply, cx| reply.set_value(text.to_owned(), window, cx));
+                ws.post_issue_comment(window, cx);
+            })
+        });
+        vcx.run_until_parked();
+    };
+    // How many comments the issue shows.
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let shown = ws.read(cx).pull_list.as_ref().unwrap().issue.as_ref();
+            shown.unwrap().issue.as_ref().unwrap().comments.len()
+        })
+    };
+    let before = shown(vcx);
+
+    // GitHub has it: the issue read again shows it.
+    *hub.loses.lock().unwrap() = Some(true);
+    post(vcx, "Same here");
+    assert_eq!(reply(vcx, &ws), (String::new(), None));
+    assert_eq!(shown(vcx), before + 1);
+
+    // GitHub does not: what it has shows, and the text stays.
+    *hub.loses.lock().unwrap() = Some(false);
+    let other = json!({"__typename": "IssueComment", "id": "C_10", "url": "c10", "body": "Me too",
+        "createdAt": "2026-12-10T00:00:00Z", "author": {"login": "ann"}});
+    hub.comments.lock().unwrap().push(other);
+    post(vcx, "And here");
+    let why = "the comment may have been posted, look before you send it again: GitHub did not \
+               answer: timeout: global";
+    assert_eq!(reply(vcx, &ws), ("And here".into(), Some(why.into())));
+    assert_eq!(shown(vcx), before + 2);
 }

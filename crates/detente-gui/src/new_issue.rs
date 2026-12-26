@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use detente_core::git::Repo;
 use detente_core::github::{IssueTarget, IssueTemplate, Label, NewIssue, Person, Repository};
+use detente_core::outbox;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
@@ -461,9 +462,14 @@ impl Workspace {
         let number = match created {
             Ok(number) => number,
             Err(error) => {
+                let lost = outbox::lost("the issue may have been opened", &error);
+                if lost.is_some() {
+                    self.reread_lists(cx);
+                    self.run_item_search(window, cx);
+                }
                 if let Some(form) = self.new_issues.get_mut(root) {
                     form.sending = false;
-                    form.error = Some(error);
+                    form.error = Some(lost.unwrap_or(error));
                 }
                 return;
             }

@@ -2,7 +2,7 @@
 //! it changes on GitHub, its review threads and their replies, and files marked viewed.
 
 use detente_core::github::MergeState;
-use detente_core::outbox::Write;
+use detente_core::outbox::{Sending, Write};
 use gpui::ScrollHandle;
 use gpui::component::spinner::Spinner;
 
@@ -118,6 +118,8 @@ pub struct PullViewState {
     pub updated_seen: Option<String>,
     /// Whether a change on GitHub waits for what held it (see [`DiffView::polled`]) to end.
     pub held: bool,
+    /// Whether that is a comment or review whose answer was lost, which its box does not hold.
+    pub(super) lost: bool,
     /// Whether the loop checking for a change on GitHub is going.
     pub(super) polling: bool,
     /// Whether a check is out.
@@ -289,6 +291,7 @@ impl PullViewState {
             writes: Rc::default(),
             updated_seen: None,
             held: false,
+            lost: false,
             polling: false,
             asking: false,
             ticks: 0,
@@ -668,8 +671,17 @@ impl DiffView {
     /// Reads the pull request again when a held change (see [`DiffView::polled`]) is no
     /// longer held. Runs whenever the view changes.
     pub(super) fn release_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pr.held && !self.pr.refreshing && !self.holds_refresh() {
-            self.read_again(window, cx);
+        if !self.pr.held || self.pr.refreshing {
+            return;
+        }
+        let mut holding = self.holding();
+        if self.pr.lost {
+            // The boxes stay open when it is read.
+            let [replying, drafting, ..] = &mut holding.rest;
+            (*replying, *drafting) = (false, false);
+        }
+        if !holding.any() {
+            self.read_once_more(window, cx);
         }
     }
 
@@ -707,7 +719,7 @@ impl DiffView {
         let root = self.repo.root().to_path_buf();
         let named = format!("{}#{}", pull.repository, pull.number);
         self.pr.refreshing = true;
-        self.pr.held = false;
+        (self.pr.held, self.pr.lost) = (false, false);
         let holding = self.holding();
         let writes = self.pr.writes.get();
         // What this reads sets the baseline again (or, without it, the next check); a read
@@ -1549,18 +1561,19 @@ impl DiffView {
             body: body.clone(),
             in_review,
         };
+        let sending = Sending::new(write.clone(), &target.pull);
+        let reply = move |client: &mut Client, review: Option<&str>| {
+            let sent = client.reply(&thread, &body, review);
+            sending.made(sent, client)
+        };
         let sent = crate::busy::spawn("Posting reply...", cx, async move {
             if in_review {
                 review::send_in_review(connect, target, |client, pending| {
-                    client.reply(&thread, &body, Some(&pending.review))
+                    reply(client, Some(&pending.review))
                 })
             } else {
-                (
-                    None,
-                    connect
-                        .client()
-                        .and_then(|mut c| c.reply(&thread, &body, None)),
-                )
+                let sent = connect.client().and_then(|mut c| reply(&mut c, None));
+                (None, sent)
             }
         });
         Ok(cx.spawn(async move |this, cx| {
@@ -1570,15 +1583,7 @@ impl DiffView {
             this.update(cx, |this, cx| {
                 this.sending = false;
                 this.set_pending_review(review);
-                let taken = match result {
-                    Ok(comment) => Ok(Some(comment)),
-                    // Shown already.
-                    Err(error) => match this.wait(&error, write, cx) {
-                        Some(_) => Ok(None),
-                        None => Err(error),
-                    },
-                };
-                let done = match taken {
+                let done = match this.taken(result, write, cx) {
                     Ok(comment) => {
                         let number = this.pull.as_ref().map_or(0, |p| p.number);
                         let thread = this
@@ -1603,7 +1608,7 @@ impl DiffView {
                         })
                     }
                     Err(error) => {
-                        this.pr.sync_error = Some(format!("could not reply: {error}"));
+                        this.say_failed("reply", "the reply may have been posted", &error);
                         None
                     }
                 };

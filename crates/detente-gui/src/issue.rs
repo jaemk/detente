@@ -7,6 +7,7 @@ use detente_core::github::{
 };
 use detente_core::github::{Described, Task};
 use detente_core::links::Link;
+use detente_core::outbox::{self, Sending, Write};
 use detente_core::unsent::Unsent;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
@@ -883,7 +884,10 @@ impl Workspace {
                         }
                     }
                     Err(error) if quiet => log::info!("reading issue #{number} again: {error}"),
-                    Err(error) => shown.error = Some(error),
+                    // Not over what is said of a comment.
+                    Err(error) => {
+                        shown.error.get_or_insert(error);
+                    }
                 }
                 cx.notify();
             });
@@ -1381,10 +1385,12 @@ impl Workspace {
         let id = issue.id.clone();
         let connect = cx.default_global::<GitHub>().clone();
         let sent = body.clone();
+        let sending = Sending::new(Write::Comment { body: body.clone() }, &id);
         let at = root.clone();
         let posted = crate::busy::spawn("Posting comment...", cx, async move {
             let mut client = connect.0(&github::repo_host(&at)?)?;
-            let comment = client.add_comment(&id, &sent)?;
+            let comment = client.add_comment(&id, &sent);
+            let comment = sending.made(comment, &mut client)?;
             let ended = ending.map(|ending| ending.send(&mut client, &id));
             Ok::<_, String>((comment, ended))
         });
@@ -1405,15 +1411,16 @@ impl Workspace {
                 shown.posting = false;
                 match posted {
                     Ok((comment, ended)) => {
+                        // GitHub's answer to the comment was lost: a read shows it.
+                        let read = comment.is_none() || matches!(ended, Some(Ok(())));
                         // A read running now, or the one after closing, may be from before it.
                         if shown.loading || ended.is_some() {
-                            shown.posted.push(comment.clone());
+                            shown.posted.extend(comment.clone());
                         }
                         // A read that ended meanwhile may have it already.
                         let comments = shown.issue.as_mut().map(|issue| {
-                            if !has_comment(&issue.comments, &comment) {
-                                issue.comments.push(comment);
-                            }
+                            let new = comment.filter(|c| !has_comment(&issue.comments, c));
+                            issue.comments.extend(new);
                             issue.comments.len() as u64
                         });
                         // Emptied only while it holds what was posted, not what was typed since.
@@ -1421,19 +1428,30 @@ impl Workspace {
                         if reply.read(cx).value().trim() == body {
                             reply.update(cx, |state, cx| state.set_value("", window, cx));
                         }
-                        if let Some(Err(error)) = &ended {
-                            shown.error = Some(format!("commented, but not changed: {error}"));
-                        }
                         if let Some(comments) = comments {
                             this.set_row_comments(&root, number, comments);
                         }
-                        match ended {
-                            Some(Ok(())) => this.read_issue_at(&root, number, cx),
+                        match read {
+                            true => this.read_issue_at(&root, number, cx),
                             // Others may have answered since it was read.
-                            _ => this.refresh_issue(&(root, number), cx),
+                            false => this.refresh_issue(&(root.clone(), number), cx),
+                        }
+                        if let Some(Err(error)) = ended
+                            && let Some(shown) = this.shown_issue(&root, number)
+                        {
+                            shown.error = Some(format!("commented, but not changed: {error}"));
                         }
                     }
-                    Err(error) => shown.error = Some(format!("not posted: {error}")),
+                    Err(error) => {
+                        let lost = outbox::lost("the comment may have been posted", &error);
+                        if lost.is_some() {
+                            this.read_issue_at(&root, number, cx);
+                        }
+                        if let Some(shown) = this.shown_issue(&root, number) {
+                            let why = lost.unwrap_or_else(|| format!("not posted: {error}"));
+                            shown.error = Some(why);
+                        }
+                    }
                 }
                 cx.notify();
             });

@@ -3,7 +3,7 @@
 
 use crate::chrome::PathText;
 use detente_core::github::{Check, Event, PullRequest, ReviewThread, Reviewer};
-use detente_core::outbox::Write;
+use detente_core::outbox::{Sending, Write};
 use detente_core::recent::Section;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
@@ -206,8 +206,11 @@ impl DiffView {
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let posted = body.clone();
         let write = Write::Comment { body: body.clone() };
+        let sending = Sending::new(write.clone(), &pull);
         let sent = crate::busy::spawn("Posting comment...", cx, async move {
-            connect.client()?.add_comment(&pull, &posted)
+            let mut client = connect.client()?;
+            let sent = client.add_comment(&pull, &posted);
+            sending.made(sent, &mut client)
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
@@ -215,15 +218,7 @@ impl DiffView {
             drop(writing);
             let _ = this.update_in(cx, |this, window, cx| {
                 this.sending = false;
-                let taken = match result {
-                    Ok(item) => Ok(Some(item)),
-                    // Shown already.
-                    Err(error) => match this.wait(&error, write, cx) {
-                        Some(_) => Ok(None),
-                        None => Err(error),
-                    },
-                };
-                match taken {
+                match this.taken(result, write, cx) {
                     Ok(item) => {
                         if let Some(pull) = this.pull.as_mut() {
                             pull.timeline.extend(item);
@@ -243,7 +238,9 @@ impl DiffView {
                         }
                         this.pr.timeline_scroll.scroll_to_bottom();
                     }
-                    Err(error) => this.pr.sync_error = Some(format!("could not comment: {error}")),
+                    Err(error) => {
+                        this.say_failed("comment", "the comment may have been posted", &error);
+                    }
                 }
                 cx.notify();
             });

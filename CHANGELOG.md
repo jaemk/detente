@@ -335,6 +335,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Why a merge, a review, or another change of a pull request failed stays in its header until it is dismissed
   or the next one. It went when the pull request was read again by itself, which could be at once.
 - A pull request is read again after a push from here also when it was being read as the push ended.
+- A comment, a reply, or a new issue whose answer from GitHub was lost is looked for, and counts as sent when
+  it is there. Else detente says that it may have been posted, and shows what GitHub has now. It said that it
+  could not be posted, and sending it again could post it twice.
 - Saving an issue's title no longer undoes an edit made to its description on GitHub meanwhile, nor closes
   the boxes over what was typed while it was sent.
 - Re-run failed starts the other runs when GitHub refuses one, as too old.
@@ -508,8 +511,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   line of whatever was pushed since, and a file that had changed was marked viewed.
 - Viewed marks and comments that wait for a connection keep waiting when a network's sign-in page or a
   failing GitHub answers. They were called refused, and the marks were dropped.
-- A comment whose answer from GitHub was lost is looked for before it is sent again, so it is not there
-  twice. Send now sends what GitHub refused of the shown pull request only.
+- A comment that waited for a connection, and whose answer from GitHub was lost, is looked for before it is
+  sent again, so it is not there twice. Send now sends what GitHub refused of the shown pull request only.
 - Editing a comment while it was sent lost what was typed, and discarding a review left its comments that
   were not sent yet, which then started another.
 - After an edit of a comment while it was sent, the next one written without a connection could wait until the
