@@ -218,6 +218,15 @@ impl TestRun {
         matches!(self.state, State::Preparing | State::Running)
     }
 
+    /// Which tests it runs, while it does.
+    fn going(&self) -> Option<String> {
+        self.running().then(|| match &self.which {
+            Which::All => "all tests".into(),
+            Which::Failed(_) => "the tests that failed".into(),
+            Which::One(test) => test.label(),
+        })
+    }
+
     /// Runs the command in the box, or when it is empty the one known for the repository, of
     /// what is tested as it is now. What runs already runs on.
     pub fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -267,6 +276,11 @@ impl TestRun {
         (self.seen, self.longest) = (0, 0);
         (self.selected, self.failure) = (None, None);
         cx.notify();
+        if self.of == Of::WorkTree
+            && let Err(error) = crate::code::save_work_tree(self.repo.root(), window, cx)
+        {
+            return self.refuse(error, cx);
+        }
         let count = self.count;
         let commit = self.of.commit().map(str::to_owned);
         let held = match &commit {
@@ -883,7 +897,8 @@ impl Workspace {
     pub fn run_tests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.active_view() {
             Some(View::TestRun(run)) => {
-                run.clone().update(cx, |run, cx| run.start(window, cx));
+                let run = run.clone();
+                self.run_in(&run, Which::All, window, cx);
             }
             Some(View::Diff(diff)) if diff.read(cx).pull.is_some() => {
                 let diff = diff.clone();
@@ -898,8 +913,7 @@ impl Workspace {
     }
 
     /// Runs the test at the cursor, or at `line` (0-based) of the code in front, else its
-    /// file's (`RunTestHere`). Unsaved edits are saved first. In a run's tab, the last one run
-    /// by itself again.
+    /// file's (`RunTestHere`). In a run's tab, the last one run by itself again.
     pub fn run_test_here(
         &mut self,
         line: Option<usize>,
@@ -909,15 +923,10 @@ impl Workspace {
         let mut of = None;
         let (repo, rev, path, line, text) = match self.active_view().cloned() {
             Some(View::TestRun(run)) => {
-                return run.update(cx, |run, cx| match run.one().cloned() {
-                    Some(test) => run.start_one(test, window, cx),
-                    None => run.start(window, cx),
-                });
+                let one = run.read(cx).one().cloned();
+                return self.run_in(&run, one.map_or(Which::All, Which::One), window, cx);
             }
             Some(View::Code(view)) => {
-                if let Err(error) = view.update(cx, |view, cx| view.save_all(window, cx)) {
-                    return self.tell(error, cx);
-                }
                 let view = view.read(cx);
                 let text = view.editor.read(cx);
                 let line = line.unwrap_or(text.cursor_position().line as usize);
@@ -1037,6 +1046,23 @@ impl Workspace {
         .detach();
     }
 
+    /// Runs `which` of the tests in the tab of `run`, or says what it still runs.
+    fn run_in(
+        &mut self,
+        run: &Entity<TestRun>,
+        which: Which,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match run.read(cx).going() {
+            Some(going) => {
+                let why = format!("not started: the run of {going} is still going");
+                self.tell(why, cx);
+            }
+            None => run.update(cx, |run, cx| run.run_which(which, window, cx)),
+        }
+    }
+
     /// Shows the tab that tests `of`, and runs `which` of them in it unless it runs.
     fn show_tests(
         &mut self,
@@ -1078,12 +1104,12 @@ impl Workspace {
             }
         };
         self.activate(pane, index, window, cx);
-        run.update(cx, |run, cx| {
+        run.update(cx, |run, _| {
             if !run.running() {
                 run.of = of;
-                run.run_which(which, window, cx);
             }
         });
+        self.run_in(&run, which, window, cx);
     }
 }
 

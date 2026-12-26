@@ -348,6 +348,83 @@ fn the_test_at_the_cursor_or_clicked_is_run_by_itself(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn unsaved_edits_are_saved_before_the_tests_run(cx: &mut TestAppContext) {
+    let mut s = setup("grep . a.rs", cx);
+    let code = s.vcx.update(|_, cx| {
+        let code = s.workspace.read(cx).active_view().unwrap().code();
+        code.unwrap().clone()
+    });
+    s.vcx.simulate_input("a");
+    s.vcx.dispatch_action(RunTests);
+    let run = s.shown();
+    s.wait(&run, ended);
+    let first = |s: &mut Setup| s.vcx.update(|_, cx| run.read(cx).lines[0].clone());
+    assert_eq!(first(&mut s), "aone");
+
+    // From the run's tab too.
+    let edit = |text: &str, s: &mut Setup| {
+        code.update_in(s.vcx, |code, window, cx| {
+            let editor = code.editor.clone();
+            editor.update(cx, |state, cx| state.replace(text, window, cx));
+        });
+        s.vcx.dispatch_action(RunTests);
+        assert_eq!(s.shown(), run);
+        s.wait(&run, |run| !run.running());
+    };
+    edit("b", &mut s);
+    assert_eq!(first(&mut s), "abone");
+
+    // Not over a change made on disk since.
+    std::fs::write(s.dir.path().join("a.rs"), "theirs\n").unwrap();
+    edit("c", &mut s);
+    let status = s.vcx.update(|_, cx| run.read(cx).status());
+    assert_eq!(status, "not started: could not save a.rs: changed on disk");
+
+    // One deleted on disk is not written again for them.
+    code.update_in(s.vcx, |code, window, cx| code.save(window, cx));
+    code.update_in(s.vcx, |code, window, cx| code.save(window, cx));
+    std::fs::remove_file(s.dir.path().join("a.rs")).unwrap();
+    code.update_in(s.vcx, |code, window, cx| code.check_disk(window, cx));
+    s.vcx.dispatch_action(RunTests);
+    s.wait(&run, |run| !run.running());
+    assert!(!s.dir.path().join("a.rs").exists());
+}
+
+#[gpui::test]
+fn a_run_still_going_is_named_when_another_is_asked_for(cx: &mut TestAppContext) {
+    let mut s = setup("./pytest", cx);
+    python(s.dir.path());
+    let slow = "#!/bin/sh\necho \"given: $*\"\nsleep 90\n";
+    std::fs::write(s.dir.path().join("pytest"), slow).unwrap();
+    let open = Command::Open {
+        repo: s.dir.path().to_path_buf(),
+        path: "test_a.py".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(s.vcx, open.clone());
+    let run_here = |line: usize, s: &mut Setup| {
+        s.vcx.update(|window, cx| {
+            (s.workspace).update(cx, |ws, cx| ws.run_test_here(Some(line), window, cx))
+        });
+        s.shown()
+    };
+    let shown = run_here(3, &mut s);
+    s.wait(&shown, |run| !run.lines.is_empty());
+    run(s.vcx, open);
+    assert_eq!(run_here(6, &mut s), shown);
+    let lines = s.vcx.update(|_, cx| shown.read(cx).lines.clone());
+    assert_eq!(lines, ["given: test_a.py::test_one"]);
+    let notice = |s: &mut Setup| s.vcx.update(|_, cx| s.workspace.read(cx).notice.clone());
+    let going = "not started: the run of test_one is still going";
+    assert_eq!(notice(&mut s).as_deref(), Some(going));
+    s.vcx
+        .update(|_, cx| shown.update(cx, |run, cx| run.stop(cx)));
+    s.wait(&shown, ended);
+}
+
+#[gpui::test]
 fn a_file_without_tests_says_so(cx: &mut TestAppContext) {
     let s = setup("./pytest", cx);
     std::fs::write(s.dir.path().join("notes.txt"), "one\n").unwrap();

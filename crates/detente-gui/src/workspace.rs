@@ -1154,7 +1154,7 @@ impl Workspace {
     /// says in the notice bar why the first one refused was.
     pub fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         let views: Vec<_> = self.tabs().filter_map(|t| t.view.code().cloned()).collect();
-        self.save_views(&views, window, cx)
+        self.save_views(&views, true, window, cx).map(|_| ())
     }
 
     /// Saves the files with unsaved edits, or drops the edits, and closes the window, which asks
@@ -1162,11 +1162,10 @@ impl Workspace {
     fn all_files(&mut self, all: &crate::AllFiles, window: &mut Window, cx: &mut Context<Self>) {
         let views: Vec<_> = self.tabs().filter_map(|t| t.view.code().cloned()).collect();
         if all.write {
-            let unsaved = |view: &Entity<CodeView>| view.read(cx).unsaved_files(cx).len();
-            let count: usize = views.iter().map(unsaved).sum();
-            if self.save_views(&views, window, cx).is_err() {
+            // As in vim, not those deleted on disk that have no edits.
+            let Ok(count) = self.save_views(&views, false, window, cx) else {
                 return;
-            }
+            };
             let saved = format!("saved {}", crate::activity::counted(count, "file"));
             self.tell_done(saved, cx);
         }
@@ -1181,16 +1180,23 @@ impl Workspace {
         }
     }
 
+    /// [`CodeView::save_files`] of each of `views`, saying the first refusal. Returns how many files
+    /// were written.
     fn save_views(
         &mut self,
         views: &[gpui::Entity<CodeView>],
+        deleted: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<usize, String> {
+        let mut written = 0;
         let mut refused = None;
         for view in views {
-            if let Err(error) = view.update(cx, |view, cx| view.save_all(window, cx)) {
-                refused.get_or_insert(error);
+            match view.update(cx, |view, cx| view.save_files(deleted, window, cx)) {
+                Ok(count) => written += count,
+                Err(error) => {
+                    refused.get_or_insert(error);
+                }
             }
         }
         match refused {
@@ -1198,7 +1204,7 @@ impl Workspace {
                 self.tell(&refused, cx);
                 Err(refused)
             }
-            None => Ok(()),
+            None => Ok(written),
         }
     }
 
@@ -2337,7 +2343,7 @@ impl Workspace {
         // The tab with unsaved edits of the file, also when it shows another now. While moves are
         // held it stays on that one.
         let edited = (!self.holding)
-            .then(|| find(&|v, cx| v.unsaved_in(&location.path, cx).is_some()))
+            .then(|| find(&|v, cx| v.keeps(&location.path, cx)))
             .flatten();
         let existing = edited.or_else(|| find(&|v, _| v.location.path == location.path));
         let (pane, index, id) = match existing {
@@ -3807,8 +3813,8 @@ impl Workspace {
             let save = (!code.is_empty()).then(|| {
                 let this = this.clone();
                 Box::new(move |window: &mut Window, cx: &mut gpui::App| {
-                    this.update(cx, |this, cx| this.save_views(&code, window, cx))
-                        .unwrap_or(Ok(()))
+                    this.update(cx, |this, cx| this.save_views(&code, true, window, cx))
+                        .map_or(Ok(()), |saved| saved.map(|_| ()))
                 }) as crate::guard::Save
             });
             crate::guard::confirm_discard(window, cx, save, text, move |window, cx| {

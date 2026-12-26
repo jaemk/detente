@@ -381,6 +381,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In vim mode text objects and inserts take counts (`d2aw`, `c2iw`, `3ix`, `2o`), a text object typed again
   selects more (`viwiw`, `vapap`), `aw` on a blank takes the word after it too, and `ciw` works on an empty
   line. `.` with a count, which later ones keep, no longer drops digits that were typed (`i100`, `r3`).
+- Files with unsaved edits are saved before the tests of the work tree run, all of them. Run Test Here saved
+  only the one in front, and Run Tests ran without the edits and did not say so. With a file changed on disk
+  since, nothing runs. A test asked for while others run is not started, and the window says what still runs.
+- The text of a file deleted on disk is kept as unsaved edits are: going to another file in its tab, or
+  closing the tab or the window, dropped it without asking.
 
 ## [0.16.0] - 2026-12-24
 
