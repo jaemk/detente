@@ -728,7 +728,7 @@ impl DiffView {
                     }
                     Err(error) => {
                         // What it is of may not be as shown: pushed to or merged meanwhile, or
-                        // some of it done. Before the error, which this clears.
+                        // some of it done.
                         this.read_again(window, cx);
                         this.pr.sync_error = Some(format!("could not {}: {error}", action.verb()));
                     }

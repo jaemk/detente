@@ -158,6 +158,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   request are cancelled, not failed, when none of them failed.
 - A pull request's checks are counted beside their heading, e.g. `12 passed, 11 skipped`. Those skipped come
   last, and more than 2 of them are left out until Show N skipped is clicked.
+- Checks of the same name show their workflow and what started it, `CI / build (push)`, also to agents, and a
+  check's or a job's name that is cut off shows whole on hover.
 - The texts of a status bar are as large as its buttons.
 - Force-pushes one after the other are one entry of a pull request's timeline, which opens what they changed
   together, and what happened names people by their login alone.
@@ -330,6 +332,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Posting a comment took the keys from what the user went on to type in, and left the comment in the box
   when that had moved to other lines, to be posted twice.
 - What was written and not sent when detente quit is said to be back again: the note was wiped at once.
+- Why a merge, a review, or another change of a pull request failed stays in its header until it is dismissed
+  or the next one. It went when the pull request was read again by itself, which could be at once.
+- A pull request is read again after a push from here also when it was being read as the push ended.
 - Saving an issue's title no longer undoes an edit made to its description on GitHub meanwhile, nor closes
   the boxes over what was typed while it was sent.
 - Re-run failed starts the other runs when GitHub refuses one, as too old.

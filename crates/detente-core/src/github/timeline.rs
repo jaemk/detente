@@ -60,6 +60,10 @@ impl Reviewer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Check {
     pub name: String,
+    /// The name with the workflow and event it is of, `CI / build (push)`, when another check has
+    /// the same name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     /// `success`, `failure`, `pending`, `neutral`, `skipped`, `cancelled`, ...
     pub state: String,
     pub url: Option<String>,
@@ -70,6 +74,13 @@ pub struct Check {
     /// The id of the workflow run the job is of, which [`Client::rerun_failed_jobs`] takes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<u64>,
+}
+
+impl Check {
+    /// What it is shown as: its label, else its name.
+    pub fn shown(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.name)
+    }
 }
 
 /// An event on a pull request's timeline.
@@ -758,8 +769,17 @@ pub(super) fn more_checks(node: &Value) -> Option<(&Value, &Value)> {
 /// The checks of a commit's `statusCheckRollup.contexts`, from every page. A check a later run of
 /// the same workflow has again, for the same event, is left out, as on GitHub: a push cancels the
 /// runs of the last one, which stay on the commit when it did not change (a new base, say).
+/// Those with a name of their own have no label.
 pub(super) fn latest_checks(contexts: &[Value]) -> Vec<Check> {
-    latest(contexts).into_iter().filter_map(check).collect()
+    let mut checks: Vec<Check> = latest(contexts).into_iter().filter_map(check).collect();
+    let mut named = std::collections::HashMap::new();
+    for check in &checks {
+        *named.entry(check.name.clone()).or_insert(0) += 1;
+    }
+    for check in &mut checks {
+        check.label = check.label.take().filter(|_| named[&check.name] > 1);
+    }
+    checks
 }
 
 /// Those of `contexts` that no later run of the same workflow has again (see [`latest_checks`]).
@@ -783,11 +803,18 @@ fn latest(contexts: &[Value]) -> Vec<&Value> {
         .collect()
 }
 
-/// The check of a node of [`CHECK_FIELDS`].
+/// The check of a node of [`CHECK_FIELDS`], labeled when a workflow's.
 fn check(c: &Value) -> Option<Check> {
+    let label = || {
+        let run = &c["checkSuite"]["workflowRun"];
+        let (workflow, name) = (run["workflow"]["name"].as_str()?, c["name"].as_str()?);
+        let event = run["event"].as_str().map(|event| format!(" ({event})"));
+        Some(format!("{workflow} / {name}{}", event.unwrap_or_default()))
+    };
     match c["__typename"].as_str()? {
         "CheckRun" => Some(Check {
             name: c["name"].as_str()?.to_owned(),
+            label: label(),
             // A run without a conclusion has not finished.
             state: lower(&c["conclusion"]).unwrap_or("pending".into()),
             url: c["detailsUrl"].as_str().map(str::to_owned),
@@ -799,6 +826,7 @@ fn check(c: &Value) -> Option<Check> {
         }),
         "StatusContext" => Some(Check {
             name: c["context"].as_str()?.to_owned(),
+            label: None,
             state: lower(&c["state"])?,
             url: c["targetUrl"].as_str().map(str::to_owned),
             job: None,

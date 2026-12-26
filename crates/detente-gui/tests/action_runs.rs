@@ -282,6 +282,24 @@ fn a_run_without_jobs_says_so(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_job_s_name_cut_short_shows_whole_on_hover(cx: &mut TestAppContext) {
+    let (_dir, _hub, ws, vcx) = open(cx);
+    follow(&ws, vcx, LINK);
+    assert!(vcx.debug_bounds("job-1").is_some());
+    assert_eq!(vcx.debug_bounds("title-cut"), None);
+    let run = shown(&ws, vcx);
+    run.update(vcx, |run, cx| {
+        let jobs = &mut run.page.as_mut().unwrap().jobs;
+        jobs.iter_mut().find(|job| job.id == 1).unwrap().name = "x".repeat(300);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let row = vcx.debug_bounds("job-1").unwrap();
+    let cut = vcx.debug_bounds("title-cut").expect("cut short");
+    assert!(row.contains(&cut.center()) && cut.right() <= row.right());
+}
+
+#[gpui::test]
 fn a_run_leads_to_its_commit_its_steps_logs_and_what_it_left(cx: &mut TestAppContext) {
     let (_dir, hub, ws, vcx) = open(cx);
     // The jobs still to finish are over those that passed, and the failed ones over both.
@@ -665,6 +683,7 @@ fn a_pull_request_shows_the_runs_that_wait_and_opens_a_check_s_run(cx: &mut Test
     pull.body = "Fixes it.".into();
     pull.checks = vec![Check {
         name: "build".into(),
+        label: None,
         state: "success".into(),
         url: Some("https://github.com/o/r/actions/runs/9/job/1".into()),
         job: Some(1),

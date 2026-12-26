@@ -60,8 +60,10 @@ pub struct PullViewState {
     pub server: super::pull_server::PullServer,
     /// Where each of the pull request's files is in its `files`, by path.
     pub(super) pull_files: HashMap<String, usize>,
-    /// Why the last change sent to GitHub failed.
+    /// Why the last change sent to GitHub failed, or reading the pull request again.
     pub sync_error: Option<String>,
+    /// What the last read that failed had `sync_error` say.
+    read_failed: Option<String>,
     /// The thread (an index into the pull request's) the reply box is open on.
     pub replying: Option<usize>,
     /// Text typed in reply boxes no longer open, by thread node id.
@@ -261,6 +263,7 @@ impl PullViewState {
         PullViewState {
             pull_files: HashMap::new(),
             sync_error: None,
+            read_failed: None,
             replying: None,
             replies: HashMap::new(),
             reply_in_panel: false,
@@ -644,7 +647,22 @@ impl DiffView {
             self.read_about(cx);
             return;
         }
-        let _ = self.refresh_asked(window, cx);
+        self.read_once_more(window, cx);
+    }
+
+    /// Reads the pull request again, after the read under way when there is one: that may have
+    /// asked before what this is for. The user asked for neither, so what they did that failed, or
+    /// was just done, is still said.
+    fn read_once_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pr.refreshing {
+            self.pr.held = true;
+            return;
+        }
+        let of_reading = self.pr.read_failed.take();
+        (self.pr.sync_error).take_if(|error| of_reading.as_ref() == Some(&*error));
+        let done = self.notice_leaves.as_ref().map(|(done, _)| done);
+        self.notice.take_if(|notice| done != Some(&*notice));
+        self.read(window, cx);
     }
 
     /// Reads the pull request again when a held change (see [`DiffView::polled`]) is no
@@ -669,10 +687,23 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let pull = self.pull.as_ref().ok_or("not a pull request")?;
+        if self.pull.is_none() {
+            return Err("not a pull request".into());
+        }
         if self.pr.refreshing {
             return Err("the pull request is being read".into());
         }
+        self.pr.sync_error = None;
+        self.notice = None;
+        self.read(window, cx);
+        Ok(())
+    }
+
+    /// Reads the pull request, as [`Self::refresh_asked`] says.
+    fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pull) = &self.pull else {
+            return;
+        };
         let root = self.repo.root().to_path_buf();
         let named = format!("{}#{}", pull.repository, pull.number);
         self.pr.refreshing = true;
@@ -682,8 +713,6 @@ impl DiffView {
         // What this reads sets the baseline again (or, without it, the next check); a read
         // that fails keeps the old one, so the next check tries again.
         let seen = self.pr.updated_seen.take();
-        self.pr.sync_error = None;
-        self.notice = None;
         cx.notify();
         let (connect, host) = (cx.default_global::<GitHub>().clone(), self.host());
         let reading = format!("Reading {named} from GitHub...");
@@ -763,7 +792,6 @@ impl DiffView {
             });
         })
         .detach();
-        Ok(())
     }
 
     /// Reads the pull request again, now that another token is used, when it failed for want of
@@ -771,6 +799,7 @@ impl DiffView {
     pub(crate) fn signed_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wanted = self.pr.sync_error.as_deref();
         if wanted.is_some_and(crate::sign_in::of_token) && !self.holds_refresh() {
+            self.pr.sync_error = None;
             self.read_again(window, cx);
         }
         if let Some(card) = &self.pr.about {
@@ -852,7 +881,9 @@ impl DiffView {
                     None => "refresh",
                 };
                 // Not over what went wrong since it began.
-                (self.pr.sync_error).get_or_insert(format!("could not {what}: {error}"));
+                let failed = format!("could not {what}: {error}");
+                self.pr.read_failed = Some(failed.clone());
+                self.pr.sync_error.get_or_insert(failed);
                 return;
             }
         };
@@ -887,9 +918,7 @@ impl DiffView {
         self.pr.updated_seen = self.pr.updated_seen.take().or(seen);
         match began || self.writing() {
             true => self.pr.held = true,
-            false => {
-                let _ = self.refresh_asked(window, cx);
-            }
+            false => self.read_once_more(window, cx),
         }
     }
 

@@ -128,7 +128,6 @@ impl DiffView {
                     made.iter().for_each(|change| change.show_on_pull(pull));
                 }
                 this.read_again(window, cx);
-                // After it, as it clears both.
                 match sent {
                     Ok(()) => this.say_done(format!("changed {what}"), cx),
                     Err(error) => this.pr.sync_error = Some(error),

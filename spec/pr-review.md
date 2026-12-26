@@ -223,7 +223,9 @@ at once; when either of the others moves, it is read again as Refresh does,
 unless the diff is limited to some commits, a reply or new comment box is open, or a comment is
 being sent, when the header says it changed and it is read once that ends, or on Refresh
 (`DiffView::polled`). What was read while one of these began is held the same way, and so is reading it
-again after anything done to it here, whose outcome shows at once (`DiffView::read_again`). When it then has
+again after anything done to it here, whose outcome shows at once (`DiffView::read_again`). Such a read,
+which the user did not ask for, leaves what the header says failed or was done, and one wanted while
+another is under way follows it. When it then has
 other commits while a merge waits to be confirmed or the review's box is open, the question is taken
 back and the header says that commits were pushed (`DiffView::pushed`).
 
@@ -348,9 +350,10 @@ tooltip; an approval or request for changes stands when its reviewer only commen
 `diff::checkout_branch`), and icon buttons with tooltips:
 Threads (unresolved / all), Conversation (its event count), refresh, and GitHub, then Actions
 (REVIEW-1) and Review. A check with a page opens it in the browser when clicked (its run and
-logs). A failed check of GitHub Actions also has Show Log, which opens its log as text in a tab at
-its first error (`Client::check_log`; `ShowCheckLog`). A log reads as GitHub's page shows it, without
-the marks Actions gives a line (`detente_core::job_log`): a group's title, an error (Actions' or a
+logs). One that shares its name with another shows its workflow and event, `CI / build (push)`, which
+is also its `label` in `get_checks` and names it in `get_check_log` (`Check::shown`). A failed check of
+GitHub Actions also has Show Log, which opens its log as text in a tab at its first error
+(`Client::check_log`; `ShowCheckLog`). A log reads as GitHub's page shows it, without the marks Actions gives a line (`detente_core::job_log`): a group's title, an error (Actions' or a
 tool's, `results::tone`), and a warning fill their line instead, and NextProblem, Problems, the status bar, and the marks
 beside the scrollbar take the errors and warnings for a file's (`crates/detente-gui/src/code/job_log.rs`).
 The first error is the first line that is one in the step Actions says failed. Agents read it with
@@ -563,8 +566,8 @@ waits for the user while it is unresolved, they wrote in it or opened the pull r
 comment is someone else's; their own answers not sent or in the pending review count
 (`PullRequest::waits_for_viewer`). The choice is offered only when a thread waits. One whose reply box
 or edited comment is open in the list stays listed (`DiffView::lists`).
-ToggleWaitingThreads (in the Pull Request menu and the palette) turns it on and off, showing the
-Threads panel when neither panel is (`threads_that_wait_for_the_user_are_listed_and_stepped_through`).
+ToggleWaitingThreads (in the Pull Request menu and the palette) turns it on and off, on with the
+Threads panel when neither panel lists them (`threads_that_wait_for_the_user_are_listed_and_stepped_through`).
 More than 5 resolved ones not open there
 are left out until Show N resolved is clicked. The description, checks, threads, and the timeline
 are cards under bold headings on a tinted panel, so the areas tell apart, as are who reviews it and

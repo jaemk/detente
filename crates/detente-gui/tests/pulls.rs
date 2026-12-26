@@ -2852,10 +2852,16 @@ fn checks_that_finish_in_the_background_are_notified(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
-    // GitHub cannot be reached: a read again shows as a failed refresh.
+    // GitHub takes what is written and answers nothing else: a read again shows as a failed
+    // refresh.
     cx.update(|cx| {
         cx.set_global(GitHub(Arc::new(move |_: &str| {
-            Ok(Client::new(Box::new(|_: Value| Err("offline".into()))))
+            Ok(Client::new(Box::new(|body: Value| {
+                match body["query"].as_str().unwrap().contains("mutation") {
+                    true => Ok(json!({"data": {}})),
+                    false => Err("offline".into()),
+                }
+            })))
         })))
     });
     let dir = tempfile::tempdir().unwrap();
@@ -3311,6 +3317,7 @@ fn sections_of_the_conversation_fold_to_their_headings(cx: &mut TestAppContext) 
     pull.can_edit = true;
     pull.checks = vec![Check {
         name: "test".into(),
+        label: None,
         state: "success".into(),
         url: None,
         job: None,
@@ -3986,6 +3993,7 @@ fn a_review_is_dismissed_with_a_reason_by_those_who_can_write(cx: &mut TestAppCo
     pull.checks = ["test", "docs"]
         .map(|name| Check {
             name: name.into(),
+            label: None,
             state: "success".into(),
             url: None,
             job: None,
@@ -6264,6 +6272,7 @@ fn a_failed_actions_check_shows_its_log_at_the_first_error(cx: &mut TestAppConte
     // Another service's check has no log here, and a passed one needs none.
     let check = |name: &str, state: &str, job| Check {
         name: name.into(),
+        label: None,
         state: state.into(),
         url: None,
         job,
@@ -6274,6 +6283,7 @@ fn a_failed_actions_check_shows_its_log_at_the_first_error(cx: &mut TestAppConte
         check("other", "failure", None),
         check("lint", "success", Some(6)),
     ];
+    pull.checks[0].label = Some("CI / test / linux (push)".into());
     run(
         cx,
         Command::OpenPr {
@@ -6308,7 +6318,10 @@ fn a_failed_actions_check_shows_its_log_at_the_first_error(cx: &mut TestAppConte
         assert_eq!(editor.cursor_position().line, 2);
         assert_eq!(code.problem_counts(cx), (1, 1));
         assert_eq!(code.problems_marked(cx).len(), 2);
-        assert_eq!(code.title(), "detente: test - linux.log (read-only)");
+        assert_eq!(
+            code.title(),
+            "detente: CI - test - linux (push).log (read-only)"
+        );
     });
     assert!(vcx.debug_bounds("outside-path").is_some());
 
@@ -6368,6 +6381,7 @@ fn failed_checks_are_run_again_once_for_each_run(cx: &mut TestAppContext) {
     pull.checks_state = Some("failure".into());
     let check = |name: &str, state: &str, run| Check {
         name: name.into(),
+        label: None,
         state: state.into(),
         url: None,
         job: None,
@@ -6438,6 +6452,7 @@ fn the_header_names_a_forks_branch_and_dismisses_its_lines_and_failed_checks_com
     pull.checks = ["success", "in_progress", "failure", "skipped"]
         .map(|state| Check {
             name: state.into(),
+            label: None,
             state: state.into(),
             url: None,
             job: None,
@@ -6532,6 +6547,49 @@ fn the_header_names_a_forks_branch_and_dismisses_its_lines_and_failed_checks_com
 }
 
 #[gpui::test]
+fn a_check_s_name_cut_short_shows_whole_on_hover(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.checks = vec![Check {
+        name: "build".into(),
+        label: None,
+        state: "failure".into(),
+        url: None,
+        job: None,
+        run: None,
+    }];
+    let open = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: fork,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("check-0").is_some());
+    assert_eq!(vcx.debug_bounds("title-cut"), None);
+
+    // Its label, which is shown where another has its name, is what has to fit.
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            let label = format!("CI / build ({})", "x".repeat(300));
+            d.pull.as_mut().unwrap().checks[0].label = Some(label);
+            cx.notify();
+        })
+    });
+    vcx.run_until_parked();
+    let row = vcx.debug_bounds("check-0").unwrap();
+    let cut = vcx.debug_bounds("title-cut").expect("cut short");
+    assert!(row.contains(&cut.center()) && cut.right() <= row.right());
+}
+
+#[gpui::test]
 fn many_passed_or_skipped_checks_are_listed_when_asked_for(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();
@@ -6542,6 +6600,7 @@ fn many_passed_or_skipped_checks_are_listed_when_asked_for(cx: &mut TestAppConte
     pull.checks = ["skipped", "success", "skipped", "skipped"]
         .map(|state| Check {
             name: state.into(),
+            label: None,
             state: state.into(),
             url: None,
             job: None,
@@ -6846,6 +6905,10 @@ fn threads_that_wait_for_the_user_are_listed_and_stepped_through(cx: &mut TestAp
     toggle(vcx);
     assert_eq!(listed(vcx), [0]);
     assert!(vcx.debug_bounds("threads").is_some());
+    // With no list in view it lists them again, not all of them behind it.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_threads(false, window, cx)));
+    toggle(vcx);
+    assert_eq!(listed(vcx), [0]);
     // Answered, none waits any more: F6 goes through the unresolved ones.
     let change = |vcx: &mut VisualTestContext, what: &dyn Fn(&mut Vec<ReviewThread>)| {
         vcx.update(|_, cx| {
