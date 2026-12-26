@@ -3861,6 +3861,9 @@ fn vim_keys_win_over_the_window_and_the_editor(cx: &mut TestAppContext) {
     vcx.run_until_parked();
 
     let normal = ["Workspace", "Code VimNormal", "Input"];
+    let visual = ["Workspace", "Code VimNormal VimVisual", "Input"];
+    let pending = ["Workspace", "Code VimPending", "Input"];
+    let typing = ["Workspace", "Code VimSearch", "Input"];
     let insert = ["Workspace", "Code VimInsert", "Input"];
     let diff = ["Workspace", "Diff VimDiff"];
     for (stack, keys, action) in [
@@ -3872,6 +3875,12 @@ fn vim_keys_win_over_the_window_and_the_editor(cx: &mut TestAppContext) {
         (&normal[..], "ctrl-w l", "detente::NextPane"),
         (&normal[..], "ctrl-w h", "detente::PreviousPane"),
         (&normal[..], "ctrl-w c", "detente::CloseTab"),
+        (&normal[..], "ctrl-[", "vim::Normal"),
+        (&visual[..], "ctrl-[", "vim::Normal"),
+        (&pending[..], "ctrl-[", "vim::Normal"),
+        (&typing[..], "ctrl-[", "vim::Normal"),
+        (&normal[..], "ctrl-]", "input::GoToDefinition"),
+        (&visual[..], "ctrl-]", "input::GoToDefinition"),
         (&diff[..], "ctrl-f", "detente::PageDown"),
         (&diff[..], "ctrl-w w", "detente::NextPane"),
         (&insert[..], "ctrl-[", "vim::Normal"),

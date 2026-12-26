@@ -879,7 +879,7 @@ covers to (`d/x`, `` y`a ``, `d'a` and `dL` by whole lines; `vim::span_range`); 
 `zc zo za` close, open, and toggle the innermost fold around the cursor, leaving the cursor on
 the line left showing, and `zM zR` close and open every fold; a motion, search, or jump landing
 in a closed fold opens it. The result editor has no folds.
-`gd` goes to the definition and `K` shows the hover (NAVIGA-7); `gg`, `G`, `{ }`, and `%` are jumps, which `ctrl-o` goes back to and
+`gd` and `ctrl-]` go to the definition and `K` shows the hover (NAVIGA-7); `gg`, `G`, `{ }`, and `%` are jumps, which `ctrl-o` goes back to and
 `ctrl-i` forward again, in the view's back and forward lists (NAVIGA-3). The actions are in the `vim` namespace (`vim::NextWord`), bound
 in the `VimNormal` context.
 
@@ -909,8 +909,9 @@ Vim's keys come before the window's and the editor's: `ctrl-f` and `ctrl-b` move
 lines in view less two, or the count's pages; in a diff view, a page of rows), and `ctrl-w`
 waits for a window command (`h k W` the previous pane, `l j w ctrl-w` the next, `v` and `s`
 split right and down, `c` and `q` close the tab) and alone does nothing, in normal mode and a
-diff view's vim keys. In insert mode `ctrl-[` returns to normal mode as escape does, `ctrl-w`
-deletes the word before the cursor, `ctrl-u` the line before it, and `ctrl-h` a character.
+diff view's vim keys. `ctrl-[` does what escape does, in every mode of a code view and in its boxes
+(`VimSearch`). In insert mode `ctrl-w` deletes the word before the cursor, `ctrl-u` the line before
+it, and `ctrl-h` a character.
 
 Normal mode edits a work tree file with `x` and `X` (as `dl` and `dh`), `s` and `S` (as `cl` and
 `cc`), `r` and a character (replacing the count's characters), `o` and `O` (a line below or above,

@@ -495,6 +495,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-y` | `vim::ScrollUp` | Scroll the view up a line, or the count's, the same way (`ctrl-y`). |
 | `ctrl-f` | `vim::PageForward` | Move down the lines in view, or the count's pages (`ctrl-f`). |
 | `ctrl-b` | `vim::PageBack` | Move up the lines in view, or the count's pages (`ctrl-b`). |
+| `ctrl-[` | `vim::Normal` | Return to normal mode (`escape`). |
+| `ctrl-]` | `input::GoToDefinition` |  |
 | `ctrl-v` | `vim::VisualBlock` | Enter block visual mode, or leave it (`ctrl-v`). |
 | `ctrl-a` | `vim::Increment` | Add the count, or 1, to the number at or after the cursor in its line, or to the first number of each line selected (`ctrl-a`). |
 | `ctrl-x` | `vim::Decrement` | Take the count, or 1, from the number, as `ctrl-a` finds it (`ctrl-x`). |
@@ -554,6 +556,18 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-w s` | `SplitDown` | Move the focused pane's shown tab into a new pane below, or show its only file in both. |
 | `ctrl-w c` | `CloseTab` | Close the focused pane's shown tab. |
 | `ctrl-w q` | `CloseTab` | Close the focused pane's shown tab. |
+
+## `VimPending > Input`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `ctrl-[` | `vim::Normal` | Return to normal mode (`escape`). |
+
+## `VimSearch > Input`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `ctrl-[` | `vim::Normal` | Return to normal mode (`escape`). |
 
 ## `VimInsert > Input`
 

@@ -35,7 +35,7 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `m` + letter | set a mark (a lowercase one in its file, an uppercase one in any; marks move with the lines around them) |
 | `` ` `` + letter, `'` + letter | go to a mark, go to its line; with `'` or `` ` `` in place of the letter, to where the last jump was made from |
 | `ctrl-o ctrl-i` | back and forward through jumps |
-| `gd` | go to definition |
+| `gd`, `ctrl-]` | go to definition |
 | `K` | show the hover at the cursor |
 | `] d`, `[ d` | next and previous error or warning of the language servers |
 | `] a`, `[ a` | next and previous agent activity |
@@ -115,9 +115,9 @@ What they remove is copied to the clipboard and kept in the unnamed register. On
 
 ## Insert mode
 
-Insert mode edits work tree files. Other revisions stay read-only. Escape (or `ctrl-[`) returns to normal mode with the cursor on the last character typed. `ctrl-w` deletes the word before the cursor, `ctrl-u` the line before it, and `ctrl-h` a character. `ctrl-o` runs one normal mode command (`ctrl-o 0`, `ctrl-o dw`), then returns to insert mode; the status line shows `(INSERT)` until it does.
+Insert mode edits work tree files. Other revisions stay read-only. Escape returns to normal mode with the cursor on the last character typed. `ctrl-w` deletes the word before the cursor, `ctrl-u` the line before it, and `ctrl-h` a character. `ctrl-o` runs one normal mode command (`ctrl-o 0`, `ctrl-o dw`), then returns to insert mode; the status line shows `(INSERT)` until it does.
 
-Vim's keys come before the window's: in vim mode `ctrl-w` starts a window command rather than closing the tab, and `ctrl-b` pages up rather than hiding the file tree. The window's actions stay on their menus and their `secondary` keys.
+Vim's keys come before the window's: in vim mode `ctrl-w` starts a window command rather than closing the tab, `ctrl-b` pages up rather than hiding the file tree, and `ctrl-[` is escape in every mode, not Back. The window's actions stay on their menus and their `secondary` keys.
 
 ## Diff views
 

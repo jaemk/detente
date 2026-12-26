@@ -54,11 +54,15 @@ pub const TREE_CONTEXT: &str = "VimTree";
 pub const LIST_CONTEXT: &str = "VimList";
 /// The context of the conflict view with vim mode on.
 pub const CONFLICTS_CONTEXT: &str = "VimConflicts";
-/// The key context of a code view while a command waits for a mark's letter. It has no
-/// bindings, so the letter reaches the view as a key.
+/// The key context of a code view while a command waits for a mark's letter. No letter is bound
+/// in it, so the letter reaches the view as a key.
 pub const PENDING_CONTEXT: &str = "VimPending";
+/// The editor of a code view while a command waits for a letter.
+const PENDING_EDITOR_CONTEXT: &str = "VimPending > Input";
 /// The key context of a code view while a search is being typed.
 pub const SEARCH_CONTEXT: &str = "VimSearch";
+/// The box a search, an ex command, a line, or a new name is typed in.
+const SEARCH_BOX_CONTEXT: &str = "VimSearch > Input";
 /// The key context of a code view in insert mode.
 pub const INSERT_CONTEXT: &str = "VimInsert";
 /// The key context a code view has beside [`NORMAL_CONTEXT`] while an operator waits for its
@@ -455,6 +459,10 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-w s", crate::SplitDown, Some(WINDOW_CONTEXT)),
         KeyBinding::new("ctrl-w c", crate::CloseTab, Some(WINDOW_CONTEXT)),
         KeyBinding::new("ctrl-w q", crate::CloseTab, Some(WINDOW_CONTEXT)),
+        // As escape in every mode, over the editor's and the window's.
+        KeyBinding::new("ctrl-[", Normal, Some(NORMAL_EDITOR_CONTEXT)),
+        KeyBinding::new("ctrl-[", Normal, Some(PENDING_EDITOR_CONTEXT)),
+        KeyBinding::new("ctrl-[", Normal, Some(SEARCH_BOX_CONTEXT)),
         // Insert mode's keys, over the editor's and the window's.
         KeyBinding::new("ctrl-[", Normal, Some(INSERT_EDITOR_CONTEXT)),
         KeyBinding::new("ctrl-o", NormalOnce, Some(INSERT_EDITOR_CONTEXT)),
@@ -474,6 +482,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-h", ReplaceBackspace, Some(REPLACE_EDITOR_CONTEXT)),
         KeyBinding::new("shift-r", ReplaceMode, Some(NO_OPERATOR)),
         KeyBinding::new("g d", GoToDefinition, normal),
+        KeyBinding::new("ctrl-]", GoToDefinition, Some(NORMAL_EDITOR_CONTEXT)),
         KeyBinding::new("shift-k", ShowHover, normal),
         // Jumps are the view's locations to go back to (WORKSP-6).
         KeyBinding::new("ctrl-o", crate::GoBack, normal),
@@ -3554,7 +3563,8 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         self.follow_lines(cx);
-        if keystroke.key != "escape" {
+        let control_bracket = keystroke.key == "[" && keystroke.modifiers.control;
+        if keystroke.key != "escape" && !control_bracket {
             self.vim.indented = match keystroke.key.as_str() {
                 "o" | "c" | "enter" => true,
                 key => key == "s" && keystroke.modifiers.shift,
@@ -4096,6 +4106,12 @@ impl CodeView {
         }
     }
 
+    /// Closes what escape closes before it is vim's: the box for a line or a new name, or a search
+    /// that runs. Whether there was one.
+    fn escape_closes(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.go_to_line_close(window, cx) || self.rename_close(window, cx) || self.cancel_search(cx)
+    }
+
     /// Returns to normal mode, with the cursor on the character before it as vim leaves it.
     pub fn vim_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.register = None;
@@ -4537,14 +4553,13 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
             this.vim_replace_backspace(window, cx);
         }))
         .on_action(cx.listener(|this, _: &Normal, window, cx| {
-            this.vim_escape(window, cx);
+            if !this.escape_closes(window, cx) {
+                this.vim_escape(window, cx);
+            }
         }))
         // The editor takes escape first; it leaves insert mode too.
         .capture_action(cx.listener(|this, _: &Escape, window, cx| {
-            if this.go_to_line_close(window, cx)
-                || this.rename_close(window, cx)
-                || this.cancel_search(cx)
-            {
+            if this.escape_closes(window, cx) {
                 cx.stop_propagation();
             } else if this.vim_on(cx) {
                 this.vim_escape(window, cx);

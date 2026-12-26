@@ -2280,6 +2280,53 @@ fn vim_jumps_go_back_and_forward(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert_eq!(v.location, at("lib.rs", 0, 7)));
     cx.simulate_keystrokes("ctrl-o");
     view.read_with(cx, |v, _| assert_eq!(v.location, at("main.rs", 1, 4)));
+    // So does `ctrl-]`, as in vim.
+    cx.simulate_keystrokes("ctrl-]");
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| assert_eq!(v.location, at("lib.rs", 0, 7)));
+}
+
+#[gpui::test]
+fn vim_ctrl_bracket_is_escape_in_every_mode(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "    one two\n    three\n";
+    std::fs::write(dir.path().join("e.txt"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("e.txt", 0, 0));
+    vim(cx);
+    let mode = |view: &Entity<CodeView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| v.vim_mode(cx).unwrap())
+    };
+    // Normal mode stays where it is: it is not the window's Back.
+    cx.simulate_keystrokes("shift-g 0 ctrl-[");
+    assert_eq!(cursor(&view, cx), (1, 0));
+    // The count and the operator before it are dropped.
+    cx.simulate_keystrokes("3 d ctrl-[ l");
+    assert_eq!(text(&view, cx), source);
+    assert_eq!(cursor(&view, cx), (1, 1));
+    cx.simulate_keystrokes("v l");
+    assert_eq!(mode(&view, cx), "VISUAL");
+    cx.simulate_keystrokes("ctrl-[");
+    assert_eq!(mode(&view, cx), "NORMAL");
+    // A command that waits for a letter.
+    cx.simulate_keystrokes("f ctrl-[");
+    view.read_with(cx, |v, _| assert!(v.vim.pending.is_none()));
+    // The boxes for a search, an ex command, and a line.
+    for keys in ["/", ":", "ctrl-g"] {
+        let was = cursor(&view, cx);
+        cx.simulate_keystrokes(keys);
+        cx.simulate_input("o");
+        cx.simulate_keystrokes("ctrl-[");
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert!(v.vim.typing.is_none() && !v.going_to_line, "after {keys}");
+        });
+        assert_eq!(cursor(&view, cx), was, "after {keys}");
+        assert_eq!(mode(&view, cx), "NORMAL");
+    }
+    assert_eq!(text(&view, cx), source);
+    // A line opened and left with nothing typed is empty, as after escape.
+    cx.simulate_keystrokes("o ctrl-[");
+    assert_eq!(text(&view, cx), "    one two\n    three\n\n");
 }
 
 #[gpui::test]
