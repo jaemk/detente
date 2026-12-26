@@ -33,6 +33,8 @@ pub struct Instance {
     ids: Option<std::path::PathBuf>,
     /// The workspace window the user focused last.
     last_focused: Option<AnyWindowHandle>,
+    /// What the first window says went wrong before there was one.
+    warning: Option<String>,
 }
 
 impl Global for Instance {}
@@ -1711,6 +1713,11 @@ pub fn continue_window_ids(file: std::path::PathBuf, cx: &mut App) {
     instance.ids = Some(file);
 }
 
+/// Has the first window say `warning`, of what went wrong before there was one.
+pub fn say_first(warning: Option<String>, cx: &mut App) {
+    cx.default_global::<Instance>().warning = warning;
+}
+
 /// Opens an empty workspace window.
 pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
     let (id, opening) = cx.update(|cx| {
@@ -1733,6 +1740,9 @@ pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
                 workspace.tree.width = tree.unwrap_or(workspace.tree.width);
                 // Hidden ones stay so; something waiting for the user still shows the side.
                 (workspace.tree.hidden, workspace.side_hidden) = crate::layout::hidden(cx);
+                if let Some(warning) = cx.default_global::<Instance>().warning.take() {
+                    workspace.tell_failed(warning, cx);
+                }
                 workspace.tell_of_last_run(cx);
                 Workspace::watch_unsent(cx);
                 Workspace::watch_outbox(cx);

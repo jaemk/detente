@@ -1818,6 +1818,11 @@ fn mcp() -> ExitCode {
     use detente_core::ipc::Reconnecting;
     use detente_core::mcp::Server;
 
+    // An app that starts agents gives them its own short environment. What the startup files set
+    // may also say where the app's socket is.
+    if let Err(error) = detente_core::shell_env::take() {
+        eprintln!("warning: {error}");
+    }
     let cwd = std::env::current_dir().unwrap_or_default();
     // Started for a named session (AGENT-11), it uses the window that holds, and gives it back.
     let name = session_variable();
@@ -2223,9 +2228,10 @@ fn start_app(_log: &std::path::Path) -> std::io::Result<std::process::Child> {
 }
 
 /// Before windows are opened here: refuses without a display to open them on, and starts over with
-/// the environment of the user's shell when no shell started this (CLI-17).
+/// the environment of the user's shell when no shell started this (CLI-17). Gives why that could
+/// not be read, for the first window to say.
 #[cfg(feature = "gui")]
-fn before_windows() -> Result<(), ExitCode> {
+fn before_windows() -> Result<Option<String>, ExitCode> {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     if ["WAYLAND_DISPLAY", "DISPLAY"]
         .iter()
@@ -2238,18 +2244,19 @@ fn before_windows() -> Result<(), ExitCode> {
     }
     #[cfg(unix)]
     if let Err(error) = detente_core::shell_env::take() {
-        // Programs outside the short `PATH` are not found then, which each says itself.
         eprintln!("warning: {error}");
+        return Ok(Some(error));
     }
-    Ok(())
+    Ok(None)
 }
 
 #[cfg(feature = "gui")]
 fn serve() -> ExitCode {
-    if let Err(code) = before_windows() {
-        return code;
-    }
-    match detente_gui::serve() {
+    let warning = match before_windows() {
+        Ok(warning) => warning,
+        Err(code) => return code,
+    };
+    match detente_gui::serve(warning) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error:#}");
@@ -2315,10 +2322,11 @@ fn open_gui(path: Option<PathBuf>) -> ExitCode {
             }
         };
     }
-    if let Err(code) = before_windows() {
-        return code;
-    }
-    detente_gui::run(path.as_deref());
+    let warning = match before_windows() {
+        Ok(warning) => warning,
+        Err(code) => return code,
+    };
+    detente_gui::run(path.as_deref(), warning);
     ExitCode::SUCCESS
 }
 
