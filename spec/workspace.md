@@ -1049,13 +1049,15 @@ A call to GitHub, or a git command that uses the network, says it is under way: 
 with a short label ("Reading o/r#7 from GitHub...", "Fetching the commits of #7...",
 "Posting comment...", "Sending review...", "Reading the log...") shows at the foot of the
 window, at its left, once the call has lasted 150 ms, and stays at least 300 ms so it can be
-read. With several under way the newest is said. Reads the app makes of itself (the lists
+read. With several under way the newest is said, but for one that has a Cancel, which stays until it ends or is
+cancelled. Reads the app makes of itself (the lists
 read again in the background) say nothing.
 
 A fetch or push adds how far it is, from git's progress (`45%, 12 MiB`), also in the place of
 the diff of a pull request that opens. After 5 s a wait adds for how long it has lasted, and has
 a Cancel when it can be ended: a read, which then fails with "cancelled" (a pull request offers
-Try again), or the git command of a push or of merging the base. Nothing that was sent to GitHub
+Try again), or the git command of a push or of merging the base, which says "stopping" until it has. Cancel ends
+the wait it is beside, and no other. Nothing that was sent to GitHub
 is given up on, as it may have been done. After 30 s without a sign of progress it says that the
 connection may be down.
 
@@ -1068,10 +1070,11 @@ while that is in view.
 Built (`crates/detente-gui/src/busy.rs`; tests there and in `crates/detente-gui/tests/busy.rs`):
 `busy::spawn(label, cx, work)` runs `work` as `background_spawn` does and shows `label` while
 it lasts, `busy::read` does so for a read that can be cancelled, and `busy::transfer` for work
-whose git command can be; `busy::start` gives a guard for work made of several steps. Every call
+whose git command can be; `busy::start` gives a guard for work made of several steps, and `busy::steps` is
+`transfer` for work that quitting waits for (GITOPS-5). Every call
 to GitHub and git command to a remote goes through them, except those the app makes of itself.
 `detente_core::wait::Wait` is what they share with the thread that works: `Repo::git_transfer`
-says git's progress there, and kills git when it is cancelled. `busy::placeholder` draws the
+says git's progress there, and ends git when it is cancelled. `busy::placeholder` draws the
 grey rows.
 
 The button pressed to send something shows a spinner until it is done, and those beside it

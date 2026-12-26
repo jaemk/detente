@@ -2520,6 +2520,7 @@ impl CodeView {
                 Err(error) => refuse(&path, error),
             }
         }
+        self.keep_unsaved(cx);
         cx.notify();
         match refused {
             Some(refused) => {
@@ -2554,6 +2555,7 @@ impl CodeView {
         }
         self.saved = text;
         self.settle_bookmarks(cx);
+        self.keep_unsaved(cx);
         Ok(path)
     }
 
@@ -2601,6 +2603,7 @@ impl CodeView {
         if self.modified(cx) {
             self.reload_text(self.saved.clone(), window, cx);
         }
+        self.keep_unsaved(cx);
     }
 
     /// Stops keeping files navigated away from after they were deleted on disk, once they are there

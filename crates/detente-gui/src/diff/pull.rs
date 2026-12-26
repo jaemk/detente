@@ -398,6 +398,11 @@ pub(super) fn fetching(number: u64) -> String {
     format!("Fetching the commits of #{number}...")
 }
 
+/// What reading `pull` is called while it lasts.
+pub(super) fn reading(pull: &PullRequest) -> String {
+    format!("Reading {}#{} from GitHub...", pull.repository, pull.number)
+}
+
 /// Fetches the commits of `unfetched` off the UI thread, then reads its diff: its first file
 /// too when the view is `opening`, else only the list of them.
 fn fetch(unfetched: github::Unfetched, opening: bool, cx: &App) -> Task<Fetched> {
@@ -744,7 +749,7 @@ impl DiffView {
         let seen = self.pr.updated_seen.take();
         cx.notify();
         let (connect, host) = (cx.default_global::<GitHub>().clone(), self.host());
-        let reading = format!("Reading {named} from GitHub...");
+        let reading = reading(pull);
         let (first, overviews) = async_channel::unbounded();
         let read = crate::busy::read(reading, cx, async move {
             let started = std::time::Instant::now();

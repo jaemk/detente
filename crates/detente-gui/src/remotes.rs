@@ -164,7 +164,12 @@ impl Workspace {
             Sync::Pull(join) | Sync::StashAndPull(join) => join,
             _ => None,
         };
-        let done = crate::busy::transfer(what.label(), cx, async move { what.run(&repo) });
+        let (label, steps) = (what.label(), matches!(what, Sync::StashAndPull(_)));
+        let work = async move { what.run(&repo) };
+        let done = match steps {
+            true => crate::busy::steps(label, cx, work),
+            false => crate::busy::transfer(label, cx, work),
+        };
         cx.spawn_in(window, async move |this, cx| {
             let done = done.await;
             let _ = this.update_in(cx, |this, window, cx| {
