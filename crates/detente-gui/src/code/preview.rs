@@ -3,22 +3,29 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use detente_core::github::with_dark_pictures;
 use detente_core::navigate::Location;
 use detente_core::{markdown, pictures};
 use gpui::base::input::RopeExt as _;
+use gpui::base::text::CaretAffinity;
 use gpui::component::ActiveTheme as _;
+use gpui::component::input::Position;
 use gpui::component::text::{TextView, TextViewState};
 use gpui::{
     App, AppContext as _, Asset, Context, Entity, ImageAssetLoader, ImageCacheError, ImageSource,
-    RenderImage, Resource, Window, div, prelude::*, px,
+    Pixels, RenderImage, Resource, Window, div, point, prelude::*, px,
 };
+use ropey::LineType;
 
 use super::CodeView;
+use super::place::Landing;
 
 /// How wide its text is at most.
 const WIDTH: f32 = 860.;
+/// How far down it the line is that it is at: one above is cut off.
+const TOP: Pixels = px(8.);
 
 /// Reads a picture of the repository, by the root of that and the path in it.
 enum PictureFile {}
@@ -88,7 +95,13 @@ pub struct Preview {
     text: Entity<TextViewState>,
     /// The byte of the file's text to scroll to once that text is parsed.
     reveal: Option<usize>,
+    /// The byte scrolled to, to be put at the top once it is drawn, and since when: scrolling to
+    /// it only brings it into view.
+    top: Option<(usize, Instant)>,
 }
+
+/// How long after scrolling to a place it may still be put at the top.
+const SETTLES: Duration = Duration::from_secs(1);
 
 impl CodeView {
     /// Whether the shown file is Markdown, which can be drawn.
@@ -107,31 +120,59 @@ impl CodeView {
     }
 
     /// Draws the shown Markdown file at the cursor's line, or shows its text again
-    /// (`TogglePreview`).
-    pub fn toggle_preview(&mut self, cx: &mut Context<Self>) {
-        if self.preview.take().is_none() {
-            match self.has_preview() {
-                true => {
-                    self.start_preview(cx);
-                    let editor = self.editor.read(cx);
-                    let line = editor.cursor_position().line as usize;
-                    let at = editor.text().line_start_offset(line);
-                    if line > 0 {
-                        self.reveal(at, cx);
-                    }
+    /// (`TogglePreview`): where the preview was, once that was scrolled away from the cursor.
+    pub fn toggle_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.preview.take() {
+            Some(preview) => {
+                if let Some(line) = self.previewed_line(&preview, cx) {
+                    let at = Position::new(line as u32, 0);
+                    self.place(at, Landing::at_top(line), false, window, cx);
                 }
-                false => self.status = "only a Markdown file has a preview".into(),
             }
+            None if self.has_preview() => {
+                self.start_preview(cx);
+                let (line, at) = self.cursor_line(cx);
+                if line > 0 {
+                    self.reveal(at, cx);
+                }
+            }
+            None => self.status = "only a Markdown file has a preview".into(),
         }
         cx.notify();
     }
 
+    /// The cursor's line, and the byte it starts at.
+    fn cursor_line(&self, cx: &App) -> (usize, usize) {
+        let editor = self.editor.read(cx);
+        let line = editor.cursor_position().line as usize;
+        (line, editor.text().line_start_offset(line))
+    }
+
+    /// The line of the text at the top of `preview`, unless what is drawn from the cursor's is in
+    /// view.
+    fn previewed_line(&self, preview: &Preview, cx: &App) -> Option<usize> {
+        let shown = preview.text.read(cx);
+        let view = shown.bounds();
+        let (_, at) = self.cursor_line(cx);
+        let cursor = shown.bounds_for_source_offset(at, CaretAffinity::Downstream);
+        if cursor.is_some_and(|cursor| cursor.intersects(&view)) {
+            return None;
+        }
+        let top = shown.source_offset_for_point(view.origin + point(px(1.), TOP))?;
+        let text = self.editor.read(cx).text();
+        Some(text.byte_to_line_idx(top.offset().min(text.len()), LineType::LF))
+    }
+
     fn start_preview(&mut self, cx: &mut Context<Self>) {
         let source = with_dark_pictures(&self.editor.read(cx).text().to_string());
-        let text = cx.new(|cx| TextViewState::markdown(&source, cx));
+        let text = cx.new(|cx| TextViewState::markdown(&source, cx).hit_testable(true));
         cx.observe(&text, |view, _, cx| view.reveal_waiting(cx))
             .detach();
-        self.preview = Some(Preview { text, reveal: None });
+        self.preview = Some(Preview {
+            text,
+            reveal: None,
+            top: None,
+        });
     }
 
     /// Scrolls the preview to what is drawn from byte `at` of the file's text, or after it.
@@ -154,12 +195,35 @@ impl CodeView {
             return;
         }
         preview.reveal = None;
+        preview.top = Some((at, cx.background_executor().now()));
+        cx.notify();
         if let Some(range) = shown.range_for_source(at..source.len()) {
             // Refused only for a range outside the text, which this one came from.
             let _ = (preview.text).update(cx, |text, cx| {
                 text.reveal_range(range.start..range.start, cx)
             });
         }
+    }
+
+    /// Puts the place scrolled to at the top, once it is drawn.
+    fn settle(&mut self, cx: &mut Context<Self>) {
+        let Some(preview) = &mut self.preview else {
+            return;
+        };
+        let Some((at, since)) = preview.top else {
+            return;
+        };
+        let shown = preview.text.read(cx);
+        let drawn = shown.bounds_for_source_offset(at, CaretAffinity::Downstream);
+        if let Some(drawn) = drawn {
+            let by = drawn.top() - shown.bounds().top() - TOP;
+            shown.list_state().scroll_by(by);
+            preview.text.update(cx, |_, cx| cx.notify());
+        }
+        if drawn.is_some() || cx.background_executor().now() > since + SETTLES {
+            preview.top = None;
+        }
+        cx.notify();
     }
 
     /// Has the preview, when there is one, drawn from the text as it is now.
@@ -226,8 +290,12 @@ impl CodeView {
     pub(super) fn draw_preview(
         &self,
         preview: &Preview,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        if preview.top.is_some() {
+            cx.on_next_frame(window, |view, _, cx| view.settle(cx));
+        }
         let view = cx.entity().downgrade();
         let (root, from): (PathBuf, PathBuf) =
             (self.repo.root().to_path_buf(), self.location.path.clone());

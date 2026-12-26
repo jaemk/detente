@@ -66,6 +66,17 @@ pub(super) enum Landing {
     AsLeft(Seen),
 }
 
+impl Landing {
+    /// Line `line` goes to the top of the view.
+    pub(super) fn at_top(line: usize) -> Self {
+        Self::AsLeft(Seen {
+            row: Position::new(line as u32, 0),
+            under: 0.,
+            left: px(0.),
+        })
+    }
+}
+
 /// Where the editor is to scroll to once it is drawn: only then are its rows known.
 #[derive(Clone, Copy)]
 struct Goal {

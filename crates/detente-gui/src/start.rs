@@ -200,7 +200,8 @@ impl Workspace {
                 let preview = detente_core::markdown::is_markdown(&path);
                 self.open_text(repo, None, path, text, None, None, window, cx)?;
                 if let Some(code) = self.active_view().and_then(View::code).filter(|_| preview) {
-                    code.clone().update(cx, |code, cx| code.toggle_preview(cx));
+                    code.clone()
+                        .update(cx, |code, cx| code.toggle_preview(window, cx));
                 }
             }
         }
