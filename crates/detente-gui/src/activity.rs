@@ -446,7 +446,8 @@ impl Workspace {
     }
 
     /// Lists commit `did` in the activity list, which shows what it changed in the
-    /// repository at `root`: in a view of its own, opened when the entry is first chosen.
+    /// repository at `root`: in a view of its own, opened when the entry is first chosen. The file
+    /// tree's marks are read again.
     pub(crate) fn record_commit(
         &mut self,
         root: PathBuf,
@@ -465,6 +466,7 @@ impl Workspace {
         };
         let view = self.take_view_id();
         self.add_entry(view, None, did, owner, Some(reopen), cx);
+        self.read_marks_now(cx);
     }
 
     fn add_entry(

@@ -2021,14 +2021,21 @@ fn conflicts_git_resolves_as_before_are_continued(cx: &mut TestAppContext) {
 
     let (session, repo) = detente_gui::load(d).unwrap();
     let (view, cx) = open(cx, session, Some(repo));
+    let marked = |cx: &mut VisualTestContext| {
+        let workspace = workspace(cx);
+        workspace.read_with(cx, |ws, _| ws.tree.marks.clone())
+    };
+    assert_eq!(marked(cx), [("f".into(), 'U')].into());
     cx.simulate_keystrokes("alt-right");
     go_on(cx);
     assert_eq!(
         status(&view, cx),
         "the rebase stopped again; no conflicts left: continue the rebase"
     );
+    assert_eq!(marked(cx), [("g".into(), 'M')].into());
     go_on(cx);
     assert_eq!(status(&view, cx), "rebase finished");
+    assert_eq!(marked(cx), [].into(), "the file tree says so too, at once");
     assert_eq!(git(d, &["show", "HEAD:g"]), "both\n");
 }
 

@@ -57,6 +57,11 @@ pub enum Step {
     Abort,
 }
 
+/// A step of the operation ran: the work tree may have other files, and another commit checked out.
+pub struct Stepped;
+
+impl gpui::EventEmitter<Stepped> for ConflictView {}
+
 /// The file list's edge, being dragged to resize it.
 #[derive(Clone)]
 struct DraggedList;
@@ -1325,6 +1330,7 @@ impl ConflictView {
             let (done, now) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.stepped(op, step, done, now);
+                cx.emit(Stepped);
                 cx.notify();
             });
         })

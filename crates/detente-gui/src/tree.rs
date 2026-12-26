@@ -120,6 +120,8 @@ pub struct FileTree {
     reading_marks: bool,
     /// Whether the marks changed since that read began.
     marks_again: bool,
+    /// Reads the marks once they may be read again, after a drawing that came too soon for it.
+    marks_due: Option<gpui::Task<()>>,
     /// Whether Refresh asked for the files again; the open directories are kept.
     stale: bool,
     /// The tree's focus, made the first time it is drawn.
@@ -269,6 +271,7 @@ impl Default for FileTree {
             marks_read: None,
             reading_marks: false,
             marks_again: false,
+            marks_due: None,
             stale: false,
             focus: None,
             cursor: None,
@@ -718,17 +721,28 @@ impl Workspace {
     }
 
     /// Reads the work tree's marks again off the UI thread once they are older than
-    /// [`MARKS_EVERY`], so they follow saves and staging as the window is used.
+    /// [`MARKS_EVERY`], so they follow saves and staging as the window is used. While they are
+    /// not, what the window is drawn for may have changed them: they are read when they are.
     fn refresh_marks(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let Some((root, None)) = self.tree.shown.clone() else {
             return;
         };
-        let fresh = self
-            .tree
-            .marks_read
-            .is_some_and(|read| now.saturating_duration_since(read) < MARKS_EVERY);
-        if fresh || self.tree.reading_marks {
+        if self.tree.reading_marks {
+            return;
+        }
+        let read = self.tree.marks_read;
+        let since = read.map_or(MARKS_EVERY, |read| now.saturating_duration_since(read));
+        if since < MARKS_EVERY {
+            if self.tree.marks_due.is_none() {
+                self.tree.marks_due = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(MARKS_EVERY - since).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.tree.marks_due = None;
+                        this.refresh_marks(cx);
+                    });
+                }));
+            }
             return;
         }
         self.tree.reading_marks = true;
