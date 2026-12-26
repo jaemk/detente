@@ -1443,3 +1443,46 @@ fn a_change_of_the_work_tree_stays_read_until_its_lines_change(cx: &mut TestAppC
     write("mine", "mine");
     assert_eq!(read(vcx), (vec![false, false], 0));
 }
+
+#[gpui::test]
+fn a_comment_is_written_on_when_a_question_closes(cx: &mut TestAppContext) {
+    use detente_core::command::{Choice, Question};
+    cx.update(detente_gui::init);
+    github(cx, |_, _| None);
+    let dir = tempfile::tempdir().unwrap();
+    let (pull, base) = repository(dir.path());
+    let (diff, vcx) = open(cx, dir.path(), pull, base);
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            let a = d.files.iter().position(|f| f.path == Path::new("a.rs"));
+            d.select(a.unwrap(), window, cx);
+            d.scroll_to_line(2, window, cx).unwrap();
+            d.open_draft(window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    vcx.simulate_input("why");
+    let ask = |free_text| Command::Ask {
+        question: Question {
+            text: "which?".into(),
+            options: vec![Choice {
+                label: "a".into(),
+                anchor: None,
+                patch: None,
+            }],
+            multiple: false,
+            free_text,
+        },
+    };
+    run(vcx, ask(false));
+    run(vcx, ask(true));
+    vcx.simulate_input(" not");
+    // The next one takes an answer in a box of its own.
+    for typed in [" ev", "er"] {
+        vcx.dispatch_action(detente_gui::DismissQuestion);
+        vcx.run_until_parked();
+        vcx.simulate_input(typed);
+    }
+    let written = vcx.update(|_, cx| diff.read(cx).draft_text(cx));
+    assert_eq!(written, "why not ever");
+}
