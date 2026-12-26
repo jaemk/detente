@@ -77,7 +77,10 @@ impl Hub {
                     None => json!({}),
                 }
             }
-            RestMethod::Put(_) | RestMethod::Patch | RestMethod::Delete => {
+            RestMethod::Put(_)
+            | RestMethod::Patch
+            | RestMethod::Delete
+            | RestMethod::DeleteOf(_) => {
                 return Err(format!("405: {path}"));
             }
             RestMethod::Get => {

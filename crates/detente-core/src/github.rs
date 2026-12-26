@@ -1649,6 +1649,8 @@ pub enum RestMethod {
     /// Without a body.
     Patch,
     Delete,
+    /// With a JSON body, which says what to delete.
+    DeleteOf(Value),
 }
 
 /// Sends a REST request to a path of the API (`/repos/...`) and returns the body answered.
@@ -2045,6 +2047,9 @@ fn send_rest(
         RestMethod::Put(body) => rest_headers(agent.put(&url), token, path).send_json(body),
         RestMethod::Patch => rest_headers(agent.patch(&url), token, path).send_empty(),
         RestMethod::Delete => rest_headers(agent.delete(&url), token, path).call(),
+        RestMethod::DeleteOf(body) => (rest_headers(agent.delete(&url), token, path))
+            .force_send_body()
+            .send_json(body),
     };
     let mut response = sent.map_err(|e| failed(lost(&e)))?;
     let status = response.status();
@@ -4339,6 +4344,20 @@ impl Client {
              {pullRequestId: $pull, userIds: [$user], union: true}) { clientMutationId } }";
         self.graphql(query, json!({ "pull": pull, "user": user }))
             .map(drop)
+    }
+
+    /// Takes back the request for a review of pull request `number` of `repository` by the user
+    /// `login`.
+    pub fn unrequest_review(
+        &mut self,
+        repository: &Repository,
+        number: u64,
+        login: &str,
+    ) -> Result<(), String> {
+        let (owner, name) = (&repository.owner, &repository.name);
+        let path = format!("/repos/{owner}/{name}/pulls/{number}/requested_reviewers");
+        let body = json!({ "reviewers": [login] });
+        self.rest(RestMethod::DeleteOf(body), &path).map(drop)
     }
 }
 

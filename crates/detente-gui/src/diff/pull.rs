@@ -51,7 +51,7 @@ pub struct PullViewState {
     /// Whether the conversation lists every resolved thread, when there are many of them.
     pub(super) resolved_shown: bool,
     /// Whether the conversation lists every skipped check, when there are many of them.
-    pub(super) skipped_shown: bool,
+    pub(super) done_checks_shown: bool,
     /// The thread last gone to, by node id, with the file and the cursor's row it left them at:
     /// while those stay, the next one is counted from it.
     pub(super) at_thread: Option<(String, PathBuf, usize)>,
@@ -241,7 +241,7 @@ impl PullViewState {
             panel_threads: HashSet::new(),
             unresolved_only: false,
             resolved_shown: false,
-            skipped_shown: false,
+            done_checks_shown: false,
             at_thread: None,
             thread_rows: Vec::new(),
             opening: None,

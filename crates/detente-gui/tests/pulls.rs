@@ -8,8 +8,8 @@ use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::diff::Row;
 use detente_core::github::{
     AutoMerge, Check, Client, Event, Label, MergeMessage, MergeMethod, MergeState, NewThread,
-    Person, PullFile, PullRequest, PullState, PullStatus, Reaction, Repository, ReviewComment,
-    ReviewEvent, ReviewThread, Reviewer, Side, TimelineItem, Viewed,
+    Person, PullFile, PullRequest, PullState, PullStatus, Reaction, Repository, RestMethod,
+    ReviewComment, ReviewEvent, ReviewThread, Reviewer, Side, TimelineItem, Viewed,
 };
 use detente_core::resolution::{Choice, State};
 use detente_core::settings::Settings;
@@ -2118,6 +2118,7 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
     cx.update(|cx| {
         cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
+            let deleted = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 let query = body["query"].as_str().unwrap_or_default();
                 if query.starts_with("mutation") {
@@ -2138,6 +2139,13 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
                 } else {
                     json!({"data": {}})
                 })
+            }))
+            .with_rest(Box::new(move |method, path: &str| {
+                if let RestMethod::DeleteOf(body) = method {
+                    let asked = json!({"query": format!("DELETE {path}"), "variables": body});
+                    deleted.lock().unwrap().push(asked);
+                }
+                Ok(b"{}".to_vec())
             })))
         })))
     });
@@ -2191,10 +2199,17 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
     vcx.simulate_input("bo");
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("pick-U_cy").is_none());
-    click(vcx, "pick-U_bob");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
     let (query, vars) = last(&sent);
     assert!(query.contains("requestReviews("), "{query}");
     assert_eq!(vars, json!({"pull": "PR_12", "user": "U_bob"}));
+    // The request shows at once, and can be taken back.
+    click(vcx, "unrequest-U_bob");
+    let (query, vars) = last(&sent);
+    assert_eq!(query, "DELETE /repos/o/n/pulls/12/requested_reviewers");
+    assert_eq!(vars, json!({"reviewers": ["bob"]}));
+    assert!(vcx.debug_bounds("unrequest-U_bob").is_none());
 
     // One already assigned is not offered again, and a click on them unassigns.
     click(vcx, "add-assignee");
@@ -6303,7 +6318,7 @@ fn the_header_names_a_forks_branch_and_dismisses_its_lines_and_failed_checks_com
 }
 
 #[gpui::test]
-fn many_skipped_checks_are_listed_when_asked_for(cx: &mut TestAppContext) {
+fn many_passed_or_skipped_checks_are_listed_when_asked_for(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
@@ -6337,7 +6352,7 @@ fn many_skipped_checks_are_listed_when_asked_for(cx: &mut TestAppContext) {
         listed.collect()
     };
     let click = |vcx: &mut VisualTestContext| {
-        let button = vcx.debug_bounds("skipped-checks").unwrap();
+        let button = vcx.debug_bounds("done-checks").unwrap();
         vcx.simulate_click(button.center(), gpui::Modifiers::none());
     };
     assert_eq!(listed(vcx), ["check-1"]);
@@ -6356,7 +6371,24 @@ fn many_skipped_checks_are_listed_when_asked_for(cx: &mut TestAppContext) {
         })
     });
     assert_eq!(listed(vcx), ["check-0", "check-1", "check-2"]);
-    assert!(vcx.debug_bounds("skipped-checks").is_none());
+    assert!(vcx.debug_bounds("done-checks").is_none());
+
+    // Many that passed are not in the way of the one that failed.
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            let checks = &mut d.pull.as_mut().unwrap().checks;
+            let passed = Check {
+                state: "success".into(),
+                ..checks[1].clone()
+            };
+            checks.splice(.., vec![passed; 10]);
+            checks[3].state = "failure".into();
+            cx.notify();
+        })
+    });
+    assert_eq!(listed(vcx), ["check-3"]);
+    click(vcx);
+    assert_eq!(listed(vcx), ["check-0", "check-1", "check-2", "check-3"]);
 }
 
 #[gpui::test]

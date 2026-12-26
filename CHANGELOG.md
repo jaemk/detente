@@ -258,6 +258,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Since my review, the changes since you were here, and those of a force-push leave out what only the base
   branch changed, as a merge of it or a rebase onto it brings. Since my review says how many files that is,
   or that there are none.
+- In the box that narrows labels, assignees, or reviewers to add, enter adds the first match and escape
+  closes the list. A review request can be taken back, with the x beside who was asked.
+- A pull request's checks list those that passed only when asked to, when there are more than 8.
 
 ### Fixed
 
