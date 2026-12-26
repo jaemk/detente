@@ -873,7 +873,8 @@ be made twice. Each keeps the head commit that was read: a comment is sent as of
 is another one in the head by then (`Client::changed_since`) is not marked viewed. The pull request
 shows what waits (`outbox::show`): comments with a `not sent yet` mark and ids starting with
 `not-sent-`, which can be edited and deleted but not replied to, resolved, or reacted to, and files
-as marked. The header counts them, with Send now. They are sent in order, tried again every 15 s and
+as marked. The header counts them, with Send now. They are sent in order, those whose answer was
+lost or a server error after the others, as GitHub may fail at one each time, tried again every 15 s and
 at the next start, whether the pull request is open or not; a comment for the review goes into the
 pending one, or starts one, and one being edited waits for that. Only what GitHub refuses
 (`github::Failure`) is not tried again by itself: a comment is marked `refused`, with the reason,

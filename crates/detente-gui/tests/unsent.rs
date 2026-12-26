@@ -370,6 +370,8 @@ struct Remote {
     refuses: AtomicBool,
     /// Whether its answers to writes are lost.
     loses: AtomicBool,
+    /// The text of a comment it fails at each time.
+    fails: Mutex<Option<&'static str>>,
     /// Whether `a.rs` was changed since.
     changed: AtomicBool,
     /// Each write it took: the mutation's name and its variables.
@@ -414,15 +416,20 @@ impl Remote {
                 if remote.refuses.load(Ordering::Relaxed) {
                     return Ok(json!({"errors": [{"message": "it is locked"}]}));
                 }
+                if (remote.fails.lock().unwrap()).is_some_and(|text| vars["body"] == text) {
+                    return Err("GitHub answered 502 Bad Gateway: oops".into());
+                }
                 let name = (query.split("(input").next().unwrap())
                     .rsplit([' ', '{'])
                     .next()
                     .unwrap();
-                remote
-                    .took
-                    .lock()
-                    .unwrap()
-                    .push((name.to_owned(), vars.clone()));
+                let threads = {
+                    let mut took = remote.took.lock().unwrap();
+                    took.push((name.to_owned(), vars.clone()));
+                    let thread =
+                        |(name, _): &&(String, Value)| *name == "addPullRequestReviewThread";
+                    took.iter().filter(thread).count()
+                };
                 if remote.loses.load(Ordering::Relaxed) {
                     return Err("GitHub did not answer: timeout: global".into());
                 }
@@ -432,7 +439,8 @@ impl Remote {
                     "viewerCanUpdate": true, "viewerCanDelete": true, "reactionGroups": []});
                 Ok(json!({"data": {
                     "addPullRequestReview": {"pullRequestReview": {"id": "R_1"}},
-                    "addPullRequestReviewThread": {"thread": {"id": "T_2", "path": "a.rs",
+                    "addPullRequestReviewThread": {"thread": {
+                        "id": format!("T_{}", threads + 1), "path": "a.rs",
                         "diffSide": "RIGHT", "line": 2, "startLine": null, "originalLine": 2,
                         "isResolved": false, "isOutdated": false,
                         "comments": {"nodes": [comment]}}},
@@ -452,6 +460,13 @@ impl Remote {
     fn names(&self) -> Vec<String> {
         let took = self.took.lock().unwrap();
         took.iter().map(|(name, _)| name.clone()).collect()
+    }
+
+    /// The texts of the comments it took.
+    fn bodies(&self) -> Vec<String> {
+        let took = self.took.lock().unwrap();
+        let body = |(_, vars): &(String, Value)| vars["body"].as_str().map(str::to_owned);
+        took.iter().filter_map(body).collect()
     }
 }
 
@@ -481,6 +496,17 @@ fn comment_on_line(vcx: &mut VisualTestContext, diff: &Entity<DiffView>, text: &
             diff.open_draft(window, cx).unwrap();
             diff.set_draft_text(text, window, cx);
             diff.post_draft(review, window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+}
+
+/// Comments on the pull request.
+fn comment(vcx: &mut VisualTestContext, diff: &Entity<DiffView>, text: &str) {
+    vcx.update(|window, cx| {
+        diff.update(cx, |diff, cx| {
+            diff.set_comment_text(text, window, cx);
+            diff.post_comment(window, cx).unwrap();
         })
     });
     vcx.run_until_parked();
@@ -702,13 +728,7 @@ fn a_comment_whose_answer_was_lost_is_looked_for_before_it_is_sent_again(cx: &mu
     let remote = Arc::new(Remote::default());
     let (ws, vcx) = start_with(cx, d, &file, &log, remote.client());
     let diff = open_pull(&ws, vcx, d, pull);
-    vcx.update(|window, cx| {
-        diff.update(cx, |diff, cx| {
-            diff.set_comment_text("hm", window, cx);
-            diff.post_comment(window, cx).unwrap();
-        })
-    });
-    vcx.run_until_parked();
+    comment(vcx, &diff, "hm");
     remote.set(true, false);
     remote.loses.store(true, Ordering::Relaxed);
     wait(vcx, 15);
@@ -739,6 +759,93 @@ fn a_comment_whose_answer_was_lost_is_looked_for_before_it_is_sent_again(cx: &mu
     });
     wait(vcx, 1);
     assert!(!file.with_file_name("outbox.json").exists());
+
+    // Another written meanwhile does not wait for that edit.
+    remote.set(false, false);
+    comment(vcx, &diff, "also");
+    remote.set(true, false);
+    wait(vcx, 15);
+    assert_eq!(remote.bodies(), ["hm", "also"]);
+}
+
+#[gpui::test]
+fn a_comment_github_fails_at_does_not_hold_back_the_others(cx: &mut TestAppContext) {
+    let (_state, file, log) = state();
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let pull = listed(d);
+    let remote = Arc::new(Remote::default());
+    let (ws, vcx) = start_with(cx, d, &file, &log, remote.client());
+    let diff = open_pull(&ws, vcx, d, pull);
+    for text in ["one", "two", "three"] {
+        comment(vcx, &diff, text);
+    }
+    *remote.fails.lock().unwrap() = Some("one");
+    remote.set(true, false);
+    // All of GitHub may be failing: no other is tried right after.
+    wait(vcx, 15);
+    assert_eq!(remote.bodies(), [""; 0]);
+    wait(vcx, 1);
+    let left = outbox::load(&file.with_file_name("outbox.json"));
+    let unanswered: Vec<_> = left.iter().map(|w| w.unanswered).collect();
+    assert_eq!(unanswered, [true, false, false]);
+    wait(vcx, 15);
+    assert_eq!(remote.bodies(), ["two", "three"]);
+    *remote.fails.lock().unwrap() = None;
+    wait(vcx, 15);
+    assert_eq!(remote.bodies(), ["two", "three", "one"]);
+}
+
+#[gpui::test]
+fn a_reply_box_stays_on_its_thread_while_others_come_and_go(cx: &mut TestAppContext) {
+    let (_state, file, log) = state();
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let pull = listed(d);
+    let remote = Arc::new(Remote::default());
+    let (ws, vcx) = start_with(cx, d, &file, &log, remote.client());
+    let diff = open_pull(&ws, vcx, d, pull);
+    let threads = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let threads = &diff.read(cx).pull.as_ref().unwrap().threads;
+            threads.iter().map(|t| t.id.clone()).collect::<Vec<_>>()
+        })
+    };
+    let reply = |vcx: &mut VisualTestContext, to: usize, text: &str| {
+        vcx.update(|window, cx| {
+            diff.update(cx, |diff, cx| {
+                diff.open_reply(Some(to), window, cx).unwrap();
+                diff.set_reply_text(text, window, cx);
+            })
+        })
+    };
+    let replying = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).pr.replying);
+
+    comment_on_line(vcx, &diff, "why 2?", false);
+    remote.set(true, false);
+    comment_on_line(vcx, &diff, "or 3?", false);
+    assert_eq!(threads(vcx), ["T_1", "not-sent-1", "T_2"]);
+    reply(vcx, 2, "2");
+    wait(vcx, 15);
+    assert_eq!(threads(vcx), ["T_1", "T_2", "T_3"]);
+    assert_eq!(replying(vcx), Some(1));
+
+    // It closes once its reply is sent, also when one before it went meanwhile.
+    remote.set(false, false);
+    comment_on_line(vcx, &diff, "or 4?", false);
+    remote.set(true, false);
+    comment_on_line(vcx, &diff, "or 5?", false);
+    assert_eq!(threads(vcx), ["T_1", "T_2", "T_3", "not-sent-2", "T_4"]);
+    reply(vcx, 4, "no");
+    vcx.update(|window, cx| {
+        diff.update(cx, |diff, cx| {
+            diff.send_reply(false, window, cx).unwrap();
+            diff.delete_comment("not-sent-2", cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    assert_eq!(threads(vcx), ["T_1", "T_2", "T_3", "T_4"]);
+    assert_eq!(replying(vcx), None);
 }
 
 #[gpui::test]
