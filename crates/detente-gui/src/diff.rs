@@ -93,7 +93,6 @@ pub use pull::PullViewState;
 pub use range::SinceShown;
 pub use review::new_thread;
 pub use stack::{ListStack, OpenStacked, ShowStacked};
-pub(crate) use staging::committing;
 pub use staging::{Discard, StagingState};
 pub use tree::ListRow;
 

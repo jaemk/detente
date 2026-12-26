@@ -1057,7 +1057,7 @@ A fetch or push adds how far it is, from git's progress (`45%, 12 MiB`), also in
 the diff of a pull request that opens. After 5 s a wait adds for how long it has lasted, and has
 a Cancel when it can be ended: a read, which then fails with "cancelled" (a pull request offers
 Try again), or the git command of a push or of merging the base, which says "stopping" until it has. Cancel ends
-the wait it is beside, and no other. Nothing that was sent to GitHub
+the wait it is beside, and no other (`busy::Id`). Nothing that was sent to GitHub
 is given up on, as it may have been done. After 30 s without a sign of progress it says that the
 connection may be down.
 

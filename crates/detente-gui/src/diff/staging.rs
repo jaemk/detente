@@ -68,14 +68,6 @@ impl Discard {
     }
 }
 
-/// What is said while a commit is made.
-const COMMITTING: &str = "Committing...";
-
-/// What is said of the commit being made, once it takes a while.
-pub(crate) fn committing(cx: &App) -> Option<SharedString> {
-    crate::busy::text_of(COMMITTING, cx)
-}
-
 /// What a work tree diff knows of the index, and the commit being written.
 pub struct StagingState {
     /// How much of each changed file is staged.
@@ -106,6 +98,8 @@ pub struct StagingState {
     pub skip_hooks: Option<bool>,
     /// Whether the index or the work tree is being changed, or a commit made.
     pub working: bool,
+    /// The wait for the commit being made.
+    pub committing: Option<crate::busy::Id>,
     /// How many times that was done: what was read of the index before the last is not taken.
     turn: u64,
     /// Files whose box was clicked while it was, and whether to stage them, for once it is done.
@@ -154,6 +148,7 @@ impl StagingState {
             signoff: false,
             skip_hooks: None,
             working: false,
+            committing: None,
             turn: 0,
             waiting: Vec::new(),
             clicked: BTreeMap::new(),
@@ -503,6 +498,7 @@ impl DiffView {
     /// the index again.
     fn worked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.staging.working = false;
+        self.staging.committing = None;
         self.staging.turn += 1;
         let waiting = std::mem::take(&mut self.staging.waiting);
         if waiting.is_empty() {
@@ -790,7 +786,7 @@ impl DiffView {
         cx.notify();
         let (repo, sent) = (self.repo.clone(), message.clone());
         // A hook can take a while: the tests, a formatter. So can a window for a passphrase.
-        let made = crate::busy::transfer(COMMITTING, cx, async move {
+        let (committing, made) = crate::busy::transfer_as("Committing...", cx, async move {
             put(&repo, &again, true).map_err(|error| (error, false))?;
             let was = repo.head_id().filter(|_| how.amend);
             let made = repo.commit_staged(&sent, how).map_err(|error| {
@@ -799,6 +795,7 @@ impl DiffView {
             });
             made.map(|commit| (repo.parent_or_empty(&commit), commit, was))
         });
+        self.staging.committing = Some(committing);
         cx.spawn_in(window, async move |this, cx| {
             let made = made.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -1064,6 +1061,9 @@ impl DiffView {
             n => Some(format!("{n} files conflict")),
         };
         let starts = self.staging.working && !text.trim().is_empty() && why.is_some();
+        // Said once it takes a while.
+        let committing =
+            (self.staging.committing).and_then(|id| Some((id, crate::busy::text_of(id, cx)?)));
         v_flex()
             .debug_selector(|| "commit-box".into())
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
@@ -1162,8 +1162,8 @@ impl DiffView {
                         )
                     })),
             )
-            .child(match committing(cx).filter(|_| self.staging.working) {
-                Some(said) => h_flex()
+            .child(match committing {
+                Some((id, said)) => h_flex()
                     .debug_selector(|| "committing".into())
                     .h_6()
                     .gap_2()
@@ -1171,11 +1171,7 @@ impl DiffView {
                     .text_color(muted)
                     .child(Spinner::new().xsmall().color(muted))
                     .child(div().flex_1().min_w_0().truncate().child(said))
-                    .children(crate::busy::cancel_button(
-                        "commit-cancel",
-                        vec![COMMITTING.into()],
-                        cx,
-                    ))
+                    .children(crate::busy::cancel_button("commit-cancel", id, cx))
                     .into_any_element(),
                 None => Button::new("commit")
                     .primary()

@@ -466,7 +466,7 @@ impl Workspace {
                     Some(far) => format!("{label} {far}"),
                     None => label.clone(),
                 };
-                let cancel = crate::busy::cancel_button("update-cancel", vec![label], cx);
+                let cancel = crate::busy::cancel_labelled("update-cancel", &[label], cx);
                 body.child(versions(release.version)).child(
                     h_flex()
                         .gap_2()

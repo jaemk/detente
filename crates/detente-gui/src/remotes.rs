@@ -166,13 +166,21 @@ impl Workspace {
         };
         let (label, steps) = (what.label(), matches!(what, Sync::StashAndPull(_)));
         let work = async move { what.run(&repo) };
+        let went =
+            |done: &Result<Synced, String>| matches!(done, Ok(Synced::Started(Started::Done(_))));
         let done = match steps {
-            true => crate::busy::steps(label, cx, work),
+            true => crate::busy::steps(label, true, cx, work, went),
             false => crate::busy::transfer(label, cx, work),
         };
         cx.spawn_in(window, async move |this, cx| {
             let done = done.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let late = match &done {
+                Ok(Synced::Started(done)) => crate::branches::late(done),
+                Ok(Synced::Pushed(_)) => None,
+                Err(error) => Some(error.clone()),
+            };
+            let late = crate::branches::told_in_front(late, &shown);
+            let told = this.update_in(cx, |this, window, cx| {
                 this.syncing = false;
                 match done {
                     Ok(Synced::Started(Started::WouldLose)) => {
@@ -210,6 +218,9 @@ impl Workspace {
                     }
                 }
             });
+            if told.is_err() {
+                late(cx);
+            }
         })
         .detach();
         cx.notify();

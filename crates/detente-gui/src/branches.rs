@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use detente_core::branches::{self, Applied, Branch, Deleted, Left, Stash, Switched};
 use detente_core::git::Repo;
 use detente_core::operation::{Operation, Started};
-use gpui::{App, Context, PromptLevel, SharedString, Task, Window};
+use gpui::{App, AsyncApp, Context, PromptLevel, SharedString, Task, Window};
 
 use crate::palette::{Entry, Typed};
 use crate::workspace::Workspace;
@@ -186,6 +186,26 @@ fn ask_reset(
     .detach();
 }
 
+/// What is said of `done` when the window it was begun in is closed: what is left to look at.
+pub(crate) fn late(done: &Started) -> Option<String> {
+    match done {
+        Started::Done(_) => None,
+        Started::StashConflicts(said) => Some(said.clone()),
+        Started::Conflicts => Some("there are conflicts to resolve".into()),
+        Started::WouldLose | Started::Apart { .. } => Some("it was not begun".into()),
+    }
+}
+
+/// Says in the window in front what was `late` to be said of `repo` in the one it was begun in.
+pub(crate) fn told_in_front(late: Option<String>, repo: &Repo) -> impl FnOnce(&AsyncApp) + use<> {
+    let late = late.map(|said| format!("{}: {said}", crate::conflicts::repo_name(repo)));
+    move |cx| {
+        if let Some(late) = late {
+            cx.update(|cx| crate::instance::tell_in_front(late, cx));
+        }
+    }
+}
+
 impl Workspace {
     /// The repository git commands act on: that of the shown view, else the window's.
     pub(crate) fn git_repo(&mut self, cx: &mut Context<Self>) -> Option<Repo> {
@@ -212,23 +232,33 @@ impl Workspace {
             let made = work(&repo);
             (made, repo)
         });
-        self.once_worked(working, window, cx, done)
+        self.once_worked(working, |_| None, window, cx, done)
     }
 
-    /// Does `done` with what `working` made of its repository, or says why it did not.
+    /// Does `done` with what `working` made of its repository, or says why it did not. When this
+    /// window is closed by then, an error is said in another, or what `late` has to say.
     fn once_worked<T: Send + 'static>(
         &mut self,
         working: Task<(Result<T, String>, Repo)>,
+        late: fn(&T) -> Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
         done: impl FnOnce(&mut Self, T, Repo, &mut Window, &mut Context<Self>) + 'static,
     ) {
         cx.spawn_in(window, async move |this, cx| {
             let (made, repo) = working.await;
-            let _ = this.update_in(cx, |this, window, cx| match made {
+            let late = match &made {
+                Ok(made) => late(made),
+                Err(error) => Some(error.clone()),
+            };
+            let late = told_in_front(late, &repo);
+            let told = this.update_in(cx, |this, window, cx| match made {
                 Ok(made) => done(this, made, repo, window, cx),
                 Err(error) => this.tell_failed(error, cx),
             });
+            if told.is_err() {
+                late(cx);
+            }
         })
         .detach();
     }
@@ -793,24 +823,35 @@ impl Workspace {
         let of = rev.clone();
         self.forget_failure();
         let working = match stash {
-            true => crate::busy::steps(label, cx, async move {
-                let start = |repo: &Repo| repo.start_operation(op, &of);
-                (repo.with_changes_aside(op.command(), start), repo)
-            }),
+            true => {
+                let work = async move {
+                    let start = |repo: &Repo| repo.start_operation(op, &of);
+                    (repo.with_changes_aside(op.command(), start), repo)
+                };
+                crate::busy::steps(label, false, cx, work, |(done, _)| {
+                    matches!(done, Ok(Started::Done(_)))
+                })
+            }
             false => crate::busy::spawn(
                 label,
                 cx,
                 async move { (repo.start_operation(op, &of), repo) },
             ),
         };
-        self.once_worked(working, window, cx, move |this, done, repo, window, cx| {
-            if done != Started::WouldLose {
-                return this.started(done, repo, window, cx);
-            }
-            let (title, detail, yes) = stash_first(op.command(), yes);
-            let again = (Choice::StashAndStart(op, rev), repo);
-            this.ask_choice(title, detail, yes, again, window, cx)
-        });
+        self.once_worked(
+            working,
+            late,
+            window,
+            cx,
+            move |this, done, repo, window, cx| {
+                if done != Started::WouldLose {
+                    return this.started(done, repo, window, cx);
+                }
+                let (title, detail, yes) = stash_first(op.command(), yes);
+                let again = (Choice::StashAndStart(op, rev), repo);
+                this.ask_choice(title, detail, yes, again, window, cx)
+            },
+        );
     }
 
     /// Says what starting an operation or a pull came to, or shows the conflicts it stopped for,

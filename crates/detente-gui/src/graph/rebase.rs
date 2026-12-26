@@ -244,15 +244,24 @@ impl GraphView {
         planning.running = true;
         let (repo, plan) = (self.repo.clone(), planning.plan.clone());
         let label = "Rebasing...";
+        let of = repo.clone();
         let rebasing = match stash {
-            true => crate::busy::steps(label, cx, async move {
-                repo.with_changes_aside("rebase", |repo| repo.rebase(&plan))
-            }),
+            true => {
+                let work =
+                    async move { repo.with_changes_aside("rebase", |repo| repo.rebase(&plan)) };
+                let went = |done: &_| matches!(done, Ok(Started::Done(_)));
+                crate::busy::steps(label, false, cx, work, went)
+            }
             false => crate::busy::spawn(label, cx, async move { repo.rebase(&plan) }),
         };
         cx.spawn(async move |this, cx| {
             let done = rebasing.await;
-            let _ = this.update(cx, |this, cx| {
+            let late = match &done {
+                Ok(done) => crate::branches::late(done),
+                Err(error) => Some(error.clone()),
+            };
+            let late = crate::branches::told_in_front(late, &of);
+            let told = this.update(cx, |this, cx| {
                 match done {
                     Ok(Started::WouldLose) => {
                         if let Some(planning) = &mut this.planning {
@@ -274,6 +283,9 @@ impl GraphView {
                 }
                 cx.notify();
             });
+            if told.is_err() {
+                late(cx);
+            }
         })
         .detach();
     }

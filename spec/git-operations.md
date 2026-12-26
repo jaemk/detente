@@ -204,7 +204,10 @@ conflict. When it stops for conflicts, or they conflict with it, they stay in th
 says so. An untracked file that is there by then is left as it is, named, and the rest put back: the stash is
 kept for it. So it is when `rerere` resolved the conflicts. Changes that can not all be taken away, for a folder
 that can not be written, are put back at once and nothing begins. Quitting, or closing the last window, while
-they are set aside asks first (`busy::steps`, `guard.rs`): Quit When Done, Quit Now, or Cancel.
+they are set aside asks first (`busy::steps`, `guard.rs`): Quit When Done, Quit Now, or Cancel. Quit When Done
+asks about unsaved edits and text only then, and does not quit when the changes are not all back, for that to be
+seen. Once its window is closed, with others open, the one in front says what is left to do. Only the fetch of a
+pull can be cancelled.
 
 Interactive rebase (`detente_core::rebase`, `crates/detente-gui/src/graph/rebase.rs`): InteractiveRebase
 (Git menu) lists the commits the branch's upstream does not have (without one, the remote's default

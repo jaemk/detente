@@ -760,12 +760,13 @@ fn the_commit_box_says_that_a_commit_is_being_made(cx: &mut TestAppContext) {
     write(vcx, &diff, "change");
     // As a hook that takes its time.
     let work = vcx.update(|_, cx| {
-        diff.update(cx, |diff, _| diff.staging.working = true);
-        detente_gui::busy::transfer(
-            "Committing...",
-            cx,
-            std::future::pending::<Result<(), String>>(),
-        )
+        let (id, work) =
+            detente_gui::busy::transfer_as("Committing...", cx, std::future::pending::<()>());
+        diff.update(cx, |diff, _| {
+            diff.staging.working = true;
+            diff.staging.committing = Some(id);
+        });
+        work
     });
     for _ in 0..20 {
         vcx.executor()

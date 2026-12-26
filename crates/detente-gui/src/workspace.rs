@@ -5807,10 +5807,10 @@ impl Render for Workspace {
             window.focus(&focus, cx);
         }
         // The commit box says so itself, where the sign would be over it.
-        let commit_said = crate::diff::committing(cx).is_some()
-            && !self.tree.hidden
-            && !self.tree.all_files
-            && (self.active_view().and_then(View::diff)).is_some_and(|d| d.read(cx).stages());
+        let commit_said = (self.active_view().and_then(View::diff))
+            .map(|diff| diff.read(cx))
+            .filter(|diff| diff.stages() && !self.tree.hidden && !self.tree.all_files)
+            .and_then(|diff| diff.staging.committing);
         let mut context = gpui::KeyContext::default();
         context.add(WORKSPACE_CONTEXT);
         if self.updating.is_some() {
@@ -5824,7 +5824,7 @@ impl Render for Workspace {
             .bg(bg)
             .text_color(fg)
             // What is being waited for from GitHub or git, over the views (WORKSP-15).
-            .children(crate::busy::indicator(cx).filter(|_| !commit_said))
+            .children(crate::busy::indicator(commit_said, cx))
             .children(menus)
             .children(bar)
             .children(settings_error)

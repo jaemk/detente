@@ -103,16 +103,12 @@ pub(crate) fn watch(
         .push((handle, guard.clone()));
     window.on_window_should_close(cx, move |window, cx| {
         (guard.leave)(window, cx);
-        let loss = (guard.loss)(cx);
-        if loss.any() {
-            guard.ask(loss, window, cx, close_last);
-        } else if finishing(cx).is_some() {
-            close_last(window, cx);
-        } else {
-            leave_last(cx);
-            return true;
+        if finishing(cx).is_some() || (guard.loss)(cx).any() {
+            close(window, cx);
+            return false;
         }
-        false
+        leave_last(cx);
+        true
     });
 }
 
@@ -129,29 +125,14 @@ fn finishing(cx: &App) -> Option<SharedString> {
     crate::busy::unfinished(cx).filter(|_| cx.windows().len() <= 1)
 }
 
-/// Closes `window`, once what is under way is finished when it is the last one.
-fn close_last(window: &mut Window, cx: &mut App) {
-    let handle = window.window_handle();
-    let close = move |cx: &mut App| {
-        leave_last(cx);
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
-    };
-    match finishing(cx) {
-        Some(doing) => ask_to_finish(&doing, window, cx, close),
-        None => {
-            leave_last(cx);
-            window.remove_window()
-        }
-    }
-}
-
-/// Says that the user's changes are set aside while it is `doing` something, and runs `end`, which
-/// ends the app, once that is done or at once.
+/// Says that the user's changes are set aside while it is `doing` something, and once that came to
+/// what was asked for, or at once, runs `then` with whether that is now. When it came to something
+/// else, the window that shows is where that is said.
 fn ask_to_finish(
     doing: &str,
     window: &mut Window,
     cx: &mut App,
-    end: impl FnOnce(&mut App) + 'static,
+    then: impl FnOnce(bool, &mut App) + 'static,
 ) {
     let detail = format!(
         "{doing} Your changes are in the stash until that is done, and stay there if detente quits \
@@ -163,8 +144,12 @@ fn ask_to_finish(
     cx.spawn(async move |cx| {
         let answer = answer.await;
         cx.update(|cx| match answer {
-            Ok(0) => crate::busy::once_finished(cx, end),
-            Ok(1) => end(cx),
+            Ok(0) => crate::busy::once_finished(cx, |went, cx| {
+                if went {
+                    then(false, cx)
+                }
+            }),
+            Ok(1) => then(true, cx),
             _ => {}
         });
     })
@@ -173,7 +158,18 @@ fn ask_to_finish(
 
 /// Closes `window`, after asking as its close button does.
 pub(crate) fn close(window: &mut Window, cx: &mut App) {
+    close_asking(false, window, cx)
+}
+
+/// [`close`], and `now` when what is under way is not to be waited for.
+fn close_asking(now: bool, window: &mut Window, cx: &mut App) {
     let handle = window.window_handle();
+    // Before what it would lose, which may be more by the time that is done.
+    if let Some(doing) = finishing(cx).filter(|_| !now) {
+        return ask_to_finish(&doing, window, cx, move |now, cx| {
+            let _ = handle.update(cx, |_, window, cx| close_asking(now, window, cx));
+        });
+    }
     let guard = (cx.try_global::<Guards>())
         .and_then(|guards| guards.0.iter().find(|(watched, _)| *watched == handle))
         .map(|(_, guard)| guard.clone());
@@ -181,9 +177,13 @@ pub(crate) fn close(window: &mut Window, cx: &mut App) {
         (guard.leave)(window, cx);
         ((guard.loss)(cx), guard)
     });
+    let end = |window: &mut Window, cx: &mut App| {
+        leave_last(cx);
+        window.remove_window()
+    };
     match asked.filter(|(loss, _)| loss.any()) {
-        Some((loss, guard)) => guard.ask(loss, window, cx, close_last),
-        None => close_last(window, cx),
+        Some((loss, guard)) => guard.ask(loss, window, cx, end),
+        None => end(window, cx),
     }
 }
 
@@ -195,11 +195,31 @@ pub fn quit(cx: &mut App) {
 /// Runs `end`, which quits, after asking as [`quit`] does. The check waits for the action that
 /// called it to finish, which still holds its window.
 pub fn quit_then(cx: &mut App, end: impl Fn(&mut App) + 'static) {
-    cx.defer(|cx| quit_asking(Vec::new(), Rc::new(end), cx));
+    cx.defer(|cx| quit_asking(false, Rc::new(end), cx));
+}
+
+/// Runs `end` once what is under way is finished, unless that is not to be waited for as it is to
+/// be `now`, after asking about each window with work to lose.
+fn quit_asking(now: bool, end: Rc<dyn Fn(&mut App)>, cx: &mut App) {
+    // Before what would be lost, which may be more by the time that is done.
+    let Some(doing) = crate::busy::unfinished(cx).filter(|_| !now) else {
+        return ask_each(Vec::new(), end, cx);
+    };
+    let then = move |now: bool, cx: &mut App| quit_asking(now, end, cx);
+    match cx.active_window().or_else(|| cx.windows().first().copied()) {
+        Some(window) => {
+            let _ = window.update(cx, |_, window, cx| ask_to_finish(&doing, window, cx, then));
+        }
+        None => crate::busy::once_finished(cx, |went, cx| {
+            if went {
+                then(false, cx)
+            }
+        }),
+    }
 }
 
 /// Runs `end`, after asking about the next window with work to lose that is not in `done`.
-fn quit_asking(mut done: Vec<AnyWindowHandle>, end: Rc<dyn Fn(&mut App)>, cx: &mut App) {
+fn ask_each(mut done: Vec<AnyWindowHandle>, end: Rc<dyn Fn(&mut App)>, cx: &mut App) {
     let open = cx.windows();
     let guards = cx
         .try_global::<Guards>()
@@ -213,6 +233,10 @@ fn quit_asking(mut done: Vec<AnyWindowHandle>, end: Rc<dyn Fn(&mut App)>, cx: &m
             let loss = (guard.loss)(cx);
             loss.any().then_some((handle, guard, loss))
         });
+    let finish = |end: Rc<dyn Fn(&mut App)>, cx: &mut App| {
+        crate::unsent::settled(cx);
+        end(cx)
+    };
     let Some((handle, guard, loss)) = next else {
         return finish(end, cx);
     };
@@ -221,28 +245,11 @@ fn quit_asking(mut done: Vec<AnyWindowHandle>, end: Rc<dyn Fn(&mut App)>, cx: &m
         window.activate_window();
         guard.ask(loss, window, cx, move |_, cx| {
             done.push(handle);
-            cx.defer(|cx| quit_asking(done, then, cx));
+            cx.defer(|cx| ask_each(done, then, cx));
         });
     });
     if asked.is_err() {
-        end(cx);
-    }
-}
-
-/// Runs `end` once what is under way is finished, or at once when told to.
-fn finish(end: Rc<dyn Fn(&mut App)>, cx: &mut App) {
-    let end = move |cx: &mut App| {
-        crate::unsent::settled(cx);
-        end(cx)
-    };
-    let Some(doing) = crate::busy::unfinished(cx) else {
-        return end(cx);
-    };
-    match cx.active_window().or_else(|| cx.windows().first().copied()) {
-        Some(window) => {
-            let _ = window.update(cx, |_, window, cx| ask_to_finish(&doing, window, cx, end));
-        }
-        None => crate::busy::once_finished(cx, end),
+        finish(end, cx);
     }
 }
 
