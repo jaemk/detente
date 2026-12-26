@@ -899,7 +899,8 @@ deployment with a comment, let a run of a contributor new to the repository star
 and start all of it, its failed jobs, or one job again. Those that start or stop a run are left out
 for a user without write access (`Client::can_write`), and shown when that could not be read. Rejecting, approving a deployment, and
 cancelling ask first. While the run goes on or waits, or could not be read yet, the shown tab of the
-focused app reads it again every 12 s, and sooner after it was acted on. A log read once the user went
+focused app reads it again every 12 s, and sooner after it was acted on. What was done to it last is said
+over its jobs until it has ended since. A log read once the user went
 to another tab opens behind it.
 
 ListRuns lists the repository's latest runs in the pull request list's place: all, those that wait
