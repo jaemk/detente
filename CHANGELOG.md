@@ -225,6 +225,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Comments in the light theme are gray, as in the dark one. They were a brighter blue than the code.
 - The tabs of all issues and all pull requests say "No open issues", or that none matches, in place of
   "0 results".
+- On macOS, where Option types characters, the keys that took them in files and boxes have others:
+  `cmd-alt-1` to `cmd-alt-9` choose an answer, `cmd-alt-]` and `cmd-alt-[` step through the activity,
+  `cmd-alt-z` wraps lines, `cmd-ctrl-h` and `cmd-ctrl-shift-h` highlight and note lines, and `cmd-ctrl-g`
+  goes to the agent.
 
 ### Fixed
 
@@ -354,6 +358,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Rename Symbol and code actions put their edits in the wrong places of a file left with unsaved edits, and
   wrote over one with unsaved edits in another tab. The first gets them where they belong, and the second
   is named, with nothing changed. A code action is not made once the files changed after it was listed.
+- Characters typed with Option on macOS (`[`, `]`, `|`, `{`, and `}` on German, French, Spanish, and Nordic
+  layouts, Polish letters) were taken as keys in files and in a diff's comment boxes, where a letter could
+  also stage lines or mark a change read. A diff's `alt` keys work while no box in it has the focus.
 
 ## [0.16.0] - 2026-12-24
 

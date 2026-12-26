@@ -12,6 +12,13 @@ use detente_gui::instance::{Instance, WorkspaceWindow};
 use detente_gui::workspace::SideTab;
 use gpui::{SystemNotificationResponse, TestAppContext, VisualTestContext};
 
+/// What chooses an option of the question with its number.
+const CHOOSE: &str = if cfg!(target_os = "macos") {
+    "cmd-alt"
+} else {
+    "alt"
+};
+
 fn git(dir: &Path, args: &[&str]) {
     let ok = Std::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
@@ -521,7 +528,7 @@ fn questions_are_answered_with_keys(cx: &mut TestAppContext) {
 
     // The text box has the focus; the keys work from it.
     vcx.simulate_input("why");
-    vcx.simulate_keystrokes("alt-3 alt-1 alt-9");
+    vcx.simulate_keystrokes(&format!("{CHOOSE}-3 {CHOOSE}-1 {CHOOSE}-9"));
     let enter = format!("{}-enter", detente_gui::SECONDARY);
     vcx.simulate_keystrokes(&enter);
     assert_eq!(
@@ -540,7 +547,7 @@ fn questions_are_answered_with_keys(cx: &mut TestAppContext) {
 
     vcx.simulate_keystrokes(&enter);
     assert_eq!(answer(vcx, 2), Ok(Answer::Pending), "nothing chosen yet");
-    vcx.simulate_keystrokes("alt-2");
+    vcx.simulate_keystrokes(&format!("{CHOOSE}-2"));
     vcx.simulate_keystrokes(&enter);
     assert_eq!(
         answer(vcx, 2),
@@ -624,7 +631,7 @@ fn open_questions_are_stepped_through(cx: &mut TestAppContext) {
     assert_eq!(shown(vcx), Some(2), "a new one does not change it");
 
     // The keys act on the one shown.
-    vcx.simulate_keystrokes("alt-2");
+    vcx.simulate_keystrokes(&format!("{CHOOSE}-2"));
     vcx.simulate_keystrokes(&format!("{}-enter", detente_gui::SECONDARY));
     vcx.run_until_parked();
     assert!(matches!(answer(vcx, 2), Ok(Answer::Answered { .. })));
@@ -661,7 +668,7 @@ fn a_question_cancelled_while_typing_its_answer_leaves_the_keys_working(cx: &mut
     // The first question's text box has the focus when the agent cancels it.
     vcx.simulate_input("half");
     run(vcx, Command::CancelQuestion { question: 1 }).unwrap();
-    vcx.simulate_keystrokes("alt-2");
+    vcx.simulate_keystrokes(&format!("{CHOOSE}-2"));
     vcx.simulate_keystrokes(&format!("{}-enter", detente_gui::SECONDARY));
     assert_eq!(
         answer(vcx, 2),

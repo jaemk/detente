@@ -33,6 +33,25 @@ fn the_key_page_is_current(cx: &mut TestAppContext) {
     );
 }
 
+/// Option with another key types a character on macOS, others on each layout.
+#[test]
+fn no_box_loses_what_option_types() {
+    // Where nothing is typed.
+    let quiet = ["DiffRows", "Conflicts"];
+    for binding in detente_gui::key_bindings_for(true) {
+        let pressed = binding.keystrokes()[0].inner();
+        let held = pressed.modifiers;
+        let types = held.alt && !held.platform && !held.control && pressed.key.chars().count() == 1;
+        let context = binding.predicate().map(|p| p.to_string());
+        assert!(
+            !types || context.is_some_and(|context| quiet.contains(&context.as_str())),
+            "{} takes {}",
+            binding.action().name(),
+            pressed.unparse(gpui::OperatingSystem::Mac)
+        );
+    }
+}
+
 #[test]
 fn bindings_pair_up_across_platforms() {
     let rows = detente_gui::keys::reference();

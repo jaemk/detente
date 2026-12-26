@@ -3769,6 +3769,38 @@ fn suggested_changes_quote_the_new_lines(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_comment_box_takes_the_characters_typed_with_alt(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull(&base_tip, &head, "Fix")),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+
+    vcx.simulate_keystrokes("shift-down alt-c");
+    // As Option types them on macOS, with a Polish and a German layout.
+    vcx.simulate_keystrokes("alt-a->ą alt-c->ć alt-s->ś alt-x->ź alt-5->[ alt-6->]");
+    vcx.run_until_parked();
+    diff.read_with(vcx, |d, cx| {
+        assert_eq!(d.draft_text(cx), "ąćśź[]");
+        assert_eq!(d.drafting, Some(0..2));
+        assert!(!d.split && !d.all_files());
+    });
+}
+
+#[gpui::test]
 fn a_review_github_would_refuse_is_not_sent_and_secondary_enter_comments(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
