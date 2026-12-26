@@ -348,6 +348,17 @@ impl Repo {
     /// Sets the work tree's changes aside, the staged ones and the untracked files too, as
     /// `message` when it says something.
     pub fn stash(&self, message: &str) -> Result<String, String> {
+        self.set_aside(message)
+            .map(|_| "stashed the changes".into())
+    }
+
+    /// [`Self::stash`], returning the stash's commit.
+    pub(crate) fn set_aside(&self, message: &str) -> Result<String, String> {
+        // git says nothing of why.
+        if self.head_id().is_none() {
+            let why = "a stash is made on a commit, and there is none yet";
+            return Err(format!("could not stash: {why}"));
+        }
         let before = self.stash_tip();
         let mut args = vec!["stash", "push", "--quiet", "--include-untracked"];
         let message = message.trim();
@@ -356,10 +367,10 @@ impl Repo {
         }
         self.git(&args)
             .map_err(|e| format!("could not stash: {}", plain(e)))?;
-        match self.stash_tip() == before {
-            true => Err("there is nothing to stash".into()),
-            false => Ok("stashed the changes".into()),
-        }
+        let made = self
+            .stash_tip()
+            .filter(|made| before.as_ref() != Some(made));
+        made.ok_or_else(|| "there is nothing to stash".into())
     }
 
     fn stash_tip(&self) -> Option<String> {
@@ -368,11 +379,20 @@ impl Repo {
     }
 
     /// Makes the changes of stash `oid` in the work tree again, and with `drop` then drops it.
-    /// git applies none while files are unmerged.
+    /// git applies none while files are unmerged, and of one whose untracked files are there
+    /// already all but those.
     pub fn apply_stash(&self, oid: &str, drop: bool) -> Result<Applied, String> {
         let failed = |why: &str| Err(format!("could not apply the stash: {why}"));
         if self.has_unmerged() {
             return failed("there are conflicts to resolve first");
+        }
+        if let [first, rest @ ..] = &*self.there_again(oid)? {
+            let (these, them) = match rest.len() {
+                0 => (first.clone(), "it"),
+                n => (format!("{first} and {n} more"), "them"),
+            };
+            let why = format!("its untracked {these} would be written over: move or delete {them}");
+            return failed(&why);
         }
         if let Err(error) = self.git(&["stash", "apply", "--quiet", oid]) {
             return match self.has_unmerged() {
@@ -387,6 +407,21 @@ impl Repo {
             true => "applied the stash and dropped it".into(),
             false => "applied the stash".into(),
         }))
+    }
+
+    /// The untracked files stash `oid` has that are in the work tree again.
+    fn there_again(&self, oid: &str) -> Result<Vec<String>, String> {
+        let untracked = format!("{oid}^3");
+        if !self.has_commit(&untracked) {
+            return Ok(Vec::new());
+        }
+        let args = ["ls-tree", "-r", "-z", "--name-only", "--full-tree"];
+        let out = self.git(&[&args[..], &[&untracked]].concat());
+        let out = text(out.map_err(plain)?);
+        let there = |path: &&str| self.root().join(path).symlink_metadata().is_ok();
+        Ok((out.split_terminator('\0').filter(there))
+            .map(str::to_owned)
+            .collect())
     }
 
     /// Drops stash `oid`.
@@ -619,6 +654,40 @@ mod tests {
         let refused = "could not apply the stash: there are conflicts to resolve first";
         assert_eq!(repo.apply_stash(&all[1].oid, true), Err(refused.into()));
         assert_eq!(repo.stashes().unwrap().len(), 2, "both are kept");
+    }
+
+    #[test]
+    fn a_stash_is_not_applied_in_part() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        std::fs::write(d.join("a"), "mine\n").unwrap();
+        for name in ["new", "other"] {
+            std::fs::write(d.join(name), "n\n").unwrap();
+        }
+        repo.stash("").unwrap();
+        let stash = repo.stashes().unwrap().remove(0).oid;
+        let refused = || repo.apply_stash(&stash, true).unwrap_err();
+        std::fs::write(d.join("other"), "again\n").unwrap();
+        let one = "its untracked other would be written over: move or delete it";
+        assert!(refused().ends_with(one), "{}", refused());
+        std::fs::write(d.join("new"), "again\n").unwrap();
+        assert!(refused().contains("untracked new and 1 more would"));
+        assert_eq!(git(d, &["status", "--porcelain"]), "?? new\n?? other");
+        for name in ["new", "other"] {
+            std::fs::remove_file(d.join(name)).unwrap();
+        }
+        assert!(matches!(
+            repo.apply_stash(&stash, true),
+            Ok(Applied::Done(_))
+        ));
+        assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "mine\n");
+
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q"]);
+        std::fs::write(dir.path().join("a"), "one\n").unwrap();
+        let empty = Repo::discover(dir.path()).unwrap();
+        let why = "a stash is made on a commit, and there is none yet";
+        assert_eq!(empty.stash(""), Err(format!("could not stash: {why}")));
     }
 
     #[test]

@@ -431,6 +431,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Amend started from a message with what git says of the last commit's signature in it, with git's
   `log.showSignature` on.
 - `get_review` left out the pending review's comments on removed lines, and all but the first reply in a thread.
+- Applying a stash with an untracked file that is there again is refused, naming the file. Git applied the
+  rest of it, and detente said that it could not be applied. Stashing before the first commit says why it
+  can not be done.
 - Applying a stash while files have conflicts, when git applies nothing, showed those conflicts as if they were
   the stash's. It is refused, saying so.
 - Continue and Mark resolved in the conflict view held up the window while git staged the files, longer the more
