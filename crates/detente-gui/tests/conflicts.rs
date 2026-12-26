@@ -2213,6 +2213,16 @@ fn a_side_kept_of_a_non_text_conflict_can_be_undone_in_place(cx: &mut TestAppCon
     });
     assert!(cx.debug_bounds("conflict-kept-0").is_none());
 
+    // What was made of the file since is not undone with it.
+    view.update(cx, |v, _| v.keep_side(0, Keep::Ours)).unwrap();
+    std::fs::write(d.join("f"), "edited\n").unwrap();
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(status(&view, cx), "f changed since: undo that first");
+    assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "edited\n");
+    std::fs::write(d.join("f"), "topic\n").unwrap();
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(status(&view, cx), "put f back as it was");
+
     // Deleting one, then taking it back, puts the file's absence back too.
     view.update(cx, |v, _| v.keep_side(1, Keep::Theirs))
         .unwrap();
@@ -2767,6 +2777,51 @@ fn merge_aborts_after_asking(cx: &mut TestAppContext) {
     assert_eq!(status(&view, cx), "merge aborted");
     view.read_with(cx, |v, _| assert_eq!(v.operation, None));
     assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "main\n");
+}
+
+#[gpui::test]
+fn the_toolbar_keeps_still_under_a_question_and_a_message(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    let places = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        ["continue", "abort"].map(|id| cx.debug_bounds(id))
+    };
+    let at_rest = places(cx);
+    assert!(at_rest[0].is_some() && at_rest[1].is_some(), "{at_rest:?}");
+
+    cx.dispatch_action(AbortOperation);
+    assert!(cx.debug_bounds("confirm-abort").is_some());
+    assert_eq!(places(cx), at_rest, "the question moved a button");
+    let question = cx.debug_bounds("confirm-abort").unwrap();
+    let toolbar = at_rest[1].unwrap();
+    assert!(
+        question.origin.y > toolbar.origin.y,
+        "it is under the toolbar"
+    );
+    click_not_yet(cx);
+
+    cx.simulate_keystrokes("alt-right alt-right");
+    cx.dispatch_action(ContinueOperation);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("commit-message").is_some());
+    assert_eq!(places(cx), at_rest, "the message box moved a button");
+    let message = cx.debug_bounds("commit-message").unwrap();
+    assert!(
+        message.origin.y > toolbar.origin.y,
+        "it is under the toolbar"
+    );
+    view.read_with(cx, |v, _| assert!(v.message.is_some()));
+}
+
+fn click_not_yet(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    if let Some(bounds) = cx.debug_bounds("not-yet") {
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    }
 }
 
 #[gpui::test]
@@ -3373,6 +3428,83 @@ fn agents_leave_the_conflict_a_busy_user_is_at(cx: &mut TestAppContext) {
     assert!(refused.starts_with("g was edited by hand"), "{refused}");
     run_busy(cx, mark()).unwrap();
     assert_eq!(std::fs::read_to_string(d.join("g")).unwrap(), "topic\n");
+}
+
+#[gpui::test]
+fn a_narrow_view_leaves_the_code_the_room_of_what_settled_a_result(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    view.update(cx, |v, cx| {
+        v.magic_wand();
+        cx.notify();
+    });
+    let labels = |cx: &mut VisualTestContext, width: f32| {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(700.)));
+        cx.run_until_parked();
+        [
+            "settled-0",
+            "settled-1",
+            "settled-2",
+            "settled-3",
+            "settled-4",
+        ]
+        .into_iter()
+        .filter(|id| cx.debug_bounds(id).is_some())
+        .count()
+    };
+    assert!(labels(cx, 1400.) > 0, "a wide view has them");
+    assert_eq!(labels(cx, 720.), 0, "a narrow one does not");
+}
+
+#[gpui::test]
+fn the_file_list_is_dragged_wider_and_the_width_is_kept(cx: &mut TestAppContext) {
+    let state = tempfile::tempdir().unwrap();
+    let file = state.path().join("layout.json");
+    cx.update(|cx| {
+        detente_gui::init(cx);
+        detente_gui::layout::init_at(file.clone(), cx);
+    });
+    let (view, cx) = open(cx, session(), None);
+    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(700.)));
+    cx.run_until_parked();
+    let width = |cx: &mut VisualTestContext| cx.debug_bounds("conflict-files").unwrap().size.width;
+    let before = width(cx);
+    let edge = cx.debug_bounds("conflict-files-resize").unwrap().center();
+    let to = gpui::point(edge.x + gpui::px(120.), edge.y);
+    cx.simulate_mouse_down(edge, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        gpui::point(edge.x + gpui::px(60.), edge.y),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_mouse_move(to, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_up(to, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+    let after = width(cx);
+    assert!(after > before + gpui::px(100.), "{before:?} to {after:?}");
+    view.read_with(cx, |v, _| assert_eq!(v.list_width, Some(f32::from(after))));
+    cx.update(|_, cx| {
+        assert_eq!(
+            detente_gui::layout::conflicts_width(cx),
+            Some(f32::from(after))
+        )
+    });
+
+    // Dragged back past the least, it stops there.
+    let edge = cx.debug_bounds("conflict-files-resize").unwrap().center();
+    cx.simulate_mouse_down(edge, gpui::MouseButton::Left, gpui::Modifiers::none());
+    let far = gpui::point(gpui::px(0.), edge.y);
+    cx.simulate_mouse_move(
+        gpui::point(edge.x - gpui::px(60.), edge.y),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_mouse_move(far, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_up(far, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(width(cx), gpui::px(120.));
+
+    // What a view opened later starts at.
+    cx.update(|_, cx| assert_eq!(detente_gui::layout::conflicts_width(cx), Some(120.)));
 }
 
 #[gpui::test]

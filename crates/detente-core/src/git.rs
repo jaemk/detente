@@ -856,8 +856,8 @@ impl Repo {
         }
     }
 
-    /// Reads unmerged `path` as it is, its index entries and its file in the work tree or that it
-    /// has none, for [`Self::restore_unmerged`] to put back after [`Self::keep`].
+    /// Reads `path` as it is, its index entries and its file in the work tree or that it has none,
+    /// for [`Self::restore_unmerged`] to put back after [`Self::keep`].
     pub fn read_unmerged(&self, path: &Path) -> Result<Unmerged, Error> {
         let entries = self.entries(&path.to_string_lossy())?;
         let at = self.root.join(path);
