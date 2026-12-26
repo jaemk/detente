@@ -1442,6 +1442,33 @@ fn text_is_found_across_the_columns(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn vim_s_capital_n_goes_back_through_a_search(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, long_file(), None);
+    cx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    cx.run_until_parked();
+    // With no search, it goes on through the conflicts as it does without vim.
+    cx.simulate_keystrokes("shift-n");
+    view.read_with(cx, |v, _| assert_eq!(v.cursor, at(0, 2)));
+    cx.simulate_keystrokes("shift-p");
+    view.read_with(cx, |v, _| assert_eq!(v.cursor, at(0, 0)));
+
+    cx.simulate_keystrokes("/");
+    cx.simulate_input("needle");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    let place = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.find_place(cx));
+    assert_eq!(place(cx), "1 of 3");
+    cx.simulate_keystrokes("n n");
+    assert_eq!(place(cx), "3 of 3");
+    cx.simulate_keystrokes("shift-n");
+    assert_eq!(place(cx), "2 of 3");
+    view.read_with(cx, |v, _| assert_eq!(v.cursor, at(0, 0)));
+}
+
+#[gpui::test]
 fn a_match_in_collapsed_text_is_shown(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, long_file(), None);
     // The match, after the first lines, the count of those hidden, and the lines before it.

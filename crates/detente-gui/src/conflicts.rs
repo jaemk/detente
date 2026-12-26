@@ -2346,9 +2346,12 @@ impl Render for ConflictView {
                         .flex_1()
                         .min_h_0()
                         .when(!typing, |d| {
-                            d.key_context(match crate::settings::settings(cx).vim {
-                                true => concat!("Conflicts", " ", "VimConflicts"),
-                                false => crate::CONFLICTS_CONTEXT,
+                            // Once there is a search, vim's `N` goes back through it.
+                            let searching = self.find.searching(cx);
+                            d.key_context(match (crate::settings::settings(cx).vim, searching) {
+                                (true, true) => "Conflicts VimConflicts Searching",
+                                (true, false) => concat!("Conflicts", " ", "VimConflicts"),
+                                (false, _) => crate::CONFLICTS_CONTEXT,
                             })
                         })
                         .track_focus(&self.focus)

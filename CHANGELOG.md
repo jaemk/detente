@@ -711,6 +711,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The conflict view names the sides of a stash (`your stash: MESSAGE`), a rebase (`onto main`, `your
   commit 2 of 4: subject`), and a pull (`origin/main`). Ours was a commit of your own at a later stop of a
   rebase, and theirs the commit pulled. A name cut short has a tooltip.
+- With vim mode, `N` in the conflict view goes back through a search, as `n` goes on. Without a search it
+  goes to the next conflict, settled ones too, as before.
 - Closing a window or a tab over settled conflicts that are not written says how many there are in each
   file (`3 settled conflicts in price.rs are not written.`). It asked to discard "text not sent".
 - A conflict tab whose operation was continued, skipped, aborted, or ended outside the view says how in the
