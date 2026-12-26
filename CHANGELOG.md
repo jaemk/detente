@@ -453,6 +453,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Conflicts are the ones git has where a side deleted or added lines next to others like them, such as paragraphs
+  between blank lines. Part of the other side's deletion was applied outside the conflict without a question, so
+  taking Ours could lose lines of ours.
+- A conflicted file is no longer called edited by hand when git paired its lines another way, or was told not to
+  merge it (`-merge` or `binary` in `.gitattributes`).
 - Merge, Rebase, Cherry-Pick, and Revert in the commit graph's menu, and an interactive rebase, are refused
   once another branch is checked out than when you chose them. They were done to that one.
 - Deleting a branch asks again when it got more commits than the question told of.

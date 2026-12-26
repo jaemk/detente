@@ -840,6 +840,36 @@ impl Repo {
         })
     }
 
+    /// What git itself has in the work tree for unmerged `path`, a text file with all three
+    /// versions, as each of its ways to compare lines gives it. One it is told not to merge
+    /// (`-merge`, `binary`, or `merge=binary` in `.gitattributes`) is left as ours. None from a
+    /// git before 2.44, whose `merge-file` takes no objects.
+    pub(crate) fn merged_by_git(&self, path: &Path) -> Result<Vec<String>, Error> {
+        let shown = path.to_string_lossy();
+        let stage = |n: u8| format!(":{n}:{shown}");
+        let (base, ours, theirs) = (stage(1), stage(2), stage(3));
+        let out = self.git(&["check-attr", "-z", "merge", "--", &shown])?;
+        // `PATH NUL merge NUL VALUE NUL`
+        let value = out.split(|b| *b == 0).nth(2).unwrap_or_default();
+        if matches!(value, b"unset" | b"binary") {
+            let ours = self.git(&["show", &ours])?;
+            return Ok(String::from_utf8(ours).into_iter().collect());
+        }
+        // A merge takes `histogram`, or what `diff.algorithm` says.
+        let merges = ["histogram", "myers", "patience"].map(|algorithm| {
+            let algorithm = format!("--diff-algorithm={algorithm}");
+            let merge = ["merge-file", "-p", "--object-id", &algorithm];
+            let args: Vec<&str> = (merge.into_iter())
+                .chain([&*ours, &base, &theirs])
+                .collect();
+            let out = quiet(&self.root, &args, None).ok()?;
+            // It exits with the number of conflicts, up to 127.
+            let merged = out.status.code().is_some_and(|code| code < 128);
+            String::from_utf8(out.stdout).ok().filter(|_| merged)
+        });
+        Ok(merges.into_iter().flatten().collect())
+    }
+
     /// Resolves unmerged `path` with one side's version as it is (CONFLI-7): its file, link,
     /// or submodule commit, written to the work tree and staged; or, when that side has none,
     /// no file. Returns whether the side had one.

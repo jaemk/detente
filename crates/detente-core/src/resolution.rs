@@ -383,7 +383,12 @@ impl FileResolution {
         };
         let merged = (side(Region::ours, true), side(Region::theirs, true));
         let versions = (side(Region::ours, false), side(Region::theirs, false));
-        Ok(sides != merged && sides != versions)
+        if sides == merged || sides == versions {
+            return Ok(false);
+        }
+        // Git may have paired the lines of the versions another way.
+        let by_git = repo.merged_by_git(&self.path)?;
+        Ok(!(by_git.iter()).any(|written| sides_of(&lf(written)).as_ref() == Some(&sides)))
     }
 
     /// `result`, in the line endings the work tree's copy of the file has: git writes CRLF there

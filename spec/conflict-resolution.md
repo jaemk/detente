@@ -59,7 +59,9 @@ parent of the commit replayed).
 `Merge::lines(base, ours, theirs)` merges the three index stages by lines. A region only one
 side changed takes that side; a region both sides changed identically takes the change; a
 region both changed differently is a conflict. Changes from different sides that touch (no
-unchanged line between them) are one region, as in git.
+unchanged line between them) are one region, as in git. A run of deleted or added lines that could
+as well be some lines higher or lower is where git has it, and runs that meet that way are one (test
+`random_texts_merge_as_git_merges_them` compares with `git merge-file`).
 
 Text both sides added in one place, such as a whole file, has nothing in the base to compare with.
 It is split as `git merge-file` splits it: lines both have are taken, and each place they differ is
