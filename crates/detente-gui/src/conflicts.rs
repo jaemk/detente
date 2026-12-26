@@ -57,6 +57,20 @@ pub enum Step {
     Abort,
 }
 
+/// The file list's edge, being dragged to resize it.
+#[derive(Clone)]
+struct DraggedList;
+
+impl gpui::Render for DraggedList {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// The least and most room the file list is given, the most leaving the columns `COLUMNS`.
+const LIST_LEAST: f32 = 120.;
+const COLUMNS: f32 = 320.;
+
 /// What runs when asked for twice in a row, as resolutions are lost with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Asked {
@@ -196,6 +210,8 @@ pub struct ConflictView {
     pub rows_built: usize,
     /// Whether the view was last drawn narrower than [`NARROW`].
     narrow: bool,
+    /// The file list's width, once dragged to one.
+    pub list_width: Option<f32>,
     /// The open result editor.
     pub editing: Option<ResultEdit>,
     /// What each choice made changed, the latest last.
@@ -249,7 +265,7 @@ enum Undo {
     Regions(usize, Vec<Region>),
     /// A side kept of a file that is not a text merge: the row stays in its place, marked
     /// settled, until this is taken back or the list is read again.
-    Kept(KeptSide),
+    Kept(Box<KeptSide>),
 }
 
 /// A file that is not a text merge, resolved with one side's version or deletion.
@@ -261,8 +277,9 @@ struct KeptSide {
     /// Which side was kept, and whether its file was kept rather than deleted.
     side: Keep,
     kept: bool,
-    /// What the index and the work tree held before.
+    /// What the index and the work tree held before, and once the side was kept.
     before: git::Unmerged,
+    after: git::Unmerged,
 }
 
 /// The result editor open on a conflict, or on a whole file.
@@ -327,6 +344,7 @@ impl ConflictView {
             starts: vec![0],
             rows_built: 0,
             narrow: false,
+            list_width: crate::layout::conflicts_width(cx),
             editing: None,
             undo: Vec::new(),
             by_agent: HashMap::new(),
@@ -604,7 +622,18 @@ impl ConflictView {
                 let Some(repo) = &self.repo else {
                     return;
                 };
-                if let Err(error) = repo.restore_unmerged(&kept.before) {
+                // What was made of the file since is not undone with it.
+                let refused = match repo.read_unmerged(&kept.path) {
+                    Ok(now) if now == kept.after => repo.restore_unmerged(&kept.before).err(),
+                    Ok(_) => {
+                        self.status =
+                            format!("{} changed since: undo that first", kept.path.display());
+                        self.undo.push(Undo::Kept(kept));
+                        return;
+                    }
+                    Err(error) => Some(error),
+                };
+                if let Some(error) = refused {
                     self.status = error.to_string();
                     self.undo.push(Undo::Kept(kept));
                     return;
@@ -622,7 +651,7 @@ impl ConflictView {
     /// The files kept a side of that are shown settled, by the place of their rows.
     fn kept_rows(&self) -> impl Iterator<Item = &KeptSide> {
         self.undo.iter().filter_map(|u| match u {
-            Undo::Kept(kept) => Some(kept),
+            Undo::Kept(kept) => Some(&**kept),
             _ => None,
         })
     }
@@ -986,42 +1015,76 @@ impl ConflictView {
         self.status = self.summary();
     }
 
-    /// `ask`, or while the view asks before running `action`, "Confirm: `what`" and Not yet.
-    fn asking(
-        &self,
-        ask: Button,
-        asked: bool,
-        (id, what): (&'static str, &'static str),
-        action: Box<dyn gpui::Action>,
-        cx: &Context<Self>,
-    ) -> gpui::AnyElement {
-        if !asked {
-            return ask.into_any_element();
+    /// `ask`, shown selected while the view asks before running its action. The question is
+    /// under the toolbar ([`Self::question`]), so that no button moves.
+    fn asking(&self, ask: Button, asked: bool) -> gpui::AnyElement {
+        ask.selected(asked).into_any_element()
+    }
+
+    /// What the view asks to be confirmed, by the button that confirms it, what it does, and
+    /// the action it runs.
+    fn asked(&self) -> Option<(&'static str, &'static str, Box<dyn gpui::Action>)> {
+        if self.overwrite == Some(self.file) {
+            return Some((
+                "confirm-overwrite",
+                "overwrite the edits",
+                Box::new(MarkResolved),
+            ));
         }
-        h_flex()
-            .gap_1()
-            .child(
-                Button::new(id)
-                    .danger()
-                    .small()
-                    .label(format!("Confirm: {what}"))
-                    .debug_selector(move || id.into())
-                    .on_click(move |_, window, cx| {
-                        window.dispatch_action(action.boxed_clone(), cx);
-                    }),
-            )
-            .child(
-                Button::new((id, 1usize))
-                    .ghost()
-                    .small()
-                    .label("Not yet")
-                    .debug_selector(|| "not-yet".into())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.not_yet();
-                        cx.notify();
-                    })),
-            )
-            .into_any_element()
+        if self.markers == Some(self.file) {
+            return Some((
+                "confirm-marker",
+                "save with the marker",
+                Box::new(MarkResolved),
+            ));
+        }
+        match self.confirming? {
+            Asked::TakeStashOut => Some((
+                "confirm-stash-out",
+                "take the stash out",
+                Box::new(TakeStashOut),
+            )),
+            Asked::Step(Step::Skip) => {
+                Some(("confirm-skip", "skip the commit", Box::new(SkipOperation)))
+            }
+            Asked::Step(Step::Abort) => Some(("confirm-abort", "abort", Box::new(AbortOperation))),
+            Asked::Step(Step::Continue) => None,
+        }
+    }
+
+    /// The question under the toolbar: "Confirm: `what`" and Not yet.
+    fn question(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let (id, what, action) = self.asked()?;
+        let border = cx.theme().border;
+        Some(
+            h_flex()
+                .gap_1()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(border)
+                .child(
+                    Button::new(id)
+                        .danger()
+                        .small()
+                        .label(format!("Confirm: {what}"))
+                        .debug_selector(move || id.into())
+                        .on_click(move |_, window, cx| {
+                            window.dispatch_action(action.boxed_clone(), cx);
+                        }),
+                )
+                .child(
+                    Button::new((id, 1usize))
+                        .ghost()
+                        .small()
+                        .label("Not yet")
+                        .debug_selector(|| "not-yet".into())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.not_yet();
+                            cx.notify();
+                        })),
+                ),
+        )
     }
 
     /// Resolves non-text conflict `i` (of the session's `other`) with one side's version as it
@@ -1040,11 +1103,12 @@ impl ConflictView {
             Keep::Ours => ("our", "our side"),
             Keep::Theirs => ("their", "their side"),
         };
-        let result = repo
-            .read_unmerged(path)
-            .and_then(|before| repo.keep(path, side).map(|kept| (before, kept)));
+        let result = repo.read_unmerged(path).and_then(|before| {
+            let kept = repo.keep(path, side)?;
+            Ok((before, kept, repo.read_unmerged(path)?))
+        });
         match result {
-            Ok((before, kept)) => {
+            Ok((before, kept, after)) => {
                 let mut at = i;
                 let mut places: Vec<usize> = self.kept_rows().map(|k| k.at).collect();
                 places.sort_unstable();
@@ -1054,14 +1118,15 @@ impl ConflictView {
                     }
                 }
                 let (path, error) = self.session.other.remove(i);
-                self.undo.push(Undo::Kept(KeptSide {
+                self.undo.push(Undo::Kept(Box::new(KeptSide {
                     path,
                     error,
                     at,
                     side,
                     kept,
                     before,
-                }));
+                    after,
+                })));
                 self.status = match kept {
                     true => format!("kept {whose} version of {shown}"),
                     false => format!("deleted {shown}, as {as_it} did"),
@@ -1584,23 +1649,15 @@ impl ConflictView {
                 .selected(whole)
                 .debug_selector(|| "edit-whole".into()),
             )
-            .child({
-                let overwrite = self.overwrite == Some(self.file);
-                let what = match overwrite {
-                    true => ("confirm-overwrite", "overwrite the edits"),
-                    false => ("confirm-marker", "save with the marker"),
-                };
+            .child(
                 self.asking(
                     button("resolved", "Mark the file resolved", Box::new(MarkResolved))
                         .when(ready, |b| b.primary())
                         .icon(IconName::Check)
                         .label("Mark resolved"),
-                    overwrite || self.markers == Some(self.file),
-                    what,
-                    Box::new(MarkResolved),
-                    cx,
-                )
-            })
+                    self.overwrite == Some(self.file) || self.markers == Some(self.file),
+                ),
+            )
             .when(self.stash.is_some(), |bar| {
                 let title = "Put these files back as they were before the stash, which is kept";
                 bar.child(div().flex_1())
@@ -1612,9 +1669,6 @@ impl ConflictView {
                                 .label("Take the stash back out")
                                 .debug_selector(|| "take-stash-out".into()),
                             self.confirming == Some(Asked::TakeStashOut),
-                            ("confirm-stash-out", "take the stash out"),
-                            Box::new(TakeStashOut),
-                            cx,
                         ),
                     )
             })
@@ -1637,6 +1691,7 @@ impl ConflictView {
                         // The next step only once every conflict is settled, and not when
                         // nothing is left of the commit.
                         .when(open == 0 && !self.nothing_left, |b| b.primary())
+                        .debug_selector(|| "continue".into())
                         .icon(IconName::Play)
                         .label("Continue"),
                     )
@@ -1648,21 +1703,16 @@ impl ConflictView {
                                     .icon(IconName::SkipForward)
                                     .label("Skip"),
                                 self.confirming == Some(Asked::Step(Step::Skip)),
-                                ("confirm-skip", "skip the commit"),
-                                Box::new(SkipOperation),
-                                cx,
                             ),
                         )
                     })
                     .child(
                         self.asking(
                             button("abort", "Abort the operation", Box::new(AbortOperation))
+                                .debug_selector(|| "abort".into())
                                 .icon(IconName::Ban)
                                 .label("Abort"),
                             self.confirming == Some(Asked::Step(Step::Abort)),
-                            ("confirm-abort", "abort"),
-                            Box::new(AbortOperation),
-                            cx,
                         ),
                     )
             })
@@ -1735,6 +1785,12 @@ impl ConflictView {
                 .hover(|d| d.bg(hover))
                 .when(i == self.file, |d| d.bg(active))
                 .child(div().flex_none().child(state))
+                .tooltip({
+                    let path = f.path.display().to_string();
+                    move |window, cx| {
+                        gpui::component::tooltip::Tooltip::new(path.clone()).build(window, cx)
+                    }
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.select_file(i);
                     cx.notify();
@@ -1776,7 +1832,8 @@ impl ConflictView {
                             .text_color(warning),
                     )
                     .tooltip({
-                        let error = format!("Not a text merge: {}", error.message);
+                        let error =
+                            format!("{}\nNot a text merge: {}", path.display(), error.message);
                         move |window, cx| {
                             gpui::component::tooltip::Tooltip::new(error.clone()).build(window, cx)
                         }
@@ -1819,11 +1876,30 @@ impl ConflictView {
                 1 => "1 open".to_owned(),
                 n => format!("{n} open"),
             }));
+        let resize = div()
+            .id("conflict-files-resize")
+            .debug_selector(|| "conflict-files-resize".into())
+            .absolute()
+            .top_0()
+            .right(px(-3.))
+            .h_full()
+            .w(px(6.))
+            .cursor_col_resize()
+            .hover(|d| d.bg(muted.opacity(0.3)))
+            .on_drag(DraggedList, |list, _, _, cx| cx.new(|_| list.clone()));
         v_flex()
             .debug_selector(|| "conflict-files".into())
+            .relative()
             .flex_none()
-            .w(px(if self.narrow { 180. } else { 260. }))
+            .w(px(self.list_width.unwrap_or(if self.narrow {
+                180.
+            } else {
+                260.
+            })))
+            // Dragged wide in a wide window, it leaves room in a narrow one.
+            .max_w(gpui::relative(0.6))
             .h_full()
+            .child(resize)
             .border_r_1()
             .border_color(border)
             .child(header)
@@ -2004,9 +2080,10 @@ impl ConflictView {
         let before = part * ROW_LINES;
         let unresolved = region.result().is_none();
         let conflict = matches!(region, Region::Conflict { .. });
-        // What settled it, right of the result, which keeps clear of it.
+        // What settled it, right of the result, which keeps clear of it; a narrow column gives
+        // all its room to the code.
         let label = settled_by(region)
-            .filter(|_| part == 0)
+            .filter(|_| part == 0 && !self.narrow)
             .map(|(label, tip)| {
                 div()
                     .id(("settled", i))
@@ -2278,8 +2355,8 @@ impl Render for ConflictView {
         // The whole result's editor and its boxes, the find bar, and a peek are within the view:
         // what is typed there is not for the view's keys.
         let whole = self.editing.as_ref().is_some_and(|open| open.whole);
-        let typing =
-            (whole || self.find.open || self.nav.peek.is_some()) && !self.focus.is_focused(window);
+        let typing = (whole || self.find.open || self.nav.peek.is_some() || self.message.is_some())
+            && !self.focus.is_focused(window);
         let theme = cx.theme();
         let (bg, fg, border) = (theme.background, theme.foreground, theme.border);
         let updated = |cx: &mut Context<Self>| cx.notify();
@@ -2419,7 +2496,6 @@ impl Render for ConflictView {
                 this.take_stash_out(cx);
                 cx.notify();
             }))
-            .children(self.message_panel(cx))
             .when_some(self.ended.clone(), |d, said| {
                 d.child(self.ended_page(said, cx).track_focus(&self.focus))
             })
@@ -2444,14 +2520,32 @@ impl Render for ConflictView {
                                 .border_color(border)
                                 .child(self.toolbar(cx)),
                         )
+                        // Under the toolbar, so that no button of it moves.
+                        .children(self.question(cx))
+                        .children(self.message_panel(cx))
                         .children(self.find_bar(cx))
                         .child(
-                            h_flex().flex_1().min_h_0().child(self.file_list(cx)).map(
-                                |d| match self.editor_panel(true, cx) {
+                            h_flex()
+                                .flex_1()
+                                .min_h_0()
+                                .on_drag_move(cx.listener(
+                                    |this, event: &gpui::DragMoveEvent<DraggedList>, window, cx| {
+                                        let room = f32::from(event.bounds.size.width);
+                                        let wanted = f32::from(
+                                            event.event.position.x - event.bounds.origin.x,
+                                        );
+                                        let most = (room - COLUMNS).max(LIST_LEAST);
+                                        let width = wanted.clamp(LIST_LEAST, most);
+                                        this.list_width = Some(width);
+                                        crate::layout::conflicts_width_changed(width, window, cx);
+                                        cx.notify();
+                                    },
+                                ))
+                                .child(self.file_list(cx))
+                                .map(|d| match self.editor_panel(true, cx) {
                                     Some(editor) => d.child(editor),
                                     None => d.child(self.regions(cx)),
-                                },
-                            ),
+                                }),
                         ),
                 )
             })

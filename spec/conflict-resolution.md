@@ -8,7 +8,10 @@ Resolving the unmerged files of a merge, rebase, cherry-pick, or revert. Tests:
 
 The conflict view, a workspace tab (WORKSP-3), lists the unmerged files with each one's state (conflicts left, resolved, or a
 non-text conflict, CONFLI-7) and names the operation in progress with Continue and Abort
-actions (GITOPS-6). The list is read again after Continue, Skip, and Abort, and when the index
+actions (GITOPS-6). A file's row has its whole path in its tooltip. The list's right edge is
+dragged to resize it, between 120 pixels and what leaves the columns 320 (`conflicts_width` in
+the layout, WORKSP-1). A narrow view leaves the code the room of the chip naming what settled a
+result. The list is read again after Continue, Skip, and Abort, and when the index
 changes on disk (checked each second, and before an agent command for the view): a file no
 longer unmerged that the view did not stage was added with git and leaves the list; a file whose
 versions changed is read again and loses its choices; other files keep theirs, also when a branch
@@ -170,8 +173,8 @@ a conflict changed in between (`FileResolution::stray_marker`, test
 A work tree file edited by hand (as in CLI-3) is overwritten only when marked resolved a second
 time. One that was also added with git is left as it is.
 
-While marking would overwrite edits, or save a marker, the toolbar has "Confirm: ..." and Not yet
-in place of Mark resolved; the key pressed again confirms too.
+While marking would overwrite edits, or save a marker, a line under the toolbar has "Confirm: ..."
+and Not yet, and Mark resolved stays where it is, selected; the key pressed again confirms too.
 
 ## CONFLI-6 Exploring while resolving
 

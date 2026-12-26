@@ -3334,6 +3334,7 @@ fn windows_open_with_the_size_place_and_widths_kept(cx: &mut TestAppContext) {
         height: 700.,
         side_width: Some(420.),
         tree_width: Some(300.),
+        conflicts_width: None,
         tree_hidden: false,
         side_hidden: false,
         maximized: false,
