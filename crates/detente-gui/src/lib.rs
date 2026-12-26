@@ -197,12 +197,12 @@ actions!(
         /// Replace text in the files of the work tree: type both, then choose the files in a diff
         /// of the changes (NAVIGA-13).
         ReplaceEverywhere,
-        /// Find Everywhere and Replace Everywhere match only the same case, or any again.
+        /// Finding in a file or everywhere matches only the same case, or any again.
         MatchCase,
-        /// Find Everywhere and Replace Everywhere match only whole words, or any text again.
+        /// Finding in a file or everywhere matches only whole words, or any text again.
         MatchWholeWord,
-        /// Find Everywhere and Replace Everywhere read the text as a regular expression, or as it
-        /// is again.
+        /// Finding in a file or everywhere reads the text as a regular expression, or as it is
+        /// again.
         MatchExpression,
         /// List the shown file's declarations in a picker, filtered as one types (NAVIGA-6).
         Outline,
@@ -541,9 +541,9 @@ actions!(
         FindInConflicts,
         /// Search the commit graph's commits (GITOPS-8).
         SearchCommits,
-        /// Go to the next match of a diff's find, wrapping.
+        /// Go to the next match of what was found last in the shown file or diff, wrapping.
         FindNext,
-        /// Go to the previous match of a diff's find, wrapping.
+        /// Go to the previous match of what was found last in the shown file or diff, wrapping.
         FindPrevious,
         /// Go to the next step of the tour under way (AGENT-5).
         NextStep,
@@ -1157,6 +1157,24 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
             Some(CODE_CONTEXT),
         ),
         KeyBinding::new("ctrl-g", GoToLine, Some(CODE_CONTEXT)),
+        KeyBinding::new("f3", FindNext, Some(CODE_CONTEXT)),
+        KeyBinding::new("shift-f3", FindPrevious, Some(CODE_CONTEXT)),
+        KeyBinding::new("escape", Cancel, Some(code::find::FIND_CONTEXT)),
+        KeyBinding::new(
+            secondary("cmd-alt-c", "alt-c"),
+            MatchCase,
+            Some(code::find::FIND_CONTEXT),
+        ),
+        KeyBinding::new(
+            secondary("cmd-alt-w", "alt-w"),
+            MatchWholeWord,
+            Some(code::find::FIND_CONTEXT),
+        ),
+        KeyBinding::new(
+            secondary("cmd-alt-r", "alt-r"),
+            MatchExpression,
+            Some(code::find::FIND_CONTEXT),
+        ),
         KeyBinding::new("up", SelectPrevious, Some(PICKER_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(PICKER_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(PICKER_CONTEXT)),
