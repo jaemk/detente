@@ -4350,6 +4350,21 @@ fn the_file_tree_lists_the_shown_repository_and_collapses(cx: &mut TestAppContex
         ("b.rs".to_string(), 'M'),
         "the edit is marked"
     );
+    // They are read again only once the work tree is another.
+    let read = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).tree.marks_reads);
+    let before = read(vcx);
+    let wait = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| ws.update(cx, |_, cx| cx.notify()));
+        vcx.executor()
+            .advance_clock(detente_gui::tree::MARKS_EVERY + std::time::Duration::from_millis(1));
+        vcx.run_until_parked();
+    };
+    (0..3).for_each(|_| wait(vcx));
+    assert_eq!(read(vcx), before);
+    git(d, &["add", "b.rs"]);
+    wait(vcx);
+    assert_eq!(read(vcx), before + 1);
+    git(d, &["reset", "-q", "b.rs"]);
     std::fs::write(d.join("b.rs"), "b\n").unwrap();
 
     // A revision's files are headed by it.

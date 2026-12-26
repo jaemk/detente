@@ -53,6 +53,7 @@ pub mod owners;
 pub mod palette;
 pub mod patch;
 pub mod pictures;
+pub mod pulse;
 pub mod rebase;
 pub mod recent;
 pub mod remotes;

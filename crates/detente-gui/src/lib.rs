@@ -45,6 +45,7 @@ pub mod keys;
 pub mod layout;
 pub mod links;
 mod logger;
+pub mod looks;
 pub mod lsp;
 pub mod markdown;
 pub mod menu_bar;

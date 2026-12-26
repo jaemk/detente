@@ -190,6 +190,15 @@ directories and files only the user can read, none over 8 MiB, and one another v
 that no longer reads is passed over (`detente_core::saved`, with its tests;
 `crates/detente-gui/src/diff/opening.rs`).
 
+A work tree is watched by looking at it again. What follows one (a work tree diff, the file tree's
+marks) takes its pulse first (`Repo::pulse`, `crates/detente-core/src/pulse.rs`): one `git status`,
+the commits of the revisions it is compared with, and the size, times, and inode of the changed files and
+of the files in git's directory that say what is in progress. It is read in full, which takes ten git
+commands and more, only when that differs from the pulse of the last look that left nothing to do, or
+after a minute (`crates/detente-gui/src/looks.rs`). After a look that took long the next one waits five
+times that, up to 15 seconds. (Tests: `a_work_tree_is_read_in_full_only_once_it_is_another` in
+`crates/detente-gui/tests/staging.rs`, and the marks' in `crates/detente-gui/tests/workspace.rs`.)
+
 What is written and not sent is kept in `unsent.json` beside `recent.json`, readable by the user
 only, half a second after it changes and off the UI thread: a pull request's review summary,
 comments, and replies, an issue's comment, the forms for a new pull request or issue, and the

@@ -215,6 +215,86 @@ fn files_and_lines_are_staged_and_committed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_work_tree_is_read_in_full_only_once_it_is_another(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    let (diff, vcx) = open(cx, d);
+    let (no, all) = (Staged::No, Staged::All);
+    let poll = |vcx: &mut VisualTestContext| {
+        (vcx.executor()).advance_clock(std::time::Duration::from_millis(2001));
+        vcx.run_until_parked();
+    };
+    let checks = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).full_checks);
+    // Settles within a few checks, and none is made after.
+    let settled = |vcx: &mut VisualTestContext, after: &str| {
+        (0..3).for_each(|_| poll(vcx));
+        let before = checks(vcx);
+        (0..3).for_each(|_| poll(vcx));
+        assert_eq!(checks(vcx), before, "{after}");
+    };
+    let rows = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let diff = diff.read(cx);
+            diff.rows_text(0..diff.diff.rows.len())
+        })
+    };
+    settled(vcx, "opened");
+
+    // The text of the shown file, twice, as the list stays the same.
+    for text in ["again", "twice"] {
+        std::fs::write(d.join("a.rs"), format!("{text}\n")).unwrap();
+        poll(vcx);
+        assert!(rows(vcx).contains(text), "{}", rows(vcx));
+        settled(vcx, text);
+    }
+
+    // The index, by another program.
+    git(d, &["add", "b.rs"]);
+    poll(vcx);
+    assert_eq!(staged(vcx, &diff), [no, all, no]);
+    settled(vcx, "staged elsewhere");
+
+    // A box here, and the file shown.
+    click(vcx, "stage-0");
+    assert_eq!(staged(vcx, &diff), [all, all, no]);
+    settled(vcx, "staged here");
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.select(1, window, cx)));
+    vcx.run_until_parked();
+    settled(vcx, "another file shown");
+
+    // The list of files.
+    std::fs::write(d.join("newer.rs"), "n\n").unwrap();
+    poll(vcx);
+    assert_eq!(staged(vcx, &diff), [all, all, no, no]);
+    settled(vcx, "a file is new");
+
+    // The commit.
+    git(d, &["commit", "-qm", "two"]);
+    poll(vcx);
+    assert_eq!(staged(vcx, &diff), [no, no]);
+    settled(vcx, "committed elsewhere");
+
+    // The message git has for the next one.
+    let other = git(d, &["rev-parse", "HEAD~1"]);
+    std::fs::write(d.join(".git/MERGE_MSG"), "Merge x\n").unwrap();
+    std::fs::write(d.join(".git/MERGE_HEAD"), other).unwrap();
+    poll(vcx);
+    let message = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| diff.read(cx).staging.message.read(cx).value().to_string())
+    };
+    assert_eq!(message(vcx).trim(), "Merge x");
+    settled(vcx, "a merge is prepared");
+
+    // What none of that tells of shows within a minute.
+    let before = checks(vcx);
+    vcx.executor()
+        .advance_clock(detente_gui::looks::SETTLED_FOR);
+    vcx.run_until_parked();
+    poll(vcx);
+    assert_eq!(checks(vcx), before + 1);
+}
+
+#[gpui::test]
 fn boxes_clicked_while_the_index_changes_are_not_lost(cx: &mut TestAppContext) {
     let dir = changed_repo();
     let d = dir.path();

@@ -481,7 +481,7 @@ and the operation in progress (`tree::Checkout`), or the commit when detached. T
 marks are listed off the UI thread, the tree keeping its rows until they
 arrive, when another repository or revision is shown and on Refresh; the marks are also read
 again, off the UI thread, when the window draws and they are older than 3 seconds
-(`MARKS_EVERY`), or once they are when it drew before that, so saves and staging show, and at once
+(`MARKS_EVERY`) and the work tree is another (ARCH-5), or once they are when it drew before that, so saves and staging show, and at once
 after a commit, a pull or another branch checked out, and a step of an operation continued, skipped, or
 aborted; a revision has none. Marks that name a file not
 listed, or no longer name one that was untracked or deleted, list the files again, the open
@@ -558,8 +558,8 @@ empty there; one that is not text shows why. A submodule diffs as the commit it 
 one it is at (`Repo::submodule_change`), an empty file says so, and one that became another kind
 of file (executable or not, a symbolic link, a submodule) has that beside its path
 (`Changed::mode`), and in the list when no line changed. Opening the same diff again reloads its tab. A
-work tree diff follows the work tree: every 2 seconds it lists the changed files again off the UI
-thread, and when the list or the shown file's size or time changed it shows the new list and
+work tree diff follows the work tree: every 2 seconds it looks whether that is another (ARCH-5),
+and then lists the changed files again off the UI thread, and when the list or the shown file's size or time changed it shows the new list and
 diffs the shown file again (`DiffView::check_work_tree`), with the reader where they were
 (`DiffView::stay`): the same line at the top of the view, the cursor on its line, the folds opened,
 what is selected while its lines are as they were, and an open comment box on its lines with the keys

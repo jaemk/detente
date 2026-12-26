@@ -426,6 +426,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The counts that push and pull are beside Changes and Files too, when the file tree lists what changed.
 - Right-click menus show all the keys of an action that has two after each other.
 - The question before unsaved edits are lost names the files.
+- A window left open runs a tenth of the git commands it did: a work tree diff and the file tree's marks are
+  read again in full only when `git status` or a changed file is another than before. In a repository where
+  that is slow they are looked at less often.
 - The light theme's colors for what is added, a warning, an error, and other information are darker, so that text
   in them (line counts, marks in the file tree, severities, checks) reads well. Fills are as they were.
 - An agent that waits for its patch is told when you could not accept it for unsaved edits. The patch stays.

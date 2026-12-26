@@ -22,6 +22,7 @@ use gpui::{
 
 use crate::branches::Pick;
 use crate::files::{Change, DraggedFile};
+use crate::looks::{self, Settled};
 use crate::workspace::{View, Workspace};
 
 /// The most files tried to find one to start a search from.
@@ -115,11 +116,17 @@ pub struct FileTree {
     listings: u64,
     /// The row to put the cursor on once the files are listed again.
     reveal: Option<PathBuf>,
-    /// When the marks were last read, and whether a read is running.
+    /// When the marks were last read, how long that took, and whether a read is running.
     marks_read: Option<std::time::Instant>,
+    marks_took: std::time::Duration,
     reading_marks: bool,
     /// Whether the marks changed since that read began.
     marks_again: bool,
+    /// The work tree the marks were read of, by its root.
+    marks_of: Option<Settled<PathBuf>>,
+    /// How many times the marks were read again, for tests.
+    #[doc(hidden)]
+    pub marks_reads: usize,
     /// Reads the marks once they may be read again, after a drawing that came too soon for it.
     marks_due: Option<gpui::Task<()>>,
     /// Whether Refresh asked for the files again; the open directories are kept.
@@ -269,8 +276,11 @@ impl Default for FileTree {
             listings: 0,
             reveal: None,
             marks_read: None,
+            marks_took: std::time::Duration::ZERO,
             reading_marks: false,
             marks_again: false,
+            marks_of: None,
+            marks_reads: 0,
             marks_due: None,
             stale: false,
             focus: None,
@@ -741,6 +751,7 @@ impl Workspace {
     /// Reads the marks and what is checked out again, however lately they were.
     pub(crate) fn read_marks_now(&mut self, cx: &mut Context<Self>) {
         self.tree.marks_read = None;
+        self.tree.marks_of = None;
         self.tree.marks_again = self.tree.reading_marks;
         self.refresh_marks(cx);
         for tab in self.panes().iter().flat_map(|pane| &pane.tabs) {
@@ -752,8 +763,9 @@ impl Workspace {
     }
 
     /// Reads the work tree's marks again off the UI thread once they are older than
-    /// [`MARKS_EVERY`], so they follow saves and staging as the window is used. While they are
-    /// not, what the window is drawn for may have changed them: they are read when they are.
+    /// [`MARKS_EVERY`] and the work tree is another, so they follow saves and staging as the window
+    /// is used. While they are not, what the window is drawn for may have changed them: they are
+    /// read when they are.
     fn refresh_marks(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let Some((root, None)) = self.tree.shown.clone() else {
@@ -762,12 +774,13 @@ impl Workspace {
         if self.tree.reading_marks {
             return;
         }
+        let every = looks::rest(self.tree.marks_took, MARKS_EVERY);
         let read = self.tree.marks_read;
-        let since = read.map_or(MARKS_EVERY, |read| now.saturating_duration_since(read));
-        if since < MARKS_EVERY {
+        let since = read.map_or(every, |read| now.saturating_duration_since(read));
+        if since < every {
             if self.tree.marks_due.is_none() {
                 self.tree.marks_due = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(MARKS_EVERY - since).await;
+                    cx.background_executor().timer(every - since).await;
                     let _ = this.update(cx, |this, cx| {
                         this.tree.marks_due = None;
                         this.refresh_marks(cx);
@@ -778,13 +791,34 @@ impl Workspace {
         }
         self.tree.reading_marks = true;
         let read_root = root.clone();
-        let read = cx.background_spawn(async move { read_status(&Repo::discover(&read_root)?) });
+        let settled = self.tree.marks_of.as_ref();
+        let settled = settled.and_then(|settled| settled.pulse_for(&root, now));
+        let read = cx.background_spawn(async move {
+            // Before the marks: what changes while they are read differs from it.
+            let pulse = Repo::at(read_root.clone()).pulse(&[]).ok();
+            let same = settled.is_some() && pulse == settled;
+            (!same).then(|| {
+                (
+                    pulse,
+                    Repo::discover(&read_root).and_then(|at| read_status(&at)),
+                )
+            })
+        });
         cx.spawn(async move |this, cx| {
-            let (marks, checkout) = match read.await {
-                Ok((marks, checkout)) => (Ok(marks), Some(checkout)),
-                Err(error) => (Err(error), None),
-            };
+            let read = read.await;
             let _ = this.update(cx, |this, cx| {
+                let done = cx.background_executor().now();
+                this.tree.marks_took = done.saturating_duration_since(now);
+                let Some((pulse, read)) = read else {
+                    return this.keep_marks(cx);
+                };
+                this.tree.marks_reads += 1;
+                let (marks, checkout) = match read {
+                    Ok((marks, checkout)) => (Ok(marks), Some(checkout)),
+                    Err(error) => (Err(error), None),
+                };
+                let pulse = pulse.filter(|_| marks.is_ok());
+                this.tree.marks_of = pulse.map(|pulse| Settled::new(pulse, root.clone(), done));
                 // As the marks: only for the work tree still listed.
                 if let Some(checkout) = checkout
                     && this.tree.shown.as_ref() == Some(&(root.clone(), None))
@@ -800,6 +834,15 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Keeps the marks, of a work tree that is as it was when they were read.
+    fn keep_marks(&mut self, cx: &mut Context<Self>) {
+        self.tree.reading_marks = false;
+        if std::mem::take(&mut self.tree.marks_again) {
+            return self.refresh_marks(cx);
+        }
+        self.tree.marks_read = Some(cx.background_executor().now());
     }
 
     /// Takes the marks read for the work tree at `root` by [`Self::refresh_marks`]. They are
@@ -819,6 +862,8 @@ impl Workspace {
             return;
         }
         if again {
+            // Not taken: the next read is not to be skipped for them.
+            self.tree.marks_of = None;
             return self.refresh_marks(cx);
         }
         self.tree.marks_read = Some(cx.background_executor().now());

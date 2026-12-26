@@ -284,16 +284,24 @@ impl DiffView {
         .detach();
     }
 
+    /// The turn of staging, which each change to the index made here ends, and whether the last
+    /// commit is to be amended.
+    pub(super) fn staging_turn(&self) -> (u64, bool) {
+        (self.staging.turn, self.staging.amend)
+    }
+
+    /// Takes what was read of the index. Returns whether it is as known.
     pub(super) fn took_staging(
         &mut self,
         read: ReadStaging,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         // Not an answer from before what is being done now, or was done last.
         if self.staging.working || read.turn != self.staging.turn {
-            return;
+            return false;
         }
+        let mut still = read.prepared == self.staging.prepared && read.files.is_ok();
         self.took_prepared(read.prepared, window, cx);
         if let Some(last) = read.last {
             self.amends_still(last, window, cx);
@@ -304,6 +312,7 @@ impl DiffView {
         };
         let other = read.files.ok().filter(|read| !same(read));
         if clicked || other.is_some() {
+            still = false;
             if let Some(files) = other {
                 (self.staging.files, self.staging.submodules) = files;
             }
@@ -313,10 +322,12 @@ impl DiffView {
         if let Some((of, lines)) = read.lines
             && of.0 == self.path()
         {
+            still = false;
             self.staging.lines_of = Some(of);
             self.staging.lines = lines;
             cx.notify();
         }
+        still
     }
 
     /// Puts the message git prepared in the box, once, unless something is written there, and

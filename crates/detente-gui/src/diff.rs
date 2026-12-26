@@ -12,11 +12,12 @@ use std::sync::Arc;
 use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::declarations::InDiff;
 use detente_core::diff::{Change, Changed, Diff, Row, Status};
-use detente_core::git::{NOT_TEXT, Repo};
+use detente_core::git::{NOT_TEXT, REVIEWED_REF, Repo};
 use detente_core::github::{
     self, Client, PullRequest, PullState, Repository, ReviewEvent, ReviewThread, Side, Viewed,
 };
 use detente_core::line_shift::{Trail, Version};
+use detente_core::pulse::Pulse;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::highlighter::SyntaxHighlighter;
@@ -34,6 +35,7 @@ use gpui::{
 use crate::activity::{Did, UserDid};
 use crate::chrome::PathText;
 use crate::code::occurrences;
+use crate::looks::{self, Settled};
 use crate::lsp::Ask;
 use crate::{
     ClearSelection, CopyRows, ExtendDown, ExtendUp, LineDown, LineUp, MarkViewedAndNext,
@@ -347,6 +349,15 @@ fn opens_split(cx: &App) -> bool {
 /// How often a work tree diff reads its language server's diagnostics (NAVIGA-10).
 const LSP_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
+/// What a check of the work tree is for: the shown file, what is compared with, and what of the
+/// index is asked for ([`DiffView::staging_turn`]).
+#[derive(PartialEq)]
+struct CheckedFor {
+    shown: PathBuf,
+    base: String,
+    staging: (u64, bool),
+}
+
 /// How often a work tree diff checks whether the work tree changed under it.
 const WORK_TREE_POLL: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -536,6 +547,13 @@ pub struct DiffView {
     shown_stamp: Stamp,
     /// Whether a check of the work tree is out.
     checking: bool,
+    /// The last check that left nothing to do, by what it was for.
+    settled: Option<Settled<CheckedFor>>,
+    /// How long the last check took.
+    check_took: std::time::Duration,
+    /// How many checks read the work tree in full, for tests.
+    #[doc(hidden)]
+    pub full_checks: usize,
     /// Why the last check of the work tree failed, so it is said once.
     unfollowed: Option<String>,
     /// The file shown when nothing was changed any more: shown again once it is.
@@ -1066,6 +1084,9 @@ impl DiffView {
             reloading: None,
             shown_stamp: None,
             checking: false,
+            settled: None,
+            check_took: std::time::Duration::ZERO,
+            full_checks: 0,
             unfollowed: None,
             emptied: None,
             error: None,
@@ -1253,16 +1274,19 @@ impl DiffView {
             view.polls_server = true;
             view.poll_server(cx);
             cx.spawn_in(window, async move |this, cx| {
+                let mut wait = WORK_TREE_POLL;
                 loop {
-                    cx.background_executor().timer(WORK_TREE_POLL).await;
-                    let alive = this.update_in(cx, |this, window, cx| {
+                    cx.background_executor().timer(wait).await;
+                    let next = this.update_in(cx, |this, window, cx| {
                         if this.in_front.get() {
-                            this.check_work_tree(window, cx);
+                            this.follow_work_tree(window, cx);
                         }
+                        looks::rest(this.check_took, WORK_TREE_POLL)
                     });
-                    if alive.is_err() {
+                    let Ok(next) = next else {
                         break;
-                    }
+                    };
+                    wait = next;
                 }
             })
             .detach();
@@ -1665,11 +1689,40 @@ impl DiffView {
     /// shown file's size or time. One that did is listed again and the shown file diffed again,
     /// keeping its place. Read off the UI thread.
     pub fn check_work_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.check_unless(None, window, cx);
+    }
+
+    /// As [`Self::check_work_tree`], unless the work tree is as the last check left it.
+    fn follow_work_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let settled = self.settled.as_ref();
+        let pulse = settled.and_then(|settled| settled.pulse_for(&self.checked_for(), now));
+        self.check_unless(pulse, window, cx);
+    }
+
+    /// What a check now is for.
+    fn checked_for(&self) -> CheckedFor {
+        CheckedFor {
+            shown: self.path().to_path_buf(),
+            base: self.base.clone(),
+            staging: self.staging_turn(),
+        }
+    }
+
+    /// [`Self::check_work_tree`], unless the work tree's pulse is `settled`.
+    fn check_unless(
+        &mut self,
+        settled: Option<Pulse>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Not while a file is being computed to show.
         if self.rev.is_some() || self.checking || self.loading.is_some() {
             return;
         }
         self.checking = true;
+        let began = cx.background_executor().now();
+        let checked_for = self.checked_for();
         let (repo, base, scope) = (self.repo.clone(), self.base.clone(), self.scope.clone());
         let follows = self.since_reviewed;
         let shown = self.path().to_path_buf();
@@ -1677,6 +1730,13 @@ impl DiffView {
         let others = self.other_stamps();
         let staging = self.staging_wanted();
         let read = cx.background_spawn(async move {
+            // Before the rest: what changes while that is read differs from it.
+            let mut revs = vec![base.as_str()];
+            revs.extend(follows.then_some(REVIEWED_REF));
+            let pulse = repo.pulse(&revs).ok();
+            if settled.is_some() && pulse == settled {
+                return None;
+            }
             let staged = staging.map(|wanted| staging::read(&repo, &wanted));
             // Marked reviewed again, here or by an agent: the diff starts over from there.
             let again = (follows.then(|| repo.last_reviewed()).flatten()).filter(|at| *at != base);
@@ -1688,21 +1748,31 @@ impl DiffView {
                 .map(|(path, _)| path)
                 .collect();
             let stamp = stamp(&repo.root().join(&shown));
-            (again, files, stamp, shown, found, edited, staged)
+            Some((pulse, again, files, stamp, shown, found, edited, staged))
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (again, files, stamp, shown, found, edited, staged) = read.await;
+            let read = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.checking = false;
+                let now = cx.background_executor().now();
+                this.check_took = now.saturating_duration_since(began);
+                let Some((pulse, again, files, stamp, shown, found, edited, staged)) = read else {
+                    return;
+                };
+                this.full_checks += 1;
+                this.settled = None;
+                let mut still = found.is_empty() && edited.is_empty();
                 this.others_edited(&edited, cx);
                 this.took_marked(found, cx);
                 if let Some(staged) = staged {
-                    this.took_staging(staged, window, cx);
+                    still &= this.took_staging(staged, window, cx);
                 }
                 if let Some(base) = again {
                     return this.start_from_review(base, files, window, cx);
                 }
-                this.took_work_tree(files, stamp, &shown, window, cx);
+                still &= this.took_work_tree(files, stamp, &shown, window, cx);
+                let pulse = pulse.filter(|_| still);
+                this.settled = pulse.map(|pulse| Settled::new(pulse, checked_for, now));
             });
         })
         .detach();
@@ -1751,6 +1821,8 @@ impl DiffView {
         cx.notify();
     }
 
+    /// Shows the changed `files` when they or the shown file, whose stamp is `stamp`, are others
+    /// than before. Returns whether they are the same.
     fn took_work_tree(
         &mut self,
         files: Result<Vec<Changed>, String>,
@@ -1758,13 +1830,13 @@ impl DiffView {
         shown: &Path,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         // Another file was chosen while the work tree was read.
         if self.loading.is_some() || self.path() != shown {
-            return;
+            return false;
         }
         let files = match files {
-            Ok(files) if self.held_open(&files) => return,
+            Ok(files) if self.held_open(&files) => return false,
             Ok(files) => files,
             Err(error) => {
                 // Said once: the diff stays as it was until something changes again.
@@ -1774,7 +1846,7 @@ impl DiffView {
                     self.unfollowed = Some(error);
                     cx.notify();
                 }
-                return;
+                return false;
             }
         };
         if let Some(gone) = self.unfollowed.take() {
@@ -1783,10 +1855,11 @@ impl DiffView {
         // With no file shown the stamp is of none.
         if files == self.files && (files.is_empty() || stamp == self.shown_stamp) {
             self.follow_owners(cx);
-            return;
+            return true;
         }
         self.status = Some("the work tree changed; reloaded".into());
         self.show_files(files, window, cx);
+        false
     }
 
     /// Shows `files`, the changed files listed again, keeping the shown one when it is still

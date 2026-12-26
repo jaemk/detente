@@ -503,10 +503,12 @@ impl DiffView {
         self.tell_length(index, length);
     }
 
-    /// The kept work tree files and their stamps when they were read.
+    /// The kept work tree files and their stamps when they were read, but for those to be read
+    /// again.
     pub(super) fn other_stamps(&self) -> Vec<(PathBuf, Stamp)> {
         let kept = self.all.iter().flat_map(|all| &all.kept);
-        kept.map(|(path, state)| (path.clone(), state.stamp))
+        kept.filter(|(_, state)| !state.old)
+            .map(|(path, state)| (path.clone(), state.stamp))
             .collect()
     }
 
