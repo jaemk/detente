@@ -369,6 +369,18 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Undo was gone after going to another file in the tab and back, and after a file changed on disk. Vim's `u`
   keeps each file's changes, `secondary-z` takes back the unsaved edits of a file come back to, and both take
   back what was read from disk.
+- Vim's `.` after a command that starts with `g` (`gcc`, `gcip`, `guw`) ran something else: it left out
+  the `g`.
+- Whole lines put with vim's `p` and `P` keep the empty lines they end with.
+- Each key of a vim macro is typed once the one before is done. Those after a search or an ex command went
+  into its box, and `.` ran after all of them. A macro, or a change `.` repeats, ends at a command that
+  fails (a motion that goes nowhere, a search with no match), so `100@q` stops where it should.
+- Vim's visual modes take `J`, `gJ`, `r`, `X`, `S`, and `R`, which did nothing there. `D`, `C`, and `Y` work
+  on the lines selected (of a block, `D` and `C` on what is right of its first column), not from the cursor
+  or on the characters, and `P` over a selection keeps the register.
+- In vim mode text objects and inserts take counts (`d2aw`, `c2iw`, `3ix`, `2o`), a text object typed again
+  selects more (`viwiw`, `vapap`), `aw` on a blank takes the word after it too, and `ciw` works on an empty
+  line. `.` with a count, which later ones keep, no longer drops digits that were typed (`i100`, `r3`).
 
 ## [0.16.0] - 2026-12-24
 

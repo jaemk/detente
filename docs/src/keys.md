@@ -427,7 +427,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `[ a` | `PreviousActivity` | Go to the previous entry of the activity list. |
 | `v` | `vim::Visual` | Select from the cursor as it moves, or stop selecting (`v`). |
 | `shift-v` | `vim::VisualLine` | Select whole lines from the cursor's as it moves, or stop selecting (`V`). |
-| `shift-y` | `vim::Yank` | Copy the selection, or the cursor's line, to the clipboard (`y` in a visual mode, `yy` otherwise). |
+| `shift-y` | `vim::YankLines` | Copy the cursor's line, or in a visual mode the lines selected, to the clipboard (`Y`). |
 | `>` | `vim::Indent` | Indent the lines the motion typed next covers, or the selection's, by one level (`>`; `>>` the cursor's line). |
 | `<` | `vim::Outdent` | Take one level of indentation from the lines, as `>` covers them (`<`). |
 | `g c` | `vim::Comment` | Comment out the lines over the motion typed next, or the selection's, or comment them back in (`gc`). |
@@ -439,8 +439,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `"` | `vim::UseRegister` | Use the register of the letter typed next for the next yank, delete, change, or put (`"`). |
 | `d` | `vim::Delete` | Delete over the motion typed next, the selection in a visual mode, or with a second `d` the cursor's line and the count's lines after it (`d`). |
 | `c` | `vim::Change` | Delete like `d`, then enter insert mode (`c`). |
-| `shift-d` | `vim::DeleteToEnd` | Delete to the line's end (`D`). |
-| `shift-c` | `vim::ChangeToEnd` | Change to the line's end (`C`). |
+| `shift-d` | `vim::DeleteToEnd` | Delete to the line's end, or in a visual mode the lines selected (`D`). |
+| `shift-c` | `vim::ChangeToEnd` | Change to the line's end, or in a visual mode the lines selected (`C`). |
 | `x` | `vim::DeleteChar` | Delete the character at the cursor and the count's after it (`x`). |
 | `s` | `vim::ChangeChar` | Change the character at the cursor and the count's after it (`s`). |
 | `1` | `vim::Count1` | Start or extend the count of the next motion (`1` to `9`). |
@@ -458,7 +458,6 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | Keys | Action | Does |
 |------|--------|------|
 | `g v` | `vim::ReselectVisual` | Select the last visual selection again (`gv`). |
-| `shift-r` | `vim::ReplaceMode` | Enter replace mode, where each character typed replaces the one at the cursor (`R`). |
 | `g i` | `vim::InsertAgain` | Enter insert mode where it was last left (`gi`). |
 | `&` | `vim::RepeatSubstitute` | Repeat the last `:s` on the cursor's line, without its flags (`&`). |
 | `g &` | `vim::RepeatSubstituteEverywhere` | Repeat the last `:s` on every line, with its flags (`g&`). |
@@ -467,15 +466,10 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `@` | `vim::PlayMacro` | Type the keys recorded in the register typed next, or the count's times (`@`; `@@` for the last one played). |
 | `u` | `vim::Undo` | Undo the last change, or the count's (`u`). |
 | `.` | `vim::Repeat` | Do the last change again, the count's times (`.`). |
-| `shift-x` | `vim::DeleteCharBefore` | Delete the character before the cursor and the count's before it (`X`). |
-| `shift-s` | `vim::ChangeLine` | Change the cursor's line, keeping its indentation (`S`). |
-| `r` | `vim::ReplaceChar` | Replace the character at the cursor, and the count's after it, with the one typed next (`r`). |
 | `o` | `vim::OpenBelow` | Open a line below the cursor's, indented as it is, in insert mode (`o`). |
 | `shift-o` | `vim::OpenAbove` | Open a line above the cursor's in insert mode (`O`). |
 | `shift-a` | `vim::AppendAtEnd` | Enter insert mode at the line's end (`A`). |
 | `shift-i` | `vim::InsertAtStart` | Enter insert mode before the line's first character that is not blank (`I`). |
-| `shift-j` | `vim::JoinLines` | Join the cursor's line with the next, or the count's lines (`J`). |
-| `g shift-j` | `vim::JoinLinesAsIs` | Join lines as `J` does, adding and taking away no blanks (`gJ`). |
 | `i` | `vim::Insert` | Enter insert mode at the cursor (`i`). |
 | `a` | `vim::Append` | Enter insert mode after the cursor (`a`). |
 
@@ -562,6 +556,17 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `backspace` | `vim::ReplaceBackspace` | In replace mode, move back, putting back the character replaced there (`backspace`). |
 | `ctrl-h` | `vim::ReplaceBackspace` | In replace mode, move back, putting back the character replaced there (`backspace`). |
 
+## `VimNormal && !VimOperator`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `shift-r` | `vim::ReplaceMode` | Enter replace mode, where each character typed replaces the one at the cursor, or in a visual mode change the lines selected (`R`). |
+| `shift-x` | `vim::DeleteCharBefore` | Delete the character before the cursor and the count's before it, or in a visual mode the lines selected (`X`). |
+| `shift-s` | `vim::ChangeLine` | Change the cursor's line, keeping its indentation, or in a visual mode the lines selected (`S`). |
+| `r` | `vim::ReplaceChar` | Replace the character at the cursor, and the count's after it, or in a visual mode those selected, with the one typed next (`r`). |
+| `shift-j` | `vim::JoinLines` | Join the cursor's line with the next, or the count's lines, or in a visual mode those selected (`J`). |
+| `g shift-j` | `vim::JoinLinesAsIs` | Join lines as `J` does, adding and taking away no blanks (`gJ`). |
+
 ## `VimTree`
 
 | Keys | Action | Does |
@@ -635,7 +640,6 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `g u` | `vim::Lowercase` | Lowercase over the motion typed next, or the selection (`gu`, `u` in a visual mode). |
 | `g shift-u` | `vim::Uppercase` | Uppercase over the motion typed next, or the selection (`gU`, `U` in a visual mode). |
 | `g ~` | `vim::ToggleCase` | Swap the case over the motion typed next, or the selection (`g~`, `~` in a visual mode). |
-| `g c c` | `vim::CommentLines` | Comment out the cursor's line and the count's after it, or back in (`gcc`). |
 
 ## `VimOperator`
 
@@ -681,3 +685,9 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `i >` | `vim::InnerAngle` | Inside the angle brackets around the cursor (`i<`, `i>`). |
 | `a <` | `vim::AroundAngle` | The angle brackets and what they hold (`a<`, `a>`). |
 | `a >` | `vim::AroundAngle` | The angle brackets and what they hold (`a<`, `a>`). |
+
+## `VimComment`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `c` | `vim::Comment` | Comment out the lines over the motion typed next, or the selection's, or comment them back in (`gc`). |
