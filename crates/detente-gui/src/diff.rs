@@ -454,6 +454,8 @@ pub struct DiffView {
     /// Whether the view is its pane's shown tab, as the workspace last drew it: the work
     /// tree, the language server, and GitHub are polled only then.
     pub(crate) in_front: std::cell::Cell<bool>,
+    /// Whether the window shows what this view has to say, with its own notices.
+    window_says: bool,
     /// The file or directory the diff is limited to; the whole repository when `None`.
     pub scope: Option<PathBuf>,
     /// The revision compared with `rev`.
@@ -1034,6 +1036,7 @@ impl DiffView {
             since_reviewed: false,
             repo,
             in_front: std::cell::Cell::new(true),
+            window_says: false,
             scope,
             base,
             rev,
@@ -4835,6 +4838,10 @@ impl Render for DiffView {
             Some(pull) => Some(self.pull_header(&pull, cx).into_any_element()),
             None => self.local_header(cx),
         };
+        let said = match self.window_says {
+            true => None,
+            false => crate::chrome::over_foot(self.said(cx), cx),
+        };
         let diff = match self.opening_body(cx) {
             Some(opening) => opening,
             None => diff.into_any_element(),
@@ -4862,6 +4869,7 @@ impl Render for DiffView {
             }))
             .children(header)
             .child(h_flex().flex_1().min_h_0().w_full().child(diff))
+            .children(said)
             .on_action(cx.listener(|this, _: &LineDown, window, cx| this.move_by(1, window, cx)))
             .on_action(cx.listener(|this, _: &LineUp, window, cx| this.move_by(-1, window, cx)))
             .on_action(

@@ -379,6 +379,20 @@ fn commits_of(pull: &PullRequest) -> Commits {
     (pull.base_oid.clone(), pull.head_oid.clone())
 }
 
+/// The button that takes away what is said, by `clear`.
+fn dismiss(id: &'static str, cx: &Context<DiffView>, clear: fn(&mut DiffView)) -> Button {
+    Button::new(id)
+        .ghost()
+        .xsmall()
+        .icon(IconName::X)
+        .tooltip("Dismiss")
+        .debug_selector(move || id.into())
+        .on_click(cx.listener(move |this, _, _, cx| {
+            clear(this);
+            cx.notify();
+        }))
+}
+
 /// What fetching the commits of pull request `number` is called while it lasts.
 pub(super) fn fetching(number: u64) -> String {
     format!("Fetching the commits of #{number}...")
@@ -1623,11 +1637,55 @@ impl DiffView {
         }))
     }
 
-    /// The lines of the header that say what is being done to the pull request, why the last thing
-    /// asked for failed, and what was done.
+    /// What [`Self::said`] has for a window that shows it together with its own notices.
+    pub(crate) fn said_by_window(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        self.window_says = true;
+        self.said(cx)
+    }
+
+    /// What goes over the foot of the diff: a discard asked about or done, why the last thing asked
+    /// for failed, and what was done or happened.
+    pub(super) fn said(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let discards = self.discards(cx);
+        let theme = cx.theme();
+        let (muted, red, success) = (theme.muted_foreground, theme.red, theme.success);
+        let error = self.pr.sync_error.as_ref().map(|error| {
+            let (text, button) = crate::sign_in::said("pull-sign-in", error, cx);
+            crate::chrome::said_bar(red)
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(crate::chrome::Said::new("pull-error", text)),
+                )
+                .children(button)
+                .child(dismiss("dismiss-pull-error", cx, |this| {
+                    this.pr.sync_error = None;
+                }))
+        });
+        let notice = self.notice.as_ref().map(|notice| {
+            let good = (self.notice_leaves.as_ref()).is_some_and(|(done, _)| done == notice);
+            crate::chrome::said_bar(if good { success } else { muted })
+                .when(good, |d| {
+                    d.child(
+                        Icon::from(IconName::CircleCheck)
+                            .small()
+                            .text_color(success),
+                    )
+                })
+                .child(div().min_w_0().child(notice.clone()))
+                .child(dismiss("dismiss-pull-notice", cx, |this| {
+                    this.notice = None;
+                }))
+        });
+        let messages = (error.into_iter().chain(notice)).map(IntoElement::into_any_element);
+        discards.into_iter().chain(messages).collect()
+    }
+
+    /// The lines of the header that say what is being done to the pull request, what waits to be
+    /// sent, and which review comes next.
     pub(super) fn header_messages(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme();
-        let (muted, red, fg) = (theme.muted_foreground, theme.red, theme.foreground);
+        let (muted, fg) = (theme.muted_foreground, theme.foreground);
         let acting = self.pr.acting.clone().map(|what| {
             h_flex()
                 .debug_selector(|| "acting".into())
@@ -1638,44 +1696,6 @@ impl DiffView {
                 .text_color(fg)
                 .child(Spinner::new().small().color(fg))
                 .child(div().flex_1().min_w_0().child(what))
-        });
-        // A line of the header that its button dismisses.
-        let message = |id: &'static str,
-                       text: SharedString,
-                       button: Option<AnyElement>,
-                       color: gpui::Hsla,
-                       clear: fn(&mut Self)| {
-            h_flex()
-                .gap_2()
-                .px_3()
-                .pb_2()
-                .text_sm()
-                .text_color(color)
-                .child(div().flex_1().min_w_0().child(text))
-                .children(button)
-                .child(
-                    Button::new(id)
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::X)
-                        .tooltip("Dismiss")
-                        .debug_selector(move || id.into())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            clear(this);
-                            cx.notify();
-                        })),
-                )
-        };
-        let error = self.pr.sync_error.clone().map(|error| {
-            let (text, button) = crate::sign_in::said("pull-sign-in", &error, cx);
-            message("dismiss-pull-error", text, button, red, |this| {
-                this.pr.sync_error = None;
-            })
-        });
-        let notice = self.notice.clone().map(|notice| {
-            message("dismiss-pull-notice", notice.into(), None, muted, |this| {
-                this.notice = None;
-            })
         });
         let next = self.pr.next_review.clone().map(|next| {
             let button = Button::new("next-review")
@@ -1692,15 +1712,17 @@ impl DiffView {
                     window.dispatch_action(Box::new(crate::NextReview), cx);
                 })
                 .into_any_element();
-            message(
-                "dismiss-next-review",
-                next.text().into(),
-                Some(button),
-                muted,
-                |this| {
+            h_flex()
+                .gap_2()
+                .px_3()
+                .pb_2()
+                .text_sm()
+                .text_color(muted)
+                .child(div().flex_1().min_w_0().child(next.text()))
+                .child(button)
+                .child(dismiss("dismiss-next-review", cx, |this| {
                     this.pr.next_review = None;
-                },
-            )
+                }))
         });
         let waiting = self.waiting_message(cx).map(|(text, button)| {
             h_flex()
@@ -1713,7 +1735,7 @@ impl DiffView {
                 .child(div().flex_1().min_w_0().child(text))
                 .child(button)
         });
-        (acting.into_iter().chain(error).chain(notice))
+        (acting.into_iter())
             .chain(waiting)
             .chain(self.chosen_message(cx))
             .chain(next)

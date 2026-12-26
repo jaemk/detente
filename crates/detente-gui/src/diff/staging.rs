@@ -933,16 +933,28 @@ impl DiffView {
             }))
     }
 
-    /// What is said over a diff that is not a pull request's: an error, what was done, what is
-    /// asked to be discarded, and the offer to put back what was.
+    /// What is said over a diff that is not a pull request's, when something is.
     pub(super) fn local_header(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let said = self.header_messages(cx);
-        let muted = cx.theme().muted_foreground;
-        let line = || h_flex().gap_2().px_3().pb_2().text_sm();
+        (!said.is_empty()).then(|| {
+            v_flex()
+                .pt_2()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .children(said)
+                .into_any_element()
+        })
+    }
+
+    /// What is asked to be discarded, and the offer to put back what was, over the foot of the diff.
+    pub(super) fn discards(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme();
+        let (muted, warning) = (theme.muted_foreground, theme.warning);
+        let line = crate::chrome::said_bar;
         let rows = Some(crate::DIFF_ROWS_CONTEXT);
         let asking = self.staging.asking.as_ref().map(|asked| {
             let (question, yes) = asked.question();
-            line()
+            line(warning)
                 .debug_selector(|| "ask-discard".into())
                 .child(question)
                 .child(
@@ -970,9 +982,8 @@ impl DiffView {
                 )
         });
         let discarded = self.staging.discarded.last().map(|(what, _)| {
-            line()
+            line(muted)
                 .debug_selector(|| "discarded".into())
-                .text_color(muted)
                 .child(format!("discarded {what}"))
                 .child(
                     Button::new("undo-discard")
@@ -999,17 +1010,9 @@ impl DiffView {
                         })),
                 )
         });
-        let any = !said.is_empty() || asking.is_some() || discarded.is_some();
-        any.then(|| {
-            v_flex()
-                .pt_2()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .children(said)
-                .children(asking)
-                .children(discarded)
-                .into_any_element()
-        })
+        (asking.into_iter().chain(discarded))
+            .map(IntoElement::into_any_element)
+            .collect()
     }
 
     /// The commit message and its button, under the list of changed files.
