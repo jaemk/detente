@@ -4,9 +4,10 @@
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use detente_core::command::Direction;
-use detente_core::filetree::{self, Row};
+use detente_core::filetree::{self, Dir, Row};
 use detente_core::git::{Head, Repo};
 use detente_core::navigate::Location;
 use detente_core::operation::Operation;
@@ -85,12 +86,14 @@ pub struct FileTree {
     shown: Option<(PathBuf, Option<String>)>,
     /// Every file of the repository, from its root.
     files: Vec<PathBuf>,
+    /// `files` and `made` by directory.
+    dir: Dir,
     /// The directories made here, listed though git knows no file in them.
     made: Vec<PathBuf>,
     /// The directories that are open, from the repository root.
     pub expanded: HashSet<PathBuf>,
     /// What the tree lists: `files` with the open directories' contents.
-    rows: Vec<Row>,
+    pub(crate) rows: Rc<[Row]>,
     /// The file the tree last opened the directories of, so one the user closed stays closed.
     revealed: Option<PathBuf>,
     /// The work tree's changed files and their marks (`Repo::status`); empty for a revision.
@@ -197,7 +200,13 @@ fn read_status(
 }
 
 /// What [`list`] reads: the files, the work tree's marks, and what it has checked out.
-type Listed = (Vec<PathBuf>, BTreeMap<PathBuf, char>, Option<Checkout>);
+struct Listed {
+    files: Vec<PathBuf>,
+    /// They and the directories they are in.
+    dir: Dir,
+    marks: BTreeMap<PathBuf, char>,
+    checkout: Option<Checkout>,
+}
 
 /// Lists the files of the repository at `root` (in `rev`, else the work tree), the work tree's
 /// marks, and what it has checked out.
@@ -222,7 +231,12 @@ fn list(root: &Path, rev: Option<&str>) -> Result<Listed, detente_core::git::Err
         files.extend(deleted);
         files.sort();
     }
-    Ok((files, marks, checkout))
+    Ok(Listed {
+        dir: Dir::new(&files),
+        files,
+        marks,
+        checkout,
+    })
 }
 
 impl Default for FileTree {
@@ -234,7 +248,8 @@ impl Default for FileTree {
             files: Vec::new(),
             made: Vec::new(),
             expanded: HashSet::new(),
-            rows: Vec::new(),
+            dir: Dir::default(),
+            rows: Rc::default(),
             revealed: None,
             marks: BTreeMap::new(),
             problems: Default::default(),
@@ -267,7 +282,7 @@ impl FileTree {
     }
 
     fn rebuild(&mut self) {
-        self.rows = filetree::rows(&self.files, &self.made, &self.expanded);
+        self.rows = self.dir.rows(&self.expanded).into();
     }
 
     /// Whether the files listed may differ from those `marks` were read with: a marked file
@@ -541,14 +556,16 @@ impl Workspace {
             crate::start::record_recent(&key.0, cx);
         }
         match listed {
-            Ok((files, marks, checkout)) => {
-                self.tree.files = files;
-                self.tree.set_marks(marks);
-                self.tree.checkout = checkout;
+            Ok(listed) => {
+                self.tree.files = listed.files;
+                self.tree.dir = listed.dir;
+                self.tree.set_marks(listed.marks);
+                self.tree.checkout = listed.checkout;
                 self.tree.error = None;
             }
             Err(error) => {
                 self.tree.files.clear();
+                self.tree.dir = Dir::default();
                 self.tree.checkout = None;
                 self.tree.set_marks(BTreeMap::new());
                 self.tree.error = Some(error.to_string());
@@ -560,6 +577,9 @@ impl Workspace {
             self.tree.revealed = None;
         }
         self.tree.made.retain(|dir| key.0.join(dir).is_dir());
+        for dir in &self.tree.made {
+            self.tree.dir.add(dir);
+        }
         self.tree.stale = false;
         self.tree.shown = Some(key);
         self.tree.marks_read = Some(cx.background_executor().now());

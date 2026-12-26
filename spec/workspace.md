@@ -730,7 +730,7 @@ The command palette (`CommandPalette`, secondary-shift-p; `crates/detente-gui/sr
 `detente_core::palette`) lists the actions taken where the keys were, by the shown view, or by the
 window (`detente::` actions, the editor's that are in a menu, and `vim::` ones with vim mode on),
 titled as in the menus, else from their names (`MoveTabToNextPane` is "Move Tab to Next Pane"), a line
-each, with their menu and the binding that wins there. The first sentence of the chosen one's
+each (only those in view are laid out), with their menu and the binding that wins there. The first sentence of the chosen one's
 documentation is below the list.
 Typing ranks them: the title that is the text or acts on it ("Toggle Blame" for `blame`), then
 titles starting with it, having each of its words, having words that start with them, holding them
