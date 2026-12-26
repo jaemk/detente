@@ -3443,6 +3443,7 @@ impl Render for CodeView {
                             .menu("Blame", Box::new(crate::ToggleBlame))
                             .menu("File History...", Box::new(crate::FileHistory))
                             .menu("Pull Request of Line", Box::new(crate::PullOfLine))
+                            .menu("Open in Your Editor", Box::new(crate::OpenInEditor))
                             .menu("Open in GitHub", Box::new(crate::OpenInGitHub))
                             .menu("Copy GitHub Link", Box::new(crate::CopyGitHubLink)),
                     }

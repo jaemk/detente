@@ -117,6 +117,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - File > Save All (`ctrl-k s`, `cmd-k s` on macOS) saves every file with unsaved edits.
 - Suggestions in review comments can be committed together: Add to batch on each, then Commit in the header.
   The commit credits who suggested them, as does that of a single one.
+- Open in Your Editor (`ctrl-k e`, `cmd-k e` on macOS) opens the shown file at the cursor's line in the
+  editor of the setting `editor`, else of `$VISUAL` or `$EDITOR`. Open Terminal Here (`ctrl-k t`, `cmd-k t`)
+  opens a terminal at the repository. Both are in the file tree's right-click menu too.
 
 ### Changed
 

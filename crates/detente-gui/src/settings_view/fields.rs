@@ -31,8 +31,9 @@ pub(super) enum What {
     },
 }
 
-const TEXTS: [Text; 8] = [
+const TEXTS: [Text; 9] = [
     Text::Leader,
+    Text::Editor,
     Text::AgentCommand,
     Text::AgentTerminal,
     Text::TestsCommand,

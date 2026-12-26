@@ -37,6 +37,23 @@ pub fn script(dir: &Path, session: &str, command: &str) -> String {
     )
 }
 
+/// The `sh` script that starts the user's shell in `dir`.
+pub fn shell(dir: &Path) -> String {
+    format!(
+        "cd {} || exit 1\nexec \"${{SHELL:-sh}}\"\n",
+        quoted(&dir.to_string_lossy())
+    )
+}
+
+/// The `sh` script that runs `command` in `dir`, in the user's shell, and ends with it.
+pub fn once(dir: &Path, command: &str) -> String {
+    format!(
+        "cd {} || exit 1\nexec \"${{SHELL:-sh}}\" -ic {}\n",
+        quoted(&dir.to_string_lossy()),
+        quoted(command)
+    )
+}
+
 /// The command line of `terminal` that runs `script`: a program, with the arguments it takes
 /// before a command unless it is one known here. When empty, `usual` (`$TERMINAL`), else the
 /// first known one `installed`.
@@ -163,6 +180,31 @@ mod tests {
         let gone = script(&dir.path().join("gone"), "s", "touch ran");
         let done = Command::new("sh").args(["-c", &gone]).output().unwrap();
         assert_eq!(done.status.code(), Some(1), "not run elsewhere");
+    }
+
+    #[test]
+    fn a_shell_or_a_command_is_started_in_the_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("it's a folder");
+        std::fs::create_dir(&folder).unwrap();
+        let ran = |script: String| {
+            let mut child = Command::new("sh")
+                .args(["-c", &script])
+                .env("SHELL", "/bin/sh")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            use std::io::Write;
+            // A command given to the shell started; the other ends without reading it.
+            let _ = child.stdin.take().unwrap().write_all(b"pwd -P\n");
+            String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+        };
+        let root = std::fs::canonicalize(&folder).unwrap();
+        assert_eq!(ran(shell(&folder)).trim(), root.to_string_lossy());
+        let said = ran(once(&folder, "printf '%s' \"in $(pwd -P)\""));
+        assert_eq!(said, format!("in {}", root.display()));
     }
 
     #[test]

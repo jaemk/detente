@@ -303,6 +303,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-shift-t` | `ReopenTab` | Open the tab closed last again, where it was. |
 | `secondary-e` | `GoToRecent` | List what this window showed, last first, to go to one; again, choose the next. |
 | `secondary-k s` | `SaveAll` | Write every file with unsaved edits to the work tree. |
+| `secondary-k e` | `OpenInEditor` | Open the shown work tree file in the editor of the settings (`$VISUAL` or `$EDITOR`), at the cursor's line. |
+| `secondary-k t` | `OpenTerminal` | Open a terminal at the shown repository. |
 | `ctrl-tab` | `NextTab` | Show the focused pane's next tab, wrapping. |
 | `ctrl-shift-tab` | `PreviousTab` | Show the focused pane's previous tab, wrapping. |
 | `cmd-} / ctrl-pagedown` | `NextTab` | Show the focused pane's next tab, wrapping. |

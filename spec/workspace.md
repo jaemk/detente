@@ -1117,3 +1117,21 @@ specification: the user's, or on another file system the one at its top director
 | NewFile / NewFolder | | a / shift-a |
 | RenameFile | f2 | r |
 | TrashFile | delete, secondary-backspace | d |
+
+## WORKSP-19 The user's editor and terminal
+
+The shown file can be opened in the user's own editor at the cursor's line, and a terminal at the
+shown repository or a folder of it.
+
+Built: Open in Your Editor (OpenInEditor; File menu, and the right-click menus of a file, a diff, and
+the file tree) runs the setting `editor`, else `$VISUAL`, else `$EDITOR`, with the file and the line as
+the editors known take it (`editor::opening`: `+LINE FILE`, `FILE:LINE`, `-g FILE:LINE`, or a flag),
+or where `{file}` and `{line}` say. Another one gets the file alone. It runs by the shell in the
+repository's directory. One known to have no window of its own (vim, nano, helix, `emacs -nw`) runs in
+the terminal of `[agent] terminal`, which closes with it. What the other editor shows otherwise than
+the view does is said: edits not saved here, or a revision, for which the work tree's file opens. With no
+editor named, or one that ends with an error within 2 seconds, that is said (`editor::run`).
+
+Open Terminal Here (OpenTerminal; File menu, and a folder's right-click menu in the file tree) opens
+that terminal with the user's shell (`terminal::shell`) (`crates/detente-gui/src/your_editor.rs`,
+`crates/detente-gui/tests/start_agent.rs`).
