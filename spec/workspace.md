@@ -744,7 +744,8 @@ the rest of the run, kept between 6 and 72, and 0 again. The icons
 are Lucide's from gpui-kit, with those outside its default set embedded by
 `crates/detente-gui/src/assets.rs`, whose test loads every icon drawn.
 Tabs show an icon of what they hold (`workspace::tab_icon`), mark the shown tab with a line
-along its top, and show their close button only on the shown tab or under the mouse; code and
+along its top (as the focused one of several panes is, whose text stays level with the others'),
+and show their close button only on the shown tab or under the mouse; code and
 diff views head with their path as a breadcrumb (without room for all its directories, the end of them
 after an ellipsis) and their revision as a chip
 (`crates/detente-gui/src/chrome.rs`).
