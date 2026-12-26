@@ -49,7 +49,7 @@ Finding ignores case unless you type a capital. [Definitions, references, and th
 
 | Keys | Button over the diff | Setting | Shows |
 |------|--------|---------|-------|
-| `alt-s` | side by side | `diff.side_by_side` | the old version beside the new |
+| `alt-s` | side by side | `diff.side_by_side` | the old version beside the new, the cursor's line where it was |
 | `alt-a` | all files | `diff.all_files` | every file in one scroll, each under a header that stays in view |
 | `alt-w` | whitespace | | no lines that differ only in whitespace, as `git diff -w` |
 
