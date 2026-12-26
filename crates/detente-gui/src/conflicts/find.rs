@@ -85,6 +85,11 @@ impl FindState {
         }
     }
 
+    /// Whether there is text to find, which `n` and F3 go on through also while the bar is shut.
+    pub(super) fn searching(&self, cx: &App) -> bool {
+        !self.input.read(cx).value().is_empty()
+    }
+
     /// Forgets the places in a file no longer shown.
     pub(super) fn left_file(&mut self) {
         self.of = None;

@@ -425,15 +425,22 @@ impl ConflictView {
     /// Whether closing would lose work: a conflict settled in a file that is not written and
     /// staged since, or the result editor open.
     pub fn has_unwritten(&self) -> bool {
-        self.editing.is_some()
-            || self.session.files.iter().enumerate().any(|(i, f)| {
-                !self.staged.contains(&i)
-                    && f.regions.iter().any(|r| match r {
-                        Region::Conflict { state, .. } => *state != State::Open,
-                        Region::Edited { .. } => true,
-                        Region::Unchanged(_) | Region::Merged { .. } => false,
-                    })
-            })
+        self.editing.is_some() || !self.unwritten().is_empty()
+    }
+
+    /// The files with conflicts settled and not written and staged since, and how many each
+    /// has.
+    pub fn unwritten(&self) -> Vec<(PathBuf, usize)> {
+        let settled = |region: &&Region| match region {
+            Region::Conflict { state, .. } => *state != State::Open,
+            Region::Edited { .. } => true,
+            Region::Unchanged(_) | Region::Merged { .. } => false,
+        };
+        let files = self.session.files.iter().enumerate();
+        (files.filter(|(i, _)| !self.staged.contains(i)))
+            .map(|(_, f)| (f.path.clone(), f.regions.iter().filter(settled).count()))
+            .filter(|(_, settled)| *settled > 0)
+            .collect()
     }
 
     /// Conflicts left, across files ([`Session::left`]). With no files, as when git resolved them
@@ -2339,9 +2346,12 @@ impl Render for ConflictView {
                         .flex_1()
                         .min_h_0()
                         .when(!typing, |d| {
-                            d.key_context(match crate::settings::settings(cx).vim {
-                                true => concat!("Conflicts", " ", "VimConflicts"),
-                                false => crate::CONFLICTS_CONTEXT,
+                            // Once there is a search, vim's `N` goes back through it.
+                            let searching = self.find.searching(cx);
+                            d.key_context(match (crate::settings::settings(cx).vim, searching) {
+                                (true, true) => "Conflicts VimConflicts Searching",
+                                (true, false) => concat!("Conflicts", " ", "VimConflicts"),
+                                (false, _) => crate::CONFLICTS_CONTEXT,
                             })
                         })
                         .track_focus(&self.focus)

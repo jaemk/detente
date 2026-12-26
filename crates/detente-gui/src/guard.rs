@@ -10,7 +10,10 @@ use gpui::{AnyWindowHandle, App, Global, PromptLevel, Window};
 pub struct Loss {
     /// The files with unsaved edits, which Save writes.
     pub files: Vec<PathBuf>,
-    /// Text written and not sent, and choices not written, which nothing saves.
+    /// The files with conflicts settled and not written, and how many each has: nothing saves
+    /// them.
+    pub conflicts: Vec<(PathBuf, usize)>,
+    /// Text written and not sent, or a result being edited, which nothing saves.
     pub text: bool,
     /// Findings the user accepted or noted that neither the agent nor a review was sent.
     pub findings: bool,
@@ -18,8 +21,27 @@ pub struct Loss {
 
 impl Loss {
     pub fn any(&self) -> bool {
-        !self.files.is_empty() || self.text || self.findings
+        !self.files.is_empty() || !self.conflicts.is_empty() || self.text || self.findings
     }
+}
+
+/// `conflicts` as what is not written: `3 settled conflicts in a.rs are not written`.
+fn not_written(conflicts: &[(PathBuf, usize)]) -> String {
+    let Some(((file, n), rest)) = conflicts.split_first() else {
+        return String::new();
+    };
+    let total: usize = conflicts.iter().map(|(_, n)| n).sum();
+    let first = match n {
+        1 => format!("1 settled conflict in {}", file.display()),
+        n => format!("{n} settled conflicts in {}", file.display()),
+    };
+    let said = match rest {
+        [] => first,
+        [(other, m)] => format!("{first} and {m} in {}", other.display()),
+        more => format!("{first} and {} more files", more.len()),
+    };
+    let verb = if total == 1 { "is" } else { "are" };
+    format!("{said} {verb} not written.")
 }
 
 /// Writes the unsaved files. An error says why one was not written.
@@ -208,14 +230,18 @@ pub(crate) fn confirm_discard(
     then: impl FnOnce(&mut Window, &mut App) + 'static,
 ) {
     let handle = window.window_handle();
-    let (title, buttons): (_, &[&str]) = match (&save, loss.text) {
-        (Some(_), _) => ("Save unsaved edits?", &["Save", "Discard", "Cancel"]),
-        (None, true) => ("Discard text not sent?", &["Discard", "Cancel"]),
-        (None, false) => ("Discard the findings you chose?", &["Discard", "Cancel"]),
+    let discard: &[&str] = &["Discard", "Cancel"];
+    let (title, buttons): (_, &[&str]) = match (&save, loss.text, loss.conflicts.is_empty()) {
+        (Some(_), ..) => ("Save unsaved edits?", &["Save", "Discard", "Cancel"]),
+        (None, true, _) => ("Discard text not sent?", discard),
+        (None, false, false) => ("Discard the settled conflicts?", discard),
+        (None, false, true) => ("Discard the findings you chose?", discard),
     };
     let files = format!("{} unsaved edits, which closing loses.", have(&loss.files));
+    let conflicts = not_written(&loss.conflicts);
     let lost = [
         (!loss.files.is_empty(), files.as_str()),
+        (!loss.conflicts.is_empty(), conflicts.as_str()),
         (loss.text, "Text not sent is lost."),
         (
             loss.findings,
@@ -245,4 +271,34 @@ pub(crate) fn confirm_discard(
             .ok();
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settled_conflicts_not_written_are_counted_by_file() {
+        let of = |files: &[(&str, usize)]| {
+            let files: Vec<_> = files.iter().map(|(f, n)| (PathBuf::from(f), *n)).collect();
+            not_written(&files)
+        };
+        assert_eq!(of(&[]), "");
+        assert_eq!(
+            of(&[("price.rs", 1)]),
+            "1 settled conflict in price.rs is not written."
+        );
+        assert_eq!(
+            of(&[("price.rs", 3)]),
+            "3 settled conflicts in price.rs are not written."
+        );
+        assert_eq!(
+            of(&[("price.rs", 3), ("tax.rs", 1)]),
+            "3 settled conflicts in price.rs and 1 in tax.rs are not written."
+        );
+        assert_eq!(
+            of(&[("a", 1), ("b", 1), ("c", 1)]),
+            "1 settled conflict in a and 2 more files are not written."
+        );
+    }
 }
