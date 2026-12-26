@@ -1,6 +1,6 @@
 [package]
 name = "detente"
-description = "GitHub PR review, git merge conflict resolution, and code navigation"
+description = "Review code changes and GitHub pull requests, on your own or with a coding agent"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
