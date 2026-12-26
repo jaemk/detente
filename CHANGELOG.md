@@ -398,6 +398,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Copilot's reviews show how severe each of their findings is, and a comment's `<picture>` its
   version for dark themes in one.
 - The head of a table in a comment can be read in the dark theme.
+- Going back from the preview of a Markdown file to its text shows the part you scrolled the preview to.
 - The preview of a Markdown file shows a `<picture>` in its version for the theme, and pictures that are on
   GitHub, as a workflow's badge.
 - `detente LINK` run in a clone opens the link there, also when no window had that folder open before. It

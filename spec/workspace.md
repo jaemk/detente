@@ -175,8 +175,9 @@ Every tab is a view with an id unique within its window, a repository root, and 
   comments; images relative to the file are read from the work tree (files of at most 20 MB in it, not
   what a symbolic link leads to outside), those on GitHub as in comments
   (REVIEW-1), and a `<picture>` shows its version for the theme (`detente_core::markdown`,
-  `github::with_dark_pictures`, `crates/detente-gui/src/code/preview.rs`). Going to a line shows the text again. The README a
-  repository opens on is drawn (`crates/detente-gui/tests/code.rs`).
+  `github::with_dark_pictures`, `crates/detente-gui/src/code/preview.rs`). Going to a line shows the text again.
+  Showing it with the action goes to the line at the preview's top, unless the cursor's line is in view
+  in the preview. The README a repository opens on is drawn (`crates/detente-gui/tests/code.rs`).
 - Diff: a file or set of files between two revisions, or a revision and the work tree, split or
   unified (WORKSP-8).
 - Conflicts: the conflict view of CONFLI-*, one per repository: opening a repository with
