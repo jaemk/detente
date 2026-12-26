@@ -4,7 +4,7 @@ detente runs the `git` you have, with its settings, hooks, signing, and credenti
 
 ## Stage and commit
 
-The [diff](views.md#diff-view) of the uncommitted changes (Review > Show Changes, or `detente diff`) stages, discards, and commits what it shows.
+The [diff](views.md#diff-view) of the uncommitted changes (Review > Show Changes, `ctrl-shift-g`, or `detente diff`) stages, discards, and commits what it shows.
 
 | Keys | Do |
 |------|----|
@@ -12,7 +12,7 @@ The [diff](views.md#diff-view) of the uncommitted changes (Review > Show Changes
 | `alt-shift-i`, or the box beside a file | stage or unstage the file; the box over the list does all of them |
 | `alt-backspace` | discard the selected lines, or the change at the cursor, once confirmed |
 | `alt-shift-backspace` | put back what was discarded last, then what was before it |
-| `alt-m` | write the commit message, under the list; `escape` goes back to the diff |
+| `alt-m` | write the commit message, from any view of the repository; `escape` goes back to the diff |
 | `secondary-enter` | commit, in the message box |
 
 A staged line has a tick beside its number, and a file staged in part a dashed box. Git > Discard File... discards the whole file. What you discard is also kept as a patch in `.git/detente/discarded/` for 30 days.
@@ -28,14 +28,15 @@ The file tree's header counts the commits the branch is ahead of its upstream an
 - **Git > Fetch** also takes away the remote's branches that were deleted there, unless `fetch.prune` is `false`.
 - **An up arrow without a count** is a branch without an upstream. Pushing makes one of its name.
 - **One arrow in place of both** follows amending or rebasing commits that are pushed. It pushes with force, once asked. Git > Push with Force... does the same: it names the commits of others it would replace, and is refused when the remote has some you have not fetched.
-- **A pull** merges or rebases as git is configured (`pull.rebase`), and opens the [conflicts](conflicts.md) when it stops for some.
+- **A pull** merges or rebases as git is configured (`pull.rebase`). When it is not, and the branch has commits of its own, detente asks which. It opens the [conflicts](conflicts.md) when it stops for some.
+- **A push the remote refuses** offers what it needs: the pull, the push with force, or the fetch.
 - **Uncommitted changes in the way** of a pull, merge, rebase, cherry-pick, or revert: detente offers to stash them and to put them back after it.
 
 ## Branches and stashes
 
 `secondary-alt-s`, or a click on the branch in the file tree's header, lists the branches to switch to, by last commit. A name no branch has makes one. Uncommitted changes come along, and when some would be overwritten detente asks to stash them first.
 
-The Git menu also makes, renames, deletes, and merges branches, and rebases onto one. Deleting a branch with commits no other branch has asks first.
+The Git menu also makes, renames, deletes, and merges branches, and rebases onto one. Deleting a branch with commits no other branch has asks first, with how many are lost.
 
 A branch that is checked out in another folder (a `git worktree`) is listed with that folder. Switching to it opens a window there, and deleting it removes the folder too, once asked.
 

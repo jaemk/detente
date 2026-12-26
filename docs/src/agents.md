@@ -80,7 +80,7 @@ A patch that does not apply, as when its file changed meanwhile, stays open with
 
 ## Sending context to the agent
 
-`secondary-alt-m` starts a message with the selected lines, or the cursor's. Send, or `secondary-enter`, queues it, and the agent reads it with `get_messages`. Those it has not read yet are listed in the side panel, to edit or remove.
+`secondary-alt-m` starts a message with the selected lines, or the cursor's. Send, or `secondary-enter`, queues it, and the agent reads it with `get_messages`. Those it has not read yet are listed in the side panel, to edit or remove. The box says whether the agent is waiting for them. When it is not, it reads them when it next looks, or when you tell it to where you talk to it.
 
 In a diff that is not a pull request's, `c` opens a comment box on the selected rows, and Send to agent queues the comment with its lines. So you review an agent's work as you review a pull request.
 

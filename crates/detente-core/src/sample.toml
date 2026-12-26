@@ -47,7 +47,7 @@
 [agent]                # Start Agent Here
 # command = "claude"   # what starts it, run by your shell in the repository
 # terminal = ""        # e.g. "kitty", or "iTerm" on macOS; "": the system's
-# links = "github"     # what agents give in place of GitHub links: "web" (the site under [web]) or "desktop" (this app)
+# links = "github"     # what agents give in place of GitHub links: "web" (the web app under [web]) or "desktop" (this app)
 
 [tests]                # Run Tests
 # command = ""         # run by your shell at the repository's root; "": by its files (cargo test)

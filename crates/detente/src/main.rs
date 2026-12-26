@@ -27,18 +27,22 @@ use detente_core::conflict;
 const EXAMPLES: &str = "\
 Examples:
   detente                       Open the repository here
+  detente diff                  Show the uncommitted changes
   detente review                List the pull requests to review, and your own
   detente review 34             Show a pull request
-  detente diff main             Show what changed since main
+  detente diff main...          Show what the branch changed since it left main
   detente open src/lib.rs:40    Show a file at a line
   detente auth login            Sign in to GitHub
   claude mcp add detente -- detente mcp
-                                Let Claude Code drive the window";
+                                Let Claude Code drive the window
 
-/// GitHub PR review, git merge conflict resolution, and code navigation.
+Docs: https://jaemk.github.io/detente/";
+
+/// Review code changes and GitHub pull requests, on your own or with a coding agent.
 ///
-/// With no command, opens the GUI on the repository containing PATH (the current directory
-/// by default): its merge conflicts, else its changes or files and its GitHub pull requests.
+/// With no command, opens the app on the repository containing PATH (the current directory by
+/// default): its merge conflicts if it has any, else the tabs it had when it was open last, else
+/// its uncommitted changes, else its README. Outside a repository, shows a welcome page.
 #[derive(Debug, Parser)]
 #[command(
     name = "detente",
@@ -62,7 +66,8 @@ enum Command {
     ///
     /// Reads it with the GitHub token (see `detente auth`), fetches its commits
     /// into the current repository when they are missing, and prints `#N TITLE: window W, view
-    /// V`. Without a pull request, prints the open ones that ask for your review and your own.
+    /// V`. Without a pull request, prints the open ones that ask for your review, your own, and
+    /// those you opened lately.
     /// Exits 2 when it can't be read or shown.
     Review {
         /// `N` or `#N` (of the repository's GitHub remote, upstream first),
@@ -191,11 +196,11 @@ enum Command {
         #[command(subcommand)]
         action: Option<Config>,
     },
-    /// Print the link to give someone for a page on GitHub: GitHub's, the site's, or the app's.
+    /// Print the link to give someone for a page on GitHub: GitHub's, the web app's, or detente's.
     ///
     /// The setting `[agent] links` says which. `github` (the default) prints it as it is, `web`
-    /// its page on the site `[web] url` names, and `desktop` a `detente://` link, which opens it
-    /// in the app. A page the site or the app does not show keeps its GitHub link. Agents run it
+    /// its page in the web app at `[web] url`, and `desktop` a `detente://` link, which opens it
+    /// in the app. A page the one chosen does not show keeps its GitHub link. Agents run it
     /// before giving the user a link.
     Link {
         /// Links to pull requests, issues, commits, comparisons, files, or runs on GitHub.
