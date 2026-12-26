@@ -1129,6 +1129,9 @@ fn a_panes_only_file_is_shown_in_both_when_it_is_split(cx: &mut TestAppContext) 
     assert_eq!(layout(vcx), (both.clone(), 2));
     assert_eq!(place(vcx, 2), (200, true), "where the first is");
     assert_eq!(place(vcx, 1), (200, true));
+    // The line over the focused one does not move its text.
+    let tops = ["tabs-1", "tabs-2"].map(|id| vcx.debug_bounds(id).unwrap().top());
+    assert_eq!(tops[0], tops[1]);
 
     // With the cursor out of view, the new one is at the lines in view.
     run(vcx, Target::Focused, Command::Close { view: 2 }).unwrap();

@@ -8,10 +8,10 @@ use gpui::component::color_picker::ColorPickerState;
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Entity, Keystroke, SharedString, Window, div, px};
+use gpui::{AnyElement, App, Context, Entity, Keystroke, SharedString, Window, div};
 
 use super::rows::{self, BOX, Row, over_about};
-use super::{LABEL, SettingsView, TOKEN_SOURCES};
+use super::{LABEL, SettingsView, TOKEN_SOURCES, wide};
 use crate::appearance::SetSetting;
 
 /// A text of the settings file that is typed.
@@ -381,7 +381,7 @@ impl SettingsView {
         let danger = cx.theme().danger;
         let error = error.map(|error| {
             div()
-                .pl(px(LABEL))
+                .pl(wide(LABEL))
                 .text_sm()
                 .text_color(danger)
                 .debug_selector(|| "settings-refused".into())
@@ -392,7 +392,7 @@ impl SettingsView {
 
     /// `name`, as wide as those of the other settings.
     pub(super) fn label(name: impl Into<SharedString>) -> gpui::Div {
-        div().w(px(LABEL - 8.)).truncate().child(name.into())
+        div().w(wide(LABEL - 8.)).truncate().child(name.into())
     }
 
     /// `input`'s box, `width` wide, named `id` for tests.
@@ -401,7 +401,7 @@ impl SettingsView {
         id: String,
         width: f32,
     ) -> impl IntoElement + use<> {
-        (div().w(px(width)).debug_selector(move || id)).child(Input::new(input).small())
+        (div().w(wide(width)).debug_selector(move || id)).child(Input::new(input).small())
     }
 
     /// The button that puts `default` back in `field`, when it has something else.

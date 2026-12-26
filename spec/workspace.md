@@ -722,7 +722,9 @@ color, `added` the success color, and `removed` the red.
 own), which colors every token kind by a fixed role table; `.syntax` colors lie over it.
 The fonts are the `[font]` settings (`settings::apply_fonts`): `code_family` (the theme's
 monospace family when empty) at `code_size` for code, and `family` (`code_family` when empty)
-at `size` for the rest, both 13px by default.
+at `size` for the rest, both 13px by default. What holds the window's text (the file
+tree's rows, the palette, the settings' names) is sized in rems, so it grows with `size`. Code in
+Markdown is as large as its text, whatever `code_size` is.
 View > Appearance > Theme... and Syntax Colors... (`ChooseTheme`, `ChooseSyntaxColors`;
 `crates/detente-gui/src/appearance.rs`) list the themes, and the syntax color schemes for the
 theme shown (`ChooseSyntaxColorsOf`, in the settings tab, for either), those made for its
@@ -742,7 +744,8 @@ the rest of the run, kept between 6 and 72, and 0 again. The icons
 are Lucide's from gpui-kit, with those outside its default set embedded by
 `crates/detente-gui/src/assets.rs`, whose test loads every icon drawn.
 Tabs show an icon of what they hold (`workspace::tab_icon`), mark the shown tab with a line
-along its top, and show their close button only on the shown tab or under the mouse; code and
+along its top (as the focused one of several panes is, whose text stays level with the others'),
+and show their close button only on the shown tab or under the mouse; code and
 diff views head with their path as a breadcrumb (without room for all its directories, the end of them
 after an ellipsis) and their revision as a chip
 (`crates/detente-gui/src/chrome.rs`).

@@ -9,9 +9,9 @@ use gpui::component::{
     ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _, h_flex, v_flex,
 };
 use gpui::prelude::*;
-use gpui::{Action, AnyElement, App, ElementId, SharedString, div, px};
+use gpui::{Action, AnyElement, App, ElementId, SharedString, div};
 
-use super::LABEL;
+use super::{LABEL, wide};
 use crate::appearance::SetSetting;
 
 /// The width of a setting's box, and the most its description takes.
@@ -69,7 +69,7 @@ pub(super) fn label(name: impl Into<SharedString>, key: impl Into<SharedString>)
     div()
         .id(SharedString::from(format!("settings-name-{key}")))
         .flex_none()
-        .w(px(LABEL - 8.))
+        .w(wide(LABEL - 8.))
         .truncate()
         .child(name)
         .tooltip(move |window, cx| Tooltip::new(key.clone()).build(window, cx))
@@ -87,7 +87,7 @@ fn about(text: &'static str, cx: &App) -> gpui::Div {
 
 /// `control` with `text`, what it is for, under it.
 pub(super) fn over_about(control: impl IntoElement, text: &'static str, cx: &App) -> gpui::Div {
-    let text = about(text, cx).pl(px(LABEL)).max_w(px(LABEL + ABOUT));
+    let text = about(text, cx).pl(wide(LABEL)).max_w(wide(LABEL + ABOUT));
     v_flex().gap_1().child(control).child(text)
 }
 
@@ -194,7 +194,7 @@ pub(super) fn chosen(
         .dropdown_caret(true)
         .debug_selector(move || id.to_owned())
         .on_click(move |_, window, cx| window.dispatch_action(Box::new(list.clone()), cx));
-    let button = h_flex().flex_none().max_w(px(BOX)).child(button);
+    let button = h_flex().flex_none().max_w(wide(BOX)).child(button);
     setting(of, id, button, default, cx)
 }
 
