@@ -279,6 +279,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   your shell, so it finds `gh`, language servers, and your editor there too.
 - Without a display (`WAYLAND_DISPLAY` or `DISPLAY`) `detente` and `detente open` say so and exit 2, and
   an agent's tools answer with it. They answered as if a window had opened.
+- Links the system hands over, and Open Settings File, say in the window in front why they failed, and
+  the app writes its warnings to its standard error (`serve.log` when a command started it).
 - Showing one commit of a pull request, or the changes since a review, does not hold up the window, a
   commit that changed nothing shows as that, and a comment being written is kept.
 - A pull request opens in a shallow clone (`git clone --depth 1`), which is given the history it needs.

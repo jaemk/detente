@@ -292,7 +292,7 @@ pub fn open_all(urls: Vec<String>, cx: &mut App) {
     cx.spawn(async move |cx| {
         for url in urls {
             if let Err(error) = open_url(url, None, cx).await {
-                log::error!("{error}");
+                cx.update(|cx| crate::instance::tell_in_front(error, cx));
             }
         }
     })

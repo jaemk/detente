@@ -10,7 +10,9 @@ detente > Settings (`secondary-,`) shows the settings in a tab, by section: the 
 
 A change there is written to the file, which keeps your comments: a text with `enter`, or once you go to another box. One that cannot be written says why under its box. `detente config check` says what is wrong in a file edited by hand.
 
-A missing file is the defaults. A file that does not parse, or has a key it does not know, is logged and the settings in effect stay.
+A missing file is the defaults. With a file that does not parse, or has a key it does not know, the settings in effect stay, and a bar over the window says what is wrong.
+
+The keys of the first part, such as `theme` and `vim`, go above the first `[table]`: below one they would be the table's.
 
 ```toml
 theme = "system"     # or "light", "dark"
@@ -133,7 +135,7 @@ code_family = "JetBrains Mono" # the code's font; "" (the default): the system's
 code_size = 14
 ```
 
-Families are names as the system lists them (`fc-list : family` on Linux). A family that is not installed is logged, and the system picks a font in its place. Changes apply when the file is saved.
+Families are names as the system lists them (`fc-list : family` on Linux). For a family that is not installed the system picks a font in its place, and a bar over the window says so. Changes apply when the file is saved.
 
 View > Zoom In (`secondary-=`) and Zoom Out (`secondary--`) add or take a point from both sizes in every window until the app quits, between 6 and 72; Actual Size (`secondary-0`) goes back to the sizes set here.
 

@@ -1666,6 +1666,15 @@ pub(crate) fn front(cx: &mut App) -> Option<WorkspaceWindow> {
     window(Target::Focused, false, cx).ok()
 }
 
+/// Says `error` in the window in front, for what no window did.
+pub(crate) fn tell_in_front(error: String, cx: &mut App) {
+    // The window may be handling what failed right now.
+    cx.defer(move |cx| match front(cx) {
+        Some(front) => (front.workspace).update(cx, |workspace, cx| workspace.tell(error, cx)),
+        None => log::error!("{error}"),
+    });
+}
+
 /// Whether pull request `number` of `repository` is in front in the window the user is in.
 pub(crate) fn looks_at(
     repository: &detente_core::github::Repository,
