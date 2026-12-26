@@ -6899,6 +6899,10 @@ fn threads_that_wait_for_the_user_are_listed_and_stepped_through(cx: &mut TestAp
     toggle(vcx);
     assert_eq!(listed(vcx), [0]);
     assert!(vcx.debug_bounds("threads").is_some());
+    // With no list in view it lists them again, not all of them behind it.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_threads(false, window, cx)));
+    toggle(vcx);
+    assert_eq!(listed(vcx), [0]);
     // Answered, none waits any more: F6 goes through the unresolved ones.
     let change = |vcx: &mut VisualTestContext, what: &dyn Fn(&mut Vec<ReviewThread>)| {
         vcx.update(|_, cx| {

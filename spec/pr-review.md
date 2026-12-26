@@ -564,8 +564,8 @@ waits for the user while it is unresolved, they wrote in it or opened the pull r
 comment is someone else's; their own answers not sent or in the pending review count
 (`PullRequest::waits_for_viewer`). The choice is offered only when a thread waits. One whose reply box
 or edited comment is open in the list stays listed (`DiffView::lists`).
-ToggleWaitingThreads (in the Pull Request menu and the palette) turns it on and off, showing the
-Threads panel when neither panel is (`threads_that_wait_for_the_user_are_listed_and_stepped_through`).
+ToggleWaitingThreads (in the Pull Request menu and the palette) turns it on and off, on with the
+Threads panel when neither panel lists them (`threads_that_wait_for_the_user_are_listed_and_stepped_through`).
 More than 5 resolved ones not open there
 are left out until Show N resolved is clicked. The description, checks, threads, and the timeline
 are cards under bold headings on a tinted panel, so the areas tell apart, as are who reviews it and

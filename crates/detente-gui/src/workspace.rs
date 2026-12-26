@@ -905,8 +905,7 @@ impl Workspace {
                 all.push((&crate::ToggleAllFiles, diff.all_files()));
                 all.push((&crate::ToggleWhitespace, diff.ignore_whitespace));
                 all.push((&crate::ToggleViewed, viewed == Some(Viewed::Viewed)));
-                let waiting = diff.pr.threads_of == crate::diff::ThreadsOf::Waiting;
-                all.push((&crate::ToggleWaitingThreads, waiting));
+                all.push((&crate::ToggleWaitingThreads, diff.lists_waiting(cx)));
             }
             Some(View::Conflicts(conflicts)) => {
                 all.push((&crate::ToggleBase, conflicts.read(cx).show_base));

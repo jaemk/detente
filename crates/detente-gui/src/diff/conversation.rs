@@ -431,13 +431,22 @@ impl DiffView {
     /// Which threads of `pull` [`Self::step_comment`] goes through: those that wait for the user
     /// while only they are listed and there is one, else every unresolved one.
     fn stepped(&self, pull: &PullRequest, cx: &App) -> ThreadsOf {
-        let folded = crate::layout::folded(Section::Threads, cx);
-        let listed = self.pr.threads_open || self.pr.conversation && !folded;
         let waits = |thread| ThreadsOf::Waiting.has(pull, thread);
-        match self.pr.threads_of {
-            ThreadsOf::Waiting if listed && pull.threads.iter().any(waits) => ThreadsOf::Waiting,
-            _ => ThreadsOf::Open,
+        match self.lists_waiting(cx) && pull.threads.iter().any(waits) {
+            true => ThreadsOf::Waiting,
+            false => ThreadsOf::Open,
         }
+    }
+
+    /// Whether a panel lists the threads, and only those that wait for the user.
+    pub(crate) fn lists_waiting(&self, cx: &App) -> bool {
+        self.pr.threads_of == ThreadsOf::Waiting && self.lists_threads(cx)
+    }
+
+    /// Whether the conversation or the threads panel lists the threads.
+    fn lists_threads(&self, cx: &App) -> bool {
+        let folded = crate::layout::folded(Section::Threads, cx);
+        self.pr.threads_open || self.pr.conversation && !folded
     }
 
     /// Goes to the unresolved thread `by` after the one last gone to, or after the cursor once
@@ -555,13 +564,13 @@ impl DiffView {
     }
 
     /// Lists only the threads that wait for the user, in the threads panel unless the
-    /// conversation shows, or all of them again.
+    /// conversation lists them, or all of them again.
     pub fn toggle_waiting_threads(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pr.threads_of == ThreadsOf::Waiting {
+        if self.lists_waiting(cx) {
             return self.list_threads_of(ThreadsOf::All, cx);
         }
         self.list_threads_of(ThreadsOf::Waiting, cx);
-        if !self.pr.conversation {
+        if !self.lists_threads(cx) {
             self.show_threads(true, window, cx);
         }
     }
