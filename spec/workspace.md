@@ -722,7 +722,9 @@ color, `added` the success color, and `removed` the red.
 own), which colors every token kind by a fixed role table; `.syntax` colors lie over it.
 The fonts are the `[font]` settings (`settings::apply_fonts`): `code_family` (the theme's
 monospace family when empty) at `code_size` for code, and `family` (`code_family` when empty)
-at `size` for the rest, both 13px by default.
+at `size` for the rest, both 13px by default. What holds the window's text (the file
+tree's rows, the palette, the settings' names) is sized in rems, so it grows with `size`. Code in
+Markdown is as large as its text, whatever `code_size` is.
 View > Appearance > Theme... and Syntax Colors... (`ChooseTheme`, `ChooseSyntaxColors`;
 `crates/detente-gui/src/appearance.rs`) list the themes, and the syntax color schemes for the
 theme shown (`ChooseSyntaxColorsOf`, in the settings tab, for either), those made for its

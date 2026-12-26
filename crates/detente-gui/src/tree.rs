@@ -33,8 +33,8 @@ pub const TREE_WIDTH: f32 = 240.;
 /// The narrowest the tree is dragged to.
 pub const MIN_TREE_WIDTH: f32 = 140.;
 
-/// A row's height, and the width each level of nesting indents it by.
-const ROW_HEIGHT: f32 = 22.;
+/// A row's height in rems, and the width each level of nesting indents it by.
+const ROW_HEIGHT: f32 = 1.7;
 const INDENT: f32 = 14.;
 
 /// The icon a file is listed with, by its name: code, a shell script, text, JSON, configuration,
@@ -1411,7 +1411,7 @@ impl Workspace {
         let base = h_flex()
             .id(SharedString::from(format!("tree-{}", row.path.display())))
             .debug_selector(|| format!("tree-{}", row.path.display()))
-            .h(px(ROW_HEIGHT))
+            .h(gpui::rems(ROW_HEIGHT))
             .w_full()
             .pl_1()
             .pr_2()

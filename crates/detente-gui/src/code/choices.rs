@@ -27,10 +27,10 @@ pub(super) type Part = fn(&mut Matching) -> &mut bool;
 /// The most of a line that a row shows, in characters.
 const LINE: usize = 240;
 
-/// How much of a line a row beside its preview has room for, about, and how much of what is before
-/// a match past that it shows, in characters.
-const IN_VIEW: usize = 44;
-const BEFORE: usize = 20;
+/// The least of a line that a row beside its preview is taken to have room for, in characters, and
+/// the room before it is drawn.
+const LEAST: usize = 16;
+const ROOM: usize = 60;
 
 /// The height of a row, in rems: all are as high, for the list to know which are in view.
 const ROW: f32 = 1.7;
@@ -83,6 +83,8 @@ pub(super) struct Files {
     /// The file shown.
     shown: PathBuf,
     edited: HashMap<PathBuf, String>,
+    /// How much of a line a row has room for, about, in characters.
+    room: usize,
 }
 
 /// The files of a picker's choices as read, and each choice's line.
@@ -115,7 +117,7 @@ impl Files {
         let previews = (choices.iter())
             .map(|c| {
                 let line = lines.get(c.path.as_path()).and_then(|l| l.get(c.line));
-                line.map_or_else(String::new, |line| brief(line, c.column))
+                line.map_or_else(String::new, |line| brief(line, c.column, self.room))
             })
             .collect();
         drop(lines);
@@ -169,20 +171,21 @@ impl Files {
     }
 }
 
-/// `line` as a row shows it: without the space around it, and from shortly before `column` (in
-/// characters) when that would be out of view.
-fn brief(line: &str, column: usize) -> String {
+/// `line` as a row with room for `room` characters shows it: without the space around it, and from
+/// shortly before `column` when that would be out of view, or at the end of it.
+fn brief(line: &str, column: usize, room: usize) -> String {
     let trimmed = line.trim();
     let indent = line.chars().take_while(|c| c.is_whitespace()).count();
     let at = column.saturating_sub(indent);
-    if at <= IN_VIEW {
+    let before = room / 3;
+    if at <= room - room / 4 {
         return trimmed.chars().take(LINE).collect();
     }
     // From the start of a word, when one starts between.
     let word = |c: Option<&char>| c.is_some_and(|c| detente_core::navigate::is_word(*c));
-    let lead: Vec<char> = (trimmed.chars().skip(at - BEFORE - 1).take(BEFORE + 1)).collect();
+    let lead: Vec<char> = (trimmed.chars().skip(at - before - 1).take(before + 1)).collect();
     let starts = |n: &usize| word(lead.get(*n)) && !word(lead.get(n - 1));
-    let from = at - BEFORE - 1 + (1..lead.len()).find(starts).unwrap_or(1);
+    let from = at - before - 1 + (1..lead.len()).find(starts).unwrap_or(1);
     let shown = trimmed.chars().skip(from).take(LINE);
     "...".chars().chain(shown).collect()
 }
@@ -291,7 +294,19 @@ impl CodeView {
             rev: self.rev.clone(),
             shown: self.location.path.clone(),
             edited,
+            room: self.room(cx),
         }
+    }
+
+    /// How much of a line a row beside its preview has room for, about, in characters: half the
+    /// editor's width, less its number and the space around both.
+    fn room(&self, cx: &App) -> usize {
+        let width = self.editor.read(cx).input_bounds().size.width;
+        if width <= px(0.) {
+            return ROOM;
+        }
+        let ems = width / cx.theme().font_size / 2. - 5.;
+        ((ems / 0.6) as usize).max(LEAST)
     }
 
     /// Empties the picker.
@@ -950,23 +965,26 @@ mod tests {
 
     #[test]
     fn a_long_line_shows_around_its_match() {
-        assert_eq!(brief("\t  a b \n", 3), "a b");
+        assert_eq!(brief("\t  a b \n", 3, 60), "a b");
         let line = format!("  {}needle{}", "x".repeat(1000), "y".repeat(1000));
-        let shown = brief(&line, 1002);
+        let shown = brief(&line, 1002, 60);
         assert!(
             shown.starts_with("...x") && shown.contains("xneedley"),
             "{shown}"
         );
         assert_eq!(shown.chars().count(), LINE + 3);
         // Near the start, it shows from there.
-        let shown = brief(&format!("needle{line}"), 0);
+        let shown = brief(&format!("needle{line}"), 0, 60);
         assert!(shown.starts_with("needle"), "{shown}");
         // One of a common length too, when a row would cut it before the match.
         let line = "    result, err := pull_requests(client, opts.detector, base, filters)";
         let at = |text: &str| line.find(text).unwrap();
-        assert_eq!(brief(line, at("client")), line.trim());
+        assert_eq!(brief(line, at("client"), 60), line.trim());
         let shown = "...opts.detector, base, filters)";
-        assert_eq!(brief(line, at("base")), shown);
+        assert_eq!(brief(line, at("base"), 60), shown);
+        // Less fits a narrow row.
+        let shown = "..._requests(client, opts.detector, base, filters)";
+        assert_eq!(brief(line, at("client"), 32), shown);
     }
 
     #[test]

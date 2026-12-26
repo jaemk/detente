@@ -173,6 +173,9 @@ const RECENT: usize = 5;
 /// How far under the window's top the palette is, in pixels.
 const TOP: f32 = 48.;
 
+/// How wide the palette is, in rems.
+const WIDTH: f32 = 43.;
+
 /// A binding's keys as the platform writes them: `ctrl-k ctrl-o`, or symbols on macOS.
 pub fn binding_text(binding: &KeyBinding, cx: &gpui::App) -> String {
     let os = cx.platform_info().os;
@@ -549,8 +552,8 @@ impl Workspace {
         let palette = self.palette.as_ref()?;
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let width = px(560.);
         let size = window.viewport_size();
+        let width = (window.rem_size() * WIDTH).min(size.width);
         let left = ((size.width - width) / 2.).max(px(0.));
         let height = (size.height - px(TOP + 24.)).min(px(520.));
         let highlighted = palette.shown.get(palette.chosen);
@@ -559,7 +562,7 @@ impl Workspace {
                 .debug_selector(|| "palette-doc".into())
                 .flex_none()
                 // Two lines, so the list keeps its height from one entry to the next.
-                .h(px(44.))
+                .h(gpui::rems(3.4))
                 .px_3()
                 .py_1p5()
                 .border_t_1()

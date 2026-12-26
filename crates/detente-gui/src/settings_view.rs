@@ -17,7 +17,8 @@ use gpui::component::{
 };
 use gpui::prelude::*;
 use gpui::{
-    Context, Entity, FocusHandle, Focusable as _, ScrollHandle, SharedString, Window, div, px,
+    Context, Entity, FocusHandle, Focusable as _, Rems, ScrollHandle, SharedString, Window, div,
+    rems,
 };
 
 use crate::settings::AppSettings;
@@ -47,6 +48,11 @@ pub struct SettingsView {
 
 /// The section of the account, the token, and the hosts.
 pub(crate) const GITHUB: &str = "GitHub";
+
+/// A width of `pixels` with text of the default size, and wider as the text is larger.
+fn wide(pixels: f32) -> Rems {
+    rems(pixels / 13.)
+}
 
 /// How wide the names of the settings are, with the space after them.
 const LABEL: f32 = 200.;
@@ -353,7 +359,7 @@ impl SettingsView {
             let row = h_flex()
                 .gap_2()
                 .child(rows::label("Search in For You", "github.searches"))
-                .child(div().w(px(rows::BOX)).truncate().child(search.clone()))
+                .child(div().w(wide(rows::BOX)).truncate().child(search.clone()))
                 .child(remove);
             Row::new(
                 &format!("search in for you {search} github.searches"),
@@ -611,7 +617,7 @@ fn notifications(settings: &Settings, cx: &Context<SettingsView>) -> Vec<Row> {
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = cx.try_global::<AppSettings>();
         let path = state.and_then(|s| s.path.clone());
         let unread = state.and_then(|s| s.file_error().map(str::to_owned));
@@ -638,6 +644,7 @@ impl Render for SettingsView {
                 .truncate()
             }))
             .child(open_file);
+        let narrow = wide(NARROW).to_pixels(window.rem_size());
         let page = v_flex()
             .track_focus(&self.focus)
             .key_context(crate::SETTINGS_CONTEXT)
@@ -645,8 +652,8 @@ impl Render for SettingsView {
             .on_action(cx.listener(|this, _: &crate::Cancel, window, cx| this.end_find(window, cx)))
             .size_full()
             .relative()
-            .child(crate::chrome::measured(cx, |this, width| {
-                let was = std::mem::replace(&mut this.narrow, width < px(NARROW));
+            .child(crate::chrome::measured(cx, move |this, width| {
+                let was = std::mem::replace(&mut this.narrow, width < narrow);
                 was != this.narrow
             }));
         if let Some(error) = unread {
@@ -701,7 +708,7 @@ impl Render for SettingsView {
         });
         let links = v_flex()
             .flex_none()
-            .w(px(SECTIONS))
+            .w(wide(SECTIONS))
             .p_2()
             .gap_0p5()
             .children(links);
@@ -735,8 +742,8 @@ impl Render for SettingsView {
                     .gap_2()
                     .child(
                         div()
-                            .w(px(280.))
-                            .min_w(px(120.))
+                            .w(wide(280.))
+                            .min_w(wide(120.))
                             .debug_selector(|| "settings-find".into())
                             .child(find),
                     )
@@ -766,7 +773,7 @@ impl Render for SettingsView {
                     .child(row.element)
             });
             v_flex()
-                .min_w(px(LEAST))
+                .min_w(wide(LEAST))
                 .gap_2()
                 .child(
                     div()
