@@ -9,7 +9,8 @@ use detente_core::diff::Row;
 use detente_core::github::{
     AutoMerge, Check, Client, Event, Hiding, Label, MergeMessage, MergeMethod, MergeState,
     NewThread, Person, PullFile, PullRequest, PullState, PullStatus, Reaction, Repository,
-    RestMethod, ReviewComment, ReviewEvent, ReviewThread, Reviewer, Side, TimelineItem, Viewed,
+    RestMethod, ReviewComment, ReviewEvent, ReviewThread, Reviewer, Side, TimelineItem,
+    UpdateMethod, Viewed,
 };
 use detente_core::resolution::{Choice, State};
 use detente_core::settings::Settings;
@@ -2168,6 +2169,11 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
                         .map(|(id, login)| json!({"id": id, "login": login}))
                         .collect();
                     json!({"data": {"repository": {"assignableUsers": {"nodes": nodes}}}})
+                } else if query.contains("pullRequest(number: 12) { suggestedReviewerActors(") {
+                    json!({"data": {"repository": {"pullRequest": {
+                        "suggestedReviewerActors": {"nodes": [
+                            {"reviewer": {"__typename": "User", "login": "cy", "id": "U_cy"}},
+                            {"reviewer": {"__typename": "Bot", "login": "scout"}}]}}}}})
                 } else if query.contains("labels(first: 100, after:") {
                     json!({"data": {"repository": {"labels": {
                         "pageInfo": {"hasNextPage": false, "endCursor": null},
@@ -2228,10 +2234,16 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
         )
     };
 
-    // The author is not offered as a reviewer; typing asks GitHub for those who match.
+    // The author is not offered as a reviewer, and those GitHub suggests are first; typing asks
+    // GitHub for those who match.
     click(vcx, "add-reviewer");
     assert!(vcx.debug_bounds("pick-U_me").is_none());
-    assert!(vcx.debug_bounds("pick-U_cy").is_some());
+    let at = |vcx: &mut VisualTestContext, name: &'static str| {
+        let origin = vcx.debug_bounds(name).unwrap().origin;
+        (origin.y, origin.x)
+    };
+    let (cy, scout) = (at(vcx, "pick-U_cy"), at(vcx, "pick-scout[bot]"));
+    assert!(cy < scout && scout < at(vcx, "pick-U_bob"));
     vcx.simulate_input("bo");
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("pick-U_cy").is_none());
@@ -2246,6 +2258,45 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
     assert_eq!(query, "DELETE /repos/o/n/pulls/12/requested_reviewers");
     assert_eq!(vars, json!({"reviewers": ["bob"]}));
     assert!(vcx.debug_bounds("unrequest-U_bob").is_none());
+
+    // A bot and a team are asked by name, and not offered while they are. A team is offered as it
+    // is typed.
+    for (typed, pick, back, body) in [
+        (
+            "scout",
+            "pick-scout[bot]",
+            "unrequest-scout[bot]",
+            json!({"reviewers": ["scout[bot]"]}),
+        ),
+        (
+            "acme/core",
+            "pick-acme/core",
+            "unrequest-acme/core",
+            json!({"reviewers": [], "team_reviewers": ["core"]}),
+        ),
+    ] {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| {
+                d.pick(None, window, cx).unwrap();
+                d.pick(Some(picker::Pick::Reviewer), window, cx).unwrap();
+            })
+        });
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds(back).is_none());
+        vcx.simulate_input(typed);
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds(pick).is_some());
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        let (query, vars) = last(&sent);
+        assert!(query.contains("requestReviewsByLogin("), "{query}");
+        let named = pick.trim_start_matches("pick-");
+        assert_eq!(vars, json!({"pull": "PR_12", "user": named}));
+        assert!(vcx.debug_bounds(pick).is_none(), "asked");
+        click(vcx, back);
+        assert_eq!(last(&sent).1, body);
+        assert!(vcx.debug_bounds(back).is_none());
+    }
 
     // One already assigned is not offered again, and a click on them unassigns.
     click(vcx, "add-assignee");
@@ -2376,19 +2427,36 @@ fn a_branch_behind_its_base_is_updated_on_github(cx: &mut TestAppContext) {
     vcx.update(|_, cx| diff.update(cx, |d, cx| d.show_actions(true, cx)));
     vcx.run_until_parked();
 
-    let button = vcx.debug_bounds("update-branch").unwrap();
-    vcx.simulate_click(button.center(), gpui::Modifiers::none());
+    let click = |vcx: &mut VisualTestContext, name: &'static str| {
+        let button = vcx.debug_bounds(name).expect(name);
+        vcx.simulate_click(button.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    // What was sent, by which method, and the notice after.
+    let updated = |vcx: &mut VisualTestContext| {
+        let body = sent.lock().unwrap().pop().expect("a mutation");
+        let query = body["query"].as_str().unwrap();
+        assert!(query.contains("updatePullRequestBranch"), "{query}");
+        assert!(sent.lock().unwrap().is_empty(), "sent once");
+        let notice = vcx.update(|_, cx| diff.read(cx).notice.clone());
+        (body["variables"].clone(), notice.unwrap_or_default())
+    };
+    click(vcx, "update-branch");
+    let by = |method: &str| json!({"pull": "PR_12", "head": head, "method": method});
+    let done = "the pull request was brought up to date with its base";
+    assert_eq!(updated(vcx), (by("MERGE"), done.to_owned()));
+
+    // A rebase replaces the branch's commits: it asks first.
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.show_actions(true, cx)));
     vcx.run_until_parked();
-    let body = sent.lock().unwrap().last().unwrap().clone();
-    let query = body["query"].as_str().unwrap();
-    assert!(query.contains("updatePullRequestBranch"), "{query}");
-    assert!(query.contains("updateMethod: MERGE"), "{query}");
-    assert_eq!(body["variables"], json!({"pull": "PR_12", "head": head}));
-    let notice = vcx.update(|_, cx| diff.read(cx).notice.clone());
-    assert_eq!(
-        notice.as_deref(),
-        Some("the pull request was brought up to date with its base")
-    );
+    click(vcx, "rebase-branch");
+    assert!(vcx.debug_bounds("update-branch").is_none());
+    click(vcx, "keep-branch");
+    assert!(sent.lock().unwrap().is_empty());
+    click(vcx, "rebase-branch");
+    click(vcx, "confirm-rebase");
+    let done = "the pull request was rebased onto its base";
+    assert_eq!(updated(vcx), (by("REBASE"), done.to_owned()));
 
     // Not offered, and refused, when the branch has what its base has.
     vcx.update(|_, cx| {
@@ -2401,7 +2469,7 @@ fn a_branch_behind_its_base_is_updated_on_github(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("update-branch").is_none());
     let refused = vcx.update(|window, cx| {
         diff.update(cx, |d, cx| {
-            d.pull_action(PullAction::UpdateBranch, window, cx)
+            d.pull_action(PullAction::UpdateBranch(UpdateMethod::Rebase), window, cx)
         })
     });
     assert_eq!(refused, Err("the branch cannot be updated".into()));

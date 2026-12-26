@@ -2958,6 +2958,15 @@ impl MergeMethod {
     }
 }
 
+/// How a pull request's branch gets the commits of its base that it lacks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateMethod {
+    /// The base is merged into it.
+    Merge,
+    /// Its commits are made anew on top of the base.
+    Rebase,
+}
+
 /// Whether an open pull request can be merged, as GitHub last worked it out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -3986,6 +3995,47 @@ impl Client {
         Ok(timeline::people(&data["repository"]["assignableUsers"]))
     }
 
+    /// Those GitHub suggests to review pull request `number` of `repository`: who changed or
+    /// reviewed its code before, and bots as Copilot. Without a number, for one that is not opened
+    /// yet, the bots suggested for the last ones. Each has as its id what
+    /// [`Client::request_review`] takes.
+    pub fn suggested_reviewers(
+        &mut self,
+        repository: &Repository,
+        number: Option<u64>,
+    ) -> Result<Vec<Person>, String> {
+        self.owns(repository)?;
+        let of = match number {
+            Some(number) => format!("pullRequest(number: {number})"),
+            None => "pullRequests(last: 5)".to_owned(),
+        };
+        let suggested = "suggestedReviewerActors(first: 10) { \
+             nodes { reviewer { __typename login ... on User { id } } } }";
+        let suggested = match number {
+            Some(_) => suggested.to_owned(),
+            None => format!("nodes {{ {suggested} }}"),
+        };
+        let query = format!(
+            "query($owner: String!, $name: String!) {{ \
+             repository(owner: $owner, name: $name) {{ {of} {{ {suggested} }} }} }}"
+        );
+        let variables = json!({ "owner": repository.owner, "name": repository.name });
+        let data = self.graphql(&query, variables)?;
+        let found = &data["repository"];
+        Ok(match number {
+            Some(_) => timeline::suggested(&found["pullRequest"]),
+            None => {
+                let mut bots: Vec<Person> = (timeline::nodes(&found["pullRequests"]))
+                    .flat_map(timeline::suggested)
+                    .filter(|person| person.id.ends_with("[bot]"))
+                    .collect();
+                bots.sort_by(|a, b| a.login.cmp(&b.login));
+                bots.dedup();
+                bots
+            }
+        })
+    }
+
     /// Assigns the users with node ids `users` to the issue or pull request with node id `to`,
     /// or unassigns them.
     pub fn set_assignees(&mut self, to: &str, users: &[String], add: bool) -> Result<(), String> {
@@ -4513,14 +4563,24 @@ impl Client {
         self.graphql(query, json!({ "branch": branch })).map(drop)
     }
 
-    /// Brings the head branch of the pull request with node id `pull` up to date by merging
-    /// its base into it, when its head is still `head`.
-    pub fn update_branch(&mut self, pull: &str, head: &str) -> Result<(), String> {
-        let query = "mutation($pull: ID!, $head: GitObjectID) { \
+    /// Brings the head branch of the pull request with node id `pull` up to date with its base
+    /// by `method`, when its head is still `head`.
+    pub fn update_branch(
+        &mut self,
+        pull: &str,
+        head: &str,
+        method: UpdateMethod,
+    ) -> Result<(), String> {
+        let query = "mutation($pull: ID!, $head: GitObjectID, \
+             $method: PullRequestBranchUpdateMethod) { \
              updatePullRequestBranch(input: {pullRequestId: $pull, expectedHeadOid: $head, \
-             updateMethod: MERGE}) { clientMutationId } }";
-        self.graphql(query, json!({ "pull": pull, "head": head }))
-            .map(drop)
+             updateMethod: $method}) { clientMutationId } }";
+        let method = match method {
+            UpdateMethod::Merge => "MERGE",
+            UpdateMethod::Rebase => "REBASE",
+        };
+        let variables = json!({ "pull": pull, "head": head, "method": method });
+        self.graphql(query, variables).map(drop)
     }
 
     /// Closes the pull request with node id `pull`, or reopens it.
@@ -4544,17 +4604,25 @@ impl Client {
         self.graphql(query, json!({ "pull": pull })).map(drop)
     }
 
-    /// Requests the review of the user with node id `user` on the pull request with node id
-    /// `pull`, again when they reviewed it, keeping the other requests.
+    /// Requests the review of `user` on the pull request with node id `pull`, again when they
+    /// reviewed it, keeping the other requests. `user` is a user's node id, a bot's login with
+    /// `[bot]`, or a team's `ORG/SLUG` ([`Reviewer::user_id`]).
     pub fn request_review(&mut self, pull: &str, user: &str) -> Result<(), String> {
-        let query = "mutation($pull: ID!, $user: ID!) { requestReviews(input: \
-             {pullRequestId: $pull, userIds: [$user], union: true}) { clientMutationId } }";
-        self.graphql(query, json!({ "pull": pull, "user": user }))
+        let (of, by, mutation) = match (user.contains('/'), user.ends_with("[bot]")) {
+            (true, _) => ("String", "teamSlugs", "requestReviewsByLogin"),
+            (_, true) => ("String", "botLogins", "requestReviewsByLogin"),
+            _ => ("ID", "userIds", "requestReviews"),
+        };
+        let query = format!(
+            "mutation($pull: ID!, $user: {of}!) {{ {mutation}(input: \
+             {{pullRequestId: $pull, {by}: [$user], union: true}}) {{ clientMutationId }} }}"
+        );
+        self.graphql(&query, json!({ "pull": pull, "user": user }))
             .map(drop)
     }
 
-    /// Takes back the request for a review of pull request `number` of `repository` by the user
-    /// `login`.
+    /// Takes back the request for a review of pull request `number` of `repository` by `login`: a
+    /// user's login, a bot's with `[bot]`, or a team's `ORG/SLUG`.
     pub fn unrequest_review(
         &mut self,
         repository: &Repository,
@@ -4563,7 +4631,11 @@ impl Client {
     ) -> Result<(), String> {
         let (owner, name) = (&repository.owner, &repository.name);
         let path = format!("/repos/{owner}/{name}/pulls/{number}/requested_reviewers");
-        let body = json!({ "reviewers": [login] });
+        // GitHub wants a list of users with one of teams.
+        let body = match login.split_once('/') {
+            Some((_, team)) => json!({ "reviewers": [], "team_reviewers": [team] }),
+            None => json!({ "reviewers": [login] }),
+        };
         self.rest(RestMethod::DeleteOf(body), &path).map(drop)
     }
 }
@@ -6084,7 +6156,10 @@ mod tests {
         assert_eq!(client.set_open("PR_1", true), Ok(()));
         assert_eq!(client.ready_for_review("PR_1"), Ok(()));
         assert_eq!(client.request_review("PR_1", "U_bob"), Ok(()));
-        assert_eq!(client.update_branch("PR_1", "abc"), Ok(()));
+        assert_eq!(
+            client.update_branch("PR_1", "abc", UpdateMethod::Rebase),
+            Ok(())
+        );
         assert_eq!(
             client.merge("PR_1", MergeMethod::Rebase, "old", None),
             Err("Head branch was modified".into())
@@ -6128,7 +6203,11 @@ mod tests {
             sent[4]["variables"],
             json!({"pull": "PR_1", "user": "U_bob"})
         );
-        assert_eq!(sent[5]["variables"], json!({"pull": "PR_1", "head": "abc"}));
+        assert!(query(5).contains("updatePullRequestBranch(input"));
+        assert_eq!(
+            sent[5]["variables"],
+            json!({"pull": "PR_1", "head": "abc", "method": "REBASE"})
+        );
         assert_eq!(sent[6]["variables"]["method"], "REBASE");
         assert_eq!(
             sent[7]["variables"],
@@ -6160,6 +6239,86 @@ mod tests {
             sent[15]["variables"],
             json!({"owner": "o", "name": "n", "query": "c"})
         );
+    }
+
+    #[test]
+    fn teams_and_bots_are_asked_by_name_and_no_longer_asked() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let done = json!({"data": {"requestReviewsByLogin": {"clientMutationId": null}}});
+        let rest = Arc::new(Mutex::new(Vec::new()));
+        let asked = rest.clone();
+        let mut client = Client::new(transport(vec![done.clone(), done], sent.clone())).with_rest(
+            Box::new(move |method, path: &str| {
+                asked.lock().unwrap().push((method, path.to_owned()));
+                Ok(b"{}".to_vec())
+            }),
+        );
+        let named = [
+            ("acme/core", "teamSlugs: [$user], union: true"),
+            ("robot[bot]", "botLogins: [$user], union: true"),
+        ];
+        for (i, (name, by)) in named.into_iter().enumerate() {
+            client.request_review("PR_1", name).unwrap();
+            let sent = sent.lock().unwrap();
+            let query = sent[i]["query"].as_str().unwrap();
+            assert!(
+                query.contains("$user: String!") && query.contains(by),
+                "{query}"
+            );
+            assert_eq!(sent[i]["variables"], json!({"pull": "PR_1", "user": name}));
+        }
+
+        let repository = Repository::new("o", "n");
+        for reviewer in ["bob", "robot[bot]", "acme/core"] {
+            client.unrequest_review(&repository, 7, reviewer).unwrap();
+        }
+        let delete = |body: Value| {
+            let path = "/repos/o/n/pulls/7/requested_reviewers".to_owned();
+            (RestMethod::DeleteOf(body), path)
+        };
+        assert_eq!(
+            *rest.lock().unwrap(),
+            [
+                delete(json!({"reviewers": ["bob"]})),
+                delete(json!({"reviewers": ["robot[bot]"]})),
+                delete(json!({"reviewers": [], "team_reviewers": ["core"]})),
+            ]
+        );
+    }
+
+    #[test]
+    fn suggested_reviewers_are_read_and_the_bots_of_the_last_pull_requests() {
+        let user = json!({"reviewer": {"__typename": "User", "login": "cy", "id": "U_cy"}});
+        let bot = json!({"reviewer": {"__typename": "Bot", "login": "robot"}});
+        let of = |nodes: Value| json!({"suggestedReviewerActors": {"nodes": nodes}});
+        let pages = vec![
+            json!({"data": {"repository": {"pullRequest": of(json!([user, bot]))}}}),
+            json!({"data": {"repository": {"pullRequests": {"nodes": [
+                of(json!([bot])), of(json!([])), of(json!([user, bot]))]}}}}),
+        ];
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mut client = Client::new(transport(pages, sent.clone()));
+        let person = |id: &str, login: &str| Person {
+            id: id.into(),
+            login: login.into(),
+        };
+        let robot = person("robot[bot]", "robot");
+        assert_eq!(
+            client.suggested_reviewers(&repository(), Some(7)),
+            Ok(vec![person("U_cy", "cy"), robot.clone()])
+        );
+        assert_eq!(
+            client.suggested_reviewers(&repository(), None),
+            Ok(vec![robot])
+        );
+        let sent = sent.lock().unwrap();
+        for (i, of) in ["pullRequest(number: 7) {", "pullRequests(last: 5) {"]
+            .iter()
+            .enumerate()
+        {
+            let query = sent[i]["query"].as_str().unwrap();
+            assert!(query.contains(of), "{query}");
+        }
     }
 
     #[test]
@@ -6478,10 +6637,13 @@ mod tests {
             "latestReviews": {"nodes": [
                 {"author": {"login": "bob", "id": "U_bob"}, "state": "CHANGES_REQUESTED"},
                 {"author": {"login": "cy", "id": "U_cy"}, "state": "COMMENTED"},
-                {"author": {"login": "di", "id": "U_di"}, "state": "COMMENTED"}]},
+                {"author": {"login": "di", "id": "U_di"}, "state": "COMMENTED"},
+                {"author": {"__typename": "Bot", "login": "copilot-pull-request-reviewer"}, "state": "COMMENTED"},
+                {"author": {"__typename": "Bot", "login": "github-actions"}, "state": "COMMENTED"}]},
             "reviewRequests": {"nodes": [
                 {"requestedReviewer": {"login": "bob", "id": "U_bob"}},
-                {"requestedReviewer": {"name": "core", "id": "T_core"}}]},
+                {"requestedReviewer": {"__typename": "Bot", "login": "robot"}},
+                {"requestedReviewer": {"__typename": "Team", "name": "core", "combinedSlug": "acme/core"}}]},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE",
                 "contexts": {"nodes": [
                     {"__typename": "CheckRun", "name": "test", "conclusion": "FAILURE", "status": "COMPLETED", "detailsUrl": "d"},
@@ -6541,11 +6703,18 @@ mod tests {
             [
                 reviewer("cy", Some("approved"), Some("U_cy")),
                 reviewer("di", Some("commented"), Some("U_di")),
+                reviewer(
+                    "copilot-pull-request-reviewer",
+                    Some("commented"),
+                    Some("copilot-pull-request-reviewer[bot]")
+                ),
+                reviewer("github-actions", Some("commented"), None),
                 reviewer("bob", None, Some("U_bob")),
-                reviewer("core", None, None)
+                reviewer("robot", None, Some("robot[bot]")),
+                reviewer("core", None, Some("acme/core"))
             ],
             "an approval stands past a comment; one asked to review again shows as \
-             requested and still asks for changes; a team has no user id"
+             requested and still asks for changes; not every bot that reviews can be asked to"
         );
         assert_eq!(pull.checks_state.as_deref(), Some("failure"));
         let checks: Vec<(&str, &str)> = pull

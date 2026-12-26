@@ -2,7 +2,9 @@
 //! unresolvable id means the mutation parsed and validated against the schema, and nothing
 //! changes. `scripts/probe.sh mutations`.
 
-use detente_core::github::{self, Client, CommentKind, MergeMethod, NewThread, ReviewEvent, Side};
+use detente_core::github::{
+    self, Client, CommentKind, MergeMethod, NewThread, ReviewEvent, Side, UpdateMethod,
+};
 
 /// A commit that is in no repository.
 const NO_COMMIT: &str = "0000000000000000000000000000000000000000";
@@ -67,7 +69,18 @@ fn main() -> Result<(), String> {
         ("reopen", client.set_open(missing, true)),
         ("ready_for_review", client.ready_for_review(missing)),
         ("request_review", client.request_review(missing, missing)),
-        ("update_branch", client.update_branch(missing, NO_COMMIT)),
+        (
+            "request_review team",
+            client.request_review(missing, "probe/probe"),
+        ),
+        (
+            "request_review bot",
+            client.request_review(missing, "probe[bot]"),
+        ),
+        (
+            "update_branch",
+            client.update_branch(missing, NO_COMMIT, UpdateMethod::Rebase),
+        ),
         ("delete_ref", client.delete_ref(missing)),
         (
             "enable_auto_merge",

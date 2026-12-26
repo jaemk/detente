@@ -104,6 +104,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Vim's `/` and `?` show what they find as it is typed, and which match it is of how many.
 - The lists of pull requests keep those of a stack together, joined by a line, and say the branch of your
   own. Next Review goes through a stack from its lowest up.
+- Rebase branch, beside Update branch in Actions, has GitHub rebase a pull request's branch onto its base.
 - A box in For You searches the pull requests of every repository you can see, in GitHub's search syntax
   (`org:acme label:bug`). The star in it keeps a search beside To review, Reviewed, and the others, in the
   `searches` setting under `[github]`.
@@ -279,6 +280,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In the box that narrows labels, assignees, or reviewers to add, enter adds the first match and escape
   closes the list. A review request can be taken back, with the x beside who was asked.
 - What a review says as a whole can be edited, reacted to, and hidden, as a comment can.
+- A team is asked for its review by typing it as `org/team` where reviewers are added. Those GitHub
+  suggests are listed first there, Copilot among them, which can be asked to review again too. A click on
+  one of a list leaves the keys in the box that narrows it.
 - A pull request's checks list those that passed only when asked to, when there are more than 8.
 - `Detente.app` has an ad-hoc signature over the whole bundle, so macOS offers Open Anyway for its first
   start.

@@ -254,7 +254,8 @@ header's state (conflicts, behind, blocked), which opens the row. The row also h
 for an open one and Reopen for a closed one (`Client::set_open`); Check out (REVIEW-8); and
 Resolve conflicts and Push (REVIEW-10). Update branch shows for an open one behind its base, or
 that the viewer can update (`PullRequest::can_update_branch`), without conflicts: GitHub merges
-the base into its branch, at the head shown (`Client::update_branch`).
+the base into its branch, at the head shown (`Client::update_branch`). Rebase branch beside it, which
+asks to confirm as it replaces the branch's commits, has GitHub rebase the branch onto the base.
 While merging is blocked or the branch is behind and the viewer can turn auto-merge on
 (`PullRequest::can_enable_auto_merge`), the waiting merge also offers Merge when ready, which has
 GitHub make it once the requirements are met, with the same message
@@ -315,8 +316,12 @@ those already asked for reviewers, and the repository's labels. Choosing one add
 label's pill remove them, and Assign yourself, while it has no assignees, assigns the viewer. It
 shows at once, the list stays open, and one chosen while another is sent is sent after it
 (`picker::Changes`), then the pull request is read again. In the box that narrows the list, enter
-chooses the first match and escape closes the list. A reviewer who is waited for has a button that takes
-the request back (`Client::unrequest_review`). Teams are not offered.
+chooses the first match and escape closes the list; a click on one leaves the keys in the box. A reviewer who is waited for has a button that takes
+the request back (`Client::unrequest_review`). The reviewers GitHub suggests are listed first
+(`Client::suggested_reviewers`): those who changed or reviewed the code, and bots that review, as
+Copilot. Teams are not listed, as that takes more access (`read:org`): one typed as `org/team` is
+offered as it is, and GitHub says if there is none. A bot is requested by its login and a team by its
+name, a user by their node id (`Reviewer::user_id`).
 
 Built: the state and branches in the pull request's header (REVIEW-1). The
 labels, reviewers (latest review state, or requested), the head commit's checks, and every page
@@ -355,7 +360,7 @@ as on GitHub; with a token that may not read workflow runs, every run's checks a
 combined state counts those left out, so with such ones, and no more than 100 checks, the state is
 that of the checks listed (`timeline::checks`); the lists show GitHub's. A
 reviewer who reviewed has a button requesting their review again
-(`Client::request_review`, by the user's node id; not for a team), after which they show as
+(`Client::request_review`; of the bots, Copilot only), after which they show as
 requested, or, when they had requested changes, as that with a clock, since it stands until they
 review again (`Reviewer::still_against`).
 A commit in the timeline is a line: its author's picture, its subject, cut with the whole on hover,
@@ -757,7 +762,8 @@ Stack it on #N links the two on GitHub once it is opened, or adds it to the stac
 GitHub cannot link them: from a fork, below others of a stack, or on a server without stacks.
 
 The form also lists reviewers, assignees, and labels, each with a button that lists what to add
-(`Workspace::pick_for_new_pull`), the author not offered as a reviewer and teams not offered;
+(`Workspace::pick_for_new_pull`), the author not offered as a reviewer, a team by typing it as
+`org/team`, and the bots suggested for the repository's last pull requests first;
 Assign yourself assigns the author. Those without triage access to the repository are not shown them
 (`PullTarget::may_triage`). They are added once the pull request is opened (`picker::Chosen`); one
 that cannot be added is reported, and the pull request stands.

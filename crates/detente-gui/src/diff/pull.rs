@@ -178,6 +178,8 @@ pub struct PullViewState {
     pub closing: bool,
     /// Whether reverting it is asked about.
     pub reverting: bool,
+    /// Whether rebasing its branch on GitHub is asked about.
+    pub rebasing_branch: bool,
     /// Whether taking its stack on GitHub apart is asked about.
     pub unstacking: bool,
     /// Asks GitHub again whether it can be merged, while it is working that out.
@@ -324,6 +326,7 @@ impl PullViewState {
             people: None,
             closing: false,
             reverting: false,
+            rebasing_branch: false,
             unstacking: false,
             merge_asked: None,
             acting: None,
