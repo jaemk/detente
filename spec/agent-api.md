@@ -64,6 +64,9 @@ name left in that directory before the asking server started, `RUNNING` ms ago.
   another file that is not UTF-8 text is refused.
 - `open_diff`: files between two revisions, or a revision and the work tree, at lines of the new
   version of one of them when given. `open` and it put a `note` on the lines, as `annotate` does.
+  A `base` ending in `...` is the last commit it and `rev` (`HEAD` when left out) have in common:
+  `main...` shows what a branch changed (`instance::diff_base`,
+  `crates/detente-gui/tests/diff.rs`). So it is for a place with `base`.
 - `open_pr`: a pull request by number or URL, on its overview, a file, or a thread (REVIEW-*).
 - `layout`: the whole split tree and which views each pane holds (WORKSP-2).
 - `highlight`, `annotate`, `clear`, `list_highlights` (WORKSP-4). The first two take the view that shows
@@ -133,7 +136,7 @@ background (Claude Code's `run_in_background` as the example) and not to run it 
 foreground, poll, sleep, or call the matching `await_` tool, and to cancel with the matching
 `cancel_` tool when the user answers in the chat. The server's instructions say the same, the
 `await_` tools' descriptions open with how they block and say to use them only when the user
-asks to wait, and the `detente` skill (AGENT-10) has a section of these rules
+asks to wait, or with a timeout of 0 to read a result, and the `detente` skill (AGENT-10) has a section of these rules
 (`crates/detente-core/src/mcp.rs`, `crates/detente/tests/agent.rs`).
 
 Built: the commands `ask`, `get_answer`, and `cancel_question`, and the MCP tools `ask`,
@@ -206,7 +209,8 @@ accepted findings become comments in the pending GitHub review (REVIEW-6), which
 submits.
 
 Built: the commands `add_findings`, `update_finding`, and `list_findings`, and the MCP tools of
-the same names (`add_findings` answers with the ids alone). A finding's place is as for a tour step (AGENT-5) and is checked when added.
+the same names (`add_findings` answers with the ids alone, and with `wait`, the `detente wait message`
+command that ends once the user asks for fixes). A finding's place is as for a tour step (AGENT-5) and is checked when added.
 The lines of one in the work tree follow the edits made to its file (`findings::lines`, which looks
 at those files every second and when the agent asks), and `update_finding` can move them;
 severities are `high`, `medium` (the default), and `low`. The window lists findings by severity
@@ -273,7 +277,8 @@ that box, or at the one with their edit, or wrote there, leaves the text in the 
 Close, as a question does (AGENT-4; `Workspace::patch_withdrawn`). Checking,
 reading, and applying run off the UI thread (ARCH-5): the buttons wait meanwhile, and a command
 that would decide a patch being applied is refused. Accept is refused while a file it would change,
-or rename, has unsaved edits in any window, by name, as is Undo below. The
+or rename, has unsaved edits in any window, by name, as is Undo below. The MCP tool names those files
+in `unsaved` of its pending result, so that the agent can say so first. The
 result is the status (`pending`, `accepted`, `rejected`, or `cancelled`) and any error; the diff
 view closes once the patch is decided (`crates/detente-core/src/patch.rs`,
 `crates/detente-gui/tests/workspace.rs`, `crates/detente-core/src/mcp.rs`). Edit opens the
@@ -439,11 +444,13 @@ gives the window a named session's request ran in to the name rather than the co
 window is not marked disconnected when the connection closes. `session_window(NAME)` reads the
 window the name holds (the newest open one), whether or not it ended, and `end_session(NAME)`
 marks it disconnected as AGENT-1 does when an MCP session's connection closes; its next command
-takes it back. A window an MCP session holds is never a named session's, whatever its label,
+takes it back. `sessions_in(DIR)` reads the names that hold a window whose agent works in DIR, above, or
+below it: `detente agent` adds them to a refusal for want of a window, for an agent that forgot
+its session's name. A window an MCP session holds is never a named session's, whatever its label,
 unless `DETENTE_SESSION` names the session of `detente mcp` too: it then starts with the window
 the name holds, and ends the session when it exits.
 
-Built: the request field `named` and the commands `session_window` and `end_session`
+Built: the request field `named` and the commands `session_window`, `sessions_in`, and `end_session`
 (`crates/detente-gui/tests/workspace.rs`), `detente agent` (CLI-12), and the skill `skills/detente/SKILL.md` with the `mind.toml` declaring the source, which follows the `vX.Y.Z` release tags so the skill matches the released binary; a test checks that every tool and argument the skill names exists (`crates/detente/tests/agent.rs`).
 
 ## AGENT-11 Starting an agent

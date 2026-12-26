@@ -1126,6 +1126,9 @@ pub enum Command {
     LeftWindow { dir: PathBuf, running: u64 },
     /// Reads the window named session `name` holds (AGENT-10), whether or not it ended.
     SessionWindow { name: String },
+    /// Reads the names of the named sessions (AGENT-10) that hold a window, whose agents worked in
+    /// `dir`, in a directory of it, or in one it is in.
+    SessionsIn { dir: PathBuf },
     /// Ends named session `name` (AGENT-10): its window is marked disconnected, as an MCP
     /// session's is when its connection closes.
     EndSession { name: String },
@@ -1166,6 +1169,10 @@ pub enum Outcome {
     Session {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<u64>,
+    },
+    /// The names of sessions, sorted ([`Command::SessionsIn`]).
+    Sessions {
+        names: Vec<String>,
     },
     /// A window is opening for `start`.
     Starting,
@@ -1532,6 +1539,7 @@ impl Outcome {
             | Outcome::Snapshot { .. }
             | Outcome::UnsavedFiles { .. }
             | Outcome::Session { .. }
+            | Outcome::Sessions { .. }
             | Outcome::Highlighted { .. }
             | Outcome::Advised { .. }
             | Outcome::Found { .. }

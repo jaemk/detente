@@ -3737,7 +3737,12 @@ fn an_agent_is_told_what_the_user_made_of_a_conflict_it_settled(cx: &mut TestApp
     // As it is when the agent asks.
     set(cx, Choice::Base);
     set(cx, Choice::Custom("x = 9\n".into()));
-    assert_eq!(messages(cx), [changed("text they wrote")]);
+    assert_eq!(
+        messages(cx),
+        [changed(
+            "text they wrote (get_conflicts has it, with settled: true)"
+        )]
+    );
     view.update(cx, |v, _| {
         v.undo();
         v.undo();

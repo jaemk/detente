@@ -22,7 +22,40 @@ Any other MCP client can run `detente mcp` as a stdio server.
 
 Then ask for what you want to see, e.g. "show me the changes in detente", "walk me through this branch", or "review #12 with me".
 
+Claude Code asks before each tool it has no rule for. To allow detente's, and the `detente wait` commands it runs in the background, in `~/.claude/settings.json`:
+
+```json
+{
+  "permissions": {
+    "allow": ["mcp__detente", "Bash(/home/you/.cargo/bin/detente wait *)"],
+    "ask": ["mcp__detente__submit_review", "mcp__detente__resolve_thread"]
+  }
+}
+```
+
+The command names detente by its full path (`which detente` prints it). What the tools under `ask` do shows to others on GitHub at once.
+
 Agent > Start Agent Here opens your terminal at the shown repository and runs `claude`, which uses the window you started it from. `[agent]` in the [settings](settings.md) names another command and terminal.
+
+## The skill
+
+The `detente` skill teaches an agent when to use the tools and how to wait for you, over MCP or [from the shell](#without-mcp). Install it with [mind](https://github.com/jaemk/mind):
+
+```sh
+mind meld jaemk/detente
+```
+
+or copy [`skills/detente`](https://github.com/jaemk/detente/tree/main/skills/detente) into the agent's skills directory (for Claude Code, `~/.claude/skills/detente`). The skill follows detente's releases.
+
+Run it with an argument for a common step:
+
+| Command | The agent |
+| --- | --- |
+| `/detente inbox` (or `answers`) | reads what you did in the window: messages you sent, answers to its questions, tours, and patches, and the findings you ticked or noted, then acts on them |
+| `/detente fix` | fixes the findings you ticked or sent with "Ask the agent to fix", with your notes |
+| `/detente review [BASE \| #PULL]` | reviews what the branch changed since it left `BASE` (default `main`), or a pull request, adds findings for you to tick, and waits for you to press "Ask the agent to fix" |
+| `/detente show PATH[:LINES]` | opens the file in the window |
+| `/detente end` | ends its session |
 
 ## Its window
 
@@ -78,7 +111,7 @@ A patch shows as a diff, and changes nothing until you Accept it. Edit lets you 
 
 ![A proposed patch as a diff, with Accept, Reject, Edit, and Show in the side panel](images/patch.png)
 
-A patch that does not apply, as when its file changed meanwhile, stays open with the error, and the agent is told. Save a file's unsaved edits first: a patch is neither applied to such a file nor taken back from it, and the agent is told that this stopped you.
+A patch that does not apply, as when its file changed meanwhile, stays open with the error, and the agent is told. Save a file's unsaved edits first: a patch is neither applied to such a file nor taken back from it. The agent is told of them when it proposes the patch, and when they stopped you.
 
 ## Sending context to the agent
 
@@ -100,25 +133,7 @@ detente agent highlight '{"view": 1, "start_line": 44, "style": "warning"}'
 detente agent end
 ```
 
-Calls with the same session name share a window. The name is `--session NAME`, else `DETENTE_SESSION`, else the repository's directory name, so agents working in the same repository at once should each set their own. `detente mcp` takes `DETENTE_SESSION` too, and then uses the window that session holds. `detente agent end` marks the window disconnected; the session's next call takes it back. `detente agent tools` lists the tools and `detente agent tools TOOL` prints one's arguments. A call exits 1 when the tool fails, with the error on standard error.
-
-The `detente` skill teaches an agent these calls and when to use them. Install it with [mind](https://github.com/jaemk/mind):
-
-```sh
-mind meld jaemk/detente
-```
-
-or copy [`skills/detente`](https://github.com/jaemk/detente/tree/main/skills/detente) into the agent's skills directory (for Claude Code, `~/.claude/skills/detente`). The skill follows detente's releases.
-
-Run the skill with an argument for a common step:
-
-| Command | The agent |
-| --- | --- |
-| `/detente inbox` (or `answers`) | reads what you did in the window: messages you sent, answers to its questions, tours, and patches, and the findings you ticked or noted, then acts on them |
-| `/detente fix` | fixes the findings you ticked or sent with "Ask the agent to fix", with your notes |
-| `/detente review [BASE \| #PULL]` | reviews the changes against `BASE` (default `main`) or a pull request, and adds findings for you to tick |
-| `/detente show PATH[:LINES]` | opens the file in the window |
-| `/detente end` | ends its session |
+Calls with the same session name share a window, also from another repository. The name is `--session NAME`, else `DETENTE_SESSION`, else the repository's directory name, so agents working in the same repository at once should each set their own. A call whose session has no window fails, and names the sessions that have one in the same repository. `detente mcp` takes `DETENTE_SESSION` too, and then uses the window that session holds. `detente agent end` marks the window disconnected; the session's next call takes it back. `detente agent tools` lists the tools and `detente agent tools TOOL` prints one's arguments. A call exits 1 when the tool fails, with the error on standard error.
 
 ## Links to GitHub
 
@@ -162,13 +177,13 @@ Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
 detente wait question ID --window W
 ```
 
-The agent runs it in the background (in Claude Code, Bash with `run_in_background`) and is told when it exits with your answer. The command names detente by its full path, which a permission rule for it has to match. `await_answer`, `await_tour`, and `await_patch` wait inside a call instead (50 seconds by default), which blocks the chat, so agents use them only when you ask them to wait.
+The agent runs it in the background (in Claude Code, Bash with `run_in_background`) and is told when it exits with your answer. The command names detente by its full path, which a [permission rule](#connect-it) for it has to match. Stopping the command does not take the question back: the agent can run it again, and `get_messages` lists what you decided meanwhile. After `add_findings` it waits the same way, with `detente wait message`, for "Ask the agent to fix" or a message. `await_answer`, `await_tour`, and `await_patch` wait inside a call instead (50 seconds by default), which blocks the chat, so agents use them only when you ask them to wait.
 
 ## Tools
 
 | Tool | Does |
 |------|------|
-| `open`, `open_diff`, `open_pr`, `list_pull_requests` | Show a file at a revision, a diff, or a pull request, and list those that ask for your review, your own, and those opened lately, or search them all. |
+| `open`, `open_diff`, `open_pr`, `list_pull_requests` | Show a file at a revision, a diff (from a revision, or with `main...` from where the branch left `main`), or a pull request, and list those that ask for your review, your own, and those opened lately, or search them all. |
 | `open_link` | Show what a GitHub link is to: an issue, an [Actions run](review.md#github-actions-runs), a commit, a comparison, a file, or a pull request. No tool approves a run: that is left to you. |
 | `list_issues`, `get_issue`, `get_checks`, `get_check_log`, `get_pull_request` | Read the repository's issues, a pull request's checks and whether it can be merged, a GitHub Actions check's log, or a pull request, with its conversation when asked for, from GitHub. |
 | `definition`, `references`, `implementations`, `type_definition`, `callers`, `hover`, `diagnostics` | Ask the language server the app runs for a file, with the text you see, unsaved edits included. While the server indexes, the answer waits up to 20 seconds, then says that it had not finished. A long list stops at 100, or at `limit`, and says how many more there are. |

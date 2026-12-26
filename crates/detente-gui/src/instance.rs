@@ -1704,6 +1704,18 @@ fn execute_read(
                 .last()
                 .map(|w| w.workspace.read(cx).id),
         }),
+        Command::SessionsIn { dir } => {
+            let there = |of: &Path| of.starts_with(&dir) || dir.starts_with(of);
+            let named = |held: &AgentSession| {
+                held.is_named(&held.name) && held.dir.as_deref().is_some_and(there)
+            };
+            let mut names: Vec<_> = (session_windows(named, cx).iter())
+                .filter_map(|w| Some(w.workspace.read(cx).session.as_ref()?.name.clone()))
+                .collect();
+            names.sort();
+            names.dedup();
+            Ok(Outcome::Sessions { names })
+        }
         Command::EndSession { name } => {
             let mut ended = None;
             for target in session_windows(|held| held.is_named(&name), cx) {
@@ -1794,7 +1806,8 @@ fn bring_forward(window: &mut Window, cx: &App) -> bool {
 }
 
 /// The revision a diff to `rev` compares from: `base`, else the parent of `rev`, else `HEAD`,
-/// or the empty tree where there is no such commit yet. Any other must name a commit.
+/// or the empty tree where there is no such commit yet. Any other must name a commit, or with `...`
+/// after it stands for the one it has in common with `rev`, or `HEAD`.
 pub(crate) fn diff_base(
     repo: &Repo,
     base: Option<String>,
@@ -1809,6 +1822,18 @@ pub(crate) fn diff_base(
         Some(base) if base == "reviewed" && !repo.has_commit("reviewed") => repo
             .last_reviewed()
             .ok_or("the work tree was not marked reviewed")?,
+        // Where the branch left it, as git reads `main...`.
+        Some(base) if base.ends_with("...") => {
+            let of = base.trim_end_matches('.');
+            let to = rev.unwrap_or("HEAD");
+            for rev in [of, to] {
+                if !repo.has_commit(rev) {
+                    return Err(format!("no revision {rev}"));
+                }
+            }
+            (repo.merge_base(of, to))
+                .map_err(|_| format!("{of} and {to} have no commit in common"))?
+        }
         Some(base) => base,
         None => match rev {
             // A root commit is compared with nothing: the empty tree.

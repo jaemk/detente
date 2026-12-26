@@ -430,7 +430,7 @@ fn wait(what: Waited, id: Option<u64>, window: Option<u64>, timeout: Option<u64>
         }
     };
     let start = Instant::now();
-    let mut answers = false;
+    let (mut answers, mut dropped) = (false, false);
     loop {
         let held = Instant::now();
         let left = timeout.map_or(Duration::MAX, |secs| {
@@ -442,6 +442,15 @@ fn wait(what: Waited, id: Option<u64>, window: Option<u64>, timeout: Option<u64>
             timeout_ms: hold.as_millis() as u64,
         };
         let answered = client.call(target, wait);
+        // The connection may have gone with the app still there.
+        if !dropped
+            && answered.as_ref().is_err_and(dropped_by)
+            && let Ok(again) = reach()
+        {
+            client = again;
+            (answers, dropped) = (false, true);
+            continue;
+        }
         if let Some(why) = gone(target, &answered, answers) {
             return match cancelled(&check, &why) {
                 Some(ended) => {
@@ -465,7 +474,7 @@ fn wait(what: Waited, id: Option<u64>, window: Option<u64>, timeout: Option<u64>
                 return ExitCode::from(2);
             }
         };
-        answers = true;
+        (answers, dropped) = (true, false);
         let pending = outcome.pending();
         let late = timeout.is_some_and(|secs| start.elapsed() >= Duration::from_secs(secs));
         if !pending || late {
@@ -500,8 +509,6 @@ fn gone(
     answered: &std::io::Result<Result<detente_core::command::Outcome, String>>,
     before: bool,
 ) -> Option<String> {
-    use std::io::ErrorKind::{BrokenPipe, ConnectionReset, UnexpectedEof};
-
     match (answered, target) {
         (Ok(Err(error)), Target::Window(id)) if *error == format!("no window {id}") => {
             Some(match before {
@@ -512,10 +519,19 @@ fn gone(
                 ),
             })
         }
-        (Err(error), _) => matches!(error.kind(), BrokenPipe | ConnectionReset | UnexpectedEof)
-            .then(|| "the detente app quit, and its windows with it".into()),
+        (Err(error), _) => {
+            dropped_by(error).then(|| "the detente app quit, and its windows with it".into())
+        }
         _ => None,
     }
+}
+
+/// Whether `error` is that the other end of a connection closed it.
+#[cfg(unix)]
+fn dropped_by(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionReset, UnexpectedEof};
+
+    matches!(error.kind(), BrokenPipe | ConnectionReset | UnexpectedEof)
 }
 
 /// How what `check` asks about ended when its window is gone, and `why`. Messages do not end.
@@ -2057,12 +2073,34 @@ fn agent(tool: &str, args: Option<&str>, session: Option<String>) -> ExitCode {
             Err(error) => return print_result(Err(error)),
         }
     };
-    let mut server = Server::new(cwd, call)
+    let mut server = Server::new(cwd.clone(), call)
         .with_window(window)
         .with_recent(detente_core::recent::path())
         // Pending results name this program, which may not be on the agent's `PATH`.
         .with_exe(detente_core::update::program);
-    print_result(server.call(tool, &args))
+    let result = server.call(tool, &args);
+    print_result(
+        result.map_err(|error| match error.contains("the session has no window") {
+            true => format!("{error}{}", sessions_in(cwd)),
+            false => error,
+        }),
+    )
+}
+
+/// What to add to the refusal of a tool for a session without a window: the sessions that have one
+/// where the agent works in `dir`, of which it may have lost the name.
+#[cfg(unix)]
+fn sessions_in(dir: std::path::PathBuf) -> String {
+    use detente_core::command::{Command as Cmd, Outcome};
+
+    let read = reach().and_then(|mut app| app.call(Target::Focused, Cmd::SessionsIn { dir }));
+    match read {
+        Ok(Ok(Outcome::Sessions { names })) if !names.is_empty() => format!(
+            ". Sessions with a window here: {}. If one is yours, pass its name with --session",
+            names.join(", ")
+        ),
+        _ => String::new(),
+    }
 }
 
 /// Whether `tool` reads GitHub only, so `detente agent` does not start the app for it.

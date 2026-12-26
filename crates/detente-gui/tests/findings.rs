@@ -362,7 +362,7 @@ fn findings_are_chosen_and_sent_to_the_agent_to_fix(cx: &mut TestAppContext) {
     assert_eq!(messages[0].selection, None);
     let note = &messages[0].note;
     assert!(
-        note.starts_with("Fix these findings (list_findings has them in full):\n- finding 2: "),
+        note.starts_with("Fix these findings (list_findings has them in full; mark each with update_finding once fixed):\n- finding 2: "),
         "{note}"
     );
     assert!(
@@ -490,8 +490,7 @@ fn a_fixed_finding_stays_in_the_list(cx: &mut TestAppContext) {
         })
     });
     let messages = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.take_messages(cx)));
-    let fix =
-        "Fix these findings (list_findings has them in full):\n- finding 1: about b.rs (b.rs:1)";
+    let fix = "Fix these findings (list_findings has them in full; mark each with update_finding once fixed):\n- finding 1: about b.rs (b.rs:1)";
     let dismissed =
         "\nThese are not issues:\n- finding 2: about b.rs (b.rs:2)\n  my note: on purpose";
     let notes: Vec<&str> = messages.iter().map(|m| m.note.as_str()).collect();

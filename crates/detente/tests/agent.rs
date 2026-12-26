@@ -39,6 +39,11 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                         window: named.get(&name).copied(),
                     });
                 }
+                Cmd::SessionsIn { .. } => {
+                    let mut names: Vec<_> = named.keys().cloned().collect();
+                    names.sort();
+                    return Ok(Outcome::Sessions { names });
+                }
                 Cmd::Open { .. } => Outcome::Opened {
                     window,
                     view: 1,
@@ -244,6 +249,15 @@ fn refusals_exit_1_and_bad_calls_exit_2() {
     agent(&socket, dir, &["open", r#"{"path":"a.rs"}"#])
         .assert()
         .success();
+    // An agent that lost its session's name is told those there are.
+    let elsewhere = ["--session", "other", "list_findings"];
+    let name = dir.file_name().unwrap().to_str().unwrap();
+    agent(&socket, dir, &elsewhere)
+        .assert()
+        .code(1)
+        .stderr(predicates::str::ends_with(format!(
+            ". Sessions with a window here: {name}. If one is yours, pass its name with --session\n"
+        )));
     agent(&socket, dir, &["highlight", r#"{"view":9,"start_line":1}"#])
         .assert()
         .code(1)
@@ -268,7 +282,7 @@ fn refusals_exit_1_and_bad_calls_exit_2() {
         .filter(|r| {
             !matches!(
                 r.command,
-                Cmd::SessionWindow { .. } | Cmd::DescribeSession { .. }
+                Cmd::SessionWindow { .. } | Cmd::SessionsIn { .. } | Cmd::DescribeSession { .. }
             )
         })
         .map(|r| format!("{:?}", r.target))

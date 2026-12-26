@@ -151,6 +151,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   folder, a `git worktree`), which opens in a window. Switch Branch goes to the folder of a branch that has
   one, and deleting such a branch removes the folder, once asked.
 - An agent can propose a patch as edits, a text of a file and what it becomes, in place of a diff.
+- An agent can show what a branch changed since it left another (`main...` as the `base` of a diff, a finding,
+  a tour step, or an option), as `/detente review` does.
+- An agent that adds findings gets the command to wait for "Ask the agent to fix" with.
 - Findings an agent adds to a window that is not in front are notified about, as its questions are.
 - `detente config keys` and the key bindings page list the actions without a default key, and
   `detente auth logout` is in the help.
@@ -425,6 +428,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Right-click menus show all the keys of an action that has two after each other.
 - The question before unsaved edits are lost names the files.
 - An agent that waits for its patch is told when you could not accept it for unsaved edits. The patch stays.
+  It is told of those edits when it proposes the patch too.
+- `detente agent` names the sessions that have a window in the repository when the one it was given has none.
 - What an agent is refused says what to do: the views there are when it names one that is not, and how a
   session without a window gets one to be written to. `detente wait` no longer says that you closed a window
   that may never have been.
@@ -773,7 +778,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A message sent from a window that is no agent's goes to the agent connected, when there is only one, and
   the panel says so. It waited there unread. With several, or none, the panel says that nobody reads it.
 - `detente wait` for a question, tour, or patch says that it was cancelled and why when you close its window
-  or quit the app. It failed with `no window 1`.
+  or quit the app, and goes on when only its connection dropped. It failed with `no window 1`.
 - An agent's tools answer with less: settling a conflict gives its number, what settled it, and how many are
   left, adding or removing findings their ids, and reading a pull request leaves out its conversation, its
   resolved threads, and files after 100 unless asked for them. Places and diagnostics stop at 100, or at

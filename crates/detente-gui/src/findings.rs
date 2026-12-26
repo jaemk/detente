@@ -871,7 +871,9 @@ impl Workspace {
         }
         let mut dismissed = self.finding_states(cx);
         dismissed.retain(|f| f.status == Triage::Dismissed && f.comment.is_some() && !f.sent);
-        let mut note = String::from("Fix these findings (list_findings has them in full):");
+        let mut note = String::from(
+            "Fix these findings (list_findings has them in full; mark each with update_finding once fixed):",
+        );
         name_findings(&mut note, &chosen);
         if !dismissed.is_empty() {
             note.push_str("\nThese are not issues:");

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use assert_cmd::Command;
 use detente_core::command::{
-    Answer, Command as Cmd, Outcome, ProposalStatus, Request, Target, TourStatus,
+    Answer, Command as Cmd, Outcome, ProposalStatus, Request, Response, Target, TourStatus,
 };
 use detente_core::ipc::{self, Bound};
 
@@ -219,6 +219,38 @@ fn an_app_that_quits_cancels_what_was_asked_in_it() {
         ended["reason"],
         "the detente app quit, and its windows with it"
     );
+}
+
+#[test]
+fn a_dropped_connection_is_not_the_end_of_the_app() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        for (i, stream) in listener.incoming().enumerate() {
+            let mut stream = stream.unwrap();
+            let mut line = String::new();
+            let _ = BufReader::new(stream.try_clone().unwrap()).read_line(&mut line);
+            // The first one is dropped.
+            if i > 0 {
+                let request: Request = serde_json::from_str(&line).unwrap();
+                let outcome = Outcome::Answer {
+                    question: 7,
+                    answer: Answer::Dismissed,
+                };
+                let response = Response {
+                    id: request.id,
+                    result: Ok(outcome),
+                };
+                let _ = writeln!(stream, "{}", serde_json::to_string(&response).unwrap());
+            }
+        }
+    });
+    let answer = printed(wait(&socket, &["question", "7", "--window", "5"]).success());
+    assert_eq!(answer["status"], "dismissed");
 }
 
 #[test]

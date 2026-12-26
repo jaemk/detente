@@ -4147,6 +4147,29 @@ fn calls_made_at_once_under_a_name_share_a_window(cx: &mut TestAppContext) {
     let windows = calls.map(|call| window(cx.foreground_executor().block_test(call)));
     assert_eq!(windows, [1, 1]);
     assert_eq!(cx.windows().len(), 1);
+
+    // It is one of the sessions where its agent works, above, and below.
+    let describe = Command::DescribeSession {
+        label: None,
+        dir: d.join("src"),
+    };
+    let describe = Request {
+        id: 1,
+        target: Target::Window(1),
+        session: Some("fix".into()),
+        named: true,
+        command: describe,
+    };
+    cx.update(|cx| instance::execute_on(3, describe, cx))
+        .unwrap();
+    for (dir, named) in [
+        (d.to_path_buf(), vec!["fix".to_owned()]),
+        (d.join("src/deep"), vec!["fix".to_owned()]),
+        (d.join("other"), Vec::new()),
+    ] {
+        let sessions = run(cx, Target::Focused, Command::SessionsIn { dir });
+        assert_eq!(sessions, Ok(Outcome::Sessions { names: named }));
+    }
     assert_eq!(tabs(cx)[0].0.len(), 2);
 
     // An agent's lines are of a file as it read it: past the end it has changed since.

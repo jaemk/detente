@@ -26,7 +26,7 @@ const SELECTION: &str = "detente://selection";
 const STEP_WAIT: Duration = Duration::from_secs(60);
 
 /// Refuses what needs the session's window when it has none.
-const NO_WINDOW: &str = "the session has no window; call open first (if it had one, the user \
+pub const NO_WINDOW: &str = "the session has no window; call open first (if it had one, the user \
                          closed it, and its findings, questions, and patches are gone)";
 
 /// Refuses what was sent to the session's window after the user closed it.
@@ -148,7 +148,8 @@ impl<'a> Server<'a> {
             value["next"] = json!(format!(
                 "Run `wait` as a background shell command (in Claude Code, Bash with \
                  run_in_background) and go on; you are told when it exits, with the user's \
-                 result as JSON. Do not run it in the foreground, sleep, poll, or call \
+                 result as JSON. If it was stopped and printed none, run it again: the {kind} is \
+                 still open. Do not run it in the foreground, sleep, poll, or call \
                  await_{await_kind}: each stalls you until the user decides, and they cannot \
                  talk to you meanwhile. If they answer in the chat instead, call cancel_{kind}.",
                 await_kind = match kind {
@@ -1262,7 +1263,14 @@ impl<'a> Server<'a> {
         if findings.is_empty() {
             return Err("add_findings needs findings".into());
         }
-        finding_ids(self.send_making_window(Command::AddFindings { findings })?)
+        let added = self.send_making_window(Command::AddFindings { findings })?;
+        let window = added.window();
+        let mut value = finding_ids(added)?;
+        if let Some(window) = window {
+            let exe = self.shell_exe();
+            value["wait"] = json!(format!("{exe} wait message --window {window}"));
+        }
+        Ok(value)
     }
 
     fn add_review_comments(&mut self, args: &Value) -> Result<Value, String> {
@@ -1323,16 +1331,21 @@ impl<'a> Server<'a> {
     fn work_status(&mut self, args: &Value) -> Result<Value, String> {
         let repo = self.repo(args)?;
         let mut status = repo.work_status().map_err(|e| e.to_string())?;
-        let unsaved = Command::UnsavedFiles {
-            repo: repo.root().to_path_buf(),
-        };
-        let call = self.watch.as_mut().unwrap_or(&mut self.call);
-        if let Ok(Ok(Outcome::UnsavedFiles { files })) = call(Target::Focused, unsaved) {
-            for file in files {
-                status.note_unsaved(file);
-            }
+        for file in self.unsaved_files(repo.root()) {
+            status.note_unsaved(file);
         }
         serde_json::to_value(status).map_err(|e| e.to_string())
+    }
+
+    /// The files of the work tree at `root` with edits in a window that are not saved, when the app
+    /// runs.
+    fn unsaved_files(&mut self, root: &Path) -> Vec<command::UnsavedFile> {
+        let repo = root.to_path_buf();
+        let call = self.watch.as_mut().unwrap_or(&mut self.call);
+        match call(Target::Focused, Command::UnsavedFiles { repo }) {
+            Ok(Ok(Outcome::UnsavedFiles { files })) => files,
+            _ => Vec::new(),
+        }
     }
 
     /// Stages files, or the changes at lines of one, or takes them out of the index. The status
@@ -1539,14 +1552,25 @@ impl<'a> Server<'a> {
         let timeout = timeout(args, 0)?;
         let propose = Command::ProposePatch {
             repo: repo.root().to_path_buf(),
-            patch,
+            patch: patch.clone(),
             title: string(args, "title")?,
         };
         let Outcome::Proposed { proposal, .. } = self.send_making_window(propose)? else {
             return Err("the app did not show the patch".into());
         };
         let outcome = self.poll_until_settled(Command::GetProposal { proposal }, timeout)?;
-        self.standing("patch", proposal, outcome)
+        let pending = outcome.pending();
+        let mut value = self.standing("patch", proposal, outcome)?;
+        if pending {
+            // Accept is refused until these are saved.
+            let mut unsaved = self.unsaved_files(repo.root());
+            unsaved.retain(|file| in_patch(&patch, &file.path));
+            if !unsaved.is_empty() {
+                let paths: Vec<_> = unsaved.into_iter().map(|file| file.path).collect();
+                value["unsaved"] = json!(paths);
+            }
+        }
+        Ok(value)
     }
 
     fn await_patch(&mut self, args: &Value) -> Result<Value, String> {
@@ -1811,6 +1835,16 @@ fn finding_ids(outcome: Outcome) -> Result<Value, String> {
     Ok(json!({ "outcome": "findings", "window": window, "count": ids.len(), "ids": ids }))
 }
 
+/// Whether `patch` changes the file at `path` of the work tree.
+fn in_patch(patch: &str, path: &Path) -> bool {
+    let named = |line: &str| {
+        let starts = ["--- a/", "+++ b/", "rename from ", "rename to "];
+        let name = starts.iter().find_map(|start| line.strip_prefix(start));
+        name.is_some_and(|name| Path::new(name.trim_end_matches(['\t', '\r'])) == path)
+    };
+    patch.lines().any(named)
+}
+
 /// `outcome` of `get_messages`, with the call that reads each thing asked.
 fn messages(outcome: Outcome) -> Result<Value, String> {
     let mut value = to_value(outcome)?;
@@ -1868,7 +1902,8 @@ fn links_wanted(settings: &Settings) -> String {
              comparison, or list of pull requests on github.com, give it on {site} in place of GitHub: \
              {site}/pr/OWNER/NAME/N, /issue/OWNER/NAME/N, /run/OWNER/NAME/ID, \
              /commit/OWNER/NAME/SHA, \
-             /compare/OWNER/NAME/A...B, /pr/OWNER/NAME. `detente link URL` prints it.",
+             /compare/OWNER/NAME/A...B, /pr/OWNER/NAME. `detente link URL` prints it, and those of \
+             other pages, such as lines of a file at a commit.",
             site = settings.web.url.trim().trim_end_matches('/'),
         ),
         LinksTo::Desktop => " The user reads GitHub in detente: show a pull request with open_pr \
@@ -1908,9 +1943,12 @@ fn initialize(params: &Value, settings: &Settings) -> Value {
             command (in Claude Code, Bash with run_in_background) and go on; you are told when \
             it exits. Running it in the foreground, sleeping, polling, timeout_seconds, and the \
             await_ tools all stall you until the user decides, and the user cannot talk to you \
-            meanwhile. The user can also send messages from the window: when there is nothing \
-            else to do, run `detente wait message --window W` (W is the window id open returns) \
-            in the background, and call get_messages when it ends.",
+            meanwhile. The user can also send messages from the window: whenever you end your \
+            turn, have `detente wait message --window W` (W is the window id open returns) \
+            running in the background; call get_messages when it ends, then run it again. If your \
+            sandbox blocks `wait`, tell the user the setting its error names, and call \
+            get_messages once they say they answered. Paths in results are relative to `repo`, \
+            the repository's root: pass both back.",
     });
     if let Some(Value::String(instructions)) = told.get_mut("instructions") {
         instructions.push_str(&links_wanted(settings));
@@ -2216,7 +2254,7 @@ pub fn tools() -> Value {
         "rev": { "type": "string" },
         "repo": { "type": "string" },
         "diff": { "type": "boolean", "description": "Show the file's changes from base to rev; lines are in the new version." },
-        "base": { "type": "string", "description": "Compare from this revision; implies diff. Give it for a branch's changes: without it, only uncommitted ones count." },
+        "base": { "type": "string", "description": "Compare from this revision, as for open_diff (`main...` for a branch's changes); implies diff. Without it, only uncommitted changes count." },
         "pull": pull_place,
         "patch": { "type": "string", "description": "Instead of path: a unified diff against the work tree, as for propose_patch, shown as a diff when the user picks the option. It is not applied." },
     });
@@ -2388,7 +2426,7 @@ pub fn tools() -> Value {
                     "start_line": { "type": "integer", "minimum": 1, "description": "First line to show, of the file's new version." },
                     "end_line": { "type": "integer", "minimum": 1, "description": "Last line to show, inclusive; start_line when omitted." },
                     "note": { "type": "string", "description": "Markdown shown below the lines." },
-                    "base": { "type": "string", "description": "Revision to compare from; the parent of rev, or HEAD when rev is omitted. \"reviewed\" is the last review snapshot (mark_reviewed)." },
+                    "base": { "type": "string", "description": "Revision to compare from; the parent of rev, or HEAD when rev is omitted. For a branch's changes `main...`, where it left main: with `main` alone, what main gained since shows as removed. \"reviewed\" is the last review snapshot (mark_reviewed)." },
                     "rev": { "type": "string", "description": "Revision to compare to; the work tree when omitted." },
                     "repo": { "type": "string", "description": "Directory relative paths start from; default the server's." },
                     "pane": { "type": "integer", "description": "Pane id (from get_layout) to open in; default the focused one." },
@@ -2512,7 +2550,7 @@ pub fn tools() -> Value {
         {
             "name": "set_label",
             "title": "Set the session label",
-            "description": "Label the session's window, e.g. after the task it works on: the label is shown before the window's title, and starts as the repository's name. Returns the label and the window, if the session has one.",
+            "description": "Label the session's window, e.g. after its task: the label starts the window's title, and is the repository's name at first, so set one when other agents work there too. Returns the label and the window, if there is one.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2543,7 +2581,7 @@ pub fn tools() -> Value {
         {
             "name": "ask",
             "title": "Ask the user",
-            "description": "Show a question in this session's window, with options to choose one of (or several, with multiple) and optionally a free-text answer. An option with a path shows that code (or with diff, its changes) when the user picks it, so options can point at the code they are about; an option with a patch shows the change it would make. Returns at once, pending, with the question id and `wait`, a shell command: run it in the background, never in the foreground and without polling, so that the user can keep talking to you. It prints the result as JSON when they are done. If they answer in the chat instead, call cancel_question. Statuses: answered (chosen option indexes, from 0, and labels, and any text), dismissed, cancelled, pending.",
+            "description": "Show a question in this session's window, with options to choose one of (or several, with multiple) and optionally a free-text answer. An option with a path shows that code (or with diff, its changes) when the user picks it; one with a patch shows the change it would make. Returns at once, pending, with the question id and `wait`, a shell command: run it in the background, never in the foreground and without polling, so that the user can keep talking to you. It prints the result as JSON when they are done. If they answer in the chat instead, call cancel_question. Statuses: answered (chosen option indexes, from 0, and labels, and any text), dismissed (closed without an answer: do not ask it again), cancelled, pending.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2563,7 +2601,7 @@ pub fn tools() -> Value {
         {
             "name": "await_answer",
             "title": "Wait for an answer",
-            "description": "Blocks you, and the chat, until the user answers a pending question or timeout_seconds (default 50) passes: only for when the user asked you to wait. Else run the `wait` of the pending result in the background. Returns as ask does.",
+            "description": "Blocks you, and the chat, until the user answers a pending question or timeout_seconds (default 50) passes: only for when the user asked you to wait, or with 0, which answers at once, to read what get_messages lists. Else run the `wait` of the pending result in the background. Returns as ask does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2586,7 +2624,7 @@ pub fn tools() -> Value {
         {
             "name": "tour",
             "title": "Walk the user through code",
-            "description": "Walk the user through ordered steps in this session's window, e.g. to present a review or explain a code path. Each step shows a file at lines, or with diff the file's changes (in the list of all changed files) at those lines, beside a Markdown note. The user moves with next and back, may agree with or dismiss each step and comment on it, and finishes the tour. Returns at once, pending, with the tour id and `wait`, a shell command: run it in the background, never in the foreground and without polling, so that the user can keep talking to you. It prints the result as JSON when they are done. If they answer in the chat instead, call cancel_tour. The result has the status (pending, done, ended: the user ended it before the last step, cancelled), the step shown (0-based), and each step's reaction (seen, when the user was shown it, verdict agree or dismiss, comment).",
+            "description": "Walk the user through ordered steps in this session's window, e.g. to present a review or explain a code path. Each step shows a file at lines, or with diff the file's changes (in the list of all changed files) at those lines, beside a Markdown note. The user moves with next and back, may agree with or dismiss each step and comment on it, and finishes the tour. Returns at once, pending, with the tour id and `wait`, a shell command: run it in the background, never in the foreground and without polling, so that the user can keep talking to you. It prints the result as JSON when they are done. A question of theirs about a step does not end it: answer and leave it open, and call cancel_tour only when they are done with it. The result has the status (pending, done, ended: the user ended it before the last step, cancelled), the step shown (0-based), and each step's reaction (seen, when the user was shown it, verdict agree or dismiss, comment).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2603,7 +2641,7 @@ pub fn tools() -> Value {
                                 "start_line": { "type": "integer", "minimum": 1 },
                                 "end_line": { "type": "integer", "minimum": 1 },
                                 "diff": { "type": "boolean", "description": "Show the file's changes from base to rev; lines are in the new version." },
-                                "base": { "type": "string", "description": "Compare from this revision; implies diff. Give it for a branch's changes: without it, only uncommitted ones count." },
+                                "base": { "type": "string", "description": "Compare from this revision, as for open_diff (`main...` for a branch's changes); implies diff. Without it, only uncommitted changes count." },
                                 "pull": pull_place,
                                 "highlights": step_highlights,
                             },
@@ -2618,7 +2656,7 @@ pub fn tools() -> Value {
         {
             "name": "await_tour",
             "title": "Wait for a tour",
-            "description": "Blocks you, and the chat, until the user finishes a pending tour or timeout_seconds (default 50) passes: only for when the user asked you to wait. Else run the `wait` of the pending result in the background. Returns as tour does.",
+            "description": "Blocks you, and the chat, until the user finishes a pending tour or timeout_seconds (default 50) passes: only for when the user asked you to wait, or with 0, which answers at once with the step they are at and their reactions so far. Else run the `wait` of the pending result in the background. Returns as tour does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2652,7 +2690,7 @@ pub fn tools() -> Value {
         {
             "name": "add_findings",
             "title": "Add review findings",
-            "description": "Add findings (e.g. from a code review) to the findings list in this session's window, each about a file at lines, or with diff the file's changes at those lines. The user selects a finding to see its code, and accepts or dismisses it with an optional comment; read that with list_findings. Returns the ids of those added, in order, and their count.",
+            "description": "Add findings (e.g. from a code review) to the findings list in this session's window, each about a file at lines, or with diff the file's changes at those lines. The user selects a finding to see its code, and accepts or dismisses it with an optional comment; read that with list_findings. On a later round leave out what is listed there, dismissed ones too. Returns the ids of those added, in order, their count, and `wait`: tell the user to tick the ones to act on and press Ask the agent to fix, and run it in the background; it exits when they do.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2671,7 +2709,7 @@ pub fn tools() -> Value {
                                 "start_line": { "type": "integer", "minimum": 1 },
                                 "end_line": { "type": "integer", "minimum": 1 },
                                 "diff": { "type": "boolean", "description": "Show the file's changes from base to rev; lines are in the new version." },
-                                "base": { "type": "string", "description": "Compare from this revision; implies diff. Give it for a branch's changes: without it, only uncommitted ones count." },
+                                "base": { "type": "string", "description": "Compare from this revision, as for open_diff (`main...` for a branch's changes); implies diff. Without it, only uncommitted changes count." },
                                 "pull": pull_place,
                             },
                             "required": ["title", "path"],
@@ -2703,7 +2741,7 @@ pub fn tools() -> Value {
         {
             "name": "list_findings",
             "title": "Read the findings",
-            "description": "Read this session's findings with the user's triage: status open, accepted (the user ticked it to act on), dismissed (not an issue), or fixed (as you marked it with update_finding, with your note), comment, the user's note to you about it, and sent, set on those the user has asked you to fix, or that you fixed, until they change their triage or comment.",
+            "description": "Read this session's findings with the user's triage: status open, accepted (the user ticked it to act on), dismissed (not an issue), or fixed (as you marked it with update_finding, with your note), comment, the user's note to you about it, and sent, set once the user pressed Ask the agent to fix: fix those with it that are open (sending clears the tick), while on a dismissed one it only says that you were given their note.",
             "inputSchema": { "type": "object", "properties": {} },
         },
     ]);
@@ -2757,13 +2795,13 @@ pub fn tools() -> Value {
         {
             "name": "get_messages",
             "title": "Read the user's messages",
-            "description": "Read and clear the messages the user sent from this session's window and, when no other agent is connected, from windows that are no agent's, oldest first: each a note and the selection when it was written, as get_selection gives it. The user sends them with Send selection in the window's side panel, or ctrl-alt-m (cmd-alt-m on macOS), and with comments on lines of a diff that is not a pull request (alt-c). Call it when the user says they sent something from detente. asked lists the questions, tours, and patches of this session the user has yet to decide (pending) and those they decided whose result you have not read, each with read, the call that reads it: use it when you lost track of them, e.g. after your context was compacted. To hear of messages as they are sent, run `detente wait message --window W` in the background when there is nothing else to do, and call this when it ends.",
+            "description": "Read and clear the messages the user sent from this session's window and, when no other agent is connected, from windows that are no agent's, oldest first: each a note and the selection when it was written, as get_selection gives it. The user sends them from the window's side panel (ctrl-alt-m, or cmd-alt-m on macOS), and as comments on lines of a diff that is no pull request's. Call it when the user says they sent something from detente. asked lists the questions, tours, and patches of this session the user has yet to decide (pending) and those they decided whose result you have not read, each with read, the call that reads it: use it when you lost track of them, e.g. after your context was compacted. To hear of messages as they are sent, run `detente wait message --window W` in the background whenever you end your turn, call this when it ends, and run it again.",
             "inputSchema": { "type": "object", "properties": {} },
         },
         {
             "name": "propose_patch",
             "title": "Propose a patch",
-            "description": "Show changes to files to the user as a diff view without applying them, with Accept and Reject in the window's side panel. Give edits, or a patch, which can also make, delete, and rename files. Accepting applies it with git apply. Returns at once, pending, with the proposal id and `wait`, a shell command: run it in the background, never in the foreground and without polling, so that the user can keep talking to you. It prints the result as JSON when they are done. If they answer in the chat instead, call cancel_patch. Statuses: accepted, rejected, cancelled, pending, and failed: the user accepted it and it could not be applied, as error says (e.g. they have unsaved edits of its file). That is told once, and the patch stays open for them to try again: call cancel_patch and propose one that fits the files as they are now, or run `wait` again. edited is the patch as the user edited it before deciding, when they did (an accepted patch was applied as edited); files lists the files of an accepted patch the user chose to apply, when not all of them; note is what they said rejecting it.",
+            "description": "Show changes to files to the user as a diff view without applying them, with Accept and Reject in the window's side panel. Give edits, or a patch, which can also make, delete, and rename files. Accepting applies it with git apply. Returns at once, pending, with the proposal id and `wait`, a shell command: run it in the background, never in the foreground and without polling, so that the user can keep talking to you. It prints the result as JSON when they are done. If they answer in the chat instead, call cancel_patch. Statuses: accepted, rejected, cancelled, pending, and failed: the user accepted it and it could not be applied, as error says. That is told once, and the patch stays open: when the error is about unsaved edits it still fits, so run `wait` again, and they save and accept it. Otherwise call cancel_patch and propose one that fits the files as they are now. unsaved in the pending result lists files of it with such edits: ask the user to save them first. edited is the patch as the user edited it before deciding, when they did (an accepted patch was applied as edited); files lists the files of an accepted patch the user chose to apply, when not all of them; note is what they said rejecting it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2773,7 +2811,7 @@ pub fn tools() -> Value {
                         "items": {
                             "type": "object",
                             "properties": {
-                                "path": { "type": "string" },
+                                "path": { "type": "string", "description": "Absolute, or relative to `repo`." },
                                 "old": { "type": "string", "description": "Text of the file, also of several lines, exactly as it is there. The file must have it once: give more of what is around it otherwise." },
                                 "new": { "type": "string", "description": "What it becomes; empty to remove it." },
                             },
@@ -2790,7 +2828,7 @@ pub fn tools() -> Value {
         {
             "name": "await_patch",
             "title": "Wait for a patch decision",
-            "description": "Blocks you, and the chat, until the user accepts or rejects a proposed patch or timeout_seconds (default 50) passes: only for when the user asked you to wait. Else run the `wait` of the pending result in the background. Returns as propose_patch does.",
+            "description": "Blocks you, and the chat, until the user accepts or rejects a proposed patch or timeout_seconds (default 50) passes: only for when the user asked you to wait, or with 0, as for await_answer. Else run the `wait` of the pending result in the background. Returns as propose_patch does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -3065,7 +3103,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "step_operation",
         "title": "Continue, skip, or abort",
-        "description": "Continue, skip, or abort the merge, rebase, cherry-pick, revert, or git am in progress, as the conflict tab's toolbar does. continue first writes and stages every settled file, also those not marked resolved, and commits them: call it once the user has looked at the resolutions. It needs no open conflicts; skip and abort lose the resolutions, so call them only when the user asks. Answers once the git command ends, or after a minute with running true (then call get_conflicts until it is false), with the conflicts as get_conflicts gives them: read the status, and the conflicts of a later commit the operation stopped on.",
+        "description": "Continue, skip, or abort the merge, rebase, cherry-pick, revert, or git am in progress, as the conflict tab's toolbar does. continue first writes and stages every settled file, also those not marked resolved, and commits them: call it once the user has looked at the resolutions. It needs no open conflicts; skip and abort lose the resolutions, so call them only when the user asks. Answers once the git command ends, or after a minute with running true (then call get_conflicts until it is false; get_messages says what the user changed of those you settled), with the conflicts as get_conflicts gives them: read the status, and the conflicts of a later commit the operation stopped on.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -3549,6 +3587,7 @@ mod tests {
                     | Command::DescribeSession { .. }
                     | Command::LeftWindow { .. }
                     | Command::SessionWindow { .. }
+                    | Command::SessionsIn { .. }
                     | Command::EndSession { .. }
                     | Command::CountMessages
                     | Command::RemoveFindings { .. }
@@ -5104,6 +5143,28 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_patch_names_its_files_with_unsaved_edits() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let mut unsaved = |patch: &str| {
+            let proposed = call(&mut server, 1, "propose_patch", json!({ "patch": patch }));
+            proposed["structuredContent"].clone()
+        };
+        let one = unsaved("--- a/edited.rs\n+++ b/edited.rs\n@@ -1 +1 @@\n-a\n+b\n");
+        assert_eq!(
+            (&one["status"], &one["unsaved"]),
+            (&json!("pending"), &json!(["edited.rs"]))
+        );
+        assert!(in_patch(
+            "rename from edited.rs\nrename to b.rs\n",
+            Path::new("edited.rs")
+        ));
+        let other = "--- a/src/edited.rs\n+++ b/src/edited.rs\n@@ -1 +1 @@\n-edited.rs\n+b\n";
+        assert!(!in_patch(other, Path::new("edited.rs")));
+    }
+
+    #[test]
     fn propose_patch_takes_edits() {
         let dir = repo();
         std::fs::create_dir(dir.path().join("src")).unwrap();
@@ -6109,7 +6170,13 @@ mod tests {
             .to_path_buf();
         assert_eq!(
             added["structuredContent"],
-            json!({"outcome": "findings", "window": 5, "count": 2, "ids": [1, 2]})
+            json!({
+                "outcome": "findings",
+                "window": 5,
+                "count": 2,
+                "ids": [1, 2],
+                "wait": "detente wait message --window 5",
+            })
         );
         let place = |path: &str, lines, diff| command::Place {
             repo: root.clone(),
@@ -6279,7 +6346,7 @@ mod tests {
             json!({
                 "outcome": "answer", "question": 7, "status": "pending",
                 "wait": "'/opt/my apps/detente' wait question 7 --window 5",
-                "next": "Run `wait` as a background shell command (in Claude Code, Bash with run_in_background) and go on; you are told when it exits, with the user's result as JSON. Do not run it in the foreground, sleep, poll, or call await_answer: each stalls you until the user decides, and they cannot talk to you meanwhile. If they answer in the chat instead, call cancel_question.",
+                "next": "Run `wait` as a background shell command (in Claude Code, Bash with run_in_background) and go on; you are told when it exits, with the user's result as JSON. If it was stopped and printed none, run it again: the question is still open. Do not run it in the foreground, sleep, poll, or call await_answer: each stalls you until the user decides, and they cannot talk to you meanwhile. If they answer in the chat instead, call cancel_question.",
             }),
             "ask does not wait unless told to"
         );

@@ -342,7 +342,13 @@ impl ConflictView {
                     path.display(),
                     in_words(&choice.state, "your text"),
                     if ended { "ended as" } else { "is now" },
-                    in_words(&now, "text they wrote"),
+                    in_words(
+                        &now,
+                        match ended {
+                            true => "text they wrote",
+                            false => "text they wrote (get_conflicts has it, with settled: true)",
+                        }
+                    ),
                 );
                 Some(Overruled {
                     key: key.clone(),

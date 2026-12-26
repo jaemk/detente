@@ -2693,6 +2693,29 @@ fn the_next_result_is_shown_from_a_diff(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_base_with_dots_is_where_the_branch_left_it(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["branch", "-M", "trunk"]);
+    let head = std::fs::read_to_string(d.join(".git/refs/heads/trunk")).unwrap();
+    git(d, &["checkout", "-q", "-f", "-b", "topic"]);
+    git(d, &["checkout", "-q", "trunk"]);
+    git(d, &["commit", "-q", "--allow-empty", "-m", "since"]);
+    git(d, &["checkout", "-q", "topic"]);
+    std::fs::write(d.join("a.rs"), "changed\n").unwrap();
+
+    assert_eq!(run(cx, diff(d, "a.rs", Some("trunk..."), None)), opened(1));
+    let w = window(cx);
+    let base = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().read(cx).base.clone());
+    assert_eq!(base, head.trim());
+    assert_eq!(
+        run(cx, diff(d, "a.rs", Some("nope..."), None)),
+        Err("no revision nope".into())
+    );
+}
+
+#[gpui::test]
 fn diffs_from_the_last_review_snapshot(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
