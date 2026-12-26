@@ -1,7 +1,9 @@
 //! Messages the user sends the agent from a workspace window (AGENT-9): a note with the
 //! selection, queued until the agent reads them with `get_messages`.
 
-use detente_core::command::{Message, Selected};
+use detente_core::command::{
+    Answer, AskedItem, AskedKind, Message, ProposalStatus, Selected, TourStatus,
+};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
@@ -103,6 +105,56 @@ impl Workspace {
             window.focus(&view.focus_handle(cx), cx);
         }
         cx.notify();
+    }
+
+    /// The agent's questions, tours, and patches the user has not decided, and those they decided
+    /// whose result it has not read.
+    pub fn asked(&self) -> Vec<AskedItem> {
+        let item = |kind, id, title: &str, pending| AskedItem {
+            kind,
+            id,
+            title: title.lines().next().unwrap_or_default().to_owned(),
+            pending,
+        };
+        let questions = self.questions.iter().map(|q| {
+            let pending = q.answer == Answer::Pending;
+            item(AskedKind::Question, q.id, &q.question.text, pending)
+        });
+        let tours = self.tours.iter().map(|tour| {
+            let title = tour.steps.first().map_or("", |step| step.note.as_str());
+            let pending = tour.status == TourStatus::Pending;
+            item(AskedKind::Tour, tour.id, title, pending)
+        });
+        // The user's own replacements are none of the agent's.
+        let patches = (self.proposals.iter().filter(|p| p.replaces.is_none())).map(|p| {
+            let title = p.title.clone().unwrap_or_else(|| {
+                let files = p.paths.iter().map(|path| path.display().to_string());
+                files.collect::<Vec<_>>().join(", ")
+            });
+            // One that failed is pending, with that to tell.
+            let pending = p.status == ProposalStatus::Pending && !p.failed;
+            item(AskedKind::Patch, p.id, &title, pending)
+        });
+        (questions.chain(tours).chain(patches))
+            .filter(|item| item.pending || !self.told.contains(&(item.kind, item.id)))
+            .collect()
+    }
+
+    /// Notes that the agent was given the result of `kind` `id`, when it has one.
+    pub(crate) fn told_result(&mut self, kind: AskedKind, id: u64) {
+        let decided =
+            match kind {
+                AskedKind::Question => {
+                    (self.questions.iter()).any(|q| q.id == id && q.answer != Answer::Pending)
+                }
+                AskedKind::Tour => (self.tours.iter())
+                    .any(|tour| tour.id == id && tour.status != TourStatus::Pending),
+                AskedKind::Patch => (self.proposals.iter())
+                    .any(|p| p.id == id && p.status != ProposalStatus::Pending),
+            };
+        if decided {
+            self.told.insert((kind, id));
+        }
     }
 
     /// The messages queued for the agent, oldest first, leaving none. Comments written for it
