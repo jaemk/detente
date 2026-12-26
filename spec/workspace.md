@@ -858,7 +858,8 @@ the file tree does), `sp` and `vs` (the file, or `PATH`, in a new pane below or 
 `PATH` is from the repository's root, else from the shown file's directory, and the result editor
 refuses all three), and
 `[range]s/pattern/replacement/[gi]` (`vim::substitute`; ranges `%`, `.`, `$`, numbers, and
-`'<,'>`, which `:` in a visual mode starts with). `ctrl-o` in insert mode runs one normal mode
+`'<,'>`, which `:` in a visual mode starts with). On such ranges too are `d`, `m` and `t` (`vim::put_lines`),
+`sort[!] [niu]` (`vim::sort_lines`), and `g/pattern/d` and `v/pattern/d` (`vim::delete_matching`). `ctrl-o` in insert mode runs one normal mode
 command and returns to insert mode. `gc` (`gcc`) comments lines out or back in by the file's
 extension (`vim::comment_style`, `vim::toggle_comment`), and `=` (`==`) indents lines from the
 line above and their brackets (`vim::reindent`). `q` and a register records the keys typed in
@@ -906,7 +907,8 @@ so does a click or a move elsewhere. These modes have the `VimVisual` key contex
 
 `m` and a letter set a mark at the cursor; `` ` `` and the letter go to it, and `'` to its line's
 first character that is not blank. Marks belong to the view, name a file and place (so one in
-another file shows that file), and going to one is a jump. `]a` and `[a` step through the
+another file shows that file), and going to one is a jump. `'` and `` ` `` in place of the letter go to
+where the last jump in the file was made from. `]a` and `[a` step through the
 agent's activity (WORKSP-10), and `]d` and `[d` through the problems (NAVIGA-10).
 
 In the visual modes `o` moves the cursor to the selection's other end, and `y` copies the

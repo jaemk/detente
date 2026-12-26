@@ -109,6 +109,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of the pending review (`remove_review_comment`).
 - The arrow keys, page up and down, home, and end scroll the conflict view, as do `j`, `k`, `ctrl-d`,
   `ctrl-u`, `gg`, and `G` with vim mode.
+- In vim mode `''` and ` `` ` go back to where the last jump was made from, searches take a count
+  (`3/foo`, `d2/foo`), and escape leaves a line with nothing but the indentation it began with empty.
+- Vim's ex commands `:d`, `:m`, `:t`, `:sort`, and `:g/pattern/d` with `:v/pattern/d`, on a range of lines.
 
 ### Changed
 
