@@ -46,6 +46,7 @@ pub mod replace;
 pub(crate) mod results;
 pub(crate) mod server;
 mod symbols;
+pub(crate) use place::GoBeside;
 use place::Landing;
 pub use place::Visited;
 pub use symbols::RunTestAt;
@@ -526,6 +527,7 @@ pub struct CodeView {
     repo: Repo,
     /// The revision shown, or the work tree when `None`.
     pub rev: Option<String>,
+    window: gpui::AnyWindowHandle,
     /// Where the view is.
     pub location: Location,
     pub editor: Entity<EditorState>,
@@ -876,6 +878,7 @@ impl CodeView {
         let mut code = CodeView {
             repo,
             rev,
+            window: window.window_handle(),
             location: location.clone(),
             editor,
             shown,
@@ -1639,10 +1642,14 @@ impl CodeView {
         let Some(to) = self.choices.get(ix).cloned() else {
             return;
         };
+        let named = self.names_file(ix);
         self.keep_results(Some(ix), cx);
         self.clear_choices();
         self.close_find();
-        self.navigate(to, window, cx);
+        match named {
+            true => self.open_file(&to.path, window, cx),
+            false => self.navigate(to, window, cx),
+        }
     }
 
     /// Goes to choice `ix`, keeping the picker open to go on to the others, and the focus in
@@ -1657,8 +1664,10 @@ impl CodeView {
         };
         self.keep_results(Some(ix), cx);
         self.chosen = ix;
-        // Going to the choice it is already at would only grow the history.
-        if self.location != to {
+        if self.names_file(ix) {
+            self.open_file(&to.path, window, cx);
+        } else if self.location != to {
+            // Going to the choice it is already at would only grow the history.
             self.navigate(to, window, cx);
         }
         window.focus(&self.picker, cx);
@@ -2322,6 +2331,12 @@ impl CodeView {
         self.modified(cx) || self.gone || !self.unsaved.is_empty()
     }
 
+    /// The files that [`CodeView::has_unsaved`] is about, the shown one first.
+    pub(crate) fn all_unsaved(&self, cx: &App) -> Vec<PathBuf> {
+        let shown = (self.modified(cx) || self.gone).then(|| self.location.path.clone());
+        shown.into_iter().chain(self.left_unsaved()).collect()
+    }
+
     /// The files navigated away from that [`CodeView::has_unsaved`] is about, by path.
     pub fn left_unsaved(&self) -> Vec<PathBuf> {
         let mut left: Vec<PathBuf> = self.unsaved.keys().cloned().collect();
@@ -2732,6 +2747,11 @@ impl CodeView {
                     });
                     // Restored edits are one to the text they were made to, which can be undone.
                     self.put_text(&shown, window, cx);
+                    if shown != self.saved {
+                        // The colors are those of an edit to a text read before, which this was
+                        // not yet: read whole when drawn.
+                        (self.editor).update(cx, |state, cx| state.set_highlighter(language, cx));
+                    }
                     if wrap && !was {
                         (self.editor).update(cx, |state, cx| state.set_soft_wrap(true, window, cx));
                     }
@@ -3055,13 +3075,17 @@ impl CodeView {
     }
 
     /// [`CodeView::navigate`], to be shown through line `last` where it is in view.
-    fn navigate_to(
+    pub(crate) fn navigate_to(
         &mut self,
         to: Location,
         last: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.kept_beside(&to.path, cx) {
+            let through = Some(last);
+            return cx.emit(GoBeside { to, through });
+        }
         let here = self.visited(cx);
         if self.show_as(to, Landing::Through(last), window, cx) {
             self.remember(here);
@@ -3087,6 +3111,14 @@ impl CodeView {
                 break;
             };
             let path = to.at.path.clone();
+            if self.kept_beside(&path, cx) {
+                match forward {
+                    true => self.forward.pop(),
+                    false => self.back.pop(),
+                };
+                let (to, through) = (to.at.clone(), Some(to.at.line));
+                return cx.emit(GoBeside { to, through });
+            }
             let landing = to.landing();
             if self.show_as(to.at, landing, window, cx) {
                 if forward {
@@ -3798,8 +3830,8 @@ pub fn open_choices(
             |_, _| {},
             move |cx| crate::guard::Loss {
                 files: this
-                    .read_with(cx, |code, cx| code.has_unsaved(cx))
-                    .unwrap_or(false),
+                    .read_with(cx, |code, cx| code.all_unsaved(cx))
+                    .unwrap_or_default(),
                 ..crate::guard::Loss::default()
             },
             move |window, cx| {

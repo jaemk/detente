@@ -1990,6 +1990,36 @@ fn unsaved_edits_survive_navigation(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_file_left_is_shown_as_it_was(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "fn a() {\n    one();\n}\n\nfn b() {\n    two();\n}\n";
+    std::fs::write(dir.path().join("main.rs"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 4, 3));
+    let folds = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| v.editor.read(cx).fold_candidates().len())
+    };
+    // What can be folded comes from the same tree as the colors.
+    assert_eq!(folds(cx), 2);
+    cx.simulate_input("x");
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("lib.rs", 0, 7), window, cx)
+    });
+    cx.run_until_parked();
+
+    // Found by its name.
+    cx.simulate_keystrokes(&format!("{}-shift-f", detente_gui::SECONDARY));
+    cx.simulate_input("main.rs");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), source.replace("fn b", "fn xb"));
+    assert_eq!(cursor(&view, cx), (4, 4));
+    assert_eq!(folds(cx), 2);
+}
+
+#[gpui::test]
 fn revisions_are_read_only(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let (view, cx) = open(cx, repo, Some("HEAD"), at("main.rs", 0, 0));

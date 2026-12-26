@@ -341,6 +341,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An agent's question takes plain strings as options.
 - An agent's patch that does not apply to its files any more says that, and that the agent was told, in place
   of git's words.
+- The question before unsaved edits are lost names the files.
 
 ### Fixed
 
@@ -676,6 +677,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A conflict that an agent settles comes to the front of its window when a file it opened covers it.
 - A question, a tour, or a patch that waits for you comes before findings in the side panel when the
   section you chose is gone.
+- A file with unsaved edits in one tab could be opened in another without them, where saving lost them. What
+  goes to it shows the tab that has them.
+- A file shown again with unsaved edits had no colors and no folds.
+- Choosing an open file in the file tree or the finder keeps the place it was left at. It went to the first line.
 
 ## [0.16.0] - 2026-12-24
 

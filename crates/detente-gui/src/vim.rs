@@ -3656,14 +3656,7 @@ impl CodeView {
             window.dispatch_action(Box::new(crate::CloseTab), cx);
             return;
         };
-        let mut places = self.back.iter().rev().map(|place| &place.at);
-        let last = places.find(|at| at.path == path).cloned();
-        let to = last.unwrap_or(Location {
-            path,
-            line: 0,
-            column: 0,
-        });
-        self.navigate(to, window, cx);
+        self.open_file(&path, window, cx);
         if let Some(why) = self.vim_kept(cx) {
             self.vim_fail(why);
         }
