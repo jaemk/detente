@@ -153,6 +153,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Checking out a pull request asks to stash the changes in the way first, as Switch Branch does.
+- Fetch takes away the remote's branches that were deleted there (`git fetch --prune`), so a branch whose
+  upstream is gone says so. Tags stay, and so does everything when `fetch.prune` is set to `false`.
 - A submodule that a pull or a switch left at an earlier commit is not staged with the rest, which committed
   it back. Update, in the place of Discard, checks out the commit recorded for it.
 - A stash that conflicts where it is applied can be taken out again: Take the stash back out, over the

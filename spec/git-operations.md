@@ -91,8 +91,9 @@ pull's `git fetch`, `ssh`, a hook). A pull that merges or rebases what it fetche
 (`Repo::git_pull`). What each did shows in
 the notice bar, a failure until it is dismissed. In the file tree's header, the count of commits the branch is ahead of its
 upstream is a button that pushes, and the count behind one that pulls. An up arrow without a count
-is for a branch with no upstream, or whose upstream is gone (git shows that once a fetch prunes it),
-which the push makes again.
+is for a branch with no upstream, or whose upstream is gone, which the push makes again. Fetch shows that:
+it prunes the remote's branches that are gone there (`--prune`, not tags), unless `fetch.prune` or a remote's
+`prune` is set, or a remote is fetched into something other than `refs/remotes/`, as a mirror is.
 
 - When every commit the branch is behind by was once its own, by its reflog, and it is ahead too
   (`Head::replaced`), it was amended, rebased, or reset since: one button is in the place of both, which is

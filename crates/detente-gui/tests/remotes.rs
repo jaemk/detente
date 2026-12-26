@@ -129,7 +129,6 @@ fn the_counts_beside_the_branch_pull_and_push(cx: &mut TestAppContext) {
 
     // So can one deleted there since.
     git(&theirs, &["push", "-q", "origin", ":fix"]);
-    git(&ours, &["config", "fetch.prune", "true"]);
     vcx.dispatch_action(detente_gui::FetchBranch);
     vcx.run_until_parked();
     ws.read_with(vcx, |ws, _| {
