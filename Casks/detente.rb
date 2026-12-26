@@ -6,7 +6,7 @@ cask "detente" do
 
   url "https://github.com/jaemk/detente/releases/download/v0.16.0/Detente-v0.16.0.zip"
   name "Detente"
-  desc "Code review GUI driven by coding agents over MCP"
+  desc "Review code changes and GitHub pull requests, alone or with a coding agent"
   homepage "https://github.com/jaemk/detente"
 
   app "Detente.app"

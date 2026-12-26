@@ -1248,7 +1248,6 @@ fn config(action: Config) -> ExitCode {
     }
 }
 
-/// A token from a hidden prompt when standard input is a terminal, else its first line.
 /// Signs in to `host` through a GitHub App with the device flow and keeps its token: the login
 /// it is of, and whether the app is installed anywhere (true when that is not known).
 fn login(host: &str, client_id: Option<String>) -> Result<(String, bool), String> {
@@ -1424,6 +1423,7 @@ fn open_browser(url: &str) {
     }
 }
 
+/// A token from a hidden prompt when standard input is a terminal, else its first line.
 fn read_token() -> Result<String, String> {
     use std::io::IsTerminal;
 

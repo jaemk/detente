@@ -204,7 +204,7 @@ cask "detente" do
 
   url "https://example.com/Detente.zip"
   name "Detente"
-  desc "Code review GUI driven by coding agents over MCP"
+  desc "Review code changes and GitHub pull requests, alone or with a coding agent"
   homepage "https://example.com"
 
   app "Detente.app"
