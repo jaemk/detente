@@ -713,6 +713,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in them too, as did `&` and `g&`.
 - Vim's `ctrl-d`, `ctrl-u`, `ctrl-f`, and `ctrl-b` scroll the text, with the cursor where vim leaves it. They
   moved the cursor, so the text stood still until it reached an edge of the view.
+- In vim mode the first keys of a command (`di`, `g`, `z`) wait for the rest however long it takes. They were
+  dropped after a second.
 - Vim's `:$s/x/y/` replaces in the last line. In a file that ends with a line break it found nothing.
 - In vim mode `ctrl-[` is escape in every mode and box, and `ctrl-]` goes to the definition. On Linux they
   went back and forward but for insert mode.
