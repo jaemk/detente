@@ -17,7 +17,7 @@ use gpui::{
 };
 
 use crate::Cancel;
-use crate::workspace::Workspace;
+use crate::workspace::{View, Workspace};
 
 /// What signing in asks of GitHub and the keychain; tests set their own.
 pub trait Service: Send + Sync {
@@ -323,6 +323,18 @@ impl Workspace {
         for diff in diffs.collect::<Vec<_>>() {
             diff.update(cx, |diff, cx| diff.signed_in(window, cx));
         }
+        let runs = self.tabs().filter_map(|tab| match &tab.view {
+            View::Run(run) => Some(run.clone()),
+            _ => None,
+        });
+        for run in runs.collect::<Vec<_>>() {
+            run.update(cx, |run, cx| {
+                if run.error.as_deref().is_some_and(of_token) {
+                    run.read(false, cx);
+                }
+            });
+        }
+        self.issues_signed_in(cx);
         cx.notify();
     }
 

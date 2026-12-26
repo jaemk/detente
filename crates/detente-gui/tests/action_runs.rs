@@ -41,6 +41,8 @@ struct Hub {
     /// The viewer's permission on the repository, when GitHub says it.
     permission: Mutex<Option<&'static str>>,
     refuses: Mutex<Option<String>>,
+    /// Whether the repository has more runs than are listed.
+    many: Mutex<bool>,
 }
 
 impl Hub {
@@ -125,6 +127,14 @@ impl Hub {
                     }
                     path if path.starts_with("workflows/4/runs?") => json!({"workflow_runs": []}),
                     path if path.contains("status=failure") => json!({"workflow_runs": []}),
+                    path if path.starts_with("runs?") && *self.many.lock().unwrap() => {
+                        let runs = (100..150).map(|id| {
+                            let mut run = self.run();
+                            run["id"] = json!(id);
+                            run
+                        });
+                        json!({ "workflow_runs": runs.collect::<Vec<_>>() })
+                    }
                     path if path.starts_with("runs?") => json!({ "workflow_runs": [self.run()] }),
                     _ => return Err(format!("404: {path}")),
                 }
@@ -463,6 +473,13 @@ fn runs_are_listed_and_open_in_one_tab_which_reopens(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("run-9").is_some());
     click(vcx, "runs-failed");
     assert!(vcx.debug_bounds("run-9").is_none());
+
+    // That older ones are left out is said.
+    assert!(vcx.debug_bounds("runs-more").is_none());
+    *hub.many.lock().unwrap() = true;
+    click(vcx, "runs-all");
+    assert!(vcx.debug_bounds("run-149").is_some());
+    assert!(vcx.debug_bounds("runs-more").is_some());
 }
 
 #[gpui::test]

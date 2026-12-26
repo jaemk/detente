@@ -148,6 +148,9 @@ pub struct PullViewState {
     pub rebasing: Option<String>,
     /// The labels or users listed to add.
     pub(super) picking: Option<crate::picker::Picking>,
+    /// The changes of labels, assignees, and reviewers to send after the one being sent, while
+    /// one is.
+    pub(super) people: Option<crate::picker::Changes>,
     /// Whether closing the pull request waits to be confirmed.
     pub closing: bool,
     /// Whether reverting it is asked about.
@@ -290,6 +293,7 @@ impl PullViewState {
             }),
             rebasing: None,
             picking: None,
+            people: None,
             closing: false,
             reverting: false,
             unstacking: false,
@@ -689,6 +693,9 @@ impl DiffView {
         let wanted = self.pr.sync_error.as_deref();
         if wanted.is_some_and(crate::sign_in::of_token) && !self.holds_refresh() {
             let _ = self.refresh_pull(window, cx);
+        }
+        if let Some(card) = &self.pr.about {
+            card.update(cx, |card, cx| card.signed_in(cx));
         }
     }
 

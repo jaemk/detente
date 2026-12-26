@@ -10,8 +10,9 @@ use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::github::{
     Client, Event, Hiding, PullRequest, PullState, Repository, Subscription, TimelineItem,
 };
-use detente_gui::diff::{DiffView, GitHub, PullAction};
+use detente_gui::diff::{DiffView, GitHub, PeopleChange, PullAction};
 use detente_gui::instance::Instance;
+use detente_gui::picker::Choice;
 use detente_gui::start::RecentFolders;
 use detente_gui::workspace::Workspace;
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -574,6 +575,123 @@ fn an_issue_of_nobody_is_taken_in_a_click(cx: &mut TestAppContext) {
     assert_eq!(reply(vcx, &ws).1, None);
     assert!(vcx.debug_bounds("unassign-U_me").is_some());
     assert!(vcx.debug_bounds("assign-yourself").is_none());
+}
+
+#[gpui::test]
+fn labels_and_people_picked_faster_than_github_answers_are_all_sent(cx: &mut TestAppContext) {
+    let hub = Arc::new(Hub::default());
+    *hub.permission.lock().unwrap() = Some("TRIAGE");
+    let (_dir, ws, vcx) = show_issue(cx, &hub);
+    let choice = |id: &str, color: Option<&str>| Choice {
+        id: id.into(),
+        name: id.to_lowercase(),
+        color: color.map(str::to_owned),
+    };
+    let label = |id, add| PeopleChange::Label {
+        label: choice(id, Some("d73a4a")),
+        add,
+    };
+    let user = |id, add| PeopleChange::Assignee {
+        user: choice(id, None),
+        add,
+    };
+    let has = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            let shown = list.issue.as_ref().unwrap();
+            let issue = shown.issue.as_ref().unwrap();
+            let (labels, assignees) = (issue.labels.clone(), issue.assignees.clone());
+            ([labels, assignees], shown.changing, shown.error.clone())
+        })
+    };
+    let named = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    // They show at once, before the first is sent.
+    vcx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.change_issue_people(label("L_1", true), cx);
+            ws.change_issue_people(label("L_2", true), cx);
+            ws.change_issue_people(user("U_bo", true), cx);
+            ws.change_issue_people(label("L_1", false), cx);
+        })
+    });
+    let shown = [named(&["l_2"]), named(&["u_bo"])];
+    assert_eq!(has(vcx), (shown, true, None));
+    vcx.run_until_parked();
+    let sent: Vec<_> = (hub.sent().into_iter())
+        .map(|(name, vars)| {
+            let of = [&vars["labels"][0], &vars["users"][0]];
+            let id = of.iter().find_map(|id| id.as_str()).unwrap().to_owned();
+            (name, id)
+        })
+        .collect();
+    let expected = [
+        ("addLabelsToLabelable", "L_1"),
+        ("addLabelsToLabelable", "L_2"),
+        ("addAssigneesToAssignable", "U_bo"),
+        ("removeLabelsFromLabelable", "L_1"),
+    ];
+    assert_eq!(
+        sent,
+        expected.map(|(name, id)| (name.to_owned(), id.to_owned()))
+    );
+
+    // What GitHub refuses is put back, as the issue is read again, and said.
+    *hub.refuses.lock().unwrap() = true;
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.change_issue_people(label("L_3", true), cx)));
+    assert_eq!(has(vcx).0[0], ["l_3"]);
+    vcx.run_until_parked();
+    let error = "could not change the labels: not allowed".to_owned();
+    assert_eq!(has(vcx), ([vec![], vec![]], false, Some(error)));
+}
+
+#[gpui::test]
+fn an_issue_s_edit_sends_what_was_changed_and_keeps_what_is_typed_meanwhile(
+    cx: &mut TestAppContext,
+) {
+    let hub = Arc::new(Hub::default());
+    *hub.issue.lock().unwrap() = vec![("viewerCanUpdate", json!(true))];
+    let (_dir, ws, vcx) = show_issue(cx, &hub);
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.edit_issue(window, cx)));
+    let texts = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            list.issue.as_ref().unwrap().texts.clone()
+        })
+    };
+    let (title, _) = texts(vcx).unwrap();
+    let write = |vcx: &mut VisualTestContext, text: &'static str| {
+        vcx.update(|window, cx| title.update(cx, |t, cx| t.set_value(text, window, cx)));
+    };
+    // Someone else edits the description on GitHub meanwhile, which is not undone.
+    let mut edited = vec![("viewerCanUpdate", json!(true)), ("body", json!("Often."))];
+    *hub.issue.lock().unwrap() = edited.clone();
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.read_issue(cx)));
+    vcx.run_until_parked();
+    assert!(!vcx.update(|_, cx| ws.read(cx).has_unsaved(cx)));
+    write(vcx, "Crash at start");
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.save_issue_texts(cx)));
+    write(vcx, "Crash at start on Linux");
+    edited.push(("title", json!("Crash at start")));
+    *hub.issue.lock().unwrap() = edited;
+    vcx.run_until_parked();
+    let sent = |title: &str| {
+        let vars = json!({"issue": "I_7", "title": title});
+        ("updateIssue".to_owned(), vars)
+    };
+    assert_eq!(hub.sent(), [sent("Crash at start")]);
+    // More was typed while it was sent: the boxes stay, until that is saved too.
+    assert!(texts(vcx).is_some());
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.save_issue_texts(cx)));
+    vcx.run_until_parked();
+    assert_eq!(hub.sent(), [sent("Crash at start on Linux")]);
+    assert!(texts(vcx).is_none());
+
+    // With nothing changed there is nothing to send.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.edit_issue(window, cx)));
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.save_issue_texts(cx)));
+    vcx.run_until_parked();
+    assert_eq!(hub.sent(), []);
+    assert!(texts(vcx).is_none());
 }
 
 #[gpui::test]

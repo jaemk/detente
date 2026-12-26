@@ -15,6 +15,7 @@ use detente_core::resolution::{Choice, State};
 use detente_core::settings::Settings;
 use detente_gui::diff::{GitHub, Item, PeopleChange, PullAction, new_thread};
 use detente_gui::instance::Instance;
+use detente_gui::picker;
 use gpui::{
     App, Focusable, Modifiers, SystemNotificationResponse, TestAppContext, VisualTestContext,
 };
@@ -2217,11 +2218,42 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
     assert!(query.contains("removeLabelsFromLabelable"), "{query}");
     assert_eq!(vars, json!({"to": "PR_12", "labels": ["L1"]}));
 
+    // The list stays open, and what is picked before GitHub has the last is sent after it.
+    let pick = vcx.debug_bounds("pick-L1").expect("offered again").center();
+    sent.lock().unwrap().clear();
+    vcx.simulate_click(pick, gpui::Modifiers::none());
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            let label = picker::Choice::from(d.pull.as_ref().unwrap().labels[0].clone());
+            let change = PeopleChange::Label { label, add: false };
+            d.change_people(change, window, cx).unwrap();
+            let doing = d.pr.acting.as_ref().map(ToString::to_string);
+            assert_eq!(doing.as_deref(), Some("Changing the labels..."));
+        })
+    });
+    vcx.run_until_parked();
+    let sent_labels: Vec<Value> = (sent.lock().unwrap().iter())
+        .map(|body| body["variables"]["labels"].clone())
+        .collect();
+    assert_eq!(sent_labels, [json!(["L1"]), json!(["L2"])]);
+    let (labels, acting) = vcx.update(|_, cx| {
+        let diff = diff.read(cx);
+        let labels = diff.pull.as_ref().unwrap().labels.iter();
+        let labels: Vec<String> = labels.map(|label| label.name.clone()).collect();
+        (labels, diff.pr.acting.is_some())
+    });
+    assert_eq!((labels, acting), (vec!["bug".to_owned()], false));
+
     // Without the right to edit, nothing is offered or sent.
     vcx.update(|_, cx| diff.update(cx, |d, _| d.pull.as_mut().unwrap().can_edit = false));
     let refused = vcx.update(|window, cx| {
         diff.update(cx, |d, cx| {
-            let change = PeopleChange::Reviewer { id: "U_cy".into() };
+            let change = PeopleChange::Reviewer {
+                user: picker::Choice::from(Person {
+                    id: "U_cy".into(),
+                    login: "cy".into(),
+                }),
+            };
             d.change_people(change, window, cx)
         })
     });
@@ -5635,8 +5667,8 @@ fn failed_checks_are_run_again_once_for_each_run(cx: &mut TestAppContext) {
                 }
                 seen.lock().unwrap().push(path.to_owned());
                 match refused.load(std::sync::atomic::Ordering::SeqCst) {
-                    true => Err("403: not allowed".into()),
-                    false => Ok(Vec::new()),
+                    true if path.contains("/8/") => Err("403: too old".into()),
+                    _ => Ok(Vec::new()),
                 }
             })))
         })))
@@ -5689,6 +5721,8 @@ fn failed_checks_are_run_again_once_for_each_run(cx: &mut TestAppContext) {
         ]
     );
 
+    // One that is refused does not keep the others from it.
+    asked.lock().unwrap().clear();
     refuses.store(true, std::sync::atomic::Ordering::SeqCst);
     let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
     vcx.update(|window, cx| {
@@ -5701,8 +5735,9 @@ fn failed_checks_are_run_again_once_for_each_run(cx: &mut TestAppContext) {
     let error = vcx.update(|_, cx| diff.read(cx).pr.sync_error.clone());
     assert_eq!(
         error.as_deref(),
-        Some("could not run the failed checks again: 403: not allowed")
+        Some("could not run the failed checks again: 1 of 2 runs started; 403: too old")
     );
+    assert_eq!(asked.lock().unwrap().len(), 2);
 }
 
 #[gpui::test]

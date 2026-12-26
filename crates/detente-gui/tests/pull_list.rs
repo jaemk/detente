@@ -2179,13 +2179,13 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
     click(vcx, "unassign-U_bob");
     assert_eq!(
         error(vcx).as_deref(),
-        Some("not changed: \"U_bob\" refused")
+        Some("could not change the assignees: \"U_bob\" refused")
     );
     click(vcx, "add-assignee");
     click(vcx, "pick-U_cat");
     assert_eq!(
         error(vcx).as_deref(),
-        Some("not changed: \"U_cat\" refused")
+        Some("could not change the assignees: \"U_cat\" refused")
     );
 
     // The issue moves to a tab with what is written, and is acted on there.
@@ -2212,7 +2212,7 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
     click(vcx, "issue-open-tab");
     let (title, view, shown_there) = tab(vcx);
     assert_eq!(title, "#7 Crash");
-    let refused = Some("not changed: \"U_cat\" refused".to_owned());
+    let refused = Some("could not change the assignees: \"U_cat\" refused".to_owned());
     assert_eq!(shown_there, Some(("Half".into(), refused)));
     // Who it is assigned to is beside what it says with room for both, else over it.
     for (width, beside) in [(1000., false), (1900., true)] {
@@ -2224,7 +2224,7 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
         assert!(aside.is_none_or(|aside| aside.contains(&assigned.center())));
     }
     click(vcx, "unassign-U_bob");
-    let refused = Some("not changed: \"U_bob\" refused".to_owned());
+    let refused = Some("could not change the assignees: \"U_bob\" refused".to_owned());
     assert_eq!(tab(vcx).2, Some(("Half".into(), refused)));
     // Opening it from the list shows its tab; closing the tab keeps what is written, and
     // reopening gives it back.
