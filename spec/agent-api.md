@@ -14,7 +14,8 @@ session's label (the repository of the server's working directory, unless the ag
 If the user closes it, the next command opens a new one; when the session ends the window stays
 and is marked disconnected. A server that starts anew in the same directory takes that window back
 when it first needs one, if it is the only one left: the bar over the window says so. With several
-left there is no telling which is whose, and it makes its own.
+left there is no telling which is whose, and it makes its own. So does one that already ran when the
+window was left, as another session beside it, and one whose window the user closed.
 
 Setup for Claude Code: `claude mcp add detente -- detente mcp`.
 
@@ -50,8 +51,8 @@ puts `LABEL - ` before its title, and when that connection closes, `LABEL (disco
 with a bar saying so, until the session's next command
 (`crates/detente-gui/tests/workspace.rs`). The label is the session's name until `set_label` sets
 another, which leaves the name as it is. The command `describe_session` gives a window its label and
-the server's directory, and `left_window(DIR)` reads the one window that a session of the name left
-in that directory.
+the server's directory, and `left_window(DIR, RUNNING)` reads the one window that a session of the
+name left in that directory before the asking server started, `RUNNING` ms ago.
 
 ## AGENT-2 Showing
 

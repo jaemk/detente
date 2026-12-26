@@ -66,9 +66,11 @@ pub struct Server<'a> {
     github: Box<Clients<'a>>,
     /// What `set_label` titles the session's windows with, in place of the session's name.
     label: Option<String>,
-    /// Whether it takes back the window an earlier process of the session left, and tells its
-    /// own windows the directory it works in so that the next one can.
-    resumes: bool,
+    /// Since when it runs, when it takes back the window an earlier process of the session left,
+    /// and tells its own windows the directory it works in so that the next one can.
+    resumes: Option<Instant>,
+    /// Whether the user closed a window of the session: it does not take back another's then.
+    lost_window: bool,
     /// The file of recently viewed pull requests (REVIEW-1), when they are kept.
     recent: Option<PathBuf>,
     /// The selection last seen, while a client is subscribed to it (AGENT-9).
@@ -102,7 +104,8 @@ impl<'a> Server<'a> {
                 Box::new(move |host| connection.client(host))
             },
             label: None,
-            resumes: false,
+            resumes: None,
+            lost_window: false,
             recent: None,
             watched: None,
             watch_every: Duration::from_millis(500),
@@ -162,7 +165,7 @@ impl<'a> Server<'a> {
 
     /// Takes back the window an earlier process of the session left (AGENT-1), when it needs one.
     pub fn resuming(mut self) -> Self {
-        self.resumes = true;
+        self.resumes = Some(Instant::now());
         self
     }
 
@@ -602,6 +605,7 @@ impl<'a> Server<'a> {
             (Target::Window(id), Some(own)) if id == own => match result {
                 Err(e) if e == format!("no window {id}") => {
                     self.window = None;
+                    self.lost_window = true;
                     Err(WINDOW_CLOSED.into())
                 }
                 other => other,
@@ -661,11 +665,15 @@ impl<'a> Server<'a> {
     /// Makes the window an earlier process of the session left this one's, when it has none.
     /// Does not start an app that is not running: that has no windows.
     fn take_back(&mut self) {
-        if self.window.is_some() || !self.resumes {
+        if self.window.is_some() || self.lost_window {
             return;
         }
+        let Some(since) = self.resumes else {
+            return;
+        };
         let left = Command::LeftWindow {
             dir: self.dir.clone(),
+            running: since.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
         };
         let call = self.watch.as_mut().unwrap_or(&mut self.call);
         if let Ok(Ok(Outcome::Session { window })) = call(Target::Focused, left)
@@ -1054,7 +1062,7 @@ impl<'a> Server<'a> {
             && self.window != Some(window)
         {
             self.window = Some(window);
-            if self.resumes || self.label.is_some() {
+            if self.resumes.is_some() || self.label.is_some() {
                 // What was asked for is done whether or not the window takes this.
                 let _ = self.describe(window);
             }
@@ -4229,6 +4237,31 @@ mod tests {
         let made = started(None, "open", open);
         assert_eq!(made[0].0, Target::New);
         assert_eq!(made[1..], [described(5)]);
+    }
+
+    #[test]
+    fn a_session_whose_window_was_closed_takes_none_back() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut app = app(&sent);
+        // Another session's window is left once this one's is closed.
+        let answer = |target, command| match command {
+            Command::LeftWindow { .. } => Ok(Ok(Outcome::Session { window: Some(3) })),
+            command => app(target, command),
+        };
+        let mut server = Server::new(dir.path().to_path_buf(), answer)
+            .resuming()
+            .with_window(Some(9));
+        let lost = call(&mut server, 1, "list_highlights", json!({}));
+        assert_eq!(lost["content"][0]["text"], WINDOW_CLOSED);
+        let messages = call(&mut server, 2, "get_messages", json!({}));
+        assert_eq!(messages["isError"], false, "{messages}");
+        call(&mut server, 3, "open", json!({ "path": "a.rs" }));
+        drop(server);
+        drop(app);
+        let sent = sent.into_inner();
+        assert!(sent.iter().all(|(target, _)| *target != Target::Window(3)));
+        assert!(sent.iter().any(|(target, _)| *target == Target::New));
     }
 
     #[test]
