@@ -771,7 +771,7 @@ scenario_docs() {
     DETENTE_RECENT="$GUI_STATE/recent.json" \
       VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
       VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json \
-      "$root/target/${GUI_PROFILE:-debug}/detente" >"$out/conflicts-app.log" 2>&1 &
+      "${CARGO_TARGET_DIR:-$root/target}/${GUI_PROFILE:-debug}/detente" >"$out/conflicts-app.log" 2>&1 &
     echo $! >"$out/conflicts.pid"
   )
   app=$(<"$out/conflicts.pid")
