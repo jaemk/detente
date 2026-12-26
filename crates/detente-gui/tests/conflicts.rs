@@ -1535,6 +1535,31 @@ fn conflicts_open_in_a_workspace_tab_used_again(cx: &mut TestAppContext) {
     assert_eq!(cx.read(|cx| cx.windows().len()), 1);
 }
 
+#[gpui::test]
+fn coming_back_to_an_edited_result_gives_the_editor_the_keys(cx: &mut TestAppContext) {
+    let dir = side_definitions();
+    let (session, repo) = detente_gui::load(dir.path()).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.dispatch_action(EditWholeResult);
+    cx.run_until_parked();
+    cx.simulate_input("a");
+    assert!(edited_text(&view, cx).contains('a'));
+
+    let workspace = workspace(cx);
+    workspace
+        .update_in(cx, |ws, window, cx| {
+            let repo = Repo::discover(dir.path()).unwrap();
+            ws.open_repository(repo, Some("ours.rs".into()), window, cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(shown_code(cx).is_some(), "another tab in front");
+    workspace.update_in(cx, |ws, window, cx| ws.open_path(dir.path(), window, cx));
+    cx.run_until_parked();
+    cx.simulate_input("bbb");
+    assert!(edited_text(&view, cx).contains("bbb"));
+}
+
 /// The window's workspace.
 fn workspace(cx: &mut VisualTestContext) -> Entity<Workspace> {
     cx.update(|window, cx| {

@@ -330,9 +330,12 @@ impl ConflictView {
             .unwrap_or_default()
     }
 
-    /// What takes the keyboard when the tab is shown.
-    pub fn focus_handle(&self) -> FocusHandle {
-        self.focus.clone()
+    /// What takes the keyboard when the tab is shown: the result editor while one is open.
+    pub fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match &self.editing {
+            Some(open) => open.editor.read(cx).editor.focus_handle(cx),
+            None => self.focus.clone(),
+        }
     }
 
     /// The window title for the view.

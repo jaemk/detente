@@ -169,7 +169,7 @@ impl View {
             View::Waiting(v) => v.read(cx).focus.clone(),
             View::Code(v) => v.read(cx).editor.focus_handle(cx),
             View::Diff(v) => v.focus_handle(cx),
-            View::Conflicts(v) => v.read(cx).focus_handle(),
+            View::Conflicts(v) => v.read(cx).focus_handle(cx),
             View::Issue(v) => v.read(cx).focus.clone(),
             View::Settings(v) => v.read(cx).focus.clone(),
             View::Graph(v) => v.read(cx).focus.clone(),

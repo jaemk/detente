@@ -708,6 +708,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The file tree lists the files again after another commit is checked out.
 - The changes since `HEAD` say that there are none once the last of them is committed or discarded. They kept
   the last file.
+- Coming back to the conflict tab while its result is edited gives the editor the keys. Typing did nothing
+  until a click.
 
 ## [0.16.0] - 2026-12-24
 
