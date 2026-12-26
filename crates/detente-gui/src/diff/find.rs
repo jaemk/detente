@@ -298,7 +298,7 @@ impl DiffView {
     /// Goes to match `i` of the shown file.
     fn go_to_match(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let (row, range) = self.find.found[i].clone();
-        self.move_to(row, window, cx);
+        self.jump_to(row..row + 1, window, cx);
         self.caret = Some(range.start);
         self.find.at = Some(i);
         self.status = None;

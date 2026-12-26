@@ -186,6 +186,8 @@ pub fn settled_by(region: &Region) -> Option<(&'static str, &'static str)> {
 /// Pixels of rows laid out beyond each edge of the viewport: a page in most windows, as the page
 /// keys stop at rows that are not.
 const OVERDRAW: f32 = 1200.0;
+/// Rows shown above a conflict gone to.
+const CONTEXT_ABOVE: usize = 3;
 /// What a key for the current conflict says where there is none.
 const NO_CONFLICT: &str = "no conflict in this file";
 /// A view narrower than this leaves its columns some of the files' room.
@@ -524,20 +526,20 @@ impl ConflictView {
         self.status = self.summary();
     }
 
-    /// Scrolls the first row of region `region` to the top, below one row of context, unless it
-    /// is fully in view. Rows far off screen have no measured height, so this scrolls by row, not
-    /// by pixels.
+    /// Scrolls the first row of region `region` to the top, below a few rows of context, unless
+    /// all of it is in view. Rows far off screen have no measured height, so this scrolls by row,
+    /// not by pixels.
     fn reveal(&mut self, region: usize) {
         self.split_rows();
-        let ix = self.rows_of(region).start;
+        let rows = self.rows_of(region);
         let view = self.rows.viewport_bounds();
-        let shown = self
-            .rows
-            .bounds_for_item(ix)
-            .is_some_and(|b| b.top() >= view.top() && b.bottom() <= view.bottom());
-        if !shown {
+        let bounds = |ix| self.rows.bounds_for_item(ix);
+        let top = bounds(rows.start).is_some_and(|b| b.top() >= view.top());
+        let last = rows.end.max(rows.start + 1) - 1;
+        let bottom = bounds(last).is_some_and(|b| b.bottom() <= view.bottom());
+        if !(top && bottom) {
             self.rows.scroll_to(ListOffset {
-                item_ix: ix.saturating_sub(1),
+                item_ix: rows.start.saturating_sub(CONTEXT_ABOVE),
                 offset_in_item: px(0.0),
             });
         }

@@ -515,6 +515,92 @@ fn step_through_unresolved_comments(all: bool, cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_step_shows_the_whole_change_and_the_whole_thread(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    // Four of every ten lines change.
+    let lines = |changed: bool| -> String {
+        let line = |n: usize| match changed && (5..9).contains(&(n % 10)) {
+            true => format!("LINE {n}\n"),
+            false => format!("line {n}\n"),
+        };
+        (1..=200).map(line).collect()
+    };
+    let commit = |text: String| {
+        std::fs::write(d.join("a.rs"), text).unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "one"]);
+        git(d, &["rev-parse", "HEAD"])
+    };
+    let (base, head) = (commit(lines(false)), commit(lines(true)));
+    let mut pull = pull(&base, &head, "Fix");
+    pull.files.truncate(1);
+    pull.threads = vec![
+        thread("a.rs", Side::Right, Some(38), "low\n\nin\n\nthe\n\nview"),
+        thread("a.rs", Side::Right, Some(138), "far"),
+    ];
+    let opens = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base,
+        pane: None,
+    };
+    run(cx, opens).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    vcx.update(|window, cx| diff.read(cx).focus_handle(cx).focus(window, cx));
+    let shows = |vcx: &mut VisualTestContext, name: String| {
+        let list = vcx.debug_bounds("rows-list").unwrap();
+        let bounds = vcx.debug_bounds(name.leak());
+        bounds.is_some_and(|b| b.top() >= list.top() && b.bottom() <= list.bottom())
+    };
+    let press = |vcx: &mut VisualTestContext, keys: &str| {
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+        vcx.update(|_, cx| diff.read(cx).selected_rows().start)
+    };
+    for all in [false, true] {
+        if all {
+            press(vcx, "alt-a");
+        }
+        for keys in ["f7"; 19].into_iter().chain(["shift-f7"; 19]) {
+            let row = press(vcx, keys);
+            for row in row..row + 8 {
+                assert!(shows(vcx, format!("row-{row}")), "{keys}, all {all}: {row}");
+            }
+        }
+        for thread in [0, 1, 0, 1] {
+            let row = press(vcx, "f6");
+            assert!(shows(vcx, format!("row-{row}")), "all {all}: {thread}");
+            let comment = format!("comment-{thread}-0");
+            assert!(shows(vcx, comment), "all {all}: {thread}");
+        }
+    }
+
+    // A click in a thread leaves what is in view where it is.
+    let at = vcx.debug_bounds("comment-1-0").unwrap();
+    let list = vcx.debug_bounds("rows-list").unwrap();
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: list.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), list.top() - at.top())),
+        ..Default::default()
+    });
+    vcx.run_until_parked();
+    let at = vcx.debug_bounds("comment-1-0").unwrap();
+    assert!(
+        at.top() < list.top() + gpui::px(5.),
+        "its line is above the view"
+    );
+    vcx.simulate_click(at.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(vcx.debug_bounds("comment-1-0"), Some(at));
+}
+
+#[gpui::test]
 fn threads_are_replied_to_and_resolved_by_key(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     cx.update(|cx| {

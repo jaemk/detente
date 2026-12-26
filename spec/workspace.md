@@ -578,6 +578,12 @@ in the diff has the focus):
 | FindInDiff (the find bar) | secondary-f |
 | FindNext / FindPrevious (wrapping; enter and shift-enter in the bar) | f3 / shift-f3 |
 
+A step or a jump in a diff (to a change, a thread, a declaration, a problem, a match, or a line someone else asked
+for) leaves the view where it is when all of what it goes to is in view: the change's rows, with the threads,
+notes, and boxes under the last one. Otherwise the first row is drawn 5 rows from the top, or right under what is
+over it when that is a thread (`DiffView::jump_to`, test `a_step_shows_the_whole_change_and_the_whole_thread`). The
+keys that move by rows scroll only as far as it takes.
+
 The diff's heading has arrows to the previous and next change around which one the cursor is in
 (`change 2 of 5`, or how many there are when it is in none, `DiffView::change_place`).
 

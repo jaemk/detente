@@ -172,7 +172,7 @@ impl DiffView {
             .filter(|start| !self.is_read(*start))
             .partition(|start| *start < last.start);
         match after.first().or(before.first()) {
-            Some(start) => self.move_to(*start, window, cx),
+            Some(start) => self.jump_to(self.change_from(*start), window, cx),
             None => self.mark_viewed_and_next(window, cx),
         }
         Ok(())
