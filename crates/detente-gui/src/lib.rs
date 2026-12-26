@@ -218,6 +218,21 @@ actions!(
         /// Lay out the shown work tree file as its language server's formatter does
         /// (NAVIGA-11). It is not saved.
         FormatDocument,
+        /// Comment the lines the cursors or selections are in, or take the comments out when all
+        /// of them are commented (NAVIGA-9).
+        ToggleComment,
+        /// Move the lines the cursors or selections are in up by one (NAVIGA-9).
+        MoveLinesUp,
+        /// Move the lines the cursors or selections are in down by one (NAVIGA-9).
+        MoveLinesDown,
+        /// Put a copy of the lines the cursors or selections are in above them, and go to it
+        /// (NAVIGA-9).
+        DuplicateLinesUp,
+        /// Put a copy of the lines the cursors or selections are in below them, and go to it
+        /// (NAVIGA-9).
+        DuplicateLinesDown,
+        /// Delete the lines the cursors or selections are in (NAVIGA-9).
+        DeleteLines,
         /// Show beside the shown file's lines the date and author of the commit each last
         /// changed in, or stop showing them; clicking one shows that commit (NAVIGA-12).
         ToggleBlame,
@@ -1053,7 +1068,29 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("shift-f12", FindReferences, Some(CODE_CONTEXT)),
         KeyBinding::new("ctrl-f12", GoToImplementation, Some(CODE_CONTEXT)),
         KeyBinding::new("alt-f12", PeekDefinition, Some(CODE_CONTEXT)),
-        // Alt and the arrows are the editor's, to move lines.
+        // VS Code's keys. Shift-alt and the arrows are the editor's but on macOS, to add cursors.
+        KeyBinding::new(
+            secondary("cmd-/", "ctrl-/"),
+            ToggleComment,
+            Some(CODE_CONTEXT),
+        ),
+        KeyBinding::new("alt-up", MoveLinesUp, Some(CODE_CONTEXT)),
+        KeyBinding::new("alt-down", MoveLinesDown, Some(CODE_CONTEXT)),
+        KeyBinding::new(
+            secondary("alt-shift-up", "ctrl-alt-shift-up"),
+            DuplicateLinesUp,
+            Some(CODE_CONTEXT),
+        ),
+        KeyBinding::new(
+            secondary("alt-shift-down", "ctrl-alt-shift-down"),
+            DuplicateLinesDown,
+            Some(CODE_CONTEXT),
+        ),
+        KeyBinding::new(
+            secondary("cmd-shift-k", "ctrl-shift-k"),
+            DeleteLines,
+            Some(CODE_CONTEXT),
+        ),
         KeyBinding::new("f7", NextChange, Some(CODE_CONTEXT)),
         KeyBinding::new("shift-f7", PreviousChange, Some(CODE_CONTEXT)),
         // In a diff f8 goes to the next file.
@@ -1571,6 +1608,13 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::os_action("Copy", input::Copy, OsAction::Copy),
                 MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
                 MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
+                MenuItem::separator(),
+                MenuItem::action("Toggle Line Comment", ToggleComment),
+                MenuItem::action("Move Lines Up", MoveLinesUp),
+                MenuItem::action("Move Lines Down", MoveLinesDown),
+                MenuItem::action("Duplicate Lines Up", DuplicateLinesUp),
+                MenuItem::action("Duplicate Lines Down", DuplicateLinesDown),
+                MenuItem::action("Delete Lines", DeleteLines),
                 MenuItem::separator(),
                 MenuItem::action("Copy Lines", CopyRows),
                 MenuItem::action("Highlight Lines", ToggleHighlight),
