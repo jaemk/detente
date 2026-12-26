@@ -94,7 +94,8 @@ Keep the `view` id: later calls name it.
 
 - `open_diff`: `{"base": "main"}` shows the work tree against `main` as it is now, `{"rev":
   "HEAD"}` the last commit, `{"base": "reviewed"}` what changed since `mark_reviewed`. Add `path`
-  to limit it.
+  to limit it, and `start_line` to show lines of that file's new version.
+- `note` with the lines of `open` or `open_diff` shows Markdown below them, as `annotate` does.
 - `open_pr`: `{"pull": 123}` shows a GitHub pull request and the files it changes.
 - `open_link`: `{"url": "https://github.com/OWNER/NAME/actions/runs/ID"}` shows a GitHub Actions run,
   an issue, a commit, a comparison, or a file. When a release or a deployment waits for approval,

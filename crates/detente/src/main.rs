@@ -1599,6 +1599,7 @@ fn diff(
         base,
         rev,
         pane: None,
+        lines: None,
     };
     match connect().and_then(|mut client| client.call(target, diff)) {
         Ok(Ok(Outcome::Opened { window, view, .. })) => {

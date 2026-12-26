@@ -68,6 +68,7 @@ fn open<'a>(cx: &'a mut TestAppContext, d: &Path) -> (Entity<DiffView>, &'a mut 
         rev: None,
         path: None,
         pane: None,
+        lines: None,
     };
     run(cx, command).unwrap();
     let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
@@ -628,6 +629,7 @@ fn files_that_conflict_lead_to_the_conflicts(cx: &mut TestAppContext) {
             rev: None,
             path: None,
             pane: None,
+            lines: None,
         };
         if !cx.update(|cx| cx.has_global::<Instance>()) {
             cx.update(detente_gui::init);

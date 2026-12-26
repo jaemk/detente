@@ -1,6 +1,6 @@
 //! Holding an agent's moves while the user is using the window (WORKSP-7).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use detente_core::command::Lines;
@@ -150,12 +150,12 @@ impl Workspace {
         }
     }
 
-    /// Notes that the agent moved to `place`, a file of the diff in view `view`.
-    pub(crate) fn pend_place(&mut self, view: u64, place: &detente_core::command::Place) {
+    /// Notes that the agent moved to `lines` of `path`, a file of the diff in view `view`.
+    pub(crate) fn pend_place(&mut self, view: u64, path: &Path, lines: Option<Lines>) {
         self.pending = Some(Pending {
             view,
-            lines: place.lines,
-            path: Some(place.path.clone()),
+            lines,
+            path: Some(path.to_path_buf()),
         });
     }
 

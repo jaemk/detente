@@ -687,17 +687,55 @@ impl<'a> Server<'a> {
     fn open(&mut self, args: &Value) -> Result<Value, String> {
         let path = string(args, "path")?.ok_or("open needs a path")?;
         let rev = string(args, "rev")?;
+        let note = note(args)?;
         let lines = lines(args)?;
         let dir = match string(args, "repo")? {
             Some(repo) => self.dir.join(repo),
             None => self.dir.clone(),
         };
         let mut open = command::open_command(&dir, &path, rev, lines)?;
-        if let Command::Open { pane, .. } = &mut open {
+        let mut at = None;
+        if let Command::Open { pane, lines, .. } = &mut open {
             *pane = int(args, "pane")?;
+            at = *lines;
         }
-        let outcome = self.send_making_window(open)?;
-        to_value(outcome)
+        self.open_noted(open, None, at, note)
+    }
+
+    /// Sends `open`, which shows `lines`, and puts `note` on them; for a diff, those of `path`.
+    fn open_noted(
+        &mut self,
+        open: Command,
+        path: Option<PathBuf>,
+        lines: Option<Lines>,
+        note: Option<String>,
+    ) -> Result<Value, String> {
+        let noted = match (note, lines) {
+            (Some(note), Some(lines)) => Some((note, lines)),
+            (Some(_), None) => return Err("note needs start_line".into()),
+            (None, _) => None,
+        };
+        let opened = self.send_making_window(open)?;
+        let (window, view) = match &opened {
+            Outcome::Opened { window, view, .. } => (*window, *view),
+            other => return Err(format!("unexpected answer {other:?}")),
+        };
+        let mut value = to_value(opened)?;
+        if let Some((note, lines)) = noted {
+            let annotate = Command::Annotate {
+                view,
+                path,
+                lines,
+                note,
+                style: None,
+            };
+            if let Outcome::Highlighted { highlight, .. } =
+                self.send(Target::Window(window), annotate)?
+            {
+                value["note"] = json!(highlight);
+            }
+        }
+        Ok(value)
     }
 
     fn open_diff(&mut self, args: &Value) -> Result<Value, String> {
@@ -705,25 +743,30 @@ impl<'a> Server<'a> {
             Some(repo) => self.dir.join(repo),
             None => self.dir.clone(),
         };
-        let (repo, path) = match string(args, "path")? {
-            Some(path) => match command::open_command(&dir, &path, None, None)? {
-                Command::Open { repo, path, .. } => (repo, Some(path)),
+        let note = note(args)?;
+        let given = lines(args)?;
+        let (repo, path, lines) = match string(args, "path")? {
+            Some(path) => match command::open_command(&dir, &path, None, given)? {
+                Command::Open {
+                    repo, path, lines, ..
+                } => (repo, Some(path), lines),
                 _ => return Err(format!("{path}: not a location")),
             },
+            None if given.is_some() => return Err("start_line needs path, a changed file".into()),
             None => {
                 let repo = crate::git::Repo::discover(&dir).map_err(|e| e.to_string())?;
-                (repo.root().to_path_buf(), None)
+                (repo.root().to_path_buf(), None, None)
             }
         };
         let diff = Command::OpenDiff {
             repo,
-            path,
+            path: path.clone(),
             base: string(args, "base")?,
             rev: string(args, "rev")?,
+            lines,
             pane: int(args, "pane")?,
         };
-        let outcome = self.send_making_window(diff)?;
-        to_value(outcome)
+        self.open_noted(diff, path, lines, note)
     }
 
     fn open_pr(&mut self, args: &Value) -> Result<Value, String> {
@@ -2014,6 +2057,14 @@ fn lines(args: &Value) -> Result<Option<Lines>, String> {
     }))
 }
 
+/// A `note` for the lines to open; refused when it says nothing.
+fn note(args: &Value) -> Result<Option<String>, String> {
+    match string(args, "note")? {
+        Some(note) if note.trim().is_empty() => Err("the note is empty".into()),
+        note => Ok(note),
+    }
+}
+
 /// A tour step's `highlights`: each with lines, and optionally a `style` and a `note`.
 fn marks(step: &Value) -> Result<Vec<command::Mark>, String> {
     let Some(items) = step.get("highlights").filter(|items| !items.is_null()) else {
@@ -2055,6 +2106,7 @@ pub fn tools() -> Value {
         open[key] = value.clone();
         highlight[key] = value.clone();
     }
+    open["note"] = json!({ "type": "string", "description": "Markdown shown below the lines." });
     let mut annotate = highlight.clone();
     highlight["start_column"] = json!({ "type": "integer", "minimum": 1, "description": "With end_column, highlights only characters of the lines: the first character, 1-based, in start_line. get_selection's `columns` are these." });
     highlight["end_column"] = json!({ "type": "integer", "minimum": 1, "description": "The column after the last character, in end_line." });
@@ -2231,17 +2283,20 @@ pub fn tools() -> Value {
         {
             "name": "open",
             "title": "Open a file",
-            "description": "Show a file in this session's detente window, as a new tab or the tab already showing it. With lines, moves the cursor there and highlights them (replacing the highlight of the previous open in that tab). Returns the window, view, and highlight ids, and unsaved: true when the view has edits of the user's that are not saved, which it shows in place of the file's text, with changed_on_disk: true when the file on disk is no longer the text they edited. Refused when start_line is past the end of the file. While the user writes in a file or a comment, or uses the window with follow_agent off, the window does not move there: the result has held: true and the window shows a bar the user can follow; do not repeat the call.",
+            "description": "Show a file in this session's detente window, as a new tab or the tab already showing it. With lines, moves the cursor there and highlights them (replacing the highlight of the previous open in that tab); a note is shown below them and stays, as with annotate. Returns the ids of the window, the view, the highlight, and the note, and unsaved: true when the view has edits of the user's that are not saved, which it shows in place of the file's text, with changed_on_disk: true when the file on disk is no longer the text they edited. Refused when start_line is past the end of the file. While the user writes in a file or a comment, or uses the window with follow_agent off, the window does not move there: the result has held: true and the window shows a bar the user can follow; do not repeat the call.",
             "inputSchema": { "type": "object", "properties": open, "required": ["path"] },
         },
         {
             "name": "open_diff",
             "title": "Open a diff",
-            "description": "Show the files changed between two revisions, or a revision and the work tree (untracked files included), in this session's window: a list of the changed files beside a unified diff of the selected one, with removed and added lines marked, at the first change. The tab already showing the same diff is reloaded. Refused when nothing changed. Returns the window and view ids, and held: true when the window did not move there (see open).",
+            "description": "Show the files changed between two revisions, or a revision and the work tree (untracked files included), in this session's window: a list of the changed files beside a unified diff of the selected one, with removed and added lines marked, at the first change, or at start_line of path, with those lines highlighted and a note on them as open does. The tab already showing the same diff is reloaded. Refused when nothing changed. Returns what open does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "File or directory to limit the diff to, absolute or relative to `repo` or the server's working directory; the whole repository when omitted." },
+                    "path": { "type": "string", "description": "File or directory to limit the diff to, absolute or relative to `repo` or the server's working directory; the whole repository when omitted. With lines, a changed file." },
+                    "start_line": { "type": "integer", "minimum": 1, "description": "First line to show, of the file's new version." },
+                    "end_line": { "type": "integer", "minimum": 1, "description": "Last line to show, inclusive; start_line when omitted." },
+                    "note": { "type": "string", "description": "Markdown shown below the lines." },
                     "base": { "type": "string", "description": "Revision to compare from; the parent of rev, or HEAD when rev is omitted. \"reviewed\" is the last review snapshot (mark_reviewed)." },
                     "rev": { "type": "string", "description": "Revision to compare to; the work tree when omitted." },
                     "repo": { "type": "string", "description": "Directory relative paths start from." },
@@ -3076,13 +3131,13 @@ mod tests {
                     held: false,
                     edits: Default::default(),
                 }),
-                (target, Command::OpenDiff { .. }) => Ok(Outcome::Opened {
+                (target, Command::OpenDiff { lines, .. }) => Ok(Outcome::Opened {
                     window: match target {
                         Target::Window(id) => id,
                         _ => 5,
                     },
                     view: 4,
-                    highlight: None,
+                    highlight: lines.map(|_| 2),
                     held: false,
                     edits: Default::default(),
                 }),
@@ -3557,6 +3612,7 @@ mod tests {
             path,
             base: base.map(Into::into),
             rev: rev.map(Into::into),
+            lines: None,
             pane,
         };
         assert_eq!(
@@ -3574,6 +3630,88 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn open_and_open_diff_take_lines_and_a_note_for_them() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let mut open = |tool: &str, args: Value| {
+            let result = call(&mut server, 1, tool, args);
+            let commands: Vec<Command> = sent.borrow_mut().drain(..).map(|(_, c)| c).collect();
+            let error = result["content"][0]["text"].as_str().map(str::to_owned);
+            (result["structuredContent"].clone(), error, commands)
+        };
+        let lines = Lines { start: 2, end: 3 };
+        let file = dir.path().join("a.rs");
+        for (tool, args, path) in [
+            (
+                "open_diff",
+                json!({"path": "a.rs", "start_line": 2, "end_line": 3}),
+                Some(&file),
+            ),
+            // As the lines of a location are given.
+            ("open_diff", json!({"path": "a.rs:2-3"}), Some(&file)),
+            (
+                "open",
+                json!({"path": "a.rs", "start_line": 2, "end_line": 3}),
+                None,
+            ),
+        ] {
+            let shown = |command: &Command| match command {
+                Command::Open { lines, .. } | Command::OpenDiff { lines, .. } => *lines,
+                other => panic!("{other:?}"),
+            };
+            let (opened, _, commands) = open(tool, args.clone());
+            assert_eq!(
+                (&opened["highlight"], opened.get("note")),
+                (&json!(2), None)
+            );
+            assert_eq!((commands.len(), shown(&commands[0])), (1, Some(lines)));
+
+            let mut noted = args;
+            noted["note"] = json!("*why*");
+            let (opened, _, commands) = open(tool, noted);
+            assert!(opened["note"].is_u64(), "{opened}");
+            assert_eq!(shown(&commands[0]), Some(lines));
+            assert_eq!(
+                commands[1..],
+                [Command::Annotate {
+                    view: opened["view"].as_u64().unwrap(),
+                    path: path.cloned(),
+                    lines,
+                    note: "*why*".into(),
+                    style: None,
+                }]
+            );
+        }
+        for (tool, args, why) in [
+            (
+                "open",
+                json!({"path": "a.rs", "note": "n"}),
+                "note needs start_line",
+            ),
+            (
+                "open_diff",
+                json!({"path": "a.rs", "note": "n"}),
+                "note needs start_line",
+            ),
+            (
+                "open_diff",
+                json!({"start_line": 2}),
+                "start_line needs path, a changed file",
+            ),
+            (
+                "open_diff",
+                json!({"path": "a.rs:2", "note": " "}),
+                "the note is empty",
+            ),
+        ] {
+            let (_, error, commands) = open(tool, args);
+            assert_eq!(error.as_deref(), Some(why));
+            assert!(commands.is_empty(), "{commands:?}");
+        }
     }
 
     #[test]

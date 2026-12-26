@@ -244,6 +244,7 @@ fn diffs_revisions_or_the_work_tree() {
         base: base.map(Into::into),
         rev: rev.map(Into::into),
         pane: None,
+        lines: None,
     };
     assert_eq!(
         sent,

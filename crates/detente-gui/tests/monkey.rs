@@ -265,6 +265,7 @@ fn it_stands_whatever_is_done(cx: &mut TestAppContext) {
         base: base.map(Into::into),
         rev: rev.map(Into::into),
         pane: None,
+        lines: None,
     };
     let start = [
         opened("src/lib.rs"),

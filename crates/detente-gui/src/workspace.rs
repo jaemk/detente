@@ -4089,13 +4089,13 @@ impl Workspace {
         let (pane, index, id, view) = self.pull_tab(place, cx)?;
         self.activate(pane, index, window, cx);
         if self.holding {
-            self.pend_place(id, place);
+            self.pend_place(id, &place.path, place.lines);
         } else if let Some(diff) = view.diff() {
             let line = place.lines.map(|l| l.start);
             let number = place.pull.unwrap_or_default();
             diff.update(cx, |diff, cx| diff.show_file(&place.path, line, window, cx))
                 .map_err(|e| format!("#{number}: {e}"))?;
-            self.mark_place(id, place, cx);
+            self.mark_place(id, &place.path, place.lines, cx);
         }
         Ok(id)
     }
@@ -4137,36 +4137,58 @@ impl Workspace {
         )?;
         let line = place.lines.map(|l| l.start);
         if self.holding {
-            self.pend_place(view, &place);
+            self.pend_place(view, &place.path, place.lines);
         } else if let Some(diff) = self.diff(view).cloned() {
             diff.update(cx, |diff, cx| diff.show_file(&place.path, line, window, cx))?;
-            self.mark_place(view, &place, cx);
+            self.mark_place(view, &place.path, place.lines, cx);
         }
         Ok(view)
     }
 
-    /// Highlights the lines of `place`, shown in diff view `view`, in place of those of the last
-    /// one there, as [`Self::open_text`] does in a file.
-    fn mark_place(&mut self, view: u64, place: &command::Place, cx: &mut Context<Self>) {
+    /// Goes to `lines` of changed file `path` in diff view `view`, once the user follows when
+    /// moves are held, and highlights them. Returns the highlight's id.
+    pub(crate) fn go_in_diff(
+        &mut self,
+        view: u64,
+        path: &std::path::Path,
+        lines: Lines,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<u64>, String> {
+        if self.holding {
+            self.pend_place(view, path, Some(lines));
+        } else if let Some(diff) = self.diff(view).cloned() {
+            let line = Some(lines.start);
+            diff.update(cx, |diff, cx| diff.show_file(path, line, window, cx))?;
+        }
+        Ok(self.mark_place(view, path, Some(lines), cx))
+    }
+
+    /// Highlights `lines` of `path`, shown in diff view `view`, in place of those of the last
+    /// place there, as [`Self::open_text`] does in a file.
+    fn mark_place(
+        &mut self,
+        view: u64,
+        path: &std::path::Path,
+        lines: Option<Lines>,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
         if let Some(old) = self.opened_at.remove(&view) {
             self.clear_mark(view, old, cx);
         }
-        let Some(lines) = place.lines else {
-            return;
-        };
         let mark = crate::diff::Mark {
             id: 0,
-            path: place.path.clone(),
-            lines,
+            path: path.to_path_buf(),
+            lines: lines?,
             columns: None,
             style: Style::Focus,
             owner: Owner::Agent,
             note: None,
             bookmark: None,
         };
-        if let Ok(id) = self.mark_diff(view, mark, cx) {
-            self.opened_at.insert(view, id);
-        }
+        let id = self.mark_diff(view, mark, cx).ok()?;
+        self.opened_at.insert(view, id);
+        Some(id)
     }
 
     /// The first tab (in pane `pane`, else in the focused one, then in any) whose view `matches`:

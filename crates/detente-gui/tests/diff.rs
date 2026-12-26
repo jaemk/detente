@@ -119,6 +119,7 @@ fn diff(repo: &Path, path: &str, base: Option<&str>, rev: Option<&str>) -> Comma
         base: base.map(Into::into),
         rev: rev.map(Into::into),
         pane: None,
+        lines: None,
     }
 }
 
@@ -147,6 +148,75 @@ fn shown(cx: &mut TestAppContext, view: u64) -> (String, Vec<Row>, Vec<std::ops:
             diff.filled(),
         )
     })
+}
+
+#[gpui::test]
+fn an_agent_opens_a_diff_at_lines(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let text: String = (1..=200).map(|n| format!("line {n}\n")).collect();
+    std::fs::write(d.join("long.rs"), &text).unwrap();
+    std::fs::create_dir(d.join("src")).unwrap();
+    std::fs::write(d.join("src/new.rs"), "new\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "long"]);
+    std::fs::write(d.join("long.rs"), format!("first\n{text}")).unwrap();
+    std::fs::write(d.join("src/new.rs"), "newer\n").unwrap();
+    let at = |path: &str, start, end| {
+        let mut command = diff(d, path, None, None);
+        if let Command::OpenDiff { lines, .. } = &mut command {
+            *lines = Some(Lines { start, end });
+        }
+        command
+    };
+    let Ok(Outcome::Opened {
+        view, highlight, ..
+    }) = run(cx, at("long.rs", 1, 2))
+    else {
+        panic!()
+    };
+    let marks = |cx: &mut TestAppContext| {
+        let w = window(cx);
+        cx.update(|cx| {
+            let listed = w.workspace.read(cx).listed_highlights(cx);
+            let listed = listed.into_iter();
+            (listed.map(|h| (Some(h.id), h.path, h.lines))).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        marks(cx),
+        [(highlight, "long.rs".into(), Lines { start: 1, end: 2 })]
+    );
+    let current = |cx: &mut TestAppContext| {
+        let w = window(cx);
+        cx.update(|cx| {
+            let ws = w.workspace.read(cx);
+            ws.visible(cx)[0].lines.expect("lines in view")
+        })
+    };
+    assert_eq!(current(cx).start, 1);
+    // Others of the same diff take the place of those.
+    let Ok(Outcome::Opened {
+        view: again,
+        highlight,
+        ..
+    }) = run(cx, at("long.rs", 3, 3))
+    else {
+        panic!()
+    };
+    assert_eq!(again, view);
+    assert_eq!(
+        marks(cx),
+        [(highlight, "long.rs".into(), Lines { start: 3, end: 3 })]
+    );
+
+    let refused = "lines need the path of one changed file";
+    assert_eq!(run(cx, at("", 1, 1)), Err(refused.into()));
+    assert_eq!(run(cx, at("src", 1, 1)), Err(refused.into()));
+    let past = run(cx, at("src/new.rs", 5, 5)).unwrap_err();
+    assert!(past.contains("src/new.rs"), "{past}");
+    assert_eq!(marks(cx).len(), 1, "nothing was opened");
 }
 
 #[gpui::test]
@@ -3762,6 +3832,7 @@ fn moved_code_says_where_its_other_end_is_and_goes_there(cx: &mut TestAppContext
         base: Some("HEAD".into()),
         rev: None,
         pane: None,
+        lines: None,
     };
     run(cx, opens).unwrap();
     let w = window(cx);

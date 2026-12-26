@@ -154,6 +154,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Git > Undo Last Commit: the changes of the commit stay, staged, and its message goes back into the box. It
   asks first when the commit is pushed. Amend, merge, and rebase say the commit the branch was at,
   also when they stopped for conflicts.
+- An agent can open a diff at lines of a file, and `open` and `open_diff` put a `note` on the lines.
 - An agent can highlight and annotate lines of any changed file of a diff (`path`), not only of the one it
   shows, and is told which file it marked. It can move a finding to other lines with `update_finding`.
 - The box for messages to the agent says whether the agent is waiting for them, was told of one, or reads them

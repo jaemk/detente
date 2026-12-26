@@ -1247,6 +1247,7 @@ fn a_panes_only_file_is_shown_in_both_when_it_is_split(cx: &mut TestAppContext) 
         base: None,
         rev: Some("HEAD".into()),
         pane: None,
+        lines: None,
     };
     run(vcx, Target::Focused, diff).unwrap();
     run(vcx, Target::Focused, Command::Close { view: 1 }).unwrap();
@@ -4712,6 +4713,7 @@ fn a_long_title_has_the_room_the_other_tabs_leave(cx: &mut TestAppContext) {
         base: None,
         rev: Some("HEAD".into()),
         pane: None,
+        lines: None,
     };
     run(cx, Target::Focused, diff).unwrap();
     let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
@@ -4845,6 +4847,7 @@ fn a_commit_tab_is_named_by_its_hash_and_subject(cx: &mut TestAppContext) {
         base: None,
         rev: Some("HEAD".into()),
         pane: None,
+        lines: None,
     };
     run(cx, Target::Focused, diff).unwrap();
     let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
@@ -4874,6 +4877,7 @@ fn a_commit_tab_is_named_by_its_hash_and_subject(cx: &mut TestAppContext) {
         base: Some("HEAD~1".into()),
         rev: None,
         pane: None,
+        lines: None,
     };
     run(cx, Target::Focused, diff).unwrap();
     cx.update(|cx| {
@@ -6410,6 +6414,7 @@ fn unchanged_diff_lines_are_highlighted(cx: &mut TestAppContext) {
         base: None,
         rev: None,
         pane: None,
+        lines: None,
     };
     run(cx, Target::Focused, diff).unwrap();
     let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());

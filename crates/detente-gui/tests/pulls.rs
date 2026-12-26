@@ -254,6 +254,7 @@ fn pull_requests_show_their_changes_from_the_merge_base(cx: &mut TestAppContext)
             base: Some(fork.clone()),
             rev: Some(head.clone()),
             pane: None,
+            lines: None,
         },
     );
     assert_eq!(

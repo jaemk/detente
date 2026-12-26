@@ -1645,6 +1645,7 @@ fn a_change_of_the_work_tree_stays_read_until_its_lines_change(cx: &mut TestAppC
         rev: None,
         path: None,
         pane: None,
+        lines: None,
     };
     run(cx, open);
     let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());

@@ -723,6 +723,7 @@ fn read(command: &Command) -> Result<Read, String> {
             path,
             base,
             rev,
+            lines,
             ..
         } => {
             let repo = Repo::discover(repo).map_err(|e| e.to_string())?;
@@ -733,6 +734,12 @@ fn read(command: &Command) -> Result<Read, String> {
             .filter(|p| !p.as_os_str().is_empty() && p != Path::new("."));
             let base = diff_base(&repo, base.clone(), rev.as_deref())?;
             let read = crate::diff::Read::new(&repo, &base, rev.as_deref(), scope.as_deref())?;
+            if let Some(lines) = lines {
+                let file = (scope.as_ref())
+                    .filter(|scope| read.files.iter().any(|file| file.path == **scope))
+                    .ok_or("lines need the path of one changed file")?;
+                check_new_lines(&repo, rev.as_deref(), file, *lines)?;
+            }
             Ok(Read::Diff(repo, scope, base, Box::new(read)))
         }
         Command::OpenPr {
@@ -897,13 +904,15 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 edits: (ws.view(view)).map_or_else(Default::default, |v| v.read(cx).edits(cx)),
             })
         }
-        Command::OpenDiff { rev, pane, .. } => {
+        Command::OpenDiff {
+            rev, lines, pane, ..
+        } => {
             let Read::Diff(repo, path, base, read) = read else {
                 return Err("the diff was not read".into());
             };
             let target = window(request.target, true, cx)?;
             let workspace = target.workspace.clone();
-            let view = target
+            let (view, highlight) = target
                 .handle
                 .update(cx, |_, window, cx| {
                     bring_forward(window, cx);
@@ -923,8 +932,14 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                                 window,
                                 cx,
                             )?;
+                            let highlight = match path.as_deref().zip(lines) {
+                                Some((path, lines)) => {
+                                    ws.go_in_diff(view, path, lines, window, cx)?
+                                }
+                                None => None,
+                            };
                             ws.record(view, path, did, cx);
-                            Ok::<_, String>(view)
+                            Ok::<_, String>((view, highlight))
                         })
                     })
                 })
@@ -932,7 +947,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             Ok(Outcome::Opened {
                 window: target.workspace.read(cx).id,
                 view,
-                highlight: None,
+                highlight,
                 held: target.workspace.read(cx).held,
                 edits: Default::default(),
             })
@@ -2124,7 +2139,7 @@ pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
 enum Message {
     Request(
         u64,
-        Request,
+        Box<Request>,
         std::sync::mpsc::Sender<Result<Outcome, String>>,
     ),
     Closed(u64),
@@ -2157,12 +2172,12 @@ async fn answer_requests(
             Message::Request(connection, request, reply) if runs_beside(&request.command) => {
                 let run = run.clone();
                 cx.spawn(async move |cx| {
-                    let _ = reply.send(run(connection, request, cx).await);
+                    let _ = reply.send(run(connection, *request, cx).await);
                 })
                 .detach();
             }
             Message::Request(connection, request, reply) => {
-                let _ = reply.send(run(connection, request, cx).await);
+                let _ = reply.send(run(connection, *request, cx).await);
             }
             Message::Closed(connection) => cx.update(|cx| connection_closed(connection, cx)),
         }
@@ -2187,7 +2202,7 @@ pub fn serve(server: detente_core::ipc::Server, cx: &mut App) {
         let served = server.serve_connections(
             move |connection, request| {
                 let (reply, result) = mpsc::channel();
-                send.send_blocking(Message::Request(connection, request, reply))
+                send.send_blocking(Message::Request(connection, Box::new(request), reply))
                     .map_err(|_| "the app is exiting".to_string())?;
                 result
                     .recv()
@@ -2231,7 +2246,7 @@ mod tests {
                 named: false,
                 command,
             };
-            let asked = Message::Request(1, request, reply);
+            let asked = Message::Request(1, Box::new(request), reply);
             send.try_send(asked).unwrap();
             answer
         };

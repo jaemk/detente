@@ -1645,6 +1645,7 @@ fn lists_of_files_count_their_errors_and_warnings(cx: &mut TestAppContext) {
         base: None,
         rev: None,
         pane: None,
+        lines: None,
     };
     assert!(run(cx, open).is_ok());
     wait_running(&servers, &root, "main.rs");
@@ -2150,6 +2151,7 @@ fn work_tree_diffs_ask_the_server_first(cx: &mut TestAppContext) {
         base: None,
         rev: None,
         pane: None,
+        lines: None,
     };
     assert!(run(cx, open).is_ok());
     // Showing the work tree's file started its server.
@@ -2258,6 +2260,7 @@ fn work_tree_diffs_show_diagnostics_on_their_rows(cx: &mut TestAppContext) {
         base: None,
         rev: None,
         pane: None,
+        lines: None,
     };
     assert!(run(cx, open).is_ok());
     wait_running(&servers, &root, "main.rs");
@@ -2374,6 +2377,7 @@ fn a_diff_says_what_a_name_is_where_the_mouse_rests(cx: &mut TestAppContext) {
         base: None,
         rev: None,
         pane: None,
+        lines: None,
     };
     assert!(run(cx, open).is_ok());
     wait_running(&servers, &root, "main.rs");

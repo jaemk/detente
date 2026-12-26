@@ -752,7 +752,8 @@ pub enum Command {
     },
     /// Opens the files changed from revision `base` to revision `rev` (the work tree when
     /// `None`) within `path` (a file or directory; the whole repository when `None`) in pane
-    /// `pane`. `base` defaults to the parent of `rev`, or `HEAD` for the work tree.
+    /// `pane`. `base` defaults to the parent of `rev`, or `HEAD` for the work tree. With `lines`,
+    /// goes to those of the new version of `path`, a file then, and highlights them.
     OpenDiff {
         repo: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -761,6 +762,8 @@ pub enum Command {
         base: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rev: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lines: Option<Lines>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<u64>,
     },

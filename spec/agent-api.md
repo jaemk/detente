@@ -60,7 +60,8 @@ name left in that directory before the asking server started, `RUNNING` ms ago.
 - `open`: a file at a revision (default the work tree), scrolled to a line range, in a pane
   (default the focused one) as a new or existing tab. An image opens too, drawn (WORKSP-3);
   another file that is not UTF-8 text is refused.
-- `open_diff`: files between two revisions, or a revision and the work tree.
+- `open_diff`: files between two revisions, or a revision and the work tree, at lines of the new
+  version of one of them when given. `open` and it put a `note` on the lines, as `annotate` does.
 - `open_pr`: a pull request by number or URL, on its overview, a file, or a thread (REVIEW-*).
 - `layout`: the whole split tree and which views each pane holds (WORKSP-2).
 - `highlight`, `annotate`, `clear`, `list_highlights` (WORKSP-4).
