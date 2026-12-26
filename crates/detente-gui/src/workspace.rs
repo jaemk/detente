@@ -49,6 +49,9 @@ use detente_core::command::Triage;
 /// The commits a history lists at a time.
 const HISTORY_PAGE: usize = 200;
 
+/// What the wait for a diff is called.
+pub(crate) const READING_CHANGES: &str = "Reading the changes...";
+
 /// The side panel's width until dragged.
 pub const SIDE_WIDTH: f32 = 360.;
 
@@ -419,10 +422,13 @@ pub struct Workspace {
     pub visited: Vec<u64>,
     /// Views gone back from, to go forward to, most recent last.
     pub revisit: Vec<u64>,
+    /// The view of the pane a click under way gave the focus, until the click is done.
+    clicked_into: Option<u64>,
     /// The pane a dragged tab would split if dropped, and which way.
     split_drop: Option<(u64, Direction)>,
     /// Tabs closed, to open again, most recent last.
     pub closed: Vec<crate::reopen::Closed>,
+    /// What was shown, most recent last.
     /// The tab being opened again, once git has read it.
     pub(crate) reopening: Option<gpui::Task<()>>,
     /// Messages the user sent the agent (AGENT-9), oldest first, until it reads them.
@@ -573,6 +579,7 @@ impl Workspace {
             search_on_open: None,
             visited: Vec::new(),
             revisit: Vec::new(),
+            clicked_into: None,
             split_drop: None,
             closed: Vec::new(),
             reopening: None,
@@ -2945,7 +2952,8 @@ impl Workspace {
 
     /// Shows in a diff tab what changed in `repo` from `base` to `rev` (the work tree when
     /// `None`), in `path` when given, read off the UI thread. Without `base`, from the first
-    /// parent of `rev`, or from `HEAD`.
+    /// parent of `rev`, or from `HEAD`. As [`Self::show_place`], something asked for later
+    /// replaces it.
     pub(crate) fn show_diff_in(
         &mut self,
         repo: Repo,
@@ -2957,7 +2965,8 @@ impl Workspace {
     ) {
         let read = repo.clone();
         let scope = path.clone();
-        let reading = cx.background_spawn(async move {
+        let (asked, here) = (self.next_show(), self.shown());
+        let reading = crate::busy::read(READING_CHANGES, cx, async move {
             let base = base.unwrap_or_else(|| match &rev {
                 Some(rev) => read.parent_or_empty(rev),
                 None => "HEAD".to_owned(),
@@ -2968,8 +2977,13 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                if this.shows_asked != asked {
+                    return;
+                }
                 let opened = read.and_then(|(base, rev, read)| {
-                    this.open_diff_read(repo, path, base, rev, Some(read), None, window, cx)
+                    this.keep_front(here, window, cx, |this, window, cx| {
+                        this.open_diff_read(repo, path, base, rev, Some(read), None, window, cx)
+                    })
                 });
                 if let Err(error) = opened {
                     this.tell(error, cx);
@@ -2993,7 +3007,8 @@ impl Workspace {
             return;
         };
         let read = repo.clone();
-        let reading = cx.background_spawn(async move {
+        let (asked, here) = (self.next_show(), self.shown());
+        let reading = crate::busy::read(READING_CHANGES, cx, async move {
             let base = base(&read)?;
             let diff = crate::diff::Read::new(&read, &base, None, None)?;
             Ok::<_, String>((base, diff))
@@ -3001,13 +3016,17 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                if this.shows_asked != asked {
+                    return;
+                }
                 let opened = read.and_then(|(base, read)| {
                     let did = crate::activity::Did::Diffed {
                         base: base.clone(),
                         rev: None,
                     };
-                    let view =
-                        this.open_diff_read(repo, None, base, None, Some(read), None, window, cx)?;
+                    let view = this.keep_front(here, window, cx, |this, window, cx| {
+                        this.open_diff_read(repo, None, base, None, Some(read), None, window, cx)
+                    })?;
                     Ok((view, did))
                 });
                 match opened {
@@ -3531,6 +3550,36 @@ impl Workspace {
         .detach();
     }
 
+    /// Runs `open` for something asked for when the view `here` was shown. When the user went on
+    /// to another since, that one stays in front with the keys, and what opened is named.
+    pub(crate) fn keep_front<R>(
+        &mut self,
+        here: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        open: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) -> R,
+    ) -> R {
+        let front = self.shown().filter(|front| Some(*front) != here);
+        let (visited, revisit) = (self.visited.clone(), self.revisit.clone());
+        let focus = window.focused(cx);
+        let opened = open(self, window, cx);
+        let Some((front, title)) = front
+            .filter(|front| self.shown() != Some(*front))
+            .zip(self.active_view().map(|view| view.label(cx)))
+        else {
+            return opened;
+        };
+        if let Some((pane, index)) = self.place_of(front) {
+            self.show_tab(pane, index, window, cx);
+            (self.visited, self.revisit) = (visited, revisit);
+            if let Some(focus) = focus {
+                window.focus(&focus, cx);
+            }
+            self.tell(format!("{title} is open in another tab"), cx);
+        }
+        opened
+    }
+
     /// Counts one more thing asked to be shown, replacing what is still being read.
     pub(crate) fn next_show(&mut self) -> u64 {
         self.shows_asked += 1;
@@ -3601,16 +3650,17 @@ impl Workspace {
         Ok(view)
     }
 
-    /// The first tab (in pane `pane`, else in any) whose view `matches`: its pane, index, id,
-    /// and view.
+    /// The first tab (in pane `pane`, else in the focused one, then in any) whose view `matches`:
+    /// its pane, index, id, and view.
     pub(crate) fn find_tab(
         &self,
         pane: Option<u64>,
         cx: &gpui::App,
         matches: impl Fn(&View, &gpui::App) -> bool,
     ) -> Option<(u64, usize, u64, View)> {
-        self.panes()
-            .into_iter()
+        let mut panes = self.panes();
+        panes.sort_by_key(|p| p.id != self.focused);
+        (panes.into_iter())
             .filter(|p| pane.is_none_or(|id| p.id == id))
             .find_map(|p| {
                 let index = p.tabs.iter().position(|tab| matches(&tab.view, cx))?;
@@ -3675,11 +3725,22 @@ impl Workspace {
             }
             return;
         }
-        let before = self.shown();
+        // The tab a click went through to another of its pane was not visited.
+        let through = self.clicked_into.take();
+        let before = self.shown().filter(|before| Some(*before) != through);
         self.show_tab(pane, index, window, cx);
-        if let Some(before) = before
-            && self.shown() != Some(before)
-        {
+        self.left(before);
+    }
+
+    /// The pane view `id` is in, and its index there.
+    fn place_of(&self, id: u64) -> Option<(u64, usize)> {
+        let at = |p: &Pane| p.tabs.iter().position(|tab| tab.id == id);
+        (self.panes().into_iter()).find_map(|p| Some((p.id, at(p)?)))
+    }
+
+    /// Remembers `before`, which was shown, to go back to.
+    fn left(&mut self, before: Option<u64>) {
+        if let Some(before) = before.filter(|before| self.shown() != Some(*before)) {
             self.visited.push(before);
             self.revisit.clear();
         }
@@ -3703,11 +3764,7 @@ impl Workspace {
             let Some(id) = next else {
                 return false;
             };
-            let Some((pane, index)) = self
-                .panes()
-                .into_iter()
-                .find_map(|p| Some((p.id, p.tabs.iter().position(|t| t.id == id)?)))
-            else {
+            let Some((pane, index)) = self.place_of(id) else {
                 continue;
             };
             let here = self.shown();
@@ -4566,10 +4623,14 @@ impl Workspace {
             // so the keys and the focused pane stay together.
             .capture_any_mouse_down(cx.listener(
                 move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    this.clicked_into = None;
                     if this.focused == id {
                         return;
                     }
+                    let before = this.shown();
                     this.focused = id;
+                    this.left(before);
+                    this.clicked_into = this.shown();
                     this.refresh_title(window, cx);
                     let shown = (this.panes().into_iter())
                         .find(|p| p.id == id)
@@ -4582,6 +4643,10 @@ impl Workspace {
                     cx.notify();
                 },
             ))
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, _| this.clicked_into = None),
+            )
             .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(primary.opacity(0.08)))
             .on_drop(cx.listener(move |this, tab: &DraggedTab, window, cx| {
                 let aimed = this.split_drop.take().filter(|(at, _)| *at == id);
@@ -4613,8 +4678,9 @@ impl Workspace {
                                 let has_keys = (pane.tabs.get(index)).is_some_and(|t| {
                                     t.view.focus_handle(cx).contains_focused(window, cx)
                                 });
+                                // It was not gone to: a click on another tab goes past it.
                                 if !has_keys {
-                                    this.activate(id, index, window, cx);
+                                    this.show_tab(id, index, window, cx);
                                 }
                                 // Not the workspace's, which takes the focus on a click
                                 // that nothing in it took.

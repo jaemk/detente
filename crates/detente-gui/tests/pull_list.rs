@@ -178,8 +178,9 @@ fn a_window_opened_on_kept_tabs_lists_its_pull_requests(cx: &mut TestAppContext)
         cx.foreground_executor().block_test(opening).unwrap();
         let w = cx.update(|cx| cx.global::<Instance>().windows.last().unwrap().clone());
         let (waiting, notice) = w.workspace.read_with(cx, |ws, _| {
-            let view = &ws.panes()[0].tabs[0].view;
-            (matches!(view, View::Waiting(_)), ws.notice.clone())
+            let tab = ws.panes()[0].tabs.first();
+            let waiting = tab.is_some_and(|tab| matches!(tab.view, View::Waiting(_)));
+            (waiting, ws.notice.clone())
         });
         assert_eq!((waiting, notice), (kept, None));
         cx.executor()

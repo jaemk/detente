@@ -99,7 +99,8 @@ pub(crate) enum Found {
     Pull(Repo, Repository, u64),
     /// A file, with its text when it is one.
     File(Repo, Place, Option<String>),
-    Repository(Repo),
+    /// A repository, with what it opens on.
+    Repository(Repo, Result<crate::start::First, String>),
     Issue(Repo, u64),
     Run(Repo, Repository, u64),
     /// What changed from one revision to another, read.
@@ -149,7 +150,10 @@ pub(crate) fn find(link: Link, shown: Option<Repo>, places: &Places) -> Result<F
     };
     Ok(match link {
         Link::Pull { number, .. } => Found::Pull(repo, repository, number),
-        Link::Repository(_) => Found::Repository(repo),
+        Link::Repository(_) => {
+            let first = crate::start::First::read(&repo);
+            Found::Repository(repo, first)
+        }
         Link::Issue { number, .. } => {
             // Issues are read of one of its remotes: a fork's clone has two.
             let (_, read) = repo.github()?;
@@ -415,9 +419,9 @@ impl Workspace {
                 }
                 Ok(id)
             }
-            Found::Repository(repo) => {
+            Found::Repository(repo, first) => {
                 record_recent(repo.root(), cx);
-                self.open_repository(repo, None, window, cx)?;
+                self.open_repository_on(&repo, first, window, cx)?;
                 self.shown().ok_or_else(|| "nothing is open".into())
             }
             Found::Issue(repo, number) => {

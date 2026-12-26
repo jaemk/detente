@@ -1822,17 +1822,17 @@ fn choose_elsewhere(folder: bool, cx: &mut App) {
 /// conflict tab of a new workspace window, else in a new workspace window, which says what
 /// stops it.
 fn open_elsewhere(path: std::path::PathBuf, cx: &mut App) {
-    if let conflicts @ Start::Conflicts(..) = Start::for_path(&path) {
-        let opening = conflicts.open(cx);
-        cx.spawn(async move |_| {
-            if let Err(error) = opening.await {
-                log::error!("could not open a window: {error:#}");
-            }
-        })
-        .detach();
-        return;
-    }
+    let finding = start::finding(path, cx);
     cx.spawn(async move |cx| {
+        let start = match finding.await {
+            conflicts @ Start::Conflicts(..) => {
+                if let Err(error) = cx.update(|cx| conflicts.open(cx)).await {
+                    log::error!("could not open a window: {error:#}");
+                }
+                return;
+            }
+            start => start,
+        };
         let window = match instance::new_window(cx).await {
             Ok(window) => window,
             Err(error) => return log::error!("{error}"),
@@ -1840,7 +1840,7 @@ fn open_elsewhere(path: std::path::PathBuf, cx: &mut App) {
         let shown = window.handle.update(cx, |_, w, cx| {
             window
                 .workspace
-                .update(cx, |ws, cx| ws.open_path(&path, w, cx))
+                .update(cx, |ws, cx| ws.open_start(start, w, cx))
         });
         if let Err(error) = shown {
             log::error!("{error:#}");

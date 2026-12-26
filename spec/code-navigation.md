@@ -73,7 +73,8 @@ answer for the work tree's rows.
 Back and forward (secondary-[ and secondary-], or secondary-alt-left/right; mouse buttons 4/5)
 move through visited locations in the code view, then across the views a workspace window
 showed: past the first location a code view visited, back shows the tab shown before it, in
-any pane, skipping closed ones (`crates/detente-gui/tests/workspace.rs`). Showing a tab drops
+any pane, skipping closed ones (`crates/detente-gui/tests/workspace.rs`). A click into another pane
+counts as showing its view, and one on a tab there as showing that tab alone. Showing a tab drops
 the views gone back from. A code view opened from the conflict view (CONFLI-6) goes back, past
 its first location, to that window at the conflict it was opened from, and forward there
 (secondary-] or secondary-alt-right, mouse button 5) shows the code view again until another
