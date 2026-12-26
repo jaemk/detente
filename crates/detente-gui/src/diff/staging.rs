@@ -383,6 +383,9 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let file = self.shown_changes()?;
+        if self.staged(self.selected) == Staged::Conflict {
+            return Err("it has a conflict: resolve it first".into());
+        }
         let lines = self.chosen_lines()?;
         let staged = (0..self.diff.rows.len())
             .filter(|&row| lines.has(&self.diff.rows[row]))

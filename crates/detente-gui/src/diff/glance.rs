@@ -392,9 +392,9 @@ impl DiffView {
                 this.status = Some(match found.places.len() {
                     _ if found.outside => format!("{name} is defined outside the work tree"),
                     0 => format!("no definition of {name} in {shown}"),
-                    // It takes the focus only from where it was asked.
-                    _ if window.focused(cx) != focused => {
-                        format!("definition of {name} (not shown: the focus moved)")
+                    // It opens, and takes the focus, only where it was asked.
+                    _ if window.focused(cx) != focused || this.path() != here => {
+                        format!("definition of {name} (not shown: you went on)")
                     }
                     count => {
                         this.glance.peek = Some(Peeking {

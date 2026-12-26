@@ -162,8 +162,13 @@ impl Runs {
         match self {
             Runs::All => &[""],
             Runs::Waiting => &["&status=waiting", "&status=action_required"],
-            Runs::Going => &["&status=in_progress", "&status=queued"],
-            Runs::Failed => &["&status=failure"],
+            Runs::Going => &["&status=in_progress", "&status=queued", "&status=pending"],
+            // GitHub's `failure` has neither of the others.
+            Runs::Failed => &[
+                "&status=startup_failure",
+                "&status=timed_out",
+                "&status=failure",
+            ],
         }
     }
 }
@@ -336,7 +341,9 @@ impl Client {
                 break;
             }
         }
-        let gates = match run.waits_to_deploy() {
+        // Another of its jobs may still run.
+        let waits = run.waits_to_deploy() || jobs.iter().any(|job| job.state == "waiting");
+        let gates = match waits {
             true => {
                 let read =
                     self.read_actions(repository, &format!("runs/{id}/pending_deployments"))?;
@@ -594,6 +601,23 @@ mod tests {
     }
 
     #[test]
+    fn a_job_waits_to_deploy_while_another_runs() {
+        let (mut client, _) = client(|path| {
+            Ok(match path.rsplit('/').next().unwrap() {
+                "9" => node(9, "in_progress", None),
+                "pending_deployments" => json!([{"environment": {"id": 5, "name": "release"},
+                    "wait_timer": 0, "current_user_can_approve": true, "reviewers": []}]),
+                _ => json!({"jobs": [
+                    {"id": 1, "name": "build", "status": "in_progress", "conclusion": null},
+                    {"id": 2, "name": "publish", "status": "waiting", "conclusion": null}]}),
+            })
+        });
+        let page = client.action_run(&Repository::new("o", "r"), 9).unwrap();
+        assert!(!page.run.waits_to_deploy());
+        assert_eq!(page.gates.len(), 1);
+    }
+
+    #[test]
     fn a_run_that_ended_waits_for_nothing() {
         let (mut client, sent) = client(|path| {
             Ok(match path.rsplit('/').next().unwrap() {
@@ -694,6 +718,10 @@ mod tests {
             last,
             format!("{of}?per_page=50&status=failure&branch=fix/a%26b")
         );
+        let asked: Vec<_> = sent.lock().unwrap().iter().map(|s| s.1.clone()).collect();
+        for status in ["startup_failure", "timed_out"] {
+            assert!(asked.iter().any(|path| path.contains(status)), "{status}");
+        }
     }
 
     #[test]

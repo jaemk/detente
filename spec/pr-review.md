@@ -853,7 +853,7 @@ focused app reads it again every 12 s, and sooner after it was acted on. A log r
 to another tab opens behind it.
 
 ListRuns lists the repository's latest runs in the pull request list's place: all, those that wait
-for an approval, those that go on, and those that failed, and of these only one workflow's or the
+for an approval, those that go on, and those that failed (also to start, or by running out of time), and of these only one workflow's or the
 checked out branch's, each with how long it ran (`crates/detente-gui/src/pulls/runs.rs`). It lists 50
 (`github::RUNS_LISTED`), and says so when there are as many, with a link to GitHub's page. A pull
 request's Checks list the runs of its head that wait for an approval, with Review, and a check of

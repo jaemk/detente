@@ -444,6 +444,16 @@ impl Repo {
         if lines.is_empty() || !lines.without(&all).is_empty() {
             return Err("the file changed: select its lines again".into());
         }
+        let files = std::slice::from_ref(file);
+        // The index may have it under its old name only.
+        if file.old.is_some() {
+            let whole = match (*lines == all, stage) {
+                (true, true) => self.stage(files),
+                (true, false) => self.unstage(files),
+                (false, _) => return Err("a renamed file is staged as a whole".into()),
+            };
+            return whole.map_err(|e| e.to_string());
+        }
         let Versions { head, index, work } = &versions;
         let staged = staged_rows(&rows, head, work, index).ok_or_else(|| {
             let path = file.path.display();
@@ -453,15 +463,11 @@ impl Repo {
             true => staged.with(lines),
             false => staged.without(lines),
         };
-        let files = std::slice::from_ref(file);
         if wanted == all {
             return self.stage(files).map_err(|e| e.to_string());
         }
         if wanted.is_empty() {
             return self.unstage(files).map_err(|e| e.to_string());
-        }
-        if file.old.is_some() {
-            return Err("a renamed file is staged as a whole".into());
         }
         let text = compose(&rows, head, work, &wanted, Shared::Head);
         self.put_in_index(&file.path, &text)
@@ -1264,6 +1270,28 @@ mod tests {
         assert_eq!(repo.staged_lines(&file), Ok(None));
         let error = (repo.stage_lines(&file, &lines(&[1], &[1]), true)).unwrap_err();
         assert!(error.contains("edited after it was staged"), "{error}");
+    }
+
+    #[test]
+    fn a_renamed_file_is_staged_as_a_whole() {
+        let (dir, repo) = repo(&[("a", "1\n2\n3\n4\n5\n")]);
+        let d = dir.path();
+        std::fs::rename(d.join("a"), d.join("b")).unwrap();
+        std::fs::write(d.join("b"), "1\n2\n3\n4\nx\ny\n").unwrap();
+        let file = ChangedPath {
+            path: "b".into(),
+            old: Some("a".into()),
+        };
+        let some = repo.stage_lines(&file, &lines(&[], &[6]), true);
+        let whole = Err("a renamed file is staged as a whole".to_owned());
+        assert_eq!(some, whole);
+        let diff = Diff::lines("1\n2\n3\n4\n5\n", "1\n2\n3\n4\nx\ny\n");
+        let all = ChangedLines::of(&diff.rows);
+        repo.stage_lines(&file, &all, true).unwrap();
+        assert_eq!(git(d, &["status", "--porcelain"]).trim(), "R  a -> b");
+        repo.stage_lines(&file, &all, false).unwrap();
+        let left = git(d, &["status", "--porcelain"]);
+        assert_eq!(left.lines().collect::<Vec<_>>(), [" D a", "?? b"]);
     }
 
     #[test]
