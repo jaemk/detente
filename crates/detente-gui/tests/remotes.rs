@@ -176,7 +176,8 @@ fn a_forced_push_is_asked_about(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let (title, detail) = vcx.pending_prompt().expect("a question");
     assert_eq!(title, "Push main with force?");
-    assert!(detail.contains("with main of ours."), "{detail}");
+    let replaces = "It replaces origin/main with main of ours. ";
+    assert!(detail.starts_with(replaces), "{detail}");
     vcx.simulate_prompt_answer("Cancel");
     vcx.run_until_parked();
     assert_eq!(there(), "one");
@@ -225,6 +226,35 @@ fn a_push_leads_to_the_pull_or_fetch_it_needs(cx: &mut TestAppContext) {
     vcx.dispatch_action(detente_gui::PushBranch);
     vcx.run_until_parked();
     assert_eq!(notice(vcx, &ws), "pushed 1 commit to origin/main");
+}
+
+#[gpui::test]
+fn a_push_to_another_branch_than_the_upstream_leads_to_that_one(cx: &mut TestAppContext) {
+    let (_dir, ours, theirs) = clones();
+    git(&theirs, &["switch", "-qc", "fix"]);
+    commit(&theirs, "theirs\n");
+    git(&theirs, &["push", "-q", "origin", "fix"]);
+    let ask = |vcx: &mut VisualTestContext| {
+        vcx.dispatch_action(detente_gui::PushBranch);
+        vcx.run_until_parked();
+        vcx.pending_prompt().expect("a question")
+    };
+    let log = |rev: &str| git(&ours, &["log", "--format=%s", rev]);
+
+    // Without an upstream the pull makes it one.
+    git(&ours, &["switch", "-qc", "fix"]);
+    git(&ours, &["commit", "-q", "--allow-empty", "-m", "ours"]);
+    let (ws, vcx) = open(cx, &ours);
+    let (title, detail) = ask(vcx);
+    assert_eq!(title, "Pull from origin/fix first?");
+    assert!(detail.contains("makes it the upstream of fix"), "{detail}");
+    vcx.simulate_prompt_answer("Pull");
+    vcx.run_until_parked();
+    let upstream = git(&ours, &["rev-parse", "--abbrev-ref", "fix@{upstream}"]);
+    assert_eq!(upstream, "origin/fix");
+    assert_eq!(log("origin/fix"), "theirs\none");
+    let said = notice(vcx, &ws);
+    assert!(said.contains("from origin/fix"), "{said}");
 }
 
 #[gpui::test]

@@ -50,6 +50,13 @@ pub fn take() -> Result<(), String> {
     Err(format!("{}: {error}", program.display()))
 }
 
+/// Makes this process, and what it starts, of no terminal. A signal to the group of processes it
+/// was in is not for it any more either.
+pub fn leave_terminal() {
+    // Refused to one that leads a group: it is in one of its own then.
+    let _ = rustix::process::setsid();
+}
+
 /// Writes this process's environment for [`take`] to read.
 pub fn write(out: &mut impl Write) -> std::io::Result<()> {
     out.write_all(MARK)?;
