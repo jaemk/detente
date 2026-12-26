@@ -92,6 +92,7 @@ pub use pull::PullViewState;
 pub use range::SinceShown;
 pub use review::new_thread;
 pub use stack::{ListStack, OpenStacked, ShowStacked};
+pub(crate) use staging::committing;
 pub use staging::{Discard, StagingState};
 pub use tree::ListRow;
 
@@ -525,8 +526,10 @@ pub struct DiffView {
     shown_stamp: Stamp,
     /// Whether a check of the work tree is out.
     checking: bool,
-    /// Why the last check of the work tree found nothing to show, so it is said once.
+    /// Why the last check of the work tree failed, so it is said once.
     unfollowed: Option<String>,
+    /// The file shown when nothing was changed any more: shown again once it is.
+    emptied: Option<PathBuf>,
     lines: ListState,
     /// The items the list drawn was told have an open box for text ([`DiffView::tell_boxes`]).
     told: Vec<(usize, FocusHandle)>,
@@ -1051,6 +1054,7 @@ impl DiffView {
             shown_stamp: None,
             checking: false,
             unfollowed: None,
+            emptied: None,
             error: None,
             cursor: 0,
             items: Vec::new(),
@@ -1566,10 +1570,8 @@ impl DiffView {
             let staged = staging.map(|wanted| staging::read(&repo, &wanted));
             // Marked reviewed again, here or by an agent: the diff starts over from there.
             let again = (follows.then(|| repo.last_reviewed()).flatten()).filter(|at| *at != base);
-            let files = match &again {
-                Some(at) => (repo.changed(at, None, scope.as_deref())).map_err(|e| e.to_string()),
-                None => changed_since(&repo, &base, None, scope.as_deref(), follows),
-            };
+            let files = repo.changed(again.as_ref().unwrap_or(&base), None, scope.as_deref());
+            let files = files.map_err(|error| error.to_string());
             let found = local_viewed::compare(repo.root(), marked);
             let edited: Vec<PathBuf> = (others.into_iter())
                 .filter(|(path, was)| stamp(&repo.root().join(path)) != *was)
@@ -1627,6 +1629,9 @@ impl DiffView {
         if !files.is_empty() {
             return self.reload_with(files, window, cx);
         }
+        if !self.files.is_empty() {
+            self.emptied = Some(self.path().to_path_buf());
+        }
         self.loading = None;
         self.files = files;
         self.selected = 0;
@@ -1665,12 +1670,13 @@ impl DiffView {
         if let Some(gone) = self.unfollowed.take() {
             self.notice.take_if(|notice| *notice == gone);
         }
-        if files == self.files && stamp == self.shown_stamp {
+        // With no file shown the stamp is of none.
+        if files == self.files && (files.is_empty() || stamp == self.shown_stamp) {
             self.follow_owners(cx);
             return;
         }
         self.status = Some("the work tree changed; reloaded".into());
-        self.reload_with(files, window, cx);
+        self.show_files(files, window, cx);
     }
 
     /// Shows `files`, the changed files listed again, keeping the shown one when it is still
@@ -1681,7 +1687,10 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let shown = self.path().to_path_buf();
+        let shown = match self.files.is_empty() {
+            true => self.emptied.take().unwrap_or_default(),
+            false => self.path().to_path_buf(),
+        };
         // The shown file's place in the new list, until the chosen one shows; none when it is
         // no longer listed, so nothing done meanwhile goes to the file now at its old place.
         let place = |file: &Changed| files.iter().position(|f| f.path == file.path);
@@ -4348,9 +4357,11 @@ impl DiffView {
                     })
                     .child(c)
             }))
-            .on_click(
-                cx.listener(move |this, _, window, cx| this.select_later(i, false, window, cx)),
-            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                // Its keys step through the file.
+                window.focus(&this.focus, cx);
+                this.select_later(i, false, window, cx)
+            }))
             .into_any_element()
     }
 }
@@ -4467,7 +4478,8 @@ impl Render for DiffView {
                         .on_click(cx.listener(|this, _, window, cx| this.next_change(window, cx))),
                 )
         });
-        let viewed = self.viewed(self.path()).filter(|_| !all).map(|state| {
+        let shown = !all && !self.files.is_empty();
+        let viewed = self.viewed(self.path()).filter(|_| shown).map(|state| {
             let button = Button::new("file-viewed")
                 .debug_selector(|| "file-viewed".into())
                 .ghost()
@@ -4584,9 +4596,10 @@ impl Render for DiffView {
                 .items_center()
                 .justify_center()
                 .text_color(muted)
-                .child(match self.since_reviewed {
-                    true => "Nothing changed since the last review.",
-                    false => "Nothing changed since the last commit.",
+                .child(match self.base.as_str() {
+                    _ if self.since_reviewed => "Nothing changed since the last review.".to_owned(),
+                    "HEAD" => "Nothing changed since the last commit.".to_owned(),
+                    base => format!("Nothing changed since {}.", crate::short_rev(base)),
                 })
                 .into_any_element()
         } else if all {
@@ -5084,9 +5097,6 @@ impl Render for DiffView {
                         }),
                     )
                 })
-                .on_action(cx.listener(
-                    |this, _: &crate::WriteCommit, window, cx| this.focus_commit(window, cx),
-                ))
             })
             .on_action(cx.listener(|this, _: &RefreshPull, window, cx| {
                 let result = this.refresh_asked(window, cx);

@@ -6657,6 +6657,12 @@ fn the_file_tree_lists_files_made_and_removed_since(cx: &mut TestAppContext) {
     assert_eq!(rows(vcx), ["a.rs", "b.rs"]);
     git(d, &["commit", "-qam", "drop b"]);
     assert_eq!(rows(vcx), ["a.rs"]);
+
+    // Another branch has other files, with nothing marked on either.
+    git(d, &["switch", "-qc", "before", "HEAD~1"]);
+    assert_eq!(rows(vcx), ["a.rs", "b.rs"]);
+    git(d, &["switch", "-q", "-"]);
+    assert_eq!(rows(vcx), ["a.rs"]);
 }
 
 #[gpui::test]

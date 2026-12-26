@@ -159,6 +159,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   whose result it has not read, so that an agent that lost its place finds them again.
 - `get_conflicts` says whether you or the agent settled a conflict, and `get_layout` whether a tab
   shows conflicts, an issue, the settings, the commit graph, tests, or a run.
+- `ctrl-shift-g` shows the changes since `HEAD` (Show Changes), and `alt-m` goes to the commit message from any
+  view of the repository.
 - The Go menu has Go to Definition, and what goes through a diff under In a Diff.
 - With vim mode, `j` and `k` go down and up in the list of results, definitions, or a peek over a file.
 
@@ -345,6 +347,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of git's words.
 - What the window and a diff have to say is over the foot of the panes, which no longer move as it comes and
   goes.
+- A commit being made says so in its box, with Cancel there.
+- Undoing several commits one after the other keeps all their messages. The box for the message is up to 10
+  lines high.
 - Right-click menus show all the keys of an action that has two after each other.
 - The question before unsaved edits are lost names the files.
 
@@ -690,6 +695,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - With vim mode, letters typed in the finder's box or the find bar over a file were taken as commands.
 - Choosing an open file in the file tree or the finder keeps the place it was left at. It went to the first line.
 - A file being saved could be read empty or cut short by another program, as a language server.
+- The file tree lists the files again after another commit is checked out.
+- The changes since `HEAD` say that there are none once the last of them is committed or discarded. They kept
+  the last file.
 
 ## [0.16.0] - 2026-12-24
 

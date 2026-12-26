@@ -3221,6 +3221,38 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_changes_then(base, |_, _, _| {}, window, cx)
+    }
+
+    /// Goes to the box the commit message is written in, showing the changes since `HEAD` first
+    /// when they are not (`WriteCommit`).
+    pub fn write_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.active_view().and_then(View::diff).cloned();
+        let Some(diff) = shown.filter(|diff| diff.read(cx).stages()) else {
+            let base = |_: &Repo| Ok("HEAD".to_owned());
+            // Not again when something else came to the front meanwhile.
+            let then = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                let shown = this.active_view().and_then(View::diff);
+                if shown.is_some_and(|diff| diff.read(cx).stages()) {
+                    this.write_commit(window, cx);
+                }
+            };
+            return self.show_changes_then(base, then, window, cx);
+        };
+        // It is under the list of changed files.
+        self.tree.hidden = false;
+        self.tree.all_files = false;
+        diff.update(cx, |diff, cx| diff.focus_commit(window, cx));
+        cx.notify();
+    }
+
+    fn show_changes_then(
+        &mut self,
+        base: impl FnOnce(&Repo) -> Result<String, String> + Send + 'static,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(repo) = self.shown_repo(cx) else {
             self.tell("no repository is shown", cx);
             return;
@@ -3249,7 +3281,10 @@ impl Workspace {
                     Ok((view, did))
                 });
                 match opened {
-                    Ok((view, did)) => this.record(view, None, did, cx),
+                    Ok((view, did)) => {
+                        this.record(view, None, did, cx);
+                        then(this, window, cx);
+                    }
                     Err(error) => this.tell(error, cx),
                 }
             });
@@ -5731,6 +5766,11 @@ impl Render for Workspace {
         if window.focused(cx).is_none() {
             window.focus(&focus, cx);
         }
+        // The commit box says so itself, where the sign would be over it.
+        let commit_said = crate::diff::committing(cx).is_some()
+            && !self.tree.hidden
+            && !self.tree.all_files
+            && (self.active_view().and_then(View::diff)).is_some_and(|d| d.read(cx).stages());
         let mut context = gpui::KeyContext::default();
         context.add(WORKSPACE_CONTEXT);
         if self.updating.is_some() {
@@ -5744,7 +5784,7 @@ impl Render for Workspace {
             .bg(bg)
             .text_color(fg)
             // What is being waited for from GitHub or git, over the views (WORKSP-15).
-            .children(crate::busy::indicator(cx))
+            .children(crate::busy::indicator(cx).filter(|_| !commit_said))
             .children(menus)
             .children(bar)
             .children(settings_error)
@@ -6213,6 +6253,11 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &crate::ShowChanges, window, cx| {
                 this.show_changes(Some("HEAD".into()), window, cx)
             }))
+            .on_action(
+                cx.listener(|this, _: &crate::WriteCommit, window, cx| {
+                    this.write_commit(window, cx)
+                }),
+            )
             .on_action(
                 cx.listener(|this, _: &crate::ChangesSinceReviewed, window, cx| {
                     this.show_changes(Some("reviewed".into()), window, cx)
