@@ -2232,6 +2232,42 @@ fn a_side_kept_of_a_non_text_conflict_can_be_undone_in_place(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn the_file_of_a_non_text_conflict_opens_from_its_row(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["checkout", "-qb", "gone", "main~1"]);
+    git(d, &["rm", "-q", "f", "g"]);
+    git(d, &["commit", "-qm", "gone"]);
+    git(d, &["checkout", "-q", "topic"]);
+    git(d, &["merge", "-q", "gone"]);
+    std::fs::remove_file(d.join("g")).unwrap();
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    let click = |cx: &mut VisualTestContext, row, x| {
+        let row = cx.debug_bounds(row).expect(row);
+        let at = gpui::point(row.origin.x + row.size.width * x, row.center().y);
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    click(cx, "conflict-other-1", 0.1);
+    assert!(shown_code(cx).is_none());
+    assert_eq!(
+        status(&view, cx),
+        "g: changed on our side and deleted on theirs"
+    );
+    click(cx, "conflict-other-0", 0.1);
+    let shown = shown_code(cx).expect("a tab with the file");
+    shown.read_with(cx, |v, _| assert_eq!(v.location.path, Path::new("f")));
+    cx.dispatch_action(GoBack);
+    cx.run_until_parked();
+
+    // A button in the row keeps a side, and opens nothing.
+    click(cx, "keep-theirs-0", 0.5);
+    assert!(shown_code(cx).is_none());
+    assert_eq!(status(&view, cx), "deleted f, as their side did");
+}
+
+#[gpui::test]
 fn agents_keep_a_side_of_non_text_conflicts(cx: &mut TestAppContext) {
     use detente_core::command::{Command as Do, Take};
     let dir = two_conflicting_commits();
