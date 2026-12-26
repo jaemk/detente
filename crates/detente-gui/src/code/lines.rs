@@ -75,9 +75,13 @@ impl CodeView {
 
     /// Whether what is typed goes to the shown text: it is shown as such, and no box of the view
     /// has the focus.
-    fn types_text(&self, window: &Window, cx: &Context<Self>) -> bool {
-        let shown = self.unreadable.is_none() && self.drawn.is_none() && !self.previewing();
-        shown && self.editor.read(cx).focus_handle(cx).is_focused(window)
+    pub(super) fn types_text(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.shows_text() && self.editor.read(cx).focus_handle(cx).is_focused(window)
+    }
+
+    /// Whether the file is shown as text, and not drawn or named as unreadable in its place.
+    pub(super) fn shows_text(&self) -> bool {
+        self.unreadable.is_none() && self.drawn.is_none() && !self.previewing()
     }
 
     /// Does `how` to the lines the cursors are in, as one edit to undo. What is selected stays so,

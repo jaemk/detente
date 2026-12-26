@@ -2964,6 +2964,232 @@ fn line_edits_keep_vims_modes(cx: &mut TestAppContext) {
     }
 }
 
+/// The place the find bar of `view` says the cursor is at among the matches.
+fn find_place(view: &Entity<CodeView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |v, cx| v.find_place(cx))
+}
+
+/// The keys that open the bar to replace text in a file.
+const REPLACE: &str = if cfg!(target_os = "macos") {
+    "cmd-alt-f"
+} else {
+    "ctrl-h"
+};
+
+#[gpui::test]
+fn finding_in_a_file_takes_the_cursor_to_the_match(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("a.txt"), "foo a\nfob b\nfoo c\nfoo d\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("a.txt", 1, 5));
+    let find: &str = &format!("{}-f", detente_gui::SECONDARY);
+    let body = cx.debug_bounds("code-body").expect("the text");
+    cx.simulate_keystrokes(find);
+    assert!(cx.debug_bounds("find-in-file").is_some());
+    let below = cx.debug_bounds("code-body").expect("the text");
+    assert!(below.top() > body.top(), "the bar is over the text");
+    assert_eq!(marked(&view, cx), "foo a\nfob b|\nfoo c\nfoo d\n");
+
+    // As one types, the next match from where the cursor was, going round at the file's end.
+    cx.simulate_input("fo");
+    assert_eq!(marked(&view, cx), "foo a\nfob b\n[fo]o c\nfoo d\n");
+    assert_eq!(find_place(&view, cx), "3 of 4");
+    let filled = view.read_with(cx, |v, cx| v.found_in_file(cx));
+    assert_eq!(filled, [0..2, 6..8, 12..14, 18..20]);
+    cx.simulate_input("b");
+    assert_eq!(marked(&view, cx), "foo a\n[fob] b\nfoo c\nfoo d\n");
+    cx.simulate_input("x");
+    assert_eq!(marked(&view, cx), "foo a\nfob b|\nfoo c\nfoo d\n");
+    assert_eq!(find_place(&view, cx), "no matches");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "\"fobx\" is not in this file")
+    });
+    cx.simulate_keystrokes("backspace backspace");
+    cx.simulate_input("o");
+    assert_eq!(find_place(&view, cx), "2 of 3");
+
+    // Enter goes on, and escape leaves the cursor there.
+    cx.simulate_keystrokes("enter enter");
+    assert_eq!(find_place(&view, cx), "1 of 3");
+    cx.simulate_keystrokes("shift-enter escape");
+    assert!(cx.debug_bounds("find-in-file").is_none());
+    assert_eq!(marked(&view, cx), "foo a\nfob b\nfoo c\n[foo] d\n");
+    view.read_with(cx, |v, cx| assert!(v.found_in_file(cx).is_empty()));
+    cx.simulate_input("Z");
+    assert_eq!(marked(&view, cx), "foo a\nfob b\nfoo c\nZ| d\n");
+
+    // F3 finds it again without the bar, and with it in the text as in its box.
+    cx.simulate_keystrokes("f3");
+    assert_eq!(marked(&view, cx), "[foo] a\nfob b\nfoo c\nZ d\n");
+    cx.simulate_keystrokes("shift-f3");
+    assert_eq!(marked(&view, cx), "foo a\nfob b\n[foo] c\nZ d\n");
+    cx.simulate_keystrokes(find);
+    cx.simulate_keystrokes("f3");
+    assert_eq!(marked(&view, cx), "[foo] a\nfob b\nfoo c\nZ d\n");
+
+    // It starts with the selected text. Escape in the text closes it too.
+    cx.simulate_keystrokes("escape");
+    select(&view, &[(10, 11)], cx);
+    cx.simulate_keystrokes(find);
+    assert_eq!(find_place(&view, cx), "2 of 2");
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| v.editor.update(cx, |e, cx| e.focus(window, cx)))
+    });
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("find-in-file").is_none());
+}
+
+#[gpui::test]
+fn finding_in_a_file_opens_the_fold_of_the_match(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "fn a() {\n    one();\n    two();\n}\nfn b() {}\n";
+    std::fs::write(dir.path().join("a.rs"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("a.rs", 0, 0));
+    let rows = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            v.editor.read(cx).display_map().display_row_count()
+        })
+    };
+    let all = rows(cx);
+    let folded = view.update(cx, |v, cx| {
+        (v.editor).update(cx, |state, cx| state.set_folded(0, true, cx))
+    });
+    assert!(folded);
+    cx.run_until_parked();
+    assert!(rows(cx) < all);
+    cx.simulate_keystrokes(&format!("{}-f", detente_gui::SECONDARY));
+    cx.simulate_input("two");
+    assert_eq!(rows(cx), all);
+    assert_eq!(find_place(&view, cx), "1 of 1");
+}
+
+#[gpui::test]
+fn finding_in_a_file_matches_case_words_and_expressions(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("a.txt"), "Run rerun run_all run\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("a.txt", 0, 0));
+    cx.simulate_keystrokes(&format!("{}-f", detente_gui::SECONDARY));
+    cx.simulate_input("run");
+    assert_eq!(find_place(&view, cx), "1 of 4");
+    let key = |letter: &str| match cfg!(target_os = "macos") {
+        true => format!("cmd-alt-{letter}"),
+        false => format!("alt-{letter}"),
+    };
+    cx.simulate_keystrokes(&key("c"));
+    assert_eq!(find_place(&view, cx), "1 of 3");
+    cx.simulate_keystrokes(&key("w"));
+    assert_eq!(marked(&view, cx), "Run rerun run_all [run]\n");
+    assert_eq!(find_place(&view, cx), "1 of 1");
+    cx.simulate_keystrokes(&key("w"));
+    let button = cx.debug_bounds("match-expression").expect("the button");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.simulate_keystrokes("end");
+    cx.simulate_input("_\\w+");
+    assert_eq!(marked(&view, cx), "Run rerun [run_all] run\n");
+    cx.simulate_input("(");
+    assert_eq!(
+        find_place(&view, cx),
+        "not a regular expression: unclosed group"
+    );
+}
+
+#[gpui::test]
+fn enter_in_the_replace_box_replaces_and_goes_on(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "let a = x;\nlet b = x;\nlet c = x;\n";
+    std::fs::write(dir.path().join("a.rs"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("a.rs", 1, 0));
+    let undo: &str = &format!("{}-z", detente_gui::SECONDARY);
+    let editor = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| v.editor.update(cx, |e, cx| e.focus(window, cx)))
+        })
+    };
+    cx.simulate_keystrokes(REPLACE);
+    cx.simulate_input("let");
+    assert_eq!(find_place(&view, cx), "2 of 3", "the next from the cursor");
+    cx.simulate_keystrokes("tab");
+    cx.simulate_input("var");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(marked(&view, cx), "let a = x;\nvar b = x;\n[let] c = x;\n");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(marked(&view, cx), "[let] a = x;\nvar b = x;\nvar c = x;\n");
+    editor(cx);
+    cx.simulate_keystrokes(undo);
+    assert_eq!(text(&view, cx), "let a = x;\nvar b = x;\nlet c = x;\n");
+    cx.simulate_keystrokes(undo);
+    assert_eq!(text(&view, cx), source);
+
+    // On no match it goes to one first.
+    select(&view, &[(12, 12)], cx);
+    view.update_in(cx, |v, window, cx| v.replace_found(window, cx));
+    assert_eq!(marked(&view, cx), "let a = x;\nlet b = x;\n[let] c = x;\n");
+
+    // All of them are one step to undo, and the groups of an expression go in what replaces it.
+    select(&view, &[(21, 21)], cx);
+    cx.simulate_keystrokes(REPLACE);
+    let button = cx.debug_bounds("match-expression").expect("the button");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.simulate_input("let (\\w) = (\\w)");
+    cx.simulate_keystrokes("tab");
+    cx.simulate_input("$2 = $1");
+    cx.simulate_keystrokes(&format!("{}-enter", detente_gui::SECONDARY));
+    assert_eq!(text(&view, cx), "x = a;\nx = b;\nx = c;\n");
+    view.read_with(cx, |v, _| assert_eq!(v.status, "replaced 3 matches"));
+    editor(cx);
+    cx.simulate_keystrokes(undo);
+    assert_eq!(text(&view, cx), source);
+}
+
+#[gpui::test]
+fn a_read_only_file_is_found_in_and_not_replaced(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, Some("HEAD"), at("main.rs", 0, 0));
+    let before = text(&view, cx);
+    cx.simulate_keystrokes(REPLACE);
+    view.read_with(cx, |v, _| {
+        assert!(v.in_file.open && !v.in_file.replacing);
+        assert_eq!(v.status, "a revision's file is read-only");
+    });
+    cx.simulate_input("helper");
+    assert_eq!(find_place(&view, cx), "1 of 1");
+    view.update_in(cx, |v, window, cx| {
+        v.replace_found(window, cx);
+        v.replace_all_found(window, cx);
+    });
+    assert_eq!(text(&view, cx), before);
+}
+
+#[gpui::test]
+fn finding_in_a_file_keeps_vims_modes(cx: &mut TestAppContext) {
+    let (_dir, view, cx) = vim_on_text(cx, "foo a\nfoo b\nfoo c\n", 1);
+    let mode = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.vim_mode(cx));
+    cx.dispatch_action(gpui::component::input::Search);
+    cx.simulate_input("foo");
+    assert_eq!(cursor(&view, cx), (1, 0));
+    assert_eq!(find_place(&view, cx), "2 of 3");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(cursor(&view, cx), (2, 0));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(mode(cx), Some("NORMAL"));
+    cx.simulate_keystrokes("f3");
+    assert_eq!(cursor(&view, cx), (0, 0));
+
+    cx.dispatch_action(gpui::component::input::Replace);
+    cx.simulate_keystrokes("tab");
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("enter enter escape");
+    assert_eq!(text(&view, cx), "x a\nx b\nfoo c\n");
+    assert_eq!(cursor(&view, cx), (2, 0));
+    cx.simulate_keystrokes("u");
+    assert_eq!(text(&view, cx), "x a\nfoo b\nfoo c\n");
+
+    // Escape in the box leaves insert mode on.
+    cx.simulate_keystrokes("i");
+    cx.dispatch_action(gpui::component::input::Search);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(mode(cx), Some("INSERT"));
+}
+
 /// A view of `source`, a work tree file, in vim's normal mode with the cursor on its first line's
 /// `column`.
 fn vim_on_text<'a>(

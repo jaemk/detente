@@ -34,6 +34,7 @@ use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
 
 mod changes;
 mod choices;
+pub mod find;
 pub mod history;
 mod job_log;
 mod lines;
@@ -421,6 +422,8 @@ struct Decorations {
     /// The fills of the vim search's matches, and what they are of.
     matches: RangeDecorationCollection,
     matched: RefCell<Option<crate::vim::Matched>>,
+    /// The fills of the find bar's matches.
+    found: RangeDecorationCollection,
     /// The whole-line highlights, as bands across the editor.
     bands: Rc<Bands>,
     gutter: GutterDecorationCollection,
@@ -592,6 +595,8 @@ pub struct CodeView {
     pub find_box: Entity<InputState>,
     /// The box naming the files that a search everywhere, or a replacement, looks in.
     pub within_box: Entity<InputState>,
+    /// Finding text in the shown file.
+    pub in_file: find::InFile,
     /// The shown file's text as last read or saved.
     pub(crate) saved: String,
     /// Unsaved edits of files navigated away from, by path: the text they were made to, and
@@ -768,7 +773,8 @@ impl CodeView {
             view: view.clone(),
         });
         let editor = cx.new(|cx| {
-            let mut state = EditorState::new(window, cx);
+            // Finding text is the view's.
+            let mut state = EditorState::new(window, cx).searchable(false);
             if scratch.is_some() {
                 // No fold icons: the file's line numbers are painted from the gap outward.
                 return state.folding(false);
@@ -840,6 +846,7 @@ impl CodeView {
                 return;
             }
             let before = this.follow_lines(cx);
+            this.in_file.text_changed();
             if this.texts_put > 0 {
                 this.texts_put -= 1;
                 return;
@@ -871,6 +878,7 @@ impl CodeView {
                 block_shown: RefCell::default(),
                 matches: state.create_range_decorations_collection(Vec::new(), cx),
                 matched: RefCell::default(),
+                found: state.create_range_decorations_collection(Vec::new(), cx),
                 bands: bands.clone(),
                 gutter,
                 ruler: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
@@ -921,6 +929,7 @@ impl CodeView {
             pick_found: false,
             find_box: find_box(window, cx),
             within_box: within_box(window, cx),
+            in_file: find::InFile::new(window, cx),
             saved: String::new(),
             unsaved: HashMap::new(),
             overwrite: None,
@@ -3418,6 +3427,7 @@ impl Render for CodeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.vim_paint_block(cx);
         self.vim_paint_matches(cx);
+        self.paint_found(cx);
         self.mark_occurrences(cx);
         // The setting may have changed since the file was shown.
         let tab_width = crate::settings::tab_width(cx);
@@ -3460,6 +3470,18 @@ impl Render for CodeView {
             }))
             .on_action(cx.listener(|this, _: &crate::GoToLine, window, cx| {
                 this.go_to_line_start(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &input::Search, window, cx| {
+                this.open_find_bar(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &input::Replace, window, cx| {
+                this.open_find_bar(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::FindNext, window, cx| {
+                this.find_step(1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::FindPrevious, window, cx| {
+                this.find_step(-1, window, cx);
             }))
             .when(!scratch, |d| {
                 d.on_action(cx.listener(|this, _: &crate::ToggleBlame, _, cx| {
@@ -3580,6 +3602,7 @@ impl Render for CodeView {
             }))
         });
         view.when(!scratch, |d| d.child(self.header(modified, cx)))
+            .children(self.find_bar(cx))
             .child(
                 div()
                     .debug_selector(|| "code-body".into())

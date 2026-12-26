@@ -49,8 +49,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `shift-f12` | `FindReferences` | List the references to the identifier at the cursor. |
 | `alt-f12` | `PeekDefinition` | Show the definition of the identifier at the cursor below its line, without leaving the view. |
 | `secondary-f` | `FindInConflicts` | Find text in the shown file across the conflict view's columns. |
-| `f3` | `FindNext` | Go to the next match of a diff's find, wrapping. |
-| `shift-f3` | `FindPrevious` | Go to the previous match of a diff's find, wrapping. |
+| `f3` | `FindNext` | Go to the next match of what was found last in the shown file or diff, wrapping. |
+| `shift-f3` | `FindPrevious` | Go to the previous match of what was found last in the shown file or diff, wrapping. |
 
 ## `ResultEditor`
 
@@ -92,6 +92,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-cmd-z / alt-z` | `ToggleWrap` | Soft wrap the shown file's lines, or stop wrapping them. |
 | `secondary-shift-v` | `TogglePreview` | Draw the shown Markdown file, or show its text again. |
 | `ctrl-g` | `GoToLine` | Ask for a line number, or LINE:COLUMN, and go there in the shown file. |
+| `f3` | `FindNext` | Go to the next match of what was found last in the shown file or diff, wrapping. |
+| `shift-f3` | `FindPrevious` | Go to the previous match of what was found last in the shown file or diff, wrapping. |
 
 ## `Code > Input`
 
@@ -103,6 +105,15 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-cmd-f / ctrl-h` | `input::Replace` | Find and replace in the shown file. |
 | `secondary-.` | `CodeActions` | List the edits the file's language server offers at the cursor or for the selection, such as quick fixes, in a picker; picking one makes it. |
 
+## `CodeFind`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `escape` | `Cancel` | Close a picker, or leave a list. |
+| `alt-cmd-c / alt-c` | `MatchCase` | Finding in a file or everywhere matches only the same case, or any again. |
+| `alt-cmd-w / alt-w` | `MatchWholeWord` | Finding in a file or everywhere matches only whole words, or any text again. |
+| `alt-cmd-r / alt-r` | `MatchExpression` | Finding in a file or everywhere reads the text as a regular expression, or as it is again. |
+
 ## `Picker`
 
 | Keys | Action | Does |
@@ -111,9 +122,9 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `down` | `SelectNext` | Highlight the next item of a picker or list. |
 | `enter` | `Confirm` | Take the highlighted item of a picker or list, or answer yes to a question. |
 | `escape` | `Cancel` | Close a picker, or leave a list. |
-| `alt-cmd-c / alt-c` | `MatchCase` | Find Everywhere and Replace Everywhere match only the same case, or any again. |
-| `alt-cmd-w / alt-w` | `MatchWholeWord` | Find Everywhere and Replace Everywhere match only whole words, or any text again. |
-| `alt-cmd-r / alt-r` | `MatchExpression` | Find Everywhere and Replace Everywhere read the text as a regular expression, or as it is again. |
+| `alt-cmd-c / alt-c` | `MatchCase` | Finding in a file or everywhere matches only the same case, or any again. |
+| `alt-cmd-w / alt-w` | `MatchWholeWord` | Finding in a file or everywhere matches only whole words, or any text again. |
+| `alt-cmd-r / alt-r` | `MatchExpression` | Finding in a file or everywhere reads the text as a regular expression, or as it is again. |
 
 ## `Question`
 
@@ -217,8 +228,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `escape` | `ClearSelection` | Clear a diff's selection. |
 | `secondary-c` | `CopyRows` | Copy a diff's selected rows, or the cursor's row, to the clipboard. |
 | `secondary-f` | `FindInDiff` | Find text in the shown file of a diff, filling each match. |
-| `f3` | `FindNext` | Go to the next match of a diff's find, wrapping. |
-| `shift-f3` | `FindPrevious` | Go to the previous match of a diff's find, wrapping. |
+| `f3` | `FindNext` | Go to the next match of what was found last in the shown file or diff, wrapping. |
+| `shift-f3` | `FindPrevious` | Go to the previous match of what was found last in the shown file or diff, wrapping. |
 
 ## `DiffRows`
 
@@ -255,14 +266,14 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | Keys | Action | Does |
 |------|--------|------|
 | `escape` | `Cancel` | Close a picker, or leave a list. |
-| `f3` | `FindNext` | Go to the next match of a diff's find, wrapping. |
-| `shift-f3` | `FindPrevious` | Go to the previous match of a diff's find, wrapping. |
+| `f3` | `FindNext` | Go to the next match of what was found last in the shown file or diff, wrapping. |
+| `shift-f3` | `FindPrevious` | Go to the previous match of what was found last in the shown file or diff, wrapping. |
 
 ## `DiffFind > Input`
 
 | Keys | Action | Does |
 |------|--------|------|
-| `shift-enter` | `FindPrevious` | Go to the previous match of a diff's find, wrapping. |
+| `shift-enter` | `FindPrevious` | Go to the previous match of what was found last in the shown file or diff, wrapping. |
 
 ## `Workspace`
 
@@ -550,8 +561,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `g d` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision. |
 | `y` | `CopyRows` | Copy a diff's selected rows, or the cursor's row, to the clipboard. |
 | `/` | `FindInDiff` | Find text in the shown file of a diff, filling each match. |
-| `n` | `FindNext` | Go to the next match of a diff's find, wrapping. |
-| `shift-n` | `FindPrevious` | Go to the previous match of a diff's find, wrapping. |
+| `n` | `FindNext` | Go to the next match of what was found last in the shown file or diff, wrapping. |
+| `shift-n` | `FindPrevious` | Go to the previous match of what was found last in the shown file or diff, wrapping. |
 
 ## `VimNormal || VimDiff`
 
@@ -673,13 +684,13 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-i` | `GoForward` | Go forward to the location gone back from. |
 | `g d` | `input::GoToDefinition` | Go to the definition of the name at the cursor. |
 | `/` | `FindInConflicts` | Find text in the shown file across the conflict view's columns. |
-| `n` | `FindNext` | Go to the next match of a diff's find, wrapping. |
+| `n` | `FindNext` | Go to the next match of what was found last in the shown file or diff, wrapping. |
 
 ## `VimConflicts && Searching`
 
 | Keys | Action | Does |
 |------|--------|------|
-| `shift-n` | `FindPrevious` | Go to the previous match of a diff's find, wrapping. |
+| `shift-n` | `FindPrevious` | Go to the previous match of what was found last in the shown file or diff, wrapping. |
 
 ## `VimVisual`
 

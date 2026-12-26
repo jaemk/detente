@@ -303,8 +303,8 @@ Typing, selection, cut/copy/paste, undo/redo, find/replace in the file, and save
 completion; the language server's rename, code actions, and formatting are NAVIGA-11.
 
 The code view edits work tree files (`rev` is `None`); other revisions are read-only. The
-editor provides selection, clipboard, undo/redo (secondary-z, redo cmd-shift-z or ctrl-y),
-find (secondary-f), and replace (cmd-shift-f or ctrl-h). Secondary-s writes the shown file,
+editor provides selection, clipboard, and undo/redo (secondary-z, redo cmd-shift-z or ctrl-y);
+find (secondary-f) and replace (ctrl-h, cmd-alt-f on macOS) are the app's. Secondary-s writes the shown file,
 and the header marks a file with unsaved edits as modified. Navigating to another file keeps
 the unsaved text and restores it on return; it is only written by saving, and its tab is not
 closed. That tab's label keeps its `*` and its tooltip names the file, and opening the file from
@@ -325,6 +325,18 @@ directory (`CodeView::gone`). Its text is nowhere else, so it is kept as unsaved
 file is shown, until it is on disk again, and closing asks. `:wa` and a run of tests leave it deleted. A file that is not shown as text (WORKSP-3) cannot be edited or
 saved. In a file whose lines all end in CRLF, saving ends the lines typed with Enter or pasted
 with CRLF too, in the file and in the editor.
+
+Find in File opens a bar over the text (`crates/detente-gui/src/code/find.rs`, key context `CodeFind`), in place of
+the editor's own: that one leaves the cursor where it was, goes to matches in closed folds without opening them, and
+has no whole words or expressions. The bar starts with the selected text, else with what it had. As one types, the first
+match at the cursor or after it is selected, else the file's first, and without one the cursor goes back; FindNext and
+FindPrevious (f3, shift-f3, and enter and shift-enter in the box) step from the cursor, wrapping, with the bar closed
+too. A match in a closed fold opens it. In vim's normal mode the cursor goes to the match's start, with nothing
+selected. Every match is filled while the bar shows, and escape closes it with the cursor on the match. MatchCase,
+MatchWholeWord, and MatchExpression are those of NAVIGA-5, matched in the text at once (`Matcher::places`). Replace adds
+a box: enter in it replaces the match at the cursor and goes to the next, and secondary-enter, or Replace All, replaces
+them all as one edit to undo, with an expression's groups (`Matcher::replacement`). A read-only file is only found in
+(tests `finding_in_a_file_*`, `enter_in_the_replace_box_replaces_and_goes_on`). Vim's `/` has its own box.
 
 ToggleComment (secondary-/), MoveLinesUp and MoveLinesDown (alt-up, alt-down), DuplicateLinesUp and
 DuplicateLinesDown (ctrl-alt-shift-up and ctrl-alt-shift-down, alt-shift-up and alt-shift-down on macOS), and
