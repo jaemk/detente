@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use detente_core::branches::{self, Applied, Branch, Deleted, Left, Stash, Switched};
 use detente_core::git::Repo;
 use detente_core::operation::{Operation, Started};
-use gpui::{App, Context, PromptLevel, SharedString, Window};
+use gpui::{App, Context, PromptLevel, SharedString, Task, Window};
 
 use crate::palette::{Entry, Typed};
 use crate::workspace::Workspace;
@@ -212,6 +212,17 @@ impl Workspace {
             let made = work(&repo);
             (made, repo)
         });
+        self.once_worked(working, window, cx, done)
+    }
+
+    /// Does `done` with what `working` made of its repository, or says why it did not.
+    fn once_worked<T: Send + 'static>(
+        &mut self,
+        working: Task<(Result<T, String>, Repo)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, T, Repo, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         cx.spawn_in(window, async move |this, cx| {
             let (made, repo) = working.await;
             let _ = this.update_in(cx, |this, window, cx| match made {
@@ -780,25 +791,26 @@ impl Workspace {
             Operation::Am => ("Applying...", "Stash and Apply"),
         };
         let of = rev.clone();
-        let work = move |repo: &Repo| match stash {
-            true => repo.with_changes_aside(op.command(), |repo| repo.start_operation(op, &of)),
-            false => repo.start_operation(op, &of),
+        self.forget_failure();
+        let working = match stash {
+            true => crate::busy::steps(label, cx, async move {
+                let start = |repo: &Repo| repo.start_operation(op, &of);
+                (repo.with_changes_aside(op.command(), start), repo)
+            }),
+            false => crate::busy::spawn(
+                label,
+                cx,
+                async move { (repo.start_operation(op, &of), repo) },
+            ),
         };
-        self.with_repo(
-            repo,
-            label,
-            window,
-            cx,
-            work,
-            move |this, done, repo, window, cx| {
-                if done != Started::WouldLose {
-                    return this.started(done, repo, window, cx);
-                }
-                let (title, detail, yes) = stash_first(op.command(), yes);
-                let again = (Choice::StashAndStart(op, rev), repo);
-                this.ask_choice(title, detail, yes, again, window, cx)
-            },
-        );
+        self.once_worked(working, window, cx, move |this, done, repo, window, cx| {
+            if done != Started::WouldLose {
+                return this.started(done, repo, window, cx);
+            }
+            let (title, detail, yes) = stash_first(op.command(), yes);
+            let again = (Choice::StashAndStart(op, rev), repo);
+            this.ask_choice(title, detail, yes, again, window, cx)
+        });
     }
 
     /// Says what starting an operation or a pull came to, or shows the conflicts it stopped for,

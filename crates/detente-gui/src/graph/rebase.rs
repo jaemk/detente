@@ -243,12 +243,13 @@ impl GraphView {
         }
         planning.running = true;
         let (repo, plan) = (self.repo.clone(), planning.plan.clone());
-        let rebasing = crate::busy::spawn("Rebasing...", cx, async move {
-            match stash {
-                true => repo.with_changes_aside("rebase", |repo| repo.rebase(&plan)),
-                false => repo.rebase(&plan),
-            }
-        });
+        let label = "Rebasing...";
+        let rebasing = match stash {
+            true => crate::busy::steps(label, cx, async move {
+                repo.with_changes_aside("rebase", |repo| repo.rebase(&plan))
+            }),
+            false => crate::busy::spawn(label, cx, async move { repo.rebase(&plan) }),
+        };
         cx.spawn(async move |this, cx| {
             let done = rebasing.await;
             let _ = this.update(cx, |this, cx| {

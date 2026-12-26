@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui::{AnyWindowHandle, App, Global, PromptLevel, Window};
+use gpui::{AnyWindowHandle, App, Global, PromptLevel, SharedString, Window};
 
 /// What closing would lose.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -104,12 +104,71 @@ pub(crate) fn watch(
     window.on_window_should_close(cx, move |window, cx| {
         (guard.leave)(window, cx);
         let loss = (guard.loss)(cx);
-        if !loss.any() {
+        if loss.any() {
+            guard.ask(loss, window, cx, close_last);
+        } else if finishing(cx).is_some() {
+            close_last(window, cx);
+        } else {
+            leave_last(cx);
             return true;
         }
-        guard.ask(loss, window, cx, |window, _| window.remove_window());
         false
     });
+}
+
+/// Says that nothing in the boxes is to be kept, when the app ends with the window that closes.
+fn leave_last(cx: &mut App) {
+    if cx.windows().len() <= 1 {
+        crate::unsent::settled(cx);
+    }
+}
+
+/// What is under way that the app is to finish before it ends, when one window is left, which it
+/// ends with.
+fn finishing(cx: &App) -> Option<SharedString> {
+    crate::busy::unfinished(cx).filter(|_| cx.windows().len() <= 1)
+}
+
+/// Closes `window`, once what is under way is finished when it is the last one.
+fn close_last(window: &mut Window, cx: &mut App) {
+    let handle = window.window_handle();
+    let close = move |cx: &mut App| {
+        leave_last(cx);
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    };
+    match finishing(cx) {
+        Some(doing) => ask_to_finish(&doing, window, cx, close),
+        None => {
+            leave_last(cx);
+            window.remove_window()
+        }
+    }
+}
+
+/// Says that the user's changes are set aside while it is `doing` something, and runs `end`, which
+/// ends the app, once that is done or at once.
+fn ask_to_finish(
+    doing: &str,
+    window: &mut Window,
+    cx: &mut App,
+    end: impl FnOnce(&mut App) + 'static,
+) {
+    let detail = format!(
+        "{doing} Your changes are in the stash until that is done, and stay there if detente quits \
+         now."
+    );
+    let answers = ["Quit When Done", "Quit Now", "Cancel"];
+    let title = "Quit before your changes are put back?";
+    let answer = window.prompt(PromptLevel::Warning, title, Some(&detail), &answers, cx);
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        cx.update(|cx| match answer {
+            Ok(0) => crate::busy::once_finished(cx, end),
+            Ok(1) => end(cx),
+            _ => {}
+        });
+    })
+    .detach();
 }
 
 /// Closes `window`, after asking as its close button does.
@@ -123,8 +182,8 @@ pub(crate) fn close(window: &mut Window, cx: &mut App) {
         ((guard.loss)(cx), guard)
     });
     match asked.filter(|(loss, _)| loss.any()) {
-        Some((loss, guard)) => guard.ask(loss, window, cx, |window, _| window.remove_window()),
-        None => window.remove_window(),
+        Some((loss, guard)) => guard.ask(loss, window, cx, close_last),
+        None => close_last(window, cx),
     }
 }
 
@@ -155,7 +214,7 @@ fn quit_asking(mut done: Vec<AnyWindowHandle>, end: Rc<dyn Fn(&mut App)>, cx: &m
             loss.any().then_some((handle, guard, loss))
         });
     let Some((handle, guard, loss)) = next else {
-        return end(cx);
+        return finish(end, cx);
     };
     let then = end.clone();
     let asked = handle.update(cx, |_, window, cx| {
@@ -167,6 +226,23 @@ fn quit_asking(mut done: Vec<AnyWindowHandle>, end: Rc<dyn Fn(&mut App)>, cx: &m
     });
     if asked.is_err() {
         end(cx);
+    }
+}
+
+/// Runs `end` once what is under way is finished, or at once when told to.
+fn finish(end: Rc<dyn Fn(&mut App)>, cx: &mut App) {
+    let end = move |cx: &mut App| {
+        crate::unsent::settled(cx);
+        end(cx)
+    };
+    let Some(doing) = crate::busy::unfinished(cx) else {
+        return end(cx);
+    };
+    match cx.active_window().or_else(|| cx.windows().first().copied()) {
+        Some(window) => {
+            let _ = window.update(cx, |_, window, cx| ask_to_finish(&doing, window, cx, end));
+        }
+        None => crate::busy::once_finished(cx, end),
     }
 }
 

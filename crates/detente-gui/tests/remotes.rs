@@ -415,6 +415,48 @@ fn a_pull_offers_to_stash_the_changes_in_its_way(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn quitting_waits_for_changes_set_aside_to_come_back(cx: &mut TestAppContext) {
+    let (_dir, ours, _) = clones();
+    let (_ws, vcx) = open(cx, &ours);
+    let quits = std::rc::Rc::new(std::cell::Cell::new(0));
+    let quit = |vcx: &mut VisualTestContext| {
+        let quits = quits.clone();
+        let end = move |_: &mut gpui::App| quits.set(quits.get() + 1);
+        vcx.update(|_, cx| detente_gui::guard::quit_then(cx, end));
+        vcx.run_until_parked();
+    };
+    let done = vcx.executor().timer(Duration::from_secs(5));
+    let pulling = vcx.update(|_, cx| detente_gui::busy::steps("Pulling...", cx, done));
+    for (answer, quit_now) in [("Cancel", 0), ("Quit Now", 1)] {
+        quit(vcx);
+        let (title, detail) = vcx.pending_prompt().expect("a question");
+        assert_eq!(title, "Quit before your changes are put back?");
+        assert!(
+            detail.starts_with("Pulling... Your changes are in the stash"),
+            "{detail}"
+        );
+        vcx.simulate_prompt_answer(answer);
+        vcx.run_until_parked();
+        assert_eq!(quits.get(), quit_now, "{answer}");
+    }
+    assert!(!vcx.simulate_close(), "the last window asks too");
+    vcx.simulate_prompt_answer("Cancel");
+    quit(vcx);
+    vcx.simulate_prompt_answer("Quit When Done");
+    vcx.executor().advance_clock(Duration::from_secs(4));
+    vcx.run_until_parked();
+    assert_eq!(quits.get(), 1);
+    vcx.executor().advance_clock(Duration::from_secs(2));
+    vcx.run_until_parked();
+    assert_eq!(quits.get(), 2);
+    drop(pulling);
+    quit(vcx);
+    assert!(vcx.pending_prompt().is_none());
+    assert_eq!(quits.get(), 3);
+    assert!(vcx.simulate_close());
+}
+
+#[gpui::test]
 fn a_forced_push_asks_about_the_commits_of_others(cx: &mut TestAppContext) {
     let (_dir, ours, theirs) = clones();
     for text in ["1\n", "2\n", "3\n", "4\n", "5\n", "6\n"] {
