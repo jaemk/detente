@@ -2117,7 +2117,7 @@ fn vim_colon_goes_to_a_line(cx: &mut TestAppContext) {
     // Typed as text, not as normal mode's commands.
     cx.simulate_input("2");
     cx.simulate_keystrokes("enter");
-    assert_eq!(cursor(&view, cx), (1, 0));
+    assert_eq!(cursor(&view, cx), (1, 4));
     view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("NORMAL")));
     assert_eq!(text(&view, cx), "fn main() {\n    helper();\n}\n");
 }
@@ -4904,7 +4904,7 @@ fn vim_macros_type_each_key_once_the_one_before_is_done(cx: &mut TestAppContext)
         text(&view, cx)
     };
     let keys_of = |name: char, cx: &mut VisualTestContext| {
-        view.read_with(cx, |v, _| v.vim.macros[&name].len())
+        cx.update(|_, cx| cx.global::<detente_gui::vim::Shared>().macros[&name].len())
     };
     // An ex command, entered before the key after it.
     run("q e : s / a / X enter j q", cx);
@@ -5309,8 +5309,8 @@ fn vim_visual_modes_take_the_commands_of_lines(cx: &mut TestAppContext) {
         changed
     };
     let register = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |v, _| {
-            let kept = &v.vim.registers[&'"'];
+        cx.update(|_, cx| {
+            let kept = &cx.global::<detente_gui::vim::Shared>().registers[&'"'];
             (kept.text.clone(), kept.linewise)
         })
     };

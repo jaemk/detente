@@ -1541,7 +1541,10 @@ pub fn select_object(
     let selected = anchor.min(head)..anchor.max(head);
     let nests = matches!(object, Object::Pair(..) | Object::Tag);
     let last = last_in(text, object, &range);
-    if around && nests && range.start == selected.start && last == selected.end {
+    // What is selected already is taken again: on to what is around it. A single character is where
+    // the visual mode was begun.
+    let grows = range.start == selected.start && last == selected.end;
+    if nests && grows && (around || anchor != head) {
         range = object_range(text, head, object, around, Some(times + 1))?;
     }
     (!range.is_empty()).then(|| (range.start, last_in(text, object, &range)))
@@ -2963,8 +2966,8 @@ mod tests {
 
     #[test]
     fn reads_ex_commands() {
-        assert_eq!(parse_ex("42"), Ok(Ex::Line(41, 0)));
-        assert_eq!(parse_ex("42:5"), Ok(Ex::Line(41, 4)));
+        assert_eq!(parse_ex("42"), Ok(Ex::Line(41, None)));
+        assert_eq!(parse_ex("42:5"), Ok(Ex::Line(41, Some(4))));
         assert_eq!(parse_ex("w"), Ok(Ex::Write { force: false }));
         assert_eq!(parse_ex("w!"), Ok(Ex::Write { force: true }));
         assert_eq!(parse_ex("q!"), Ok(Ex::Quit { force: true }));
@@ -3059,10 +3062,18 @@ mod tests {
         for bad in ["m", "t x", "m 3 4", "sort x", "d 2 x", "g/a/s/a/b/", "g/a"] {
             assert!(parse_ex(bad).is_err(), "{bad}");
         }
-        assert_eq!(parse_ex("d"), Ok(Ex::Delete { range: None }));
+        let register = None;
+        assert_eq!(
+            parse_ex("d"),
+            Ok(Ex::Delete {
+                range: None,
+                register
+            })
+        );
         let deleted = |typed: &str| match parse_ex(typed) {
             Ok(Ex::Delete {
                 range: Some((a, b)),
+                ..
             }) => ((a.address, a.by), (b.address, b.by)),
             other => panic!("{typed}: {other:?}"),
         };
@@ -3103,6 +3114,82 @@ mod tests {
         assert_eq!(global(r"g/a\/b/d"), ("a/b".into(), false));
         assert_eq!(global("g!#a#d"), ("a".into(), true));
         assert_eq!(global("v/a/d"), ("a".into(), true));
+    }
+
+    #[test]
+    fn ex_commands_are_taken_shortened() {
+        for typed in ["noh", "nohl", "nohlsearch"] {
+            assert_eq!(parse_ex(typed), Ok(Ex::NoHighlight), "{typed}");
+        }
+        let quit = |force| Ok(Ex::Quit { force });
+        for typed in ["q", "quit", "bd", "bdelete", "clo", "close", "tabc"] {
+            assert_eq!(parse_ex(typed), quit(false), "{typed}");
+        }
+        assert_eq!(parse_ex("bd!"), quit(true));
+        assert_eq!(parse_ex("exi"), Ok(Ex::WriteQuit { force: false }));
+        for bad in ["no", "b", "cl", "red x", "u 3", "writes", "sp!", "se nu"] {
+            assert!(parse_ex(bad).is_err(), "{bad}");
+        }
+        assert_eq!(parse_ex("u"), Ok(Ex::Undo { redo: false }));
+        assert_eq!(parse_ex("redo"), Ok(Ex::Undo { redo: true }));
+        assert_eq!(parse_ex("bn"), Ok(Ex::Tab { next: true }));
+        assert_eq!(parse_ex("tabp"), Ok(Ex::Tab { next: false }));
+    }
+
+    #[test]
+    fn ex_commands_do_what_the_operators_do() {
+        let all = Some((Address::Line(0).into(), Address::Last.into()));
+        let shift = |range, left, times| Ok(Ex::Shift { range, left, times });
+        assert_eq!(parse_ex(">"), shift(None, false, 1));
+        assert_eq!(parse_ex("%<<"), shift(all, true, 2));
+        let join = |range, spaces| Ok(Ex::Join { range, spaces });
+        assert_eq!(parse_ex("%j"), join(all, true));
+        assert_eq!(parse_ex("join!"), join(None, false));
+        let yank = |range, register| Ok(Ex::Yank { range, register });
+        assert_eq!(parse_ex("%y"), yank(all, None));
+        assert_eq!(parse_ex("y +"), yank(None, Some('+')));
+        assert_eq!(parse_ex("y \"a"), yank(None, Some('a')));
+        let register = Some('b');
+        assert_eq!(
+            parse_ex("%d b"),
+            Ok(Ex::Delete {
+                range: all,
+                register
+            })
+        );
+        let again = |range, flags| Ok(Ex::SubstituteAgain { range, flags });
+        assert_eq!(parse_ex("s"), again(None, false));
+        assert_eq!(parse_ex("%&&"), again(all, true));
+        for bad in ["><", "&&&", "y ab", "y 3", "!"] {
+            assert!(parse_ex(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_file_of_an_ex_command() {
+        assert_eq!(ex_file("e src/a"), Some(2));
+        assert_eq!(ex_file("  vsplit   "), Some(11));
+        assert_eq!(ex_file("e! "), Some(3));
+        assert_eq!(ex_file("sp a b"), Some(3));
+        for other in ["", "e", "w a", "s /a/b", "%s/e a/b/"] {
+            assert_eq!(ex_file(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn the_file_named_at_the_cursor() {
+        let text = "see src/a-b.rs:12:3, or `lib.rs`.\n(\u{e9}t\u{e9}/x.md)\n  \n";
+        let at = |at| file_at(text, at);
+        let first = Some(("src/a-b.rs".to_owned(), Some(11)));
+        assert_eq!(at(4), first);
+        assert_eq!(at(13), first);
+        assert_eq!(at(0), Some(("see".into(), None)));
+        assert_eq!(at(3), first, "the next one");
+        assert_eq!(at(24), Some(("lib.rs".into(), None)));
+        assert_eq!(at(34), Some(("\u{e9}t\u{e9}/x.md".into(), None)));
+        assert_eq!(at(text.len() - 2), None);
+        assert_eq!(file_at("In a.rs.", 4), Some(("a.rs".into(), None)));
+        assert_eq!(file_at("...", 0), None);
     }
 
     #[test]
@@ -3185,6 +3272,17 @@ mod tests {
             "$1ne two two\ntwo\nthree two"
         );
         assert!(substitute(text, 0, 0, "(", "", false, false).is_err());
+        // In another case, all of what follows or the next character.
+        let cased = |pattern, with| substitute("a fooBar b", 0, 0, pattern, with, false, false);
+        let cased = |pattern, with| cased(pattern, with).unwrap().0;
+        assert_eq!(cased("foo", r"\U&"), "a FOOBar b");
+        assert_eq!(
+            cased("(foo)(Bar)", r"\U\1\E_\2&\u&"),
+            "a FOO_BarfooBarFooBar b"
+        );
+        assert_eq!(cased("fooBar", r"\u\L&x"), "a Foobarx b");
+        assert_eq!(cased("(B)ar", r"\l\1\e&"), "a foobBar b");
+        assert_eq!(cased("(z)?foo", r"[\1]"), "a []Bar b");
         let (upper, _) = substitute(text, 2, 2, "THREE", "3", false, true).unwrap();
         assert_eq!(upper, "one two two\ntwo\n3 two");
         // Matches of no text, and ones beside each other.
@@ -3641,6 +3739,11 @@ mod tests {
         assert_eq!(block((3, 5), true), Some((1, 7)), "the one around it");
         assert_eq!(block((4, 4), false), Some((4, 4)));
         assert_eq!(select_object("()", (0, 0), paren, false, None), None);
+        let block = |at, count| select_object("f(ab(cd)e)", at, paren, false, count);
+        assert_eq!(block((5, 5), None), Some((5, 6)));
+        assert_eq!(block((5, 6), None), Some((2, 8)), "the one around it");
+        assert_eq!(block((2, 8), None), None);
+        assert_eq!(block((5, 5), Some(2)), Some((2, 8)));
     }
 
     #[test]
@@ -4014,8 +4117,8 @@ pub struct SubstituteFlags {
 /// An ex command typed after `:`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ex {
-    /// A line number, and a column, e.g. `42` or `42:5`; from 0.
-    Line(usize, usize),
+    /// A line number, and a column when there is one, e.g. `42` or `42:5`; from 0.
+    Line(usize, Option<usize>),
     /// A line named another way: `$`, `+3`, `'a`; of a range, its last.
     GoTo(Line),
     /// `w`, or `w!` (`force`) over a file changed on disk.
@@ -4046,8 +4149,36 @@ pub enum Ex {
         replacement: String,
         flags: SubstituteFlags,
     },
-    /// `d`: deletes the lines (the cursor's when `None`, as for the next one).
-    Delete { range: Option<LineRange> },
+    /// `s` or `&` alone: the last substitution again, with its flags for `&&` (`flags`).
+    SubstituteAgain {
+        range: Option<LineRange>,
+        flags: bool,
+    },
+    /// `d`: deletes the lines (the cursor's when `None`, as for the next ones), into `register`.
+    Delete {
+        range: Option<LineRange>,
+        register: Option<char>,
+    },
+    /// `y`: copies the lines, into `register`.
+    Yank {
+        range: Option<LineRange>,
+        register: Option<char>,
+    },
+    /// `>` or `<` (`left`): indents the lines, as many times as there are of them.
+    Shift {
+        range: Option<LineRange>,
+        left: bool,
+        times: usize,
+    },
+    /// `j`: joins the lines, or the one of the range and the next; `j!` (not `spaces`) as they are.
+    Join {
+        range: Option<LineRange>,
+        spaces: bool,
+    },
+    /// `u`, or `red` (`redo`).
+    Undo { redo: bool },
+    /// `bn` and `tabn`, or `bp` and `tabp` (not `next`): the pane's next tab, or the one before.
+    Tab { next: bool },
     /// `m`, or `t` and `co` (`copy`): moves the lines, or puts a copy of them.
     Put {
         range: Option<LineRange>,
@@ -4066,6 +4197,12 @@ pub enum Ex {
         pattern: String,
         others: bool,
     },
+}
+
+/// Whether `typed` is the ex command `name`, or a start of it with its first `least` letters, which
+/// vim takes as well.
+fn names(typed: &str, least: usize, name: &str) -> bool {
+    typed.len() >= least && name.starts_with(typed)
 }
 
 /// Reads an ex command, or says why it is not one.
@@ -4093,56 +4230,167 @@ pub fn parse_ex(typed: &str) -> Result<Ex, String> {
             true => Ok(Some(args.trim().to_string()).filter(|path| !path.is_empty())),
             false => Err(format!("not supported: {typed}")),
         };
+    // The register the lines go to, as `x` or `"x`.
+    let register = || {
+        let name = args.trim().trim_start_matches('"');
+        let mut chars = name.chars();
+        match (chars.next(), chars.next()) {
+            (None, _) => Ok(None),
+            (Some(c), None) if c.is_ascii_alphabetic() || matches!(c, '+' | '*' | '_') => {
+                Ok(Some(c))
+            }
+            _ => Err(format!("not supported: {typed}")),
+        }
+    };
     let all = |write, quit| Ex::All { write, quit, force };
     match command {
-        "w" | "write" => simple(Ex::Write { force }, unforced),
-        "q" | "quit" => simple(Ex::Quit { force }, unforced),
-        "wq" | "x" | "xit" => simple(Ex::WriteQuit { force }, unforced),
-        "wa" | "wall" => simple(all(true, false), args),
-        "wqa" | "wqall" | "xa" | "xall" => simple(all(true, true), args),
-        "qa" | "qall" | "quita" | "quitall" => simple(all(false, true), unforced),
-        "noh" | "nohlsearch" => simple(Ex::NoHighlight, args),
-        "e" | "edit" => Ok(Ex::Edit {
-            path: file(unforced)?,
-            force,
-        }),
-        "sp" | "split" => Ok(Ex::Split {
-            path: file(args)?,
-            down: true,
-        }),
-        "vs" | "vsp" | "vsplit" => Ok(Ex::Split {
-            path: file(args)?,
-            down: false,
-        }),
-        "s" | "substitute" => substitute_command(range, args),
-        "d" | "delete" if args.trim().is_empty() => Ok(Ex::Delete { range }),
-        "m" | "move" | "t" | "co" | "copy" => Ok(Ex::Put {
-            range,
-            to: below(args.trim())?,
-            copy: !command.starts_with('m'),
-        }),
-        "sor" | "sort" => Ok(Ex::Sort {
-            range,
-            by: sort_by(unforced, force)?,
-        }),
-        "g" | "global" => global_command(range, unforced, force),
-        "v" | "vglobal" => global_command(range, args, true),
-        "" => match range {
-            Some((_, line)) if args.is_empty() => Ok(Ex::GoTo(line)),
-            _ => Err(format!("not a command: {typed}")),
-        },
-        _ => Err(format!("not supported: {typed}")),
+        "" => {}
+        c if names(c, 1, "write") => return simple(Ex::Write { force }, unforced),
+        c if names(c, 1, "quit") => return simple(Ex::Quit { force }, unforced),
+        c if names(c, 2, "bdelete") || names(c, 3, "close") || names(c, 4, "tabclose") => {
+            return simple(Ex::Quit { force }, unforced);
+        }
+        "wq" => return simple(Ex::WriteQuit { force }, unforced),
+        c if names(c, 1, "xit") || names(c, 3, "exit") => {
+            return simple(Ex::WriteQuit { force }, unforced);
+        }
+        c if names(c, 2, "wall") => return simple(all(true, false), args),
+        c if names(c, 3, "wqall") || names(c, 2, "xall") => {
+            return simple(all(true, true), args);
+        }
+        c if names(c, 2, "qall") || names(c, 5, "quitall") => {
+            return simple(all(false, true), unforced);
+        }
+        c if names(c, 3, "nohlsearch") => return simple(Ex::NoHighlight, args),
+        c if names(c, 1, "edit") => {
+            return Ok(Ex::Edit {
+                path: file(unforced)?,
+                force,
+            });
+        }
+        c if names(c, 2, "split") => {
+            return Ok(Ex::Split {
+                path: file(args)?,
+                down: true,
+            });
+        }
+        c if names(c, 2, "vsplit") => {
+            return Ok(Ex::Split {
+                path: file(args)?,
+                down: false,
+            });
+        }
+        c if names(c, 1, "substitute") && args.trim().is_empty() => {
+            let flags = false;
+            return Ok(Ex::SubstituteAgain { range, flags });
+        }
+        c if names(c, 1, "substitute") => return substitute_command(range, args),
+        c if names(c, 1, "delete") => {
+            let register = register()?;
+            return Ok(Ex::Delete { range, register });
+        }
+        c if names(c, 1, "yank") => {
+            let register = register()?;
+            return Ok(Ex::Yank { range, register });
+        }
+        c if names(c, 1, "join") && unforced.trim().is_empty() => {
+            let spaces = !force;
+            return Ok(Ex::Join { range, spaces });
+        }
+        c if names(c, 1, "undo") => return simple(Ex::Undo { redo: false }, args),
+        c if names(c, 3, "redo") => return simple(Ex::Undo { redo: true }, args),
+        c if names(c, 2, "bnext") || names(c, 4, "tabnext") => {
+            return simple(Ex::Tab { next: true }, args);
+        }
+        c if names(c, 2, "bprevious") || names(c, 4, "tabprevious") => {
+            return simple(Ex::Tab { next: false }, args);
+        }
+        c if names(c, 1, "move") || c == "t" || names(c, 2, "copy") => {
+            return Ok(Ex::Put {
+                range,
+                to: below(args.trim())?,
+                copy: !c.starts_with('m'),
+            });
+        }
+        c if names(c, 3, "sort") => {
+            return Ok(Ex::Sort {
+                range,
+                by: sort_by(unforced, force)?,
+            });
+        }
+        c if names(c, 1, "global") => return global_command(range, unforced, force),
+        c if names(c, 1, "vglobal") => return global_command(range, args, true),
+        _ => return Err(format!("not supported: {typed}")),
+    }
+    // Those without a letter.
+    let signs = args.trim_end();
+    if !signs.is_empty() && signs.bytes().all(|sign| sign == signs.as_bytes()[0]) {
+        let times = signs.len();
+        match signs.as_bytes()[0] {
+            sign @ (b'>' | b'<') => {
+                return Ok(Ex::Shift {
+                    range,
+                    left: sign == b'<',
+                    times,
+                });
+            }
+            b'&' if times <= 2 => {
+                let flags = times == 2;
+                return Ok(Ex::SubstituteAgain { range, flags });
+            }
+            _ => {}
+        }
+    }
+    match range {
+        Some((_, line)) if args.is_empty() => Ok(Ex::GoTo(line)),
+        _ => Err(format!("not a command: {typed}")),
     }
 }
 
+/// Of an ex command that takes a file, where the file starts in what is `typed` so far, to complete
+/// it. `None` for another command, or before the blank after it.
+pub fn ex_file(typed: &str) -> Option<usize> {
+    let start = typed.trim_start();
+    let command = start.split(|c: char| !c.is_ascii_alphabetic()).next()?;
+    let takes =
+        names(command, 1, "edit") || names(command, 2, "split") || names(command, 2, "vsplit");
+    let rest = start[command.len()..].trim_start_matches('!');
+    let file = rest.trim_start();
+    (takes && file.len() < rest.len()).then(|| typed.len() - file.len())
+}
+
+/// The name of a file at byte `at` of `text`, or the next one in its line, and the line (from 0)
+/// written after it (`src/a.rs:12`).
+pub fn file_at(text: &str, at: usize) -> Option<(String, Option<usize>)> {
+    let named = |c: char| c.is_alphanumeric() || "/._-+~@%#$".contains(c);
+    let at = at.min(text.len());
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    let first = at + text[at..end].find(named)?;
+    let before = text[start..first].trim_end_matches(named).len();
+    let rest = &text[start + before..end];
+    let name = &rest[..rest.find(|c| !named(c)).unwrap_or(rest.len())];
+    let line = (rest[name.len()..].strip_prefix(':'))
+        .map(|after| {
+            &after[..after
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(after.len())]
+        })
+        .and_then(|digits| digits.parse::<usize>().ok());
+    // A sentence's end is not of the name.
+    let name = name.trim_end_matches('.');
+    (!name.is_empty()).then(|| (name.to_owned(), line.map(|line| line.saturating_sub(1))))
+}
+
 /// `42` or `42:5` (from 1), as lines and columns from 0.
-fn line_and_column(typed: &str) -> Option<(usize, usize)> {
+fn line_and_column(typed: &str) -> Option<(usize, Option<usize>)> {
     // A number with a sign counts from the cursor's line.
     typed.strip_prefix(|c: char| c.is_ascii_digit())?;
-    let (line, column) = typed.split_once(':').unwrap_or((typed, "1"));
-    let line: usize = line.trim().parse().ok()?;
-    let column: usize = column.trim().parse().ok()?;
-    Some((line.saturating_sub(1), column.saturating_sub(1)))
+    let from_1 = |typed: &str| Some(typed.trim().parse::<usize>().ok()?.saturating_sub(1));
+    match typed.split_once(':') {
+        Some((line, column)) => Some((from_1(line)?, Some(from_1(column)?))),
+        None => Some((from_1(typed)?, None)),
+    }
 }
 
 /// The range before an ex command, and the rest. As in vim, a line left out by a comma is the
@@ -4444,25 +4692,41 @@ pub fn delete_matching(
     at.map(|at| (new, at, deleted))
 }
 
-/// A vim replacement as the `regex` crate's: `&` and `\0` are the match, `\1` to `\9` its
-/// groups, `\n` a line break, and `\&` a `&`.
-fn replacement(vim: &str) -> String {
+/// What a vim replacement makes of a match: `&` and `\0` are the match, `\1` to `\9` its groups,
+/// `\n` a line break, and `\&` a `&`. `\U` and `\L` put what follows in upper or lower case until
+/// `\E`, and `\u` and `\l` the next character.
+fn replacement(vim: &str, found: &regex::Captures) -> String {
     let mut out = String::new();
+    // Whether to put characters in upper case, or in lower: the next one, and those until `\E`.
+    let (mut once, mut all) = (None, None);
+    let mut put = |text: &str, once: &mut Option<bool>, all: Option<bool>| {
+        for c in text.chars() {
+            match once.take().or(all) {
+                Some(true) => out.extend(c.to_uppercase()),
+                Some(false) => out.extend(c.to_lowercase()),
+                None => out.push(c),
+            }
+        }
+    };
+    let group = |n: usize| found.get(n).map_or("", |group| group.as_str());
     let mut chars = vim.chars();
     while let Some(c) = chars.next() {
         match c {
-            '&' => out.push_str("${0}"),
-            '$' => out.push_str("$$"),
+            '&' => put(group(0), &mut once, all),
             '\\' => match chars.next() {
-                Some(d) if d.is_ascii_digit() => out.push_str(&format!("${{{d}}}")),
+                Some(d) if let Some(n) = d.to_digit(10) => put(group(n as usize), &mut once, all),
                 // A line break, as `\r` is in vim (whose `\n` is a null byte).
-                Some('n' | 'r') => out.push('\n'),
-                Some('t') => out.push('\t'),
-                Some('$') => out.push_str("$$"),
-                Some(other) => out.push(other),
-                None => out.push('\\'),
+                Some('n' | 'r') => put("\n", &mut once, all),
+                Some('t') => put("\t", &mut once, all),
+                Some('u') => once = Some(true),
+                Some('l') => once = Some(false),
+                Some('U') => all = Some(true),
+                Some('L') => all = Some(false),
+                Some('E' | 'e') => (once, all) = (None, None),
+                Some(other) => put(other.encode_utf8(&mut [0; 4]), &mut once, all),
+                None => put("\\", &mut once, all),
             },
-            c => out.push(c),
+            c => put(c.encode_utf8(&mut [0; 4]), &mut once, all),
         }
     }
     out
@@ -4498,7 +4762,6 @@ pub fn substitutions(
                 .to_owned(),
             e => e.to_string(),
         })?;
-    let template = replacement(with);
     let most = match flags.global {
         true => usize::MAX,
         false => 1,
@@ -4518,8 +4781,7 @@ pub fn substitutions(
             let Some(whole) = captures.get(0) else {
                 continue;
             };
-            let mut with = String::new();
-            captures.expand(&template, &mut with);
+            let mut with = replacement(with, &captures);
             // Line breaks put in are the line's own kind.
             if crlf {
                 with = with.replace('\n', "\r\n");

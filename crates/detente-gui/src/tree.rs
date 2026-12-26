@@ -344,6 +344,11 @@ enum Opened {
     Deleted(Box<crate::diff::Read>),
 }
 
+/// Whether the file at `path` is read in no time, so without leaving the UI thread.
+fn small(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|file| file.is_file() && file.len() <= 1024 * 1024)
+}
+
 impl Workspace {
     /// Sets the tree's width, kept between [`MIN_TREE_WIDTH`] and half of the window.
     pub fn set_tree_width(&mut self, width: f32, window: &Window, cx: &mut Context<Self>) {
@@ -964,6 +969,13 @@ impl Workspace {
         self.tree.cursor = Some(path.clone());
         let deleted = rev.is_none() && self.tree.marks.get(&path) == Some(&'D');
         let asked = self.next_show();
+        // A file of the work tree is there before the next key, which is typed for it.
+        if !deleted && rev.is_none() && small(&root.join(&path)) {
+            let repo = Repo::at(root);
+            let read = Opened::File(repo.read(None, &path).ok());
+            let read = Ok((repo, None, read));
+            return self.show_tree_file(path, read, beside, at, window, cx);
+        }
         let file = path.clone();
         let reading = cx.background_spawn(async move {
             let repo = Repo::discover(&root).map_err(|e| e.to_string())?;
@@ -982,57 +994,63 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.shows_asked != asked {
-                    return;
-                }
-                let opened = read.and_then(|(repo, rev, read)| {
-                    let open = |this: &mut Self, pane, cx: &mut Context<Self>| match read {
-                        Opened::Deleted(read) => this
-                            .open_diff_read(
-                                repo,
-                                Some(path),
-                                "HEAD".into(),
-                                None,
-                                Some(*read),
-                                pane,
-                                window,
-                                cx,
-                            )
-                            .map(|_| ()),
-                        Opened::File(text) => match at {
-                            Some((line, column)) => {
-                                let at = Location { path, line, column };
-                                this.show_text(repo, rev, at, text, pane, window, cx)
-                                    .map(|_| ())
-                            }
-                            // One that is open stays where it was left.
-                            None if pane.is_none()
-                                && this.show_open_file(
-                                    &repo,
-                                    rev.as_deref(),
-                                    &path,
-                                    window,
-                                    cx,
-                                ) =>
-                            {
-                                Ok(())
-                            }
-                            None => this
-                                .open_text(repo, rev, path, text, None, pane, window, cx)
-                                .map(|_| ()),
-                        },
-                    };
-                    match beside {
-                        Some(side) => this.in_new_pane(side, cx, open),
-                        None => open(this, None, cx),
-                    }
-                });
-                if let Err(error) = opened {
-                    this.tell(error, cx);
+                if this.shows_asked == asked {
+                    this.show_tree_file(path, read, beside, at, window, cx);
                 }
             });
         })
         .detach();
+    }
+
+    /// Shows the tree's file `path` once it is `read`, as [`Self::open_tree_file`] says.
+    fn show_tree_file(
+        &mut self,
+        path: PathBuf,
+        read: Result<(Repo, Option<String>, Opened), String>,
+        beside: Option<Direction>,
+        at: Option<(usize, usize)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opened = read.and_then(|(repo, rev, read)| {
+            let open = |this: &mut Self, pane, cx: &mut Context<Self>| match read {
+                Opened::Deleted(read) => this
+                    .open_diff_read(
+                        repo,
+                        Some(path),
+                        "HEAD".into(),
+                        None,
+                        Some(*read),
+                        pane,
+                        window,
+                        cx,
+                    )
+                    .map(|_| ()),
+                Opened::File(text) => match at {
+                    Some((line, column)) => {
+                        let at = Location { path, line, column };
+                        this.show_text(repo, rev, at, text, pane, window, cx)
+                            .map(|_| ())
+                    }
+                    // One that is open stays where it was left.
+                    None if pane.is_none()
+                        && this.show_open_file(&repo, rev.as_deref(), &path, window, cx) =>
+                    {
+                        Ok(())
+                    }
+                    None => this
+                        .open_text(repo, rev, path, text, None, pane, window, cx)
+                        .map(|_| ()),
+                },
+            };
+            match beside {
+                Some(side) => self.in_new_pane(side, cx, open),
+                None => open(self, None, cx),
+            }
+        });
+        if let Err(error) = opened {
+            self.tell(error, cx);
+        }
     }
 
     /// The tree, `width` wide, or the strip it is collapsed to: always there, so the tree can be shown (before

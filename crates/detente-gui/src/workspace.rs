@@ -5813,6 +5813,9 @@ impl Render for Workspace {
             .and_then(|diff| diff.staging.committing);
         let mut context = gpui::KeyContext::default();
         context.add(WORKSPACE_CONTEXT);
+        if crate::settings::settings(cx).vim {
+            context.add(crate::vim::VIM_CONTEXT);
+        }
         if self.updating.is_some() {
             context.add(crate::UPDATE_CONTEXT);
         }

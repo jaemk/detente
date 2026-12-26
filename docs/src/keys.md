@@ -440,9 +440,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-d` | `vim::HalfPageDown` | Scroll down half the lines in view, or the count, the cursor with them (`ctrl-d`). |
 | `ctrl-u` | `vim::HalfPageUp` | Scroll up half the lines in view, or the count, the cursor with them (`ctrl-u`). |
 | `g d` | `input::GoToDefinition` | Go to the definition of the name at the cursor. |
+| `g f` | `vim::GoToFile` | Open the file named at the cursor, at the line after its name (`gf`). |
 | `shift-k` | `input::ShowHover` | Show the type and the documentation of the name at the cursor. |
-| `ctrl-o` | `GoBack` | Go back to the previous location. |
-| `ctrl-i` | `GoForward` | Go forward to the location gone back from. |
 | `/` | `vim::SearchForward` | Type a search for the text after the cursor (`/`). |
 | `?` | `vim::SearchBackward` | Type a search for the text before the cursor (`?`). |
 | `:` | `vim::ExCommand` | Open the box to type an ex command in (`:`): a line number, `w`, `q`, `wq`, `s`. |
@@ -498,6 +497,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | Keys | Action | Does |
 |------|--------|------|
 | `g v` | `vim::ReselectVisual` | Select the last visual selection again (`gv`). |
+| `shift-z shift-z` | `vim::SaveAndClose` | Save the file and close its tab (`ZZ`). |
+| `shift-z shift-q` | `vim::CloseUnsaved` | Close the tab without saving (`ZQ`). |
 | `g i` | `vim::InsertAgain` | Enter insert mode where it was last left (`gi`). |
 | `&` | `vim::RepeatSubstitute` | Repeat the last `:s` on the cursor's line, without its flags (`&`). |
 | `g &` | `vim::RepeatSubstituteEverywhere` | Repeat the last `:s` on every line, with its flags (`g&`). |
@@ -564,7 +565,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `n` | `FindNext` | Go to the next match of what was found last in the shown file or diff, wrapping. |
 | `shift-n` | `FindPrevious` | Go to the previous match of what was found last in the shown file or diff, wrapping. |
 
-## `VimNormal || VimDiff`
+## `VimNormal || VimDiff || (Vim && !Input)`
 
 | Keys | Action | Does |
 |------|--------|------|
@@ -582,6 +583,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-w s` | `SplitDown` | Move the focused pane's shown tab into a new pane below, or show its only file in both. |
 | `ctrl-w c` | `CloseTab` | Close the focused pane's shown tab. |
 | `ctrl-w q` | `CloseTab` | Close the focused pane's shown tab. |
+| `ctrl-o` | `GoBack` | Go back to the previous location. |
+| `ctrl-i` | `GoForward` | Go forward to the location gone back from. |
 
 ## `VimPending > Input`
 
@@ -594,6 +597,22 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | Keys | Action | Does |
 |------|--------|------|
 | `ctrl-[` | `vim::Normal` | Return to normal mode (`escape`). |
+| `up` | `vim::TypedBefore` | In the box of a search or a command, go back through those typed before that start as this one does. |
+| `down` | `vim::TypedAfter` | In the box of a search or a command, go on to those typed after. |
+| `ctrl-p` | `vim::TypedBefore` | In the box of a search or a command, go back through those typed before that start as this one does. |
+| `ctrl-n` | `vim::TypedAfter` | In the box of a search or a command, go on to those typed after. |
+| `tab` | `vim::CompletePath` | In the box of a command, complete the file it is given, or go on to the next one. |
+| `shift-tab` | `vim::CompletePathBack` | In the box of a command, complete the file it is given to the one before. |
+| `ctrl-r` | `vim::InsertRegister` | Type the text of the register named next (`ctrl-r` in insert mode). |
+| `ctrl-r ctrl-w` | `vim::InsertCursorWord` | In the box of a search or a command, put the word at the text's cursor (`ctrl-r ctrl-w`). |
+
+## `Vim > Input && !VimNormal`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `ctrl-w` | `input::DeleteToPreviousWordStart` | Delete the word before the cursor. |
+| `ctrl-u` | `input::DeleteToBeginningOfLine` | Delete the line before the cursor. |
+| `ctrl-h` | `input::Backspace` | Delete the character before the cursor. |
 
 ## `VimInsert > Input`
 
@@ -681,7 +700,6 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-u` | `PageUp` | Move a diff's cursor up a page, or scroll the conflicts. |
 | `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
 | `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
-| `ctrl-i` | `GoForward` | Go forward to the location gone back from. |
 | `g d` | `input::GoToDefinition` | Go to the definition of the name at the cursor. |
 | `/` | `FindInConflicts` | Find text in the shown file across the conflict view's columns. |
 | `n` | `FindNext` | Go to the next match of what was found last in the shown file or diff, wrapping. |

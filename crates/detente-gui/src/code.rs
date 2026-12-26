@@ -565,7 +565,7 @@ pub struct CodeView {
     /// Which search `searching` and its result belong to: a search that is not the latest
     /// (started, or cancelled, since) is dropped when it finishes.
     pub search_id: u64,
-    picker: FocusHandle,
+    pub(crate) picker: FocusHandle,
     /// Whether the picker is a search everywhere, with its query box.
     pub finding: bool,
     /// Whether the search box filters the shown file's outline (NAVIGA-6) instead.

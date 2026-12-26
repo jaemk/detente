@@ -177,6 +177,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   or its tab is restored, and the status bar says so, also when the file changed on disk since. They are kept
   outside the repository, readable by you only, for files up to 1 MiB. The notice at the start opens them all, or
   discards them. They are kept when you log out too.
+- Vim's `gf`, `ZZ`, `ZQ`, and `ctrl-^`, and `ctrl-w` with `h j k l` or an arrow, which goes to the pane on that side and
+  from the leftmost to the file tree.
+- Vim's ex commands `:y`, `:>`, `:<`, `:j`, `:u`, `:red`, `:bn`, `:bp`, `:bd`, and `:s` alone, `:d` and `:y` with a
+  register, and commands cut short (`:wri`, `:vsp`). `\U`, `\L`, `\u`, and `\l` in what replaces a match set its case.
+- The boxes of vim's searches and commands go through what was entered before (`up`, `down`), complete a file (`tab`),
+  and take a register or the word at the cursor (`ctrl-r`, `ctrl-r ctrl-w`).
 
 ### Changed
 
@@ -379,6 +385,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Right-click menus show all the keys of an action that has two after each other.
 - The question before unsaved edits are lost names the files.
 - A failure stays in the notice only until other git work begins.
+- Vim's registers, macros, last change, last search, and uppercase marks are the same in every file and window.
 
 ### Fixed
 
@@ -802,6 +809,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   until a click.
 - Amend replaced another commit than the one it was ticked for when one was made meanwhile, as in a terminal, with
   the message of the first. It is off again then.
+- With vim mode, the keys typed right after `:e FILE` went into the file shown before.
+- `escape` in the finder while it still searched ended the search only. It closes the finder.
+- `ctrl-w`, `ctrl-u`, and `ctrl-h` in the boxes of vim's searches and commands closed the tab, or did nothing.
+- `ctrl-o` and `ctrl-i` in a diff, the file tree, and the commit graph with vim mode go back and forward.
 - After a commit with vim mode the keys go back to the diff, not to a box with nothing to type.
 
 ## [0.16.0] - 2026-12-24

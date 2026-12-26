@@ -918,7 +918,8 @@ the finder's box, the find bar, and the other boxes is text (`vim::PICKER_CONTEX
 the line left showing, and `zM zR` close and open every fold; a motion, search, or jump landing
 in a closed fold opens it. The result editor has no folds.
 `gd` and `ctrl-]` go to the definition and `K` shows the hover (NAVIGA-7); `gg`, `G`, `{ }`, `( )`, and `%` are jumps, which `ctrl-o` goes back to and
-`ctrl-i` forward again, in the view's back and forward lists (NAVIGA-3). The actions are in the `vim` namespace (`vim::NextWord`), bound
+`ctrl-i` forward again, in the view's back and forward lists (NAVIGA-3). `gf` opens the file named at the cursor, from the
+repository's root or the shown file's directory, at the line after its name (`vim::file_at`). The actions are in the `vim` namespace (`vim::NextWord`), bound
 in the `VimNormal` context.
 
 Text objects include `ip ap` (whole lines) and `it at` (`vim::Object::{Paragraph, Tag}`). `:`
@@ -933,14 +934,19 @@ the file tree does), `sp` and `vs` (the file, or `PATH`, in a new pane below or 
 refuses all three), and
 `[range]s/pattern/replacement/[gic]` (`vim::substitutions`; ranges `%`, `.`, `$`, numbers, marks
 (`'a`), and `'<,'>`, which `:` in a visual mode starts with, each with offsets (`.+3`, `'a-1`) that must
-stay in the file; one alone goes to its line; with `c` it asks at each match, selected and in
-view, and stops once something else changed the text: `CodeView::vim_answer`). On such ranges too are `d`, `m` and `t` (`vim::put_lines`),
-`sort[!] [niu]` (`vim::sort_lines`), and `g/pattern/d` and `v/pattern/d` (`vim::delete_matching`). `ctrl-o` in insert mode runs one normal mode
+stay in the file; one alone goes to its line; `s` alone, `&&`, `&`, and `g&` do the last one again; with `c` it asks at each match, selected and in
+view, and stops once something else changed the text: `CodeView::vim_answer`). On such ranges too are `d` and `y` (with a register), `>` and `<`, `j`, `m` and `t` (`vim::put_lines`),
+`sort[!] [niu]` (`vim::sort_lines`), and `g/pattern/d` and `v/pattern/d` (`vim::delete_matching`). `u` and `red`, `bn` and `bp`, and `bd` and `clo` do what
+`u`, `ctrl-r`, `gt`, `gT`, and `:q` do. A command's name may be cut short as vim takes it (`vim::names`).
+In the box of a command or a search up and down go through what was entered before, tab completes a command's
+file, and `ctrl-r` puts in a register or, with `ctrl-w` after it, the word at the cursor
+(`crates/detente-gui/src/vim/typed.rs`). `ctrl-o` in insert mode runs one normal mode
 command and returns to insert mode. `gc` (`gcc`) comments lines out or back in by the file's
 extension (`vim::comment_style`, `vim::toggle_comment`), and `=` (`==`) indents lines from the
 line above and their brackets (`vim::reindent`). `q` and a register records the keys typed in
 the view and its search box until `q`; `@` plays them, `@@` the last played: each key once what the
-one before did is done, until a command fails (`Vim::played`). `ctrl-v` enters
+one before did is done, until a command fails (`Vim::played`). What was entered, the registers, macros, the last change
+and search, and marks of uppercase letters are kept for all files and windows (`vim::Shared`). `ctrl-v` enters
 block visual mode: the editor shows the cursor alone and the block's columns on each line are
 filled (`vim::block_ranges`); operators work per line, `I` and `A` repeat what is typed in the
 first line on the others.
@@ -987,8 +993,8 @@ the mode began. The view scrolls with the end that moves. The same key or escape
 so does a click or a move elsewhere. These modes have the `VimVisual` key context beside `VimNormal`.
 
 `m` and a letter set a mark at the cursor; `` ` `` and the letter go to it, and `'` to its line's
-first character that is not blank. Marks belong to the view, name a file and place (so one in
-another file shows that file), and going to one is a jump. `'` and `` ` `` in place of the letter go to
+first character that is not blank. A lowercase letter's is in its file and view, an uppercase one's in the repository, from
+any of its views (one in another file shows that file), and going to one is a jump. They follow the edits made around them. `'` and `` ` `` in place of the letter go to
 where the last jump in the file was made from. `]a` and `[a` step through the
 agent's activity (WORKSP-10), and `]d` and `[d` through the problems (NAVIGA-10).
 

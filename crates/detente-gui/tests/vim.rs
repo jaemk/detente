@@ -1,0 +1,278 @@
+//! Vim's keys beyond one file's text: across files, panes, the file tree, diffs, the commit graph, and
+//! conflicts (WORKSP-12). What they do to a text is tested in `code.rs`.
+
+use std::path::Path;
+
+use detente_core::command::{Command, Outcome, Request, Target};
+use detente_core::settings::Settings;
+use detente_gui::code::CodeView;
+use detente_gui::instance::{self, Instance};
+use detente_gui::workspace::{View, Workspace};
+use gpui::{Entity, TestAppContext, VisualTestContext};
+
+fn git(dir: &Path, args: &[&str]) -> bool {
+    let done = std::process::Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    done.status.success()
+}
+
+/// A window on `a.rs` of a repository with `a.rs`, `b.rs`, `README.md`, and `src/lib.rs`.
+struct Shown<'a> {
+    dir: tempfile::TempDir,
+    ws: Entity<Workspace>,
+    vcx: &'a mut VisualTestContext,
+}
+
+fn shown<'a>(cx: &'a mut TestAppContext, settings: &str) -> Shown<'a> {
+    cx.update(detente_gui::init);
+    let settings = Settings::parse(settings).unwrap();
+    cx.update(|cx| detente_gui::settings::set(settings, cx));
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    assert!(git(d, &["init", "-q", "-b", "main"]));
+    std::fs::create_dir(d.join("src")).unwrap();
+    for (file, text) in [
+        ("a.rs", "one two\nthree\n"),
+        ("b.rs", "four\nfive two\n"),
+        ("README.md", "see src/lib.rs:2\n"),
+        ("src/lib.rs", "first\nsecond\n"),
+    ] {
+        std::fs::write(d.join(file), text).unwrap();
+    }
+    assert!(git(d, &["add", "."]));
+    assert!(git(d, &["commit", "-q", "-m", "first"]));
+    let request = Request {
+        id: 1,
+        target: Target::Focused,
+        session: None,
+        named: false,
+        command: Command::Open {
+            repo: d.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    };
+    let running = cx.update(|cx| cx.spawn(async move |cx| instance::run(None, request, cx).await));
+    let done = cx.foreground_executor().block_test(running);
+    assert!(matches!(done, Ok(Outcome::Opened { .. })), "{done:?}");
+    cx.run_until_parked();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    Shown {
+        dir,
+        ws: w.workspace.clone(),
+        vcx,
+    }
+}
+
+impl Shown<'_> {
+    /// Presses `keys`, and waits for what they begin.
+    fn keys(&mut self, keys: &str) {
+        let keys = keys.replace("secondary", detente_gui::SECONDARY);
+        self.vcx.simulate_keystrokes(&keys);
+        self.vcx.run_until_parked();
+    }
+
+    /// Types `text` and then presses enter, waiting for nothing in between.
+    fn enter(&mut self, text: &str) {
+        self.vcx.simulate_input(text);
+        self.keys("enter");
+    }
+
+    fn view(&mut self) -> View {
+        let ws = self.ws.clone();
+        (self.vcx).update(|_, cx| ws.read(cx).active_view().expect("a view").clone())
+    }
+
+    fn code(&mut self) -> Entity<CodeView> {
+        self.view().code().expect("a file").clone()
+    }
+
+    /// The path of the shown file, and the line and column of its cursor.
+    fn at(&mut self) -> (String, u32, u32) {
+        let code = self.code();
+        self.vcx.update(|_, cx| {
+            let code = code.read(cx);
+            let at = code.editor.read(cx).cursor_position();
+            let path = code.location.path.display().to_string();
+            (path, at.line, at.character)
+        })
+    }
+
+    fn text(&mut self) -> String {
+        let code = self.code();
+        (self.vcx).update(|_, cx| code.read(cx).editor.read(cx).value().to_string())
+    }
+
+    /// What the box of a search or a command has.
+    fn typed(&mut self) -> String {
+        let code = self.code();
+        self.vcx.update(|_, cx| {
+            let code = code.read(cx);
+            assert!(code.vim.typing.is_some(), "no box");
+            code.vim_search.read(cx).value().to_string()
+        })
+    }
+
+    fn status(&mut self) -> String {
+        let code = self.code();
+        self.vcx.update(|_, cx| code.read(cx).status.clone())
+    }
+
+    /// The files of each pane's tabs, the focused pane's after a `*`.
+    fn panes(&mut self) -> Vec<String> {
+        self.vcx.update(|_, cx| {
+            let ws = self.ws.read(cx);
+            let panes = ws.panes().into_iter().map(|pane| {
+                let tabs = pane.tabs.iter().map(|tab| tab.view.label(cx));
+                let tabs = tabs.collect::<Vec<_>>().join(" ");
+                match pane.id == ws.focused {
+                    true => format!("*{tabs}"),
+                    false => tabs,
+                }
+            });
+            panes.collect()
+        })
+    }
+}
+
+const VIM: &str = "vim = true";
+
+#[gpui::test]
+fn the_boxes_keep_what_was_entered_and_delete_words(cx: &mut TestAppContext) {
+    let mut s = shown(cx, VIM);
+    s.keys("/");
+    s.enter("three");
+    assert_eq!(s.at(), ("a.rs".into(), 1, 0));
+    s.keys("/");
+    s.enter("two");
+    // `ctrl-w` closed the tab.
+    s.keys("/");
+    s.vcx.simulate_input("some words");
+    s.keys("ctrl-w");
+    assert_eq!(s.typed(), "some ");
+    s.keys("ctrl-u");
+    assert_eq!(s.typed(), "");
+    // Back through what was searched for, and only what begins as this does.
+    s.keys("up");
+    assert_eq!(s.typed(), "two");
+    s.keys("ctrl-p");
+    assert_eq!(s.typed(), "three");
+    s.keys("ctrl-n down");
+    assert_eq!(s.typed(), "");
+    s.vcx.simulate_input("th");
+    s.keys("up");
+    assert_eq!(s.typed(), "three");
+    // Backspace in an empty box closes it.
+    s.keys("ctrl-u backspace");
+    let code = s.code();
+    let closed = (s.vcx).update(|_, cx| code.read(cx).vim.typing.is_none());
+    assert!(closed);
+    // The commands are kept apart, in every file.
+    s.keys(":");
+    s.keys("up");
+    assert_eq!(s.typed(), "");
+    s.enter("e b.rs");
+    s.keys(":");
+    s.keys("up");
+    assert_eq!(s.typed(), "e b.rs");
+    assert_eq!(s.panes(), ["*a.rs b.rs"]);
+}
+
+#[gpui::test]
+fn a_command_s_file_is_completed(cx: &mut TestAppContext) {
+    let mut s = shown(cx, VIM);
+    s.keys(":");
+    s.vcx.simulate_input("e sr");
+    s.keys("tab");
+    assert_eq!(s.typed(), "e src/");
+    s.keys("tab");
+    assert_eq!(s.typed(), "e src/lib.rs");
+    s.keys("enter");
+    assert_eq!(s.at().0, "src/lib.rs");
+    // A register and the word at the cursor are put in.
+    s.keys("y i w :");
+    s.keys("ctrl-r \"");
+    assert_eq!(s.typed(), "first");
+    s.keys("ctrl-u ctrl-r ctrl-w");
+    assert_eq!(s.typed(), "first");
+}
+
+#[gpui::test]
+fn keys_after_a_file_s_name_are_typed_in_that_file(cx: &mut TestAppContext) {
+    let mut s = shown(cx, VIM);
+    s.vcx.simulate_keystrokes(": e space b . r s enter x x");
+    s.vcx.run_until_parked();
+    assert_eq!(
+        (s.at().0, s.text()),
+        ("b.rs".into(), "ur\nfive two\n".into())
+    );
+    s.keys("g t");
+    assert_eq!(
+        (s.at().0, s.text()),
+        ("a.rs".into(), "one two\nthree\n".into())
+    );
+}
+
+#[gpui::test]
+fn registers_searches_and_marks_are_of_every_file(cx: &mut TestAppContext) {
+    let mut s = shown(cx, VIM);
+    s.keys("/");
+    s.enter("two");
+    s.keys("\" a y i w m shift-a");
+    s.keys("q q x q");
+    s.keys("u :");
+    s.enter("e b.rs");
+    s.keys("n");
+    assert_eq!(s.at(), ("b.rs".into(), 1, 5));
+    s.keys("g g \" a shift-p");
+    assert_eq!(s.text(), "twofour\nfive two\n");
+    s.keys("0 @ q");
+    assert_eq!(s.text(), "wofour\nfive two\n");
+    s.keys("u u");
+    // The mark leads to its file, and to its line there after edits above it.
+    s.keys("' shift-a");
+    assert_eq!(s.at().0, "a.rs", "{}", s.status());
+}
+
+#[gpui::test]
+fn a_mark_of_another_file_follows_that_file_s_edits(cx: &mut TestAppContext) {
+    let mut s = shown(cx, VIM);
+    s.keys("j m shift-a g g shift-o x escape :");
+    s.enter("w");
+    s.keys(":");
+    s.enter("e b.rs");
+    s.keys("' shift-a");
+    assert_eq!(s.at(), ("a.rs".into(), 2, 0));
+    // Set again elsewhere, it is there.
+    s.keys(":");
+    s.enter("e README.md");
+    s.keys("m shift-a :");
+    s.enter("e b.rs");
+    s.keys("' shift-a");
+    assert_eq!(s.at().0, "README.md");
+}
+
+#[gpui::test]
+fn a_tab_is_closed_with_its_edits_or_without(cx: &mut TestAppContext) {
+    let mut s = shown(cx, VIM);
+    s.keys(":");
+    s.enter("e b.rs");
+    s.keys("x shift-z shift-z");
+    assert_eq!(s.panes(), ["*a.rs"]);
+    let kept = |s: &Shown, file| std::fs::read_to_string(s.dir.path().join(file)).unwrap();
+    assert_eq!(kept(&s, "b.rs"), "our\nfive two\n");
+    s.keys("x shift-z shift-q");
+    assert_eq!(s.panes(), ["*"]);
+    assert_eq!(kept(&s, "a.rs"), "one two\nthree\n");
+}

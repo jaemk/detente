@@ -28,6 +28,7 @@ Counts work (`3w`, `12G`, `d2aw`), also for an insert (`3ix`, `2o`): on escape i
 | `%` | matching bracket |
 | `H M L` | the first, middle, or last line in view (`3H`: the third) |
 | `gd`, `ctrl-]` | go to definition |
+| `gf` | open the file named at the cursor, at the line after its name (`src/lib.rs:42`) |
 | `K` | show the hover at the cursor |
 
 A motion (`j` too), search, or jump that lands inside a closed fold opens it, unlike in vim. With `relative_line_numbers = true` in the [settings](settings.md#line-numbers) the lines are numbered from the cursor's.
@@ -41,7 +42,7 @@ A motion (`j` too), search, or jump that lands inside a closed fold opens it, un
 | `g* g#` | the same, also matching inside other words |
 | `gn gN` | select the search's match at or after the cursor, or at or before it (after an operator, work on it: `cgn`, then `.` for the next) |
 
-`/` and `?` take a regular expression ([`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), with `^` and `$` at each line's start and end), e.g. `/fn \w+\(`; case counts. The matches are filled as you type, with their number, and escape goes back to where the view was. They stay filled until `:noh`.
+`/` and `?` take a regular expression ([`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), with `^` and `$` at each line's start and end), e.g. `/fn \w+\(`; case counts. The matches are filled as you type, with their number, and escape goes back to where the view was. They stay filled until `:noh`. A search is kept for `n` in every file.
 
 ### Jump back and marks
 
@@ -75,6 +76,7 @@ A motion (`j` too), search, or jump that lands inside a closed fold opens it, un
 | `ctrl-w` + `h l`, `W w` | the previous or next pane (also `k j`, `ctrl-w ctrl-w`) |
 | `ctrl-w` + `v s`, `c q` | split right, split down, close the tab |
 | `gt gT` | the next and previous tab |
+| `ZZ ZQ` | save and close the tab, close it without saving |
 | `:` | an [ex command](#ex-commands), e.g. `:42` goes to line 42 |
 
 ### Edit
@@ -153,7 +155,7 @@ What they remove is copied to the clipboard and kept in the unnamed register.
 
 `p` puts the unnamed register's text after the cursor and `P` at it (`gp` and `gP` the same, leaving the cursor just after the text); whole lines (from `yy`, `Y`, `dd`, or a line-wise selection) go below or above the cursor's line. A count repeats the text. In a visual mode `p` replaces the selection, which the register then holds, and `P` replaces it and keeps the register. If something else copied to the clipboard since, `p` puts that instead.
 
-`"` and a letter choose the register for the next command: `"ayy` yanks into `a`, `"ap` puts it, and a capital letter appends (`"Ayy`). `"0` is the last yank, `"+` and `"*` the clipboard, and `"_` keeps nothing.
+`"` and a letter choose the register for the next command: `"ayy` yanks into `a`, `"ap` puts it, and a capital letter appends (`"Ayy`). `"0` is the last yank, `"+` and `"*` the clipboard, and `"_` keeps nothing. The registers, macros, and the last change that `.` repeats are the same in every file and window, until detente quits.
 
 ## Insert mode
 
@@ -161,26 +163,40 @@ Insert mode edits work tree files. Other revisions stay read-only. Escape return
 
 ## Macros
 
-`q` and a letter or digit records the keys typed next, including searches and ex commands, until `q` again. `@` and the register types them (`3@a` three times), and `@@` the last one played. A macro may play others, and ends at a command that fails: a motion that goes nowhere, a search with no match. Macros are kept apart from the text registers, for the view's life.
+`q` and a letter or digit records the keys typed next, including searches and ex commands, until `q` again. `@` and the register types them (`3@a` three times), and `@@` the last one played. A macro may play others, and ends at a command that fails: a motion that goes nowhere, a search with no match. Macros are kept apart from the text registers.
 
 ## Ex commands
 
-`:` opens a box at the bottom of the view; enter runs what is typed, escape closes it.
+`:` opens a box at the bottom of the view; enter runs what is typed, escape closes it. In it, and in that of a search:
+
+| Keys | Does |
+|------|------|
+| `up down`, `ctrl-p ctrl-n` | through what was entered before, only what starts as the text typed does |
+| `tab`, `shift-tab` | complete a command's file, going on to the next or previous one |
+| `ctrl-r` + register, `ctrl-r ctrl-w` | put in a register, or the word at the cursor in the file |
+| `ctrl-w ctrl-u ctrl-h` | delete a word, everything before the cursor, or a character; `ctrl-h` in an empty box closes it |
+
+A command's name may be shortened as in vim (`:wri`, `:vsp`, `:bd`).
 
 | Command | Does |
 |---------|------|
 | `42`, `42:5` | go to line 42 (column 5) |
 | `$`, `+3`, `'a` | go to the last line, 3 lines down, or mark `a`'s |
 | `w`, `w!` | save; over a change made on disk only with `w!` |
-| `q`, `q!` | close the tab; with unsaved edits only `q!`, which drops them. A file left in the tab with unsaved edits is shown instead |
+| `q`, `q!`, also `bd` and `clo` | close the tab; with unsaved edits only `q!`, which drops them. A file left in the tab with unsaved edits is shown instead |
 | `wq`, `x` | save and close the tab |
 | `wa` | save every file of the window with unsaved edits |
 | `qa`, `qa!` | close the window, asking about unsaved edits; `qa!` drops them |
 | `wqa`, `xa` | save every file and close the window |
 | `s/pattern/replacement/flags` | replace in the cursor's line |
 | `%s/...`, `3,$s/...`, `'<,'>s/...` | replace in every line, in lines 3 to the last, in the last visual selection's lines |
+| `s`, `&&` | the last `s` again, without its flags or with them |
 | `noh` | hide the search matches until the next search or `n` |
-| `d` | delete the line |
+| `d`, `y`, `d a`, `y a` | delete or copy the line, into a register |
+| `>`, `<` | indent or outdent the line; `>>` by two levels |
+| `j`, `j!` | join the line with the next, with a space between or as they are |
+| `u`, `red` | undo, redo |
+| `bn bp` | the next or previous tab |
 | `m 5`, `t 5` | move the line, or put a copy of it, below line 5 (`0`: above the first, `$`: below the last, `+1`, `-2`: from the cursor's) |
 | `sort`, `sort!` | sort all lines, or from the last to the first; with `n` by the first number in each, `i` whatever their case, `u` leaving out lines that are alike |
 | `g/pattern/d`, `v/pattern/d` | delete every line that matches, or that does not |
@@ -191,7 +207,7 @@ Insert mode edits work tree files. Other revisions stay read-only. Escape return
 
 `PATH` is from the repository's root, or from the shown file's directory when only that has it.
 
-`d`, `m`, `t`, `sort`, `g`, and `v` take the lines before them as `s` does (`2,5sort`). A line is a number, `.` (the cursor's), `$` (the last), or a mark (`'a`), and `+` and `-` count from it, or from the cursor's when it is left out: `.,+3d`, `'a,'b-1d`, `$-1,$d`. `:` in a visual mode starts with `'<,'>`. Patterns use [`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), as searches do; an empty pattern is the last search's (after `*`, the whole word). In the replacement `&` is the match, `\1` to `\9` its groups, and `\n` a line break. Flags: `g` replaces every match in a line, `i` ignores case, and `c` asks at each match. Any punctuation works in place of `/` (`s#a/b#c#`). In normal mode `&` repeats the last `:s` on the cursor's line without its flags, and `g&` on every line with them.
+`d`, `y`, `>`, `<`, `j`, `m`, `t`, `sort`, `g`, and `v` take the lines before them as `s` does (`2,5sort`). A line is a number, `.` (the cursor's), `$` (the last), or a mark (`'a`), and `+` and `-` count from it, or from the cursor's when it is left out: `.,+3d`, `'a,'b-1d`, `$-1,$d`. `:` in a visual mode starts with `'<,'>`. Patterns use [`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), as searches do; an empty pattern is the last search's (after `*`, the whole word). In the replacement `&` is the match, `\1` to `\9` its groups, and `\n` a line break; `\U` and `\L` put what follows in upper or lower case, until `\E`, and `\u` and `\l` the next character. Flags: `g` replaces every match in a line, `i` ignores case, and `c` asks at each match. Any punctuation works in place of `/` (`s#a/b#c#`). In normal mode `&` repeats the last `:s` on the cursor's line without its flags, and `g&` on every line with them.
 
 With `c` each match is selected in turn, and a key says what to do with it: `y` replaces it, `n` leaves it, `a` replaces it and all the rest, `l` replaces it and stops, and `q` or escape stops. `u` takes back all of them at once.
 

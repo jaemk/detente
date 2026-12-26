@@ -1913,6 +1913,7 @@ pub const ISSUES_URL: &str = "https://github.com/jaemk/detente/issues";
 pub fn init(cx: &mut App) {
     gpui::init(cx);
     busy::init(cx);
+    cx.set_global(vim::Shared::default());
     // Notifications are sent under this name.
     cx.set_app_identity("detente", "detente");
     cx.bind_keys(key_bindings());
