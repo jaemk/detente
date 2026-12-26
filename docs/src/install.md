@@ -127,7 +127,7 @@ detente man --dir ~/.local/share/man/man1
 | `pulls/` | copies of the last 100 pull requests read, where you left them, and the changes you marked read |
 | `tabs/`, `layout.json` | each repository's tabs, and the last window's size and panels |
 | `bookmarks/` | your highlights |
-| `unsent.json`, `outbox.json` | text not sent, and what waits for a connection to GitHub |
+| `unsent.json`, `outbox.json` | text not sent and edits not saved, and what waits for a connection to GitHub |
 | `avatars/` | pictures of authors |
 | `update.json` | the last check for updates |
 | `crash.log` | the backtraces of crashes |

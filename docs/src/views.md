@@ -171,7 +171,7 @@ Tab and `enter` indent as the file does, with tabs or by its number of spaces.
 
 With nothing selected, cut and copy take the cursor's whole line, and pasting puts it above the cursor's line. Dragging with alt and shift held selects a block of columns, with a cursor on each line. Typing, pasting, and the keys for lines work at every cursor; with as many lines copied as there are cursors, each gets one.
 
-A file without unsaved edits follows changes made on disk, and undo brings the text before them back. One with unsaved edits keeps them, also while you go to other files, is not opened in a second tab, and is saved over a change made on disk only when you save twice. A file deleted while open keeps its text, and saving writes it again. Closing a tab or window with unsaved edits offers Save, Discard, and Cancel.
+A file without unsaved edits follows changes made on disk, and undo brings the text before them back. One with unsaved edits keeps them, also while you go to other files, is not opened in a second tab, and is saved over a change made on disk only when you save twice. A file deleted while open keeps its text, and saving writes it again. After a crash the unsaved edits of files up to 1 MiB are back once the file is opened, and the status bar says so. Closing a tab or window with unsaved edits offers Save, Discard, and Cancel.
 
 [Vim mode](vim.md) (`vim = true` in the settings) makes files and diffs take vim's keys.
 

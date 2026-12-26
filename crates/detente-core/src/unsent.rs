@@ -1,5 +1,6 @@
-//! Text written and not sent yet, kept in `unsent.json` beside `recent.json` while it is typed, so
-//! a crash does not take it: the app gives it back where it was written (ARCH-5).
+//! Text written and not sent yet, and edits of files not saved, kept in `unsent.json` beside
+//! `recent.json` while they are typed, so a crash does not take them: the app gives them back where
+//! they were written (ARCH-5).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -39,6 +40,36 @@ pub enum Unsent {
         messages: Vec<Message>,
         writing: Option<Message>,
     },
+    /// The text of `path` in the work tree `root`, and what it was when it was read, which says
+    /// whether the file changed since.
+    File {
+        root: PathBuf,
+        path: PathBuf,
+        read: String,
+        text: String,
+    },
+}
+
+/// The longest text of a file that is kept, in bytes: it is written whole each time.
+const LARGEST: usize = 1024 * 1024;
+
+impl Unsent {
+    /// The edits of `path` in the work tree `root` from `read` to `text`; `None` when either is too
+    /// large to be kept.
+    pub fn file(root: &Path, path: &Path, read: &str, text: &str) -> Option<Self> {
+        (read.len().max(text.len()) <= LARGEST).then(|| Unsent::File {
+            root: root.to_path_buf(),
+            path: path.to_path_buf(),
+            read: read.to_owned(),
+            text: text.to_owned(),
+        })
+    }
+
+    /// Whether it is the edits of a file that has them by now.
+    pub fn is_saved(&self) -> bool {
+        matches!(self, Unsent::File { root, path, text, .. }
+            if std::fs::read(root.join(path)).is_ok_and(|disk| disk == text.as_bytes()))
+    }
 }
 
 /// The boxes of a pull request.
@@ -128,9 +159,20 @@ pub fn places(unsent: &[Unsent]) -> String {
             Unsent::NewIssue { root, .. } => format!("a new issue of {}", name(root)),
             Unsent::Agent { root: None, .. } => "the agent".to_owned(),
             Unsent::Agent { root: Some(r), .. } => format!("the agent in {}", name(r)),
+            Unsent::File { root, path, .. } => format!("{} of {}", path.display(), name(root)),
         })
         .collect();
     listed(&parts)
+}
+
+/// What was not done with `unsent`, in words.
+pub fn undone(unsent: &[Unsent]) -> &'static str {
+    let files = (unsent.iter()).filter(|unsent| matches!(unsent, Unsent::File { .. }));
+    match files.count() {
+        0 => "sent",
+        n if n == unsent.len() => "saved",
+        _ => "sent or saved",
+    }
 }
 
 /// The file.
@@ -191,6 +233,7 @@ mod tests {
                 messages: vec![message("one")],
                 writing: Some(message("two")),
             },
+            Unsent::file("/r".as_ref(), "src/a.rs".as_ref(), "a\n", "b\n").unwrap(),
         ];
         save(&path, &unsent).unwrap();
         assert_eq!(load(&path), unsent);
@@ -202,8 +245,11 @@ mod tests {
         }
         assert_eq!(
             places(&unsent),
-            "o/n#5, issue #2 of r, a new pull request of r, a new issue of r, and the agent"
+            "o/n#5, issue #2 of r, a new pull request of r, a new issue of r, the agent, and \
+             src/a.rs of r"
         );
+        let undone = [&unsent[..], &unsent[..5], &unsent[5..]].map(undone);
+        assert_eq!(undone, ["sent or saved", "sent", "saved"]);
         save(&path, &[]).unwrap();
         assert!(!path.exists());
         std::fs::write(&path, "[{}]").unwrap();
@@ -212,6 +258,22 @@ mod tests {
         assert_eq!(load(&path), unsent[1..2]);
         let aside = path.with_extension("json.broken");
         assert_eq!(std::fs::read(aside).unwrap(), b"[{}]", "its text is kept");
+    }
+
+    #[test]
+    fn edits_of_a_file_are_kept_until_it_has_them_and_not_when_large() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |read: &str, text: &str| Unsent::file(dir.path(), "a".as_ref(), read, text);
+        let edits = file("one\n", "two\n").unwrap();
+        assert!(!edits.is_saved(), "there is no file");
+        std::fs::write(dir.path().join("a"), "one\n").unwrap();
+        assert!(!edits.is_saved());
+        std::fs::write(dir.path().join("a"), "two\n").unwrap();
+        assert!(edits.is_saved());
+        let long = "x".repeat(LARGEST);
+        assert!(file("", &long).is_some());
+        assert_eq!(file("", &format!("{long}x")), None);
+        assert_eq!(file(&format!("{long}x"), ""), None);
     }
 
     #[test]
