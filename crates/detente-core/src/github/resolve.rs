@@ -91,8 +91,14 @@ impl Repo {
         };
 
         // With commits over the head (an earlier merge not pushed) it is switched to as it is.
-        if self.check_out_pull(branch, pull)? == Switched::WouldLose {
-            return Err("files that are not in git are in the way: move them first".into());
+        match self.check_out_pull(branch, pull)? {
+            Switched::Done(_) => {}
+            Switched::WouldLose => {
+                return Err("files that are not in git are in the way: move them first".into());
+            }
+            Switched::InFolder(folder) => {
+                return Err(format!("{branch} is checked out in {}", folder.display()));
+            }
         }
         let message = format!("Merge branch '{base}' into {branch}");
         // `--ff` over a `merge.ff = only`, which refuses to merge.

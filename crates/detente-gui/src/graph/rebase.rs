@@ -13,7 +13,8 @@ use crate::{
     RewordCommit, SquashCommit, StartRebase,
 };
 
-/// What a rebase started here came to, for the window to say or to show its conflicts.
+/// What a rebase started here came to, for the window to say, to show its conflicts, or to ask
+/// about the changes in its way.
 pub struct Rebased(pub Started);
 
 impl EventEmitter<Rebased> for GraphView {}
@@ -223,6 +224,11 @@ impl GraphView {
 
     /// Rebases the commits as listed, off the UI thread. They stay listed when it fails.
     pub fn start_rebase(&mut self, cx: &mut Context<Self>) {
+        self.rebase(false, cx)
+    }
+
+    /// [`Self::start_rebase`], when told to `stash` with the changes in its way set aside.
+    pub(super) fn rebase(&mut self, stash: bool, cx: &mut Context<Self>) {
         let Some(planning) = self.planning.as_mut().filter(|p| !p.running) else {
             return;
         };
@@ -237,11 +243,22 @@ impl GraphView {
         }
         planning.running = true;
         let (repo, plan) = (self.repo.clone(), planning.plan.clone());
-        let rebasing = crate::busy::spawn("Rebasing...", cx, async move { repo.rebase(&plan) });
+        let rebasing = crate::busy::spawn("Rebasing...", cx, async move {
+            match stash {
+                true => repo.with_changes_aside("rebase", |repo| repo.rebase(&plan)),
+                false => repo.rebase(&plan),
+            }
+        });
         cx.spawn(async move |this, cx| {
             let done = rebasing.await;
             let _ = this.update(cx, |this, cx| {
                 match done {
+                    Ok(Started::WouldLose) => {
+                        if let Some(planning) = &mut this.planning {
+                            planning.running = false;
+                        }
+                        cx.emit(Rebased(Started::WouldLose));
+                    }
                     Ok(started) => {
                         this.planning = None;
                         this.read(cx);

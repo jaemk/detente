@@ -147,11 +147,17 @@ impl Repo {
         let Some(upstream) = head.upstream else {
             return Err(format!("could not pull: {branch} has no upstream"));
         };
-        let before = self.head_id();
+        let (before, under_way) = (self.head_id(), self.operation());
         if let Err(error) = self.fetching("pull") {
             // What git says of conflicts is not on its standard error.
-            if (self.operation()).is_some_and(|op| self.conflicted(op, &error)) {
-                return Ok(Started::Conflicts);
+            if let Some(op) = self.operation() {
+                if self.conflicted(op, &error) {
+                    return Ok(Started::Conflicts);
+                }
+                if under_way.is_none() {
+                    let left = self.abort_operation(op);
+                    left.map_err(|e| format!("could not pull: {}", said(&e)))?;
+                }
             }
             let now = self.head()?;
             let rebase = format!("branch.{branch}.rebase");
@@ -166,6 +172,9 @@ impl Repo {
                      not. Choose how git joins them: `git config pull.rebase false` merges, \
                      `true` rebases"
                 ));
+            }
+            if error.of_changes_in_the_way() {
+                return Ok(Started::WouldLose);
             }
             return Err(format!("could not pull: {}", said(&error)));
         }
@@ -562,6 +571,37 @@ mod tests {
         let said = format!("pulled 1 commit from origin/main into main, {STASH_CONFLICTS}");
         assert_eq!(ours.pull(), Ok(Started::StashConflicts(said)));
         assert_eq!(ours.unmerged().unwrap(), [Path::new("a")]);
+    }
+
+    #[test]
+    fn a_pull_with_changes_in_its_way_is_not_begun() {
+        let (_dir, ours, theirs) = clones();
+        let d = ours.root();
+        commit(&theirs, "a", "theirs\n");
+        git(&theirs, &["push", "-q"]);
+        std::fs::write(d.join("a"), "mine\n").unwrap();
+        for rebase in ["false", "true"] {
+            git(d, &["config", "pull.rebase", rebase]);
+            assert_eq!(ours.pull(), Ok(Started::WouldLose), "{rebase}");
+            assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "mine\n");
+        }
+        let done = ours.with_changes_aside("pull", Repo::pull);
+        let said = format!("pulled 1 commit from origin/main into main, {STASH_CONFLICTS}");
+        assert_eq!(done, Ok(Started::StashConflicts(said)));
+
+        // A rebase that stops for a file that is not in git yet is taken back.
+        git(d, &["checkout", "-q", "HEAD", "--", "a"]);
+        commit(&theirs, "b", "theirs\n");
+        git(&theirs, &["push", "-q"]);
+        commit(d, "b", "ours\n");
+        git(d, &["rm", "-q", "b"]);
+        git(d, &["commit", "-qm", "no b"]);
+        std::fs::write(d.join("b"), "mine\n").unwrap();
+        let at = git(d, &["rev-parse", "HEAD"]);
+        assert_eq!(ours.pull(), Ok(Started::WouldLose));
+        assert_eq!(ours.operation(), None);
+        assert_eq!(git(d, &["rev-parse", "main"]), at);
+        assert_eq!(std::fs::read_to_string(d.join("b")).unwrap(), "mine\n");
     }
 
     #[test]

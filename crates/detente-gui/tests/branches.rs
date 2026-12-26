@@ -281,3 +281,53 @@ fn changes_in_the_way_are_stashed_and_brought_back(cx: &mut TestAppContext) {
     choose(vcx, &ws, "Drop it");
     assert_eq!(git(d, &["stash", "list"]), "");
 }
+
+#[gpui::test]
+fn a_merge_offers_to_stash_the_changes_in_its_way(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["switch", "-q", "old"]);
+    let (ws, vcx) = open(cx, d);
+    std::fs::write(d.join("a.rs"), "mine\n").unwrap();
+    std::fs::write(d.join("new"), "n\n").unwrap();
+    git(d, &["add", "new"]);
+    list(vcx, detente_gui::MergeBranch);
+    choose(vcx, &ws, "main");
+    let (title, _) = vcx.pending_prompt().expect("a question");
+    assert_eq!(title, "Stash your changes and merge?");
+    git(d, &["checkout", "-q", "a.rs"]);
+    vcx.simulate_prompt_answer("Stash and Merge");
+    vcx.run_until_parked();
+    let said = notice(vcx, &ws);
+    assert!(said.ends_with("and put your changes back"), "{said}");
+    assert_eq!(std::fs::read_to_string(d.join("a.rs")).unwrap(), "two\n");
+    assert_eq!(git(d, &["status", "--porcelain"]), "A  new");
+}
+
+#[gpui::test]
+fn a_remote_s_branch_that_differs_is_offered_to_merge(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["config", "remote.origin.url", "."]);
+    let fetch = "+refs/heads/*:refs/remotes/origin/*";
+    git(d, &["config", "remote.origin.fetch", fetch]);
+    for (branch, at) in [("main", "main"), ("old", "main"), ("theirs", "old")] {
+        git(
+            d,
+            &["update-ref", &format!("refs/remotes/origin/{branch}"), at],
+        );
+    }
+    git(d, &["switch", "-q", "old"]);
+    let (ws, vcx) = open(cx, d);
+    list(vcx, detente_gui::MergeBranch);
+    let mut shown = listed(vcx, &ws);
+    assert_eq!(shown.remove(0), "origin/old");
+    shown.sort();
+    // `origin/main` is where `main` is.
+    assert_eq!(shown, ["main", "origin/theirs"]);
+    list(vcx, detente_gui::SwitchBranch);
+    assert!(!listed(vcx, &ws).contains(&"origin/old".to_owned()));
+    list(vcx, detente_gui::RebaseBranch);
+    choose(vcx, &ws, "origin/old");
+    assert!(notice(vcx, &ws).starts_with("rebased onto origin/old"));
+}

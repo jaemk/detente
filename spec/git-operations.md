@@ -79,7 +79,8 @@ which the push makes again.
 - A pull is `git pull`, so it merges or rebases as configured. A branch with commits its upstream
   does not have, with neither configured, is left as it is, saying how to choose. One that
   conflicts opens the conflict view (GITOPS-6), also when only the changes git stashed for it do
-  (GITOPS-5).
+  (GITOPS-5). With uncommitted changes in its way it offers to stash them (GITOPS-5). One that stops for
+  another reason is taken back.
 - A push of a branch without an upstream, or made from another branch's (`fix` from
   `origin/main`), goes to a branch of its own name, which becomes its upstream. The remote is git's
   configured one, `origin`, or the only one. With `push.default` set, git decides.
@@ -111,7 +112,7 @@ list in the palette (WORKSP-12):
   another branch, a remote's, a tag, or `HEAD` is deleted at once, saying the commit it was at. For
   one with commits of its own it asks, saying how many.
 - A branch checked out in another folder (`git worktree`, as REVIEW-8 makes) is listed with it. Switching
-  to it shows that folder in a window. Deleting it asks, then removes the folder first
+  to it, here or in the commit graph, shows that folder in a window. Deleting it asks, then removes the folder first
   (`Repo::remove_folder`), which is kept, as is the branch, when it has changes that are not committed.
 
 In the commit graph (GITOPS-8), a commit's menu makes a tag there (`Repo::create_tag`, with no
@@ -130,8 +131,9 @@ Start each from a branch or commit. Interactive rebase edits the todo list in th
 reorder, pick, reword, squash, fixup, drop.
 
 Built (`Repo::start_operation` in `crates/detente-core/src/operation.rs`): MergeBranch and
-RebaseBranch (Git menu) list the branches that are not checked out, and a commit's menu in the
-graph (GITOPS-8) starts any of the four with it. Each runs off the UI thread. One that stops for
+RebaseBranch (Git menu) list the branches that are not checked out, a remote's that is at another commit
+than the local one of its name after that, and a commit's menu in the graph (GITOPS-8) starts any of the
+four with it. Each runs off the UI thread. One that stops for
 conflicts opens the conflict view (GITOPS-6). One that fails for another reason, e.g. a
 cherry-pick that changes nothing, is aborted, so nothing is left in progress, and none starts
 while another is. Of a merge commit, cherry-pick and revert take what it changed in the branch it
@@ -144,6 +146,12 @@ With `rebase.autoStash` or `merge.autoStash` git stashes the changes that are no
 them back at the end. When they conflict then, git says so only on its standard error and exits 0:
 the unmerged files tell (`Started::StashConflicts`). The conflict view opens on them, and the notice, or
 the view's status when the operation ended there, says that the stash is kept.
+
+An operation or a pull that git does not begin, for changes that are not committed (`Started::WouldLose`),
+offers Stash and Merge, Stash and Rebase, Stash and Pull, and so on (`Repo::with_changes_aside`): they are
+stashed, untracked files too, and put back once it is done, those staged staged where that does not
+conflict. When it stops for conflicts, or they conflict with it, they stay in the stash, and the notice
+says so.
 
 Interactive rebase (`detente_core::rebase`, `crates/detente-gui/src/graph/rebase.rs`): InteractiveRebase
 (Git menu) lists the commits the branch's upstream does not have (without one, the remote's default
@@ -213,7 +221,8 @@ Built (`detente_core::branches`): StashChanges (Git menu) asks for a message, wh
 and stashes staged and unstaged changes and untracked files. ListStashes lists the stashes, newest
 first. For the one chosen, a second list offers to show what it changes in a diff tab (without its
 untracked files), apply it and drop it, apply it and keep it, or drop it. One that conflicts is
-kept, and the conflict view opens. None is applied while files are unmerged. A stash is known by its
+kept, and the conflict view opens. None is applied while files are unmerged, nor one with an untracked
+file that is there again, which git would leave out: it is refused by name. A stash is known by its
 commit, so one made or dropped meanwhile does not change which is meant.
 
 ## GITOPS-8 History

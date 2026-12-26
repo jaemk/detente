@@ -1,6 +1,7 @@
 //! Listing, creating, switching, renaming, and deleting branches (GITOPS-4), and setting changes
 //! aside in stashes (GITOPS-7).
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::git::{Error, Repo};
@@ -16,6 +17,8 @@ pub struct Branch {
     pub current: bool,
     /// The other folder it is checked out in, if any ([`Repo::check_out_beside`]).
     pub folder: Option<PathBuf>,
+    /// Whether it is a remote's with a local one of its name, at another commit.
+    pub twin: bool,
     /// The subject of its last commit, and how long ago that was made (`2 days ago`).
     pub subject: String,
     pub age: String,
@@ -38,6 +41,8 @@ pub enum Switched {
     Done(String),
     /// It is not: changes in the work tree would be lost.
     WouldLose,
+    /// It is not: it is checked out in this folder.
+    InFolder(PathBuf),
 }
 
 /// What deleting a branch did.
@@ -88,18 +93,20 @@ fn plain(error: Error) -> String {
 
 impl Repo {
     /// The branches, the one checked out first and then by last commit, newest first. A
-    /// remote's branch is left out when there is a local one of its name.
+    /// remote's branch is after the local one of its name, and left out when it is at the same
+    /// commit.
     pub fn branch_list(&self) -> Result<Vec<Branch>, Error> {
         let out = self.git(&[
             "for-each-ref",
             "--sort=-committerdate",
             "--format=%(refname)%00%(HEAD)%00%(subject)%00%(committerdate:relative)%00%(symref)\
-             %00%(worktreepath)",
+             %00%(worktreepath)%00%(objectname)",
             "refs/heads",
             "refs/remotes",
         ])?;
         let remotes = self.remotes()?;
-        let mut branches: Vec<Branch> = (text(out).lines())
+        let branches = text(out);
+        let mut branches: Vec<(&str, Branch)> = (branches.lines())
             .filter_map(|line| {
                 let mut fields = line.split('\0');
                 let mut next = || fields.next();
@@ -115,25 +122,42 @@ impl Repo {
                         .filter_map(|r| Some((rest.strip_prefix(r)?.strip_prefix('/')?, Some(r))))
                         .min_by_key(|(name, _)| name.len())?,
                 };
-                Some(Branch {
+                let branch = Branch {
                     name: name.to_owned(),
                     remote: remote.cloned(),
                     current: head == "*",
                     folder: next()
                         .map(PathBuf::from)
                         .filter(|folder| head != "*" && folder.is_dir()),
+                    twin: false,
                     subject: subject.to_owned(),
                     age: age.to_owned(),
-                })
+                };
+                Some((next()?, branch))
             })
             .collect();
-        let local: std::collections::HashSet<String> = (branches.iter())
-            .filter(|b| b.remote.is_none())
-            .map(|b| b.name.clone())
+        let local: HashMap<String, &str> = (branches.iter())
+            .filter(|(_, b)| b.remote.is_none())
+            .map(|(at, b)| (b.name.clone(), *at))
             .collect();
-        branches.retain(|b| b.remote.is_none() || !local.contains(&b.name));
-        branches.sort_by_key(|b| !b.current);
-        Ok(branches)
+        let mut twins: HashMap<String, Vec<Branch>> = HashMap::new();
+        branches.retain_mut(|(at, branch)| {
+            let Some(here) = local.get(&branch.name).filter(|_| branch.remote.is_some()) else {
+                return true;
+            };
+            if here != at {
+                branch.twin = true;
+                let twins = twins.entry(branch.name.clone()).or_default();
+                twins.push(branch.clone());
+            }
+            false
+        });
+        branches.sort_by_key(|(_, b)| !b.current);
+        let listed = branches.into_iter().flat_map(|(_, branch)| {
+            let twins = twins.remove(&branch.name).unwrap_or_default();
+            std::iter::once(branch).chain(twins)
+        });
+        Ok(listed.collect())
     }
 
     /// Whether `name` can be a new branch's.
@@ -162,7 +186,10 @@ impl Repo {
                 Some(_) => format!("switched to {}, a new branch tracking {rev}", branch.name),
             })),
             Err(error) if error.message.contains("would be overwritten") => Ok(Switched::WouldLose),
-            Err(error) => Err(format!("could not switch to {rev}: {}", plain(error))),
+            Err(error) => match self.elsewhere(&branch.name) {
+                Some(folder) if branch.remote.is_none() => Ok(Switched::InFolder(folder)),
+                _ => Err(format!("could not switch to {rev}: {}", plain(error))),
+            },
         }
     }
 
@@ -348,6 +375,17 @@ impl Repo {
     /// Sets the work tree's changes aside, the staged ones and the untracked files too, as
     /// `message` when it says something.
     pub fn stash(&self, message: &str) -> Result<String, String> {
+        self.set_aside(message)
+            .map(|_| "stashed the changes".into())
+    }
+
+    /// [`Self::stash`], returning the stash's commit.
+    pub(crate) fn set_aside(&self, message: &str) -> Result<String, String> {
+        // git says nothing of why.
+        if self.head_id().is_none() {
+            let why = "a stash is made on a commit, and there is none yet";
+            return Err(format!("could not stash: {why}"));
+        }
         let before = self.stash_tip();
         let mut args = vec!["stash", "push", "--quiet", "--include-untracked"];
         let message = message.trim();
@@ -356,10 +394,10 @@ impl Repo {
         }
         self.git(&args)
             .map_err(|e| format!("could not stash: {}", plain(e)))?;
-        match self.stash_tip() == before {
-            true => Err("there is nothing to stash".into()),
-            false => Ok("stashed the changes".into()),
-        }
+        let made = self
+            .stash_tip()
+            .filter(|made| before.as_ref() != Some(made));
+        made.ok_or_else(|| "there is nothing to stash".into())
     }
 
     fn stash_tip(&self) -> Option<String> {
@@ -368,11 +406,20 @@ impl Repo {
     }
 
     /// Makes the changes of stash `oid` in the work tree again, and with `drop` then drops it.
-    /// git applies none while files are unmerged.
+    /// git applies none while files are unmerged, and of one whose untracked files are there
+    /// already all but those.
     pub fn apply_stash(&self, oid: &str, drop: bool) -> Result<Applied, String> {
         let failed = |why: &str| Err(format!("could not apply the stash: {why}"));
         if self.has_unmerged() {
             return failed("there are conflicts to resolve first");
+        }
+        if let [first, rest @ ..] = &*self.there_again(oid)? {
+            let (these, them) = match rest.len() {
+                0 => (first.clone(), "it"),
+                n => (format!("{first} and {n} more"), "them"),
+            };
+            let why = format!("its untracked {these} would be written over: move or delete {them}");
+            return failed(&why);
         }
         if let Err(error) = self.git(&["stash", "apply", "--quiet", oid]) {
             return match self.has_unmerged() {
@@ -387,6 +434,35 @@ impl Repo {
             true => "applied the stash and dropped it".into(),
             false => "applied the stash".into(),
         }))
+    }
+
+    /// Makes the changes of stash `oid` again where they were made, those staged staged, and
+    /// drops it. Where only that conflicts, they come back as [`Self::apply_stash`] has them.
+    pub(crate) fn put_back(&self, oid: &str) -> Result<Applied, String> {
+        let there = self.there_again(oid)?;
+        let staged = ["stash", "apply", "--quiet", "--index", oid];
+        if there.is_empty() && self.git(&staged).is_ok() {
+            return self.drop_stash(oid).map(Applied::Done);
+        }
+        match self.has_unmerged() {
+            true => Ok(Applied::Conflicts),
+            false => self.apply_stash(oid, true),
+        }
+    }
+
+    /// The untracked files stash `oid` has that are in the work tree again.
+    fn there_again(&self, oid: &str) -> Result<Vec<String>, String> {
+        let untracked = format!("{oid}^3");
+        if !self.has_commit(&untracked) {
+            return Ok(Vec::new());
+        }
+        let args = ["ls-tree", "-r", "-z", "--name-only", "--full-tree"];
+        let out = self.git(&[&args[..], &[&untracked]].concat());
+        let out = text(out.map_err(plain)?);
+        let there = |path: &&str| self.root().join(path).symlink_metadata().is_ok();
+        Ok((out.split_terminator('\0').filter(there))
+            .map(str::to_owned)
+            .collect())
     }
 
     /// Drops stash `oid`.
@@ -492,6 +568,19 @@ mod tests {
         );
         assert_eq!(git(d, &["config", "branch.theirs.remote"]), "up");
         assert!(named(&repo, "theirs").current);
+
+        // A remote's that is elsewhere is after the local one.
+        commit(d, "two\n");
+        git(d, &["update-ref", "refs/remotes/up/x/main", "HEAD"]);
+        git(d, &["update-ref", "refs/remotes/up/main", "HEAD"]);
+        let all = repo.branch_list().unwrap();
+        let listed: Vec<_> = all.iter().map(|b| (b.rev(), b.twin)).collect();
+        let at = |rev: &str| listed.iter().position(|(r, _)| r == rev).unwrap();
+        assert_eq!(listed[0], ("theirs".into(), false));
+        assert_eq!(listed[1], ("up/theirs".into(), true));
+        assert_eq!(listed[at("main") + 1], ("up/main".into(), true));
+        assert_eq!(listed[at("main") + 2], ("up/x/main".into(), true));
+        assert_eq!(listed.len(), 7);
     }
 
     #[test]
@@ -619,6 +708,40 @@ mod tests {
         let refused = "could not apply the stash: there are conflicts to resolve first";
         assert_eq!(repo.apply_stash(&all[1].oid, true), Err(refused.into()));
         assert_eq!(repo.stashes().unwrap().len(), 2, "both are kept");
+    }
+
+    #[test]
+    fn a_stash_is_not_applied_in_part() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        std::fs::write(d.join("a"), "mine\n").unwrap();
+        for name in ["new", "other"] {
+            std::fs::write(d.join(name), "n\n").unwrap();
+        }
+        repo.stash("").unwrap();
+        let stash = repo.stashes().unwrap().remove(0).oid;
+        let refused = || repo.apply_stash(&stash, true).unwrap_err();
+        std::fs::write(d.join("other"), "again\n").unwrap();
+        let one = "its untracked other would be written over: move or delete it";
+        assert!(refused().ends_with(one), "{}", refused());
+        std::fs::write(d.join("new"), "again\n").unwrap();
+        assert!(refused().contains("untracked new and 1 more would"));
+        assert_eq!(git(d, &["status", "--porcelain"]), "?? new\n?? other");
+        for name in ["new", "other"] {
+            std::fs::remove_file(d.join(name)).unwrap();
+        }
+        assert!(matches!(
+            repo.apply_stash(&stash, true),
+            Ok(Applied::Done(_))
+        ));
+        assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "mine\n");
+
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q"]);
+        std::fs::write(dir.path().join("a"), "one\n").unwrap();
+        let empty = Repo::discover(dir.path()).unwrap();
+        let why = "a stash is made on a commit, and there is none yet";
+        assert_eq!(empty.stash(""), Err(format!("could not stash: {why}")));
     }
 
     #[test]

@@ -153,6 +153,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Checking out a pull request asks to stash the changes in the way first, as Switch Branch does.
+- Merge Branch... and Rebase onto Branch... list `origin/main` after a local `main` when it is at another
+  commit.
+- A pull, merge, rebase, cherry-pick, or revert with uncommitted changes in its way offers to stash them,
+  and puts them back after it, what was staged staged again.
 - While a pull request is merged, closed, or checked out, or anything else of it is changed, its header
   says so with a spinner in place of the panel with the buttons, and it shows as merged as soon as GitHub
   has merged it.
@@ -431,6 +435,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Amend started from a message with what git says of the last commit's signature in it, with git's
   `log.showSignature` on.
 - `get_review` left out the pending review's comments on removed lines, and all but the first reply in a thread.
+- Switch to a branch in the commit graph opens the folder it is checked out in, as Switch Branch does. It
+  failed with git's refusal.
+- Applying a stash with an untracked file that is there again is refused, naming the file. Git applied the
+  rest of it, and detente said that it could not be applied. Stashing before the first commit says why it
+  can not be done.
 - Applying a stash while files have conflicts, when git applies nothing, showed those conflicts as if they were
   the stash's. It is refused, saying so.
 - Continue and Mark resolved in the conflict view held up the window while git staged the files, longer the more

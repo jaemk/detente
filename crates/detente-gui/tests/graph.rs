@@ -336,6 +336,24 @@ fn a_commits_menu_offers_what_applies_to_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_switch_to_a_branch_with_a_folder_shows_that(cx: &mut TestAppContext) {
+    let (dir, beside) = (repo(), tempfile::tempdir().unwrap());
+    let d = dir.path();
+    let folder = std::fs::canonicalize(beside.path()).unwrap().join("topic");
+    let add = ["worktree", "add", "-q", folder.to_str().unwrap(), "topic"];
+    git(d, &add);
+    let (ws, graph, vcx) = open(cx, d);
+    choose(vcx, &ws, &graph, "aside", "Switch to topic");
+    let roots = vcx.update(|_, cx| {
+        let windows = &cx.global::<Instance>().windows;
+        let roots = (windows.iter()).map(|w| w.workspace.read(cx).tree_repository(cx));
+        roots.collect::<Vec<_>>()
+    });
+    assert_eq!(roots[1..], [Some(folder)], "{}", notice(vcx, &ws));
+    assert_eq!(git(d, &["branch", "--show-current"]), "main");
+}
+
+#[gpui::test]
 fn a_branch_is_reset_and_tags_made_at_a_commit(cx: &mut TestAppContext) {
     let dir = repo();
     let d = dir.path();
@@ -567,6 +585,30 @@ fn a_rebase_that_conflicts_shows_the_conflicts(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let error = vcx.update(|_, cx| graph.read(cx).error.clone());
     assert_eq!(error.as_deref(), Some("a rebase is in progress"));
+}
+
+#[gpui::test]
+fn a_rebase_offers_to_stash_the_changes_in_its_way(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    commit(d, "third", "third", "third");
+    let (ws, graph, vcx) = open(cx, d);
+    std::fs::write(d.join("a.rs"), "mine\n").unwrap();
+    choose(vcx, &ws, &graph, "second", EDIT);
+    keys(vcx, "down d");
+    let listed = steps(vcx, &graph);
+    for answer in ["Cancel", "Stash and Rebase"] {
+        assert_eq!(steps(vcx, &graph), listed);
+        click(vcx, "rebase-start");
+        let (title, _) = vcx.pending_prompt().expect("a question");
+        assert_eq!(title, "Stash your changes and rebase?");
+        vcx.simulate_prompt_answer(answer);
+        vcx.run_until_parked();
+    }
+    let said = notice(vcx, &ws);
+    assert!(said.ends_with("and put your changes back"), "{said}");
+    assert!(!d.join("third").exists());
+    assert_eq!(std::fs::read_to_string(d.join("a.rs")).unwrap(), "mine\n");
 }
 
 #[gpui::test]

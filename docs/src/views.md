@@ -107,7 +107,7 @@ What is staged elsewhere (a terminal, an agent) shows within 2 seconds.
 
 The Git menu fetches, pulls, and pushes the shown repository's branch. The file tree's header counts the commits it is ahead of and behind its upstream: click the up arrow to push and the down arrow to pull. An up arrow without a count is a branch with no upstream, and pushing makes one of its name, or one whose upstream was deleted, and pushing makes it again.
 
-A pull merges or rebases as git is configured (`pull.rebase`), and opens the [conflicts](conflicts.md) when it stops for some. Git > Push with Force... asks first, and is refused when the remote has commits you have not fetched. git uses its own credentials (`gh auth setup-git` sets up GitHub's).
+A pull merges or rebases as git is configured (`pull.rebase`), and opens the [conflicts](conflicts.md) when it stops for some. With uncommitted changes in its way it offers to stash them and put them back after it, as a merge, rebase, cherry-pick, or revert does. Git > Push with Force... asks first, and is refused when the remote has commits you have not fetched. git uses its own credentials (`gh auth setup-git` sets up GitHub's).
 
 ### Branches and stashes
 

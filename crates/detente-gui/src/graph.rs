@@ -12,7 +12,7 @@ use std::time::Duration;
 use detente_core::branches::Branch;
 use detente_core::git::Repo;
 use detente_core::graph::{Commit, Label, Lanes, lanes};
-use detente_core::operation::Operation;
+use detente_core::operation::{Operation, Started};
 use detente_core::wait::Wait;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants as _};
@@ -22,8 +22,8 @@ use gpui::component::native_menu::NativeMenu;
 use gpui::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, Hsla, MouseButton, MouseDownEvent, PathBuilder,
-    ScrollStrategy, Task, UniformListScrollHandle, Window, div, point, prelude::*, px,
-    uniform_list,
+    PromptLevel, ScrollStrategy, Task, UniformListScrollHandle, WeakEntity, Window, div, point,
+    prelude::*, px, uniform_list,
 };
 
 pub use rebase::{Planning, Rebased};
@@ -370,6 +370,7 @@ impl GraphView {
                 remote,
                 current: false,
                 folder: None,
+                twin: false,
                 subject: String::new(),
                 age: String::new(),
             };
@@ -747,6 +748,24 @@ impl Render for GraphView {
     }
 }
 
+/// Asks whether to set aside the changes in the way of the rebase listed in `graph`, and starts
+/// it again then.
+fn ask_stash_and_rebase(
+    graph: WeakEntity<GraphView>,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let (title, detail, yes) = crate::branches::stash_first("rebase", "Stash and Rebase");
+    let answers = [yes, "Cancel"];
+    let answer = window.prompt(PromptLevel::Warning, &title, Some(&detail), &answers, cx);
+    cx.spawn(async move |_, cx| {
+        if answer.await == Ok(0) {
+            let _ = graph.update(cx, |graph, cx| graph.rebase(true, cx));
+        }
+    })
+    .detach();
+}
+
 impl Workspace {
     /// Shows the shown repository's commit graph, in its tab when it has one.
     pub fn show_graph(
@@ -767,6 +786,9 @@ impl Workspace {
             None => {
                 let graph = cx.new(|cx| GraphView::new(repo, window, cx));
                 cx.subscribe_in(&graph, window, |this, graph, done: &Rebased, window, cx| {
+                    if done.0 == Started::WouldLose {
+                        return ask_stash_and_rebase(graph.downgrade(), window, cx);
+                    }
                     let repo = graph.read(cx).repo().clone();
                     this.started(done.0.clone(), repo, window, cx)
                 })

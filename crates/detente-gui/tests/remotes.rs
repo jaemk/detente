@@ -288,3 +288,27 @@ fn a_pull_that_conflicts_with_stashed_changes_says_so(cx: &mut TestAppContext) {
     assert!(said.starts_with("pulled 1 commit from origin/main into main, but your uncommitted"));
     assert!(!vcx.update(|_, cx| ws.read(cx).notice_is_good()));
 }
+
+#[gpui::test]
+fn a_pull_offers_to_stash_the_changes_in_its_way(cx: &mut TestAppContext) {
+    let (_dir, ours, theirs) = clones();
+    commit(&theirs, "theirs\n");
+    git(&theirs, &["push", "-q"]);
+    std::fs::write(ours.join("a.rs"), "mine\n").unwrap();
+    let (ws, vcx) = open(cx, &ours);
+    let pull = |vcx: &mut VisualTestContext, answer: &str| {
+        vcx.dispatch_action(detente_gui::PullBranch);
+        vcx.run_until_parked();
+        let (title, _) = vcx.pending_prompt().expect("a question");
+        assert_eq!(title, "Stash your changes and pull?");
+        vcx.simulate_prompt_answer(answer);
+        vcx.run_until_parked();
+    };
+    pull(vcx, "Cancel");
+    assert_eq!(git(&ours, &["log", "-1", "--format=%s"]), "one");
+    pull(vcx, "Stash and Pull");
+    assert!(shows_conflicts(vcx, &ws), "{}", notice(vcx, &ws));
+    let said = "pulled 1 commit from origin/main into main, but your uncommitted changes conflict";
+    assert!(notice(vcx, &ws).starts_with(said));
+    assert!(git(&ours, &["stash", "list"]).ends_with("On main: before the pull"));
+}
