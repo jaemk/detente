@@ -326,7 +326,7 @@ impl DiffView {
         let Some(index) = self.files.iter().position(|f| f.path == left.path) else {
             return false;
         };
-        self.reloading = Some((left.path, left.old, left.new));
+        self.reloading = Some((left.path, super::Place::Line(left.old, left.new)));
         self.select_later(index, false, window, cx);
         true
     }
