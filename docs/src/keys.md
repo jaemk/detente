@@ -292,12 +292,12 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 |------|--------|------|
 | `f4` | `NextResult` | Go to the next of the places last listed, once the list is closed: definitions, references, implementations, or callers, or the lines Find Everywhere found. |
 | `shift-f4` | `PreviousResult` | Go to the previous of the places last listed. |
-| `f9` | `NextStep` | Go to the next step of the tour under way. |
+| `f9` | `NextStep` | Go to the next step of the tour under way, or end it at the last. |
 | `shift-f9` | `PreviousStep` | Go to the previous step of the tour under way. |
 | `f10` | `NextFinding` | Select the next finding, in the list's order. |
 | `shift-f10` | `PreviousFinding` | Select the previous finding. |
-| `alt-cmd-a / ctrl-alt-a` | `AcceptFinding` | Accept the selected finding, or reopen it when accepted. |
-| `alt-cmd-d / ctrl-alt-d` | `DismissFinding` | Dismiss the selected finding, or reopen it when dismissed. |
+| `alt-cmd-a / ctrl-alt-a` | `AcceptFinding` | Accept the selected finding, or reopen it when accepted; in a tour, agree with its step. |
+| `alt-cmd-d / ctrl-alt-d` | `DismissFinding` | Dismiss the selected finding, or reopen it when dismissed; in a tour, dismiss its step. |
 | `alt-cmd-b / ctrl-alt-b` | `ToggleSidePanel` | Hide the side panel, or show it again. |
 | `secondary-b` | `ToggleFileTree` | Collapse the file tree to a strip, or show it again. |
 | `ctrl-cmd-b / ctrl-shift-b` | `OpenInGitHub` | Open the selected lines (the cursor's when nothing is selected) of the focused view's file on GitHub, at the shown revision's commit, or `HEAD`'s for the work tree. |

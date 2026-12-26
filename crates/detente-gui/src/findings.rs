@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use detente_core::command::{
-    Finding, FindingState, Lines, ReviewComment, Severity, Triage, check_each,
+    Finding, FindingState, Lines, ReviewComment, Severity, Triage, Verdict, check_each,
 };
 use detente_core::diff::Changed;
 use detente_core::github::{NewThread, ReviewThread, Side};
@@ -20,7 +20,7 @@ use gpui::{AnyElement, App, ClickEvent, Context, Entity, Task, Window, div, prel
 use crate::chrome::{PathText, written};
 use crate::diff::DiffView;
 use crate::ids::{self, Counted};
-use crate::workspace::{View, Workspace};
+use crate::workspace::{SideTab, View, Workspace};
 
 mod lines;
 
@@ -747,7 +747,7 @@ impl Workspace {
     }
 
     /// Selects the finding `by` places from the selected one in the list's order (the first
-    /// or last when none is selected), when there is one.
+    /// or last when none is selected), when there is one, in the list brought to the front.
     pub fn step_finding(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let ids: Vec<u64> = self.listed().iter().map(|f| f.id).collect();
         let at = self
@@ -758,6 +758,8 @@ impl Workspace {
             None if by > 0 => 0,
             None => ids.len() as isize - 1,
         };
+        self.side_tab = Some(SideTab::Findings);
+        cx.notify();
         if to >= 0
             && let Some(&id) = ids.get(to as usize)
             && let Err(error) = self.select_finding(id, window, cx)
@@ -828,9 +830,17 @@ impl Workspace {
         Ok(chosen.len())
     }
 
-    /// Sets the selected finding's triage as [`Self::triage`] does, when one is selected.
+    /// Judges the step of the tour in front of the side panel, which hides the findings. Else sets
+    /// the selected finding's triage as [`Self::triage`] does, when one is selected.
     pub fn triage_selected(&mut self, status: Triage, cx: &mut Context<Self>) {
-        if let Some(id) = self.selected_finding {
+        let toured = self.side_front() == Some(SideTab::Tour);
+        if let Some(tour) = self.open_tour().filter(|_| toured).map(|t| t.id) {
+            let verdict = match status {
+                Triage::Dismissed => Verdict::Dismiss,
+                _ => Verdict::Agree,
+            };
+            let _ = self.judge(tour, verdict, cx);
+        } else if let Some(id) = self.selected_finding {
             let _ = self.triage(id, status, cx);
         }
     }

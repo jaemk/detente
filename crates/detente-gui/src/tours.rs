@@ -240,16 +240,20 @@ impl Workspace {
         Ok(())
     }
 
-    /// Moves the open tour `by` steps, when that stays within it.
+    /// Moves the open tour `by` steps, when that stays within it. One past the last ends it, as
+    /// Done does.
     pub fn step_tour(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tour) = self.open_tour() else {
             return;
         };
-        let to = tour.current as isize + by;
-        if to >= 0 && (to as usize) < tour.steps.len() {
-            let id = tour.id;
-            let _ = self.go_to_step(id, to as usize, window, cx);
-        }
+        let (id, count) = (tour.id, tour.steps.len());
+        let Some(to) = tour.current.checked_add_signed(by) else {
+            return;
+        };
+        let _ = match to < count {
+            true => self.go_to_step(id, to, window, cx),
+            false => self.close_tour(id, true, window, cx),
+        };
     }
 
     /// Sets (or, when already set, clears) the user's verdict on tour `id`'s step shown.
@@ -538,8 +542,17 @@ impl Workspace {
                 button.outline()
             }
         };
-        let agree = judge("agree", "Agree", Verdict::Agree);
-        let dismiss = judge("dismiss-step", "Dismiss", Verdict::Dismiss);
+        let context = Some(crate::WORKSPACE_CONTEXT);
+        let agree = judge("agree", "Agree", Verdict::Agree).tooltip_with_action(
+            "Agree with this step",
+            &crate::AcceptFinding,
+            context,
+        );
+        let dismiss = judge("dismiss-step", "Dismiss", Verdict::Dismiss).tooltip_with_action(
+            "Dismiss this step",
+            &crate::DismissFinding,
+            context,
+        );
         let line = self.step_line(tour, cx);
         let list = tour.listed.then(|| self.step_list(tour, cx));
         // Done and End tour both finish it with what was judged so far.
@@ -557,9 +570,12 @@ impl Workspace {
             let leave = cx.listener(move |this, _, window, cx| this.leave_tour(id, window, cx));
             crate::chrome::withdrawn("The agent ended this tour", &tour.comment, leave, cx)
         });
-        let context = Some(crate::WORKSPACE_CONTEXT);
-        let done = finishes("done", "Done").primary();
-        let end = finishes("end-tour", "End tour").ghost();
+        let done = (finishes("done", "Done").primary()).tooltip_with_action(
+            "End the tour",
+            &crate::NextStep,
+            context,
+        );
+        let end = (finishes("end-tour", "End tour").ghost()).tooltip("End the tour at this step");
         Some(
             v_flex()
                 .id("tour")

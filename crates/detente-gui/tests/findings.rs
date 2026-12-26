@@ -590,6 +590,53 @@ fn findings_are_stepped_and_triaged_with_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn keys_judge_the_step_of_the_tour_shown(cx: &mut TestAppContext) {
+    use detente_core::command::TourStatus;
+    use detente_gui::workspace::SideTab;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let findings = vec![
+        finding(d, Severity::High, "b.rs", 1, false),
+        finding(d, Severity::Medium, "b.rs", 2, false),
+        finding(d, Severity::Low, "a.rs", 1, false),
+    ];
+    run(cx, Command::AddFindings { findings }).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let triage = |vcx: &mut VisualTestContext| -> Vec<Triage> {
+        listed(vcx).iter().map(|s| s.status).collect()
+    };
+    let accept = format!("{}-alt-a", detente_gui::SECONDARY);
+    let dismiss = format!("{}-alt-d", detente_gui::SECONDARY);
+
+    // The last is selected in the list, which the tour hides.
+    vcx.simulate_keystrokes("shift-f10");
+    run(vcx, Command::TourFindings).unwrap();
+    vcx.simulate_keystrokes(&accept);
+    let first = [Triage::Accepted, Triage::Open, Triage::Open];
+    assert_eq!(triage(vcx), first);
+    vcx.simulate_keystrokes("f9");
+    vcx.simulate_keystrokes(&dismiss);
+    let second = [Triage::Accepted, Triage::Dismissed, Triage::Open];
+    assert_eq!(triage(vcx), second);
+
+    // The list back in front has them.
+    vcx.simulate_keystrokes("shift-f10");
+    let front = vcx.update(|_, cx| ws.read(cx).side_front());
+    assert_eq!(front, Some(SideTab::Findings));
+    vcx.simulate_keystrokes(&accept);
+    assert_eq!(triage(vcx)[1], Triage::Accepted);
+
+    // One past the last step ends the tour.
+    vcx.simulate_keystrokes("f9 f9");
+    let status = vcx.update(|_, cx| ws.read(cx).tours[0].status);
+    assert_eq!(status, TourStatus::Done);
+}
+
+#[gpui::test]
 fn triage_in_the_list_during_a_tour_stays(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

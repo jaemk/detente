@@ -172,7 +172,9 @@ line range (as for `open`), or with `diff` set, a file in a diff (as for `open_d
 the line in the new version, with the step's lines highlighted), which one with a `base` is; steps
 are checked before the tour starts, and one whose file does not have its lines is refused. The window shows the
 oldest open tour below any question: the step number, its place, its note, Agree and Dismiss
-toggles, a comment box, and Back and Next (Done on the last step); f9 and shift-f9 also move.
+toggles, a comment box, and Back and Next (Done on the last step); f9 and shift-f9 also move,
+and f9 on the last step is Done. While the tour is the section in front, secondary-alt-a and
+secondary-alt-d are its Agree and Dismiss, rather than those of a finding the list has selected.
 A line under the heading has a part for each step, colored by what the user made of it, that shows
 the step when clicked (`Workspace::step_line`). The step number opens a list of the steps, each with its finding's title, the first line of its
 note, or its place, and what the user made of it, and clicking one shows it. End tour, on every step, finishes the tour with
@@ -211,7 +213,8 @@ and those in a review, or none (`Workspace::choose_all`); a click on the count o
 (Markdown), a "Not an issue" toggle (dismissed), and a box for a note to the agent (its
 comment) (`crates/detente-gui/tests/findings.rs`, `crates/detente-core/src/mcp.rs`). F10 and
 shift-F10 select the next and previous finding in the list's order, and secondary-alt-a and
-secondary-alt-d accept and dismiss the selected one (again, reopen it). "Ask the agent to fix N"
+secondary-alt-d accept and dismiss the selected one (again, reopen it), or judge the step of a tour in
+front (AGENT-5); F10 brings the list back to the front. "Ask the agent to fix N"
 queues a message (AGENT-9) naming the chosen findings, most severe first, each with its id,
 place, title, and note (`Workspace::ask_to_fix`). Those named are unticked and marked sent
 (`sent` in `list_findings`), which All leaves alone, until the user triages one or edits its

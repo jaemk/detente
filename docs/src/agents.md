@@ -33,9 +33,9 @@ The side panel shows what waits for you, with tabs when there is more than one t
 | Keys | Do |
 |------|----|
 | `alt-1` to `alt-9` (`cmd-alt-1` and on, on macOS), then `secondary-enter` | choose an answer, and send it |
-| `f9`, `shift-f9` | next, previous step of a tour |
+| `f9`, `shift-f9` | next, previous step of a tour (`f9` on the last one ends it) |
 | `f10`, `shift-f10` | next, previous finding |
-| `secondary-alt-a`, `secondary-alt-d` | tick the finding, or say that it is not an issue |
+| `secondary-alt-a`, `secondary-alt-d` | tick the finding, or say that it is not an issue; in a tour, agree with or dismiss its step |
 | `secondary-alt-m` | write to the agent about the selected lines |
 | `alt-]`, `alt-[` (with `cmd` on macOS) | step through what the agent and you did |
 | `alt-g` (`cmd-ctrl-g` on macOS) | go where the agent moved while its moves waited |

@@ -569,7 +569,7 @@ actions!(
         FindNext,
         /// Go to the previous match of what was found last in the shown file or diff, wrapping.
         FindPrevious,
-        /// Go to the next step of the tour under way (AGENT-5).
+        /// Go to the next step of the tour under way, or end it at the last (AGENT-5).
         NextStep,
         /// Go to the previous step of the tour under way.
         PreviousStep,
@@ -577,9 +577,11 @@ actions!(
         NextFinding,
         /// Select the previous finding.
         PreviousFinding,
-        /// Accept the selected finding, or reopen it when accepted.
+        /// Accept the selected finding, or reopen it when accepted; in a tour, agree with its
+        /// step.
         AcceptFinding,
-        /// Dismiss the selected finding, or reopen it when dismissed.
+        /// Dismiss the selected finding, or reopen it when dismissed; in a tour, dismiss its
+        /// step.
         DismissFinding,
         /// Hide the side panel, or show it again (WORKSP-10).
         ToggleSidePanel,

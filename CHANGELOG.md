@@ -635,6 +635,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   were named after `--`. Pressed a second time it ran the tests of the first time too.
 - An agent's question with a text box no longer takes the focus while you type in a file or another box: the
   rest of what you typed went into the answer.
+- In a tour, `secondary-alt-a` and `secondary-alt-d` agree with and dismiss the step shown. They accepted or
+  dismissed the finding last selected in the list, which the tour hides. `f9` on the last step ends the tour,
+  as Done does.
 - An agent's question asked right after you answered one gets the keys: what you typed went into the file
   under the panel.
 - A question or a tour that the agent cancels while you write in its box stays until you close it, with what

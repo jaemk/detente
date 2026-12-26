@@ -6375,13 +6375,20 @@ impl Render for Workspace {
                 .on_action(cx.listener(|this, _: &PreviousFinding, window, cx| {
                     this.step_finding(-1, window, cx)
                 }))
-                .on_action(cx.listener(|this, _: &AcceptFinding, _, cx| {
-                    this.triage_selected(Triage::Accepted, cx)
-                }))
-                .on_action(cx.listener(|this, _: &DismissFinding, _, cx| {
-                    this.triage_selected(Triage::Dismissed, cx)
-                }))
             })
+            .when(
+                !self.findings.is_empty() || self.open_tour().is_some(),
+                |root| {
+                    root.on_action(cx.listener(|this, _: &AcceptFinding, _, cx| {
+                        this.triage_selected(Triage::Accepted, cx)
+                    }))
+                    .on_action(cx.listener(
+                        |this, _: &DismissFinding, _, cx| {
+                            this.triage_selected(Triage::Dismissed, cx)
+                        },
+                    ))
+                },
+            )
             .on_action(
                 cx.listener(|this, _: &MessageAgent, window, cx| this.compose_message(window, cx)),
             )
