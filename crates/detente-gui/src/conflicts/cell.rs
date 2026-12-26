@@ -57,6 +57,8 @@ pub(super) struct Cell {
     pub tab_width: usize,
     pub styles: Vec<(Range<usize>, HighlightStyle)>,
     pub bg: Option<Hsla>,
+    /// The fill of a mark of what would hide or reorder code.
+    pub hidden: Hsla,
     pub gutter: Option<Gutter>,
     /// The lines of the region (from 0) to note the places of.
     pub spots: Vec<(usize, Spot)>,
@@ -153,6 +155,9 @@ impl Cell {
         let styles: Vec<_> = (styles.into_iter())
             .map(|(r, style)| (shown(r), style))
             .collect();
+        let hidden = detente_core::invisible::in_line(&text).into_iter();
+        let hidden = hidden.map(|r| (shown(r), self.hidden)).collect();
+        let styles = crate::chrome::fill_over(styles, hidden);
         let styled = StyledText::new(tab_stops::expand(&text, width)).with_highlights(styles);
         let layout = styled.layout().clone();
         let id = gpui::ElementId::Name(format!("{side:?}-{region}-{n}").into());

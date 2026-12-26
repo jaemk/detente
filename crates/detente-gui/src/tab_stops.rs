@@ -1,7 +1,10 @@
 //! Tabs in code drawn as text (diffs, conflicts, search results): each is shown as the spaces to
-//! the next tab stop, as the code view's editor shows it, every `width` characters.
+//! the next tab stop, as the code view's editor shows it, every `width` characters. A character
+//! that would hide or reorder code is shown as a mark ([`invisible`]).
 
 use std::ops::Range;
+
+use detente_core::invisible;
 
 /// Each character of `line` with its byte, and the bytes it is shown at in the line with its tabs
 /// as spaces.
@@ -19,8 +22,9 @@ fn places(line: &str, width: usize) -> impl Iterator<Item = (usize, char, Range<
     })
 }
 
-/// `line` with its tabs as spaces.
+/// `line` with its tabs as spaces, and what would hide or reorder code marked.
 pub fn expand(line: &str, width: usize) -> String {
+    let line = &*invisible::marked(line);
     if !line.contains('\t') {
         return line.to_owned();
     }
@@ -56,6 +60,7 @@ mod tests {
     #[test]
     fn tabs_go_to_the_next_stop_and_columns_map_both_ways() {
         assert_eq!(expand("\tlet x", 4), "    let x");
+        assert_eq!(expand("\ta\u{202e}b", 4), "    a\u{25a1}b", "marked");
         assert_eq!(expand("a\tb\t\tc", 4), "a   b       c");
         assert_eq!(expand("\u{e9}\tb", 4), "\u{e9}   b", "by characters");
         assert_eq!(expand("abcd\te", 4), "abcd    e", "at a stop, a whole one");

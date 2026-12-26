@@ -742,6 +742,44 @@ fn offsets_of_lines_and_columns() {
 }
 
 #[gpui::test]
+fn a_file_with_characters_that_hide_code_says_so(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let hidden = "one\nif a \u{202e}{\nthree\nb\u{200b}c\n";
+    std::fs::write(dir.path().join("hidden.rs"), hidden).unwrap();
+    std::fs::write(dir.path().join("plain.rs"), "\u{feff}one \u{2192} two\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("hidden.rs", 0, 0));
+    let click = |cx: &mut VisualTestContext, selector| {
+        let at = cx.debug_bounds(selector).expect(selector).center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    let cursor = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let at = v.editor.read(cx).cursor_position();
+            (at.line, at.character)
+        })
+    };
+    let go = |cx: &mut VisualTestContext, path| {
+        view.update_in(cx, |v, window, cx| v.navigate(at(path, 0, 0), window, cx));
+        cx.run_until_parked();
+    };
+    for to in [(1, 5), (3, 1), (1, 5)] {
+        click(cx, "next-hidden");
+        assert_eq!(cursor(cx), to);
+    }
+
+    go(cx, "plain.rs");
+    assert!(cx.debug_bounds("hidden-characters").is_none());
+    // Put away, it stays so until the file is opened again.
+    go(cx, "hidden.rs");
+    click(cx, "dismiss-hidden");
+    assert!(cx.debug_bounds("hidden-characters").is_none());
+    go(cx, "plain.rs");
+    go(cx, "hidden.rs");
+    assert!(cx.debug_bounds("hidden-characters").is_some());
+}
+
+#[gpui::test]
 fn clicking_a_choice_goes_there_and_keeps_the_picker_open(cx: &mut TestAppContext) {
     let (_dir, repo) = two_definitions();
     let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));

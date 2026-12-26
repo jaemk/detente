@@ -224,6 +224,14 @@ most of its lines; its language's usual one when nothing is indented). Tab stops
 columns apart (4) in files, diffs, conflicts, and search results; what is drawn as text shows a tab
 as the spaces to the next stop (`detente_gui::tab_stops`).
 
+A character that is not drawn (a zero width space, a joiner between ASCII letters) or that has the
+text around it drawn in another order (a bidirectional control) makes code read as other code than it
+is. What is drawn as text has a filled box in its place, as many bytes as it has
+(`detente_core::invisible`, `tab_stops::expand`). The editor draws a file's text as it is, so a bar over the
+file says how many lines have such characters, as last read or saved, with Go to for the next one and
+Dismiss, which lasts until the file is shown anew (`code/invisible.rs`, `crates/detente-gui/tests/code.rs`). Joiners between
+letters of other scripts and in emoji, and a byte order mark at the start of a file, are not among them.
+
 Typing an opening bracket or a quote adds the closing one, unless `close_brackets` is off. A closing bracket typed
 first on its line, on or off, takes the indentation of the line that opens it, and the closing one that was added for
 that further down goes (`detente_core::brackets::typed`, `crates/detente-gui/tests/vim.rs`).

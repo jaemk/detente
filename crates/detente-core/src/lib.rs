@@ -32,6 +32,7 @@ pub mod github_app;
 pub mod graph;
 pub mod hidden_trees;
 pub mod history;
+pub mod invisible;
 #[cfg(unix)]
 pub mod ipc;
 pub mod job_log;

@@ -38,6 +38,7 @@ mod changes;
 mod choices;
 pub mod find;
 pub mod history;
+mod invisible;
 mod job_log;
 mod lines;
 mod notes;
@@ -623,6 +624,8 @@ pub struct CodeView {
     together: Option<refactor::Together>,
     /// What is on disk, once it was seen that the unsaved edits were not made to that.
     stale: Option<on_disk::Stale>,
+    /// What of the shown file's text hides or reorders its code.
+    hidden: invisible::Hidden,
     /// The shown file's size and modification time when it was last read from disk.
     pub(crate) disk_stamp: Option<(u64, std::time::SystemTime)>,
     /// Whether the shown work tree file was deleted on disk since it was read.
@@ -959,6 +962,7 @@ impl CodeView {
             texts_put: 0,
             together: None,
             stale: None,
+            hidden: Default::default(),
             disk_stamp: None,
             gone: false,
             in_front: std::cell::Cell::new(true),
@@ -2569,6 +2573,7 @@ impl CodeView {
             self.end_lines_with_crlf(&typed, window, cx);
         }
         self.saved = text;
+        self.hidden.now(&self.saved);
         self.settle_bookmarks(cx);
         self.keep_unsaved(cx);
         Ok(path)
@@ -2763,6 +2768,7 @@ impl CodeView {
         let was = self.editor.read(cx).text().clone();
         self.vim_settle(cx);
         self.saved = saved;
+        self.hidden.now(&self.saved);
         self.stale = None;
         self.overwrite = None;
         let path = self.location.path.clone();
@@ -2858,6 +2864,7 @@ impl CodeView {
                         _ => None,
                     };
                     self.saved = saved;
+                    self.hidden = invisible::Hidden::of(&self.saved);
                     let language = crate::language_for(&to.path, &shown).unwrap_or("text");
                     self.kind = crate::chrome::FileKind::of(&to.path, &self.saved);
                     // Wrapping stops before the text changes and starts after, so the larger
@@ -3703,6 +3710,7 @@ impl Render for CodeView {
         });
         view.when(!scratch, |d| d.child(self.header(modified, cx)))
             .children(self.disk_bar(modified, cx))
+            .children(self.hidden_bar(cx))
             .children(self.find_bar(cx))
             .child(
                 div()

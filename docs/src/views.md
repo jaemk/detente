@@ -143,6 +143,7 @@ Go > Open in GitHub (`ctrl-shift-b`, `cmd-ctrl-b` on macOS) opens the selected l
 - **Markdown** files show drawn with `secondary-shift-v` (View > Preview Markdown), or as text again. Links to files of the repository open in the tab. The README a repository opens on is drawn.
 - **Images** up to 20 MB are drawn. An SVG file opens as text, and Show Image draws it.
 - **Long lines** are wrapped, except in a file over 5,000 lines or 1 MiB. `alt-z` (`cmd-alt-z` on macOS) turns that on or off for the file, and `wrap_lines` in the settings for all.
+- **Hidden characters**, which are not drawn or reorder the code around them ("Trojan Source"), show as a filled box in diffs and conflicts. A file that has some says so in a bar over it, with a button that goes to the next one.
 - **A file that is not text** says so, with buttons to open it on GitHub or show it in the file tree.
 - **The status bar** has the cursor's position (click it to go to a line), the language, its server, and the line ending.
 

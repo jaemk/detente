@@ -4162,6 +4162,11 @@ impl DiffView {
             true => styles,
             false => gpui::combine_highlights(styles, problems).collect(),
         };
+        let hidden = (detente_core::invisible::in_line(line).into_iter())
+            .map(|r| self.shown_offset(line, r.start)..self.shown_offset(line, r.end))
+            .map(|r| (r, theme.warning.opacity(0.5)))
+            .collect();
+        let styles = crate::chrome::fill_over(styles, hidden);
         // Matches of the find bar's text are filled as the code view's search fills them: the
         // one gone to in the selection color, which marks the place in place of the caret.
         let found = self.found_in_row(row);

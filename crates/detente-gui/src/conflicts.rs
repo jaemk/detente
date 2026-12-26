@@ -2305,6 +2305,7 @@ impl ConflictView {
                 tab_width,
                 styles,
                 bg,
+                hidden: theme.warning.opacity(0.5),
                 gutter,
                 spots: self.spots(i, side),
                 before,
