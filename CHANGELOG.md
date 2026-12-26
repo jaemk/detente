@@ -494,6 +494,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   view does while the file tree had the keys.
 - An error with a hint at the same place (as rust-analyzer shows a compiler's help) was underlined as the
   hint, and showed one of them. It is underlined as the error, with both messages.
+- The text of a long problem at the cursor covered the lines above it, the cursor's too, and that of the one
+  under the mouse moved them. It takes a few lines, scrolls, and leaves the cursor's line in view, and the
+  mouse on a problem shows a box alone, which the list of code actions closes.
+- A problem between two characters, as a missing `;`, had no underline. The character beside it has one.
+- Code in what the mouse on a name shows looked struck through with some fonts (DejaVu Sans Mono), and
+  a problem's message lost its line breaks and characters such as `*` in the box.
 - Highlights kept the colors of the theme they were made in when it changed. The one around lines opened did
   not show after going from dark to light.
 - In vim's visual modes the view scrolls with the end of the selection that moves.
@@ -706,6 +712,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A language server that stopped said nothing, and was started again without end, or not at all. The status
   bar says that it stopped and why, by the last line it logged, and it is started again at most 3 times in 5
   minutes.
+- With a project that rust-analyzer could not load the status bar named it as running, and the list of
+  problems said that there are none. Both say what is wrong with it, and there are no problems "so far" while a
+  server still loads or checks.
+- Code actions, a rename, or a hover asked for while a file changed failed with "content modified". They are
+  asked for again.
 - Why an issue could not be read or changed is said over the box to comment, with buttons to sign in or install
   the app where that helps, as in the forms for a new issue and a new pull request.
 - `secondary-enter` in the title or the description of an issue could save that of another one open in a tab.

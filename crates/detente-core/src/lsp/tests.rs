@@ -1054,6 +1054,115 @@ fn a_server_says_what_it_is_busy_with_and_can_be_removed() {
     assert_eq!(servers.state(&root, go), State::None);
 }
 
+/// Waits until `there`, as `what` says.
+fn wait_for(what: &str, there: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + WAIT;
+    while !there() {
+        assert!(std::time::Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_server_says_what_is_wrong_with_it() {
+    let dir = work_tree();
+    let root = dir.path().to_owned();
+    let says = |params: Value| json!({"method": "experimental/serverStatus", "params": params});
+    let servers = Servers::with_starter(
+        settings::Lsp::default(),
+        Box::new(move |_: &[String], root: &Path, _: &Value| {
+            let (client, log) = fake(root, "utf-16", move |method, _| {
+                Some(match method {
+                    "a/load" => says(json!({"health": "ok", "quiescent": false})),
+                    "a/fail" => says(json!({"health": "error", "message": "Failed to load.\n"})),
+                    "a/warn" => says(json!({"health": "warning", "message": "no sysroot\nat all"})),
+                    "a/mute" => says(json!({"health": "warning"})),
+                    "a/well" => says(json!({"health": "ok", "quiescent": true})),
+                    _ => Value::Null,
+                })
+            });
+            let asked = &received(&log, "initialize")[0]["params"]["capabilities"];
+            assert_eq!(asked["experimental"]["serverStatusNotification"], true);
+            Ok(client)
+        }),
+    );
+    let a = Path::new("a.rs");
+    let client = servers.get(&root, a).unwrap().unwrap();
+    let said = |method: &str, expected: State| {
+        client.notify(method, Value::Null).unwrap();
+        wait_for(method, || servers.state(&root, a) == expected);
+    };
+    let trouble = |error, message: &str| Trouble {
+        error,
+        message: message.into(),
+    };
+    said("a/load", State::Busy("loading".into()));
+    assert_eq!(client.indexing().as_deref(), Some("loading"));
+    said("a/fail", State::Troubled(trouble(true, "Failed to load.")));
+    said("a/load", State::Busy("loading".into()));
+    let warning = trouble(false, "no sysroot\nat all");
+    assert_eq!(warning.line(), "no sysroot");
+    said("a/warn", State::Troubled(warning));
+    let mute = "something is wrong, it does not say what";
+    said("a/mute", State::Troubled(trouble(false, mute)));
+    said("a/well", State::Ready);
+    assert_eq!(client.trouble(), None);
+}
+
+#[test]
+fn an_error_of_a_server_has_the_one_in_its_log() {
+    let dir = work_tree();
+    let status = |health: &str| {
+        let body = json!({"jsonrpc": "2.0", "method": "experimental/serverStatus",
+            "params": {"health": health, "quiescent": true, "message": "Failed to load."}});
+        let body = body.to_string();
+        let length = body.len();
+        format!("printf 'Content-Length: {length}\\r\\n\\r\\n%s' '{body}'")
+    };
+    let logged = "echo starting >&2; echo 'error: it is not a member' >&2; echo more >&2";
+    for (health, message) in [
+        ("error", "Failed to load.\nerror: it is not a member"),
+        ("warning", "Failed to load."),
+    ] {
+        let then = format!("{logged}; {}; exec sleep 600", status(health));
+        let client = Client::spawn(&deaf(&then), dir.path(), &Value::Null).unwrap();
+        wait_for(health, || {
+            client.trouble().is_some_and(|t| t.message == message)
+        });
+    }
+}
+
+#[test]
+fn a_request_a_file_changed_under_is_made_again() {
+    let dir = work_tree();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    let error = |code: i64, message: &str| json!({"error": {"code": code, "message": message}});
+    let (client, _) = fake(dir.path(), "utf-16", move |method, _| {
+        if !method.starts_with("textDocument/") || method == "textDocument/didOpen" {
+            return Some(Value::Null);
+        }
+        let before = count.fetch_add(1, Ordering::SeqCst);
+        Some(match method {
+            "textDocument/hover" if before == 2 => json!({"contents": "here"}),
+            "textDocument/references" => error(-32603, "it broke"),
+            _ => error(-32801, "content modified"),
+        })
+    });
+    let a_rs = Path::new("a.rs");
+    let hover = client.hover(a_rs, A, at_target(), WAIT).unwrap();
+    assert!(hover.is_some());
+    assert_eq!(asked.swap(0, Ordering::SeqCst), 3);
+
+    let error = client.definitions(a_rs, A, at_target(), WAIT).unwrap_err();
+    assert_eq!(error, "content modified");
+    assert_eq!(asked.swap(0, Ordering::SeqCst), 3, "not for ever");
+
+    let error = client.references(a_rs, A, at_target(), WAIT).unwrap_err();
+    assert_eq!(error, "it broke");
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "another error stays one");
+}
+
 #[test]
 fn servers_start_in_the_background_once() {
     let dir = work_tree();

@@ -131,6 +131,55 @@ pub fn link_references(markdown: &str, page: &str, tickets: &Tickets) -> String 
 /// it, which names both ([`versions`](crate::pictures::versions)). Spaces fill the rest of the
 /// element, so that what comes after is where it was. Code is left as it is.
 pub fn with_dark_pictures(markdown: &str) -> String {
+    rewrite(markdown, |rest| match rest.as_bytes()[0] {
+        b'`' => (code_span(rest), None),
+        b'<' => match picture_at(rest, |target| !target.is_empty()) {
+            Some((length, mut drawn, _)) if drawn.len() <= length => {
+                drawn.extend(std::iter::repeat_n(' ', length - drawn.len()));
+                (length, Some(drawn))
+            }
+            _ => (1, None),
+        },
+        _ => (0, None),
+    })
+}
+
+/// `markdown` with the code in its text as plain text, between its backticks. Blocks of code are left
+/// as they are.
+pub fn with_plain_code(markdown: &str) -> String {
+    rewrite(markdown, |rest| {
+        if !rest.starts_with('`') {
+            return (0, None);
+        }
+        let length = code_span(rest);
+        let span = rest[..length].replace('\n', " ");
+        (length, Some(plain_markdown(&span)))
+    })
+}
+
+/// Plain `text` as Markdown that is drawn as `text`, with its lines and their indentation.
+pub fn plain_markdown(text: &str) -> String {
+    let line = |line: &str| {
+        let inner = line.trim_start();
+        let mut drawn = "\u{a0}".repeat(line.len() - inner.len());
+        for c in inner.trim_end().chars() {
+            if c.is_ascii_punctuation() {
+                drawn.push('\\');
+            }
+            drawn.push(c);
+        }
+        drawn
+    };
+    let paragraphs = text.split("\n\n").map(|paragraph| {
+        let lines = paragraph.lines().filter(|line| !line.trim().is_empty());
+        lines.map(line).collect::<Vec<_>>().join("\\\n")
+    });
+    paragraphs.collect::<Vec<_>>().join("\n\n")
+}
+
+/// `markdown` with what `replace` gives in place of what it starts with, asked at each character out
+/// of fenced code: how far to go on, or 0 for the character alone, and what to put there, if anything.
+fn rewrite(markdown: &str, replace: impl Fn(&str) -> (usize, Option<String>)) -> String {
     let mut out = String::with_capacity(markdown.len());
     let mut fence: Option<(char, usize)> = None;
     // Up to where `markdown` is in `out`, and where to look on.
@@ -152,20 +201,18 @@ pub fn with_dark_pictures(markdown: &str) -> String {
                 continue;
             }
         }
-        at += match c {
-            '`' => code_span(rest),
-            '<' => match picture_at(rest, |target| !target.is_empty()) {
-                Some((length, drawn, _)) if drawn.len() <= length => {
-                    out.push_str(&markdown[copied..at]);
-                    out.push_str(&drawn);
-                    out.extend(std::iter::repeat_n(' ', length - drawn.len()));
-                    copied = at + length;
-                    length
-                }
-                _ => 1,
-            },
-            c => c.len_utf8(),
+        let (length, with) = match c {
+            // What it escapes is text.
+            '\\' => (1 + rest[1..].chars().next().map_or(0, char::len_utf8), None),
+            _ => replace(rest),
         };
+        let length = length.max(c.len_utf8());
+        if let Some(with) = with {
+            out.push_str(&markdown[copied..at]);
+            out.push_str(&with);
+            copied = at + length;
+        }
+        at += length;
         starts_line = markdown[..at].ends_with('\n');
     }
     out.push_str(&markdown[copied..]);
@@ -952,6 +999,38 @@ mod tests {
             picture.replace("<img", &format!("{}<img", " ".repeat(LONGEST_PICTURE))),
         ] {
             assert_eq!(with_dark_pictures(&left), left);
+        }
+    }
+
+    #[test]
+    fn plain_text_is_drawn_as_it_is() {
+        for (text, drawn) in [
+            ("no `x` on Vec<T>", "no \\`x\\` on Vec\\<T\\>"),
+            (
+                "expected `A`\n   found `B`\n\nnote: *here*\n",
+                "expected \\`A\\`\\\n\u{a0}\u{a0}\u{a0}found \\`B\\`\n\nnote\\: \\*here\\*",
+            ),
+            ("a\n\n\nb", "a\n\nb"),
+        ] {
+            assert_eq!(plain_markdown(text), drawn);
+        }
+    }
+
+    #[test]
+    fn code_in_text_becomes_plain_text() {
+        for (text, drawn) in [
+            (
+                "is `a_b` *or* ``c`d``",
+                "is \\`a\\_b\\` *or* \\`\\`c\\`d\\`\\`",
+            ),
+            ("`one\nspan`", "\\`one span\\`"),
+            ("an escaped \\` and `one`", "an escaped \\` and \\`one\\`"),
+            (
+                "```rust\nlet a = `b`;\n```\n`c`",
+                "```rust\nlet a = `b`;\n```\n\\`c\\`",
+            ),
+        ] {
+            assert_eq!(with_plain_code(text), drawn);
         }
     }
 

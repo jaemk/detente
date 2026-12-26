@@ -1321,9 +1321,12 @@ impl CodeView {
         crate::peek::beside(editor.range_to_bounds(&(at..at)), editor.input_bounds())
     }
 
-    /// Closes what the mouse resting on a name shows, for a panel that opens.
+    /// Closes what the mouse resting on a name or a problem shows, for a panel that opens.
     fn close_hover(&self, cx: &mut Context<Self>) {
-        (self.editor).update(cx, |state, cx| state.clear_hover_state(cx));
+        self.editor.update(cx, |state, cx| {
+            state.clear_hover_state(cx);
+            state.clear_diagnostic_popover(cx);
+        });
     }
 
     /// The peeked definition, below the line it was peeked from: or at the editor's top while

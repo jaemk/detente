@@ -10,10 +10,13 @@ use gpui::base::input::{DiagnosticEntry, DiagnosticSeverity};
 use gpui::component::input::{OverviewRulerDecoration, OverviewRulerLane, RopeExt};
 use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, h_flex};
-use gpui::{App, Context, Hsla, Window, div, prelude::*};
+use gpui::{App, Context, Hsla, Window, div, prelude::*, rems};
 
 use super::CodeView;
 use crate::lsp::{plural, severity_color, severity_name, severity_rank};
+
+/// The most of the view the text of the problem at the cursor takes, in rems: about four lines.
+const PROBLEM_HEIGHT: f32 = 6.5;
 
 /// The server's name for one of the editor's severities.
 fn published(severity: DiagnosticSeverity) -> Option<lsp_types::DiagnosticSeverity> {
@@ -102,7 +105,7 @@ impl CodeView {
             let text = state.text().clone();
             if let Some(diagnostics) = state.diagnostics_mut() {
                 diagnostics.reset(&text);
-                diagnostics.extend(crate::lsp::joined(found));
+                diagnostics.extend(crate::lsp::for_editor(found, &text));
             }
             cx.notify();
         });
@@ -136,19 +139,17 @@ impl CodeView {
         self.decorations.problems.get_ranges(cx)
     }
 
-    /// The diagnostic under the mouse, else the most severe at the cursor.
+    /// The most severe diagnostic at the cursor.
     pub fn problem(&self, cx: &App) -> Option<DiagnosticEntry> {
         let editor = self.editor.read(cx);
-        if let Some(hovered) = editor.diagnostic_popover() {
-            return Some((*hovered).clone());
-        }
         let cursor = editor.cursor();
-        editor
-            .diagnostics()?
-            .iter()
-            .filter(|d| d.range.contains(&cursor) || d.range.end == cursor)
+        let at_cursor = (editor.diagnostics()?.iter())
+            .filter(|d| d.range.contains(&cursor) || d.range.end == cursor);
+        let mut problem = at_cursor
             .min_by_key(|d| severity_rank(published(d.severity)))
-            .cloned()
+            .cloned()?;
+        problem.diagnostic.message = crate::lsp::said(&problem);
+        Some(problem)
     }
 
     /// The shown file's errors and warnings.
@@ -163,33 +164,36 @@ impl CodeView {
         }
     }
 
-    /// The problems of the job's log shown, else those the revision's language servers published.
-    fn problems_here(&self, cx: &App) -> Result<Vec<Problem>, &'static str> {
+    /// The problems of the job's log shown, else those the revision's language servers published,
+    /// with what is wrong with one of the servers. Or why there are none.
+    fn problems_here(&self, cx: &App) -> Result<(Vec<Problem>, Option<String>), String> {
         if let Some(problems) = self.log_problems(cx) {
-            return Ok(problems);
+            return match problems.is_empty() {
+                true => Err("no problems".into()),
+                false => Ok((problems, None)),
+            };
         }
-        let root = (self.server_root(cx)).ok_or("no language server reads this revision")?;
-        crate::lsp::problems(&root, cx).ok_or("no language server is running")
+        let root = (self.server_root(cx)).ok_or(crate::lsp::NONE_READS)?;
+        let problems = crate::lsp::problems(&root, cx)?;
+        Ok((problems, crate::lsp::trouble(&root, cx)))
     }
 
     /// Lists the diagnostics the revision's language servers published in the picker, each
     /// with its severity and message (NAVIGA-10).
     pub fn show_problems(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let problems = match self.problems_here(cx) {
-            Ok(problems) => problems,
+        let (problems, trouble) = match self.problems_here(cx) {
+            Ok(found) => found,
             Err(why) => {
-                self.status = why.into();
+                self.status = why;
                 cx.notify();
                 return;
             }
         };
-        if problems.is_empty() {
-            self.status = "no problems".into();
-            cx.notify();
-            return;
-        }
         let labels: Vec<String> = problems.iter().map(crate::lsp::problem_label).collect();
-        let title = crate::lsp::problem_counts(&problems);
+        let mut title = crate::lsp::problem_counts(&problems);
+        if let Some(trouble) = trouble {
+            title += &format!(" ({trouble})");
+        }
         self.close_find();
         self.found_query.clear();
         let severities = problems.iter().map(|p| p.severity).collect();
@@ -207,9 +211,9 @@ impl CodeView {
     /// what else they published.
     pub fn step_problem(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let problems = match self.problems_here(cx) {
-            Ok(problems) => problems,
+            Ok((problems, _)) => problems,
             Err(why) => {
-                self.status = why.into();
+                self.status = why;
                 cx.notify();
                 return;
             }
@@ -217,8 +221,6 @@ impl CodeView {
         let here = self.here(cx);
         let places: Vec<&Location> = worst(&problems).iter().map(|p| &p.location).collect();
         let Some(to) = step(&places, &here, forward) else {
-            self.status = "no problems".into();
-            cx.notify();
             return;
         };
         let (at, of, to) = (to + 1, places.len(), places[to].clone());
@@ -236,7 +238,8 @@ impl CodeView {
         cx.notify();
     }
 
-    /// The problem under the mouse or at the cursor, over the status bar.
+    /// The problem at the cursor, over the status bar. A long one scrolls. The one under the mouse is
+    /// in a box of the editor's, and not here, where it would move the text as the mouse does.
     pub(super) fn problem_line(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let problem = self.problem(cx)?;
         let severity = published(problem.severity);
@@ -249,6 +252,11 @@ impl CodeView {
             .collect::<Vec<_>>()
             .join("\n");
         let line = h_flex()
+            .id("problem-line")
+            .debug_selector(|| "problem-line".into())
+            .flex_none()
+            .max_h(rems(PROBLEM_HEIGHT))
+            .overflow_y_scroll()
             .px_2()
             .py_1()
             .gap_2()
