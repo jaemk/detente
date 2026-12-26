@@ -128,8 +128,11 @@ impl Repo {
         let head = (pull.head()).ok_or("the repository the branch is from was deleted")?;
         let (_, to) = self.remote_of(&head)?;
         let spec = format!("refs/heads/{branch}:refs/heads/{}", pull.head_ref);
+        let at = self.commit_hash(&format!("refs/heads/{branch}"));
         self.push(&to, &spec, branch, false)?;
-        self.pushed(branch);
+        if let Ok(at) = at {
+            self.pushed(branch, &at);
+        }
         Ok(())
     }
 

@@ -1,9 +1,9 @@
 //! Fetching, pulling, and pushing the shown repository's branch (GITOPS-3), from the Git menu
 //! and the counts in the file tree's header.
 
-use detente_core::git::{Head, Repo};
+use detente_core::git::Repo;
 use detente_core::operation::Started;
-use detente_core::remotes::{Join, Kept, Push, Pushed};
+use detente_core::remotes::{From, Join, Kept, Push, Pushed};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::{Disableable as _, Sizable as _};
@@ -15,8 +15,12 @@ use crate::workspace::Workspace;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sync {
     Fetch,
+    /// From another remote than the branch's.
+    FetchFrom(String),
     /// With how to join what both have, when that was asked.
     Pull(Option<Join>),
+    /// From the branch of its name at a remote, which is its upstream from then on.
+    PullFrom(String),
     /// [`Sync::Pull`] with the changes in its way set aside, and put back after it.
     StashAndPull(Option<Join>),
     Push(Push),
@@ -33,8 +37,8 @@ impl Sync {
     /// What is said while it lasts.
     fn label(&self) -> &'static str {
         match self {
-            Sync::Fetch => "Fetching...",
-            Sync::Pull(_) | Sync::StashAndPull(_) => "Pulling...",
+            Sync::Fetch | Sync::FetchFrom(_) => "Fetching...",
+            Sync::Pull(_) | Sync::PullFrom(_) | Sync::StashAndPull(_) => "Pulling...",
             Sync::Push(_) => "Pushing...",
         }
     }
@@ -42,7 +46,14 @@ impl Sync {
     fn run(self, repo: &Repo) -> Result<Synced, String> {
         match self {
             Sync::Fetch => repo.fetch().map(Started::Done).map(Synced::Started),
+            Sync::FetchFrom(remote) => (repo.fetch_from(&remote))
+                .map(Started::Done)
+                .map(Synced::Started),
             Sync::Pull(join) => repo.pull(join).map(Synced::Started),
+            Sync::PullFrom(remote) => {
+                repo.follow(&remote)?;
+                repo.pull(None).map(Synced::Started)
+            }
             Sync::StashAndPull(join) => repo
                 .with_changes_aside("pull", |repo| repo.pull(join))
                 .map(Synced::Started),
@@ -151,7 +162,7 @@ impl Workspace {
         let shown = repo.clone();
         let join = match what {
             Sync::Pull(join) | Sync::StashAndPull(join) => join,
-            Sync::Fetch | Sync::Push(_) => None,
+            _ => None,
         };
         let done = crate::busy::transfer(what.label(), cx, async move { what.run(&repo) });
         cx.spawn_in(window, async move |this, cx| {
@@ -212,29 +223,54 @@ impl Workspace {
                 let answers = vec![("Push as New Branch", Sync::Push(Push::New))];
                 ask_sync(&title, &detail, answers, repo, window, cx)
             }
-            Pushed::Refused { branch, to, has } => {
-                let (title, detail, answer) = match has {
-                    Kept::More => (
+            Pushed::Refused {
+                branch,
+                to,
+                has,
+                from,
+            } => {
+                let force = "Git > Push with Force... replaces them.";
+                let more = format!("It has commits {branch} does not.");
+                let fetch = match &from {
+                    From::Upstream => Sync::Fetch,
+                    From::New(remote) | From::Other(remote) => Sync::FetchFrom(remote.clone()),
+                };
+                let (title, detail, answer) = match (has, from) {
+                    (Kept::More, From::Upstream) => (
                         format!("Pull from {to} first?"),
-                        format!(
-                            "It has commits {branch} does not. Pull brings them here, to push \
-                             again after that. Git > Push with Force... replaces them."
-                        ),
+                        format!("{more} Pull brings them here, to push again after that. {force}"),
                         ("Pull", Sync::Pull(None)),
                     ),
-                    Kept::Older => (
+                    (Kept::More, From::New(remote)) => (
+                        format!("Pull from {to} first?"),
+                        format!(
+                            "{more} Pull makes it the upstream of {branch} and brings them here, \
+                             to push again after that. {force}"
+                        ),
+                        ("Pull", Sync::PullFrom(remote)),
+                    ),
+                    // Its upstream, which a pull is from, is another branch.
+                    (Kept::More, From::Other(_)) => (
+                        format!("Fetch from {to} first?"),
+                        format!(
+                            "{more} Fetch them, and merge {to} (Git > Merge...) to push again \
+                             after that. {force}"
+                        ),
+                        ("Fetch", fetch),
+                    ),
+                    (Kept::Older, _) => (
                         format!("Replace what {to} has?"),
                         format!(
                             "It has commits {branch} had before it was amended, rebased, or reset."
                         ),
                         ("Push with Force", Sync::Push(Push::Force)),
                     ),
-                    Kept::Unseen => (
+                    (Kept::Unseen, _) => (
                         format!("Fetch from {to} first?"),
                         "It has commits that were not seen here, which would be lost. Fetch them, \
                          and look at them before you replace them."
                             .to_owned(),
-                        ("Fetch", Sync::Fetch),
+                        ("Fetch", fetch),
                     ),
                 };
                 self.read_marks_now(cx);
@@ -249,7 +285,7 @@ impl Workspace {
                 let count = commits(gone.len());
                 let title = format!("Replace {count} of {to}?");
                 let mut detail =
-                    format!("{branch} never had these, which are gone from {to} then:");
+                    format!("{branch} does not have these, which are gone from {to} then:");
                 for commit in gone.iter().take(TITLES) {
                     let (name, author) = (&commit.name, &commit.author);
                     detail += &format!("\n{name} {} (by {author})", commit.subject);
@@ -273,25 +309,22 @@ impl Workspace {
 
     fn ask_force_of(&mut self, repo: Repo, window: &mut Window, cx: &mut Context<Self>) {
         let label = "Reading the branch...";
-        self.with_repo(repo, label, window, cx, Repo::head, ask_force);
+        self.with_repo(repo, label, window, cx, Repo::pushes_to, ask_force);
     }
 }
 
 fn ask_force(
-    this: &mut Workspace,
-    head: Head,
+    _: &mut Workspace,
+    (branch, to): (String, String),
     repo: Repo,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
-    let Some(branch) = head.branch else {
-        return this.tell_failed("could not push: no branch is checked out", cx);
-    };
     let name = crate::conflicts::repo_name(&repo);
     let detail = format!(
-        "It replaces the remote's branch with {branch} of {name}. Commits there that {branch} does \
-         not have are gone then. You are asked first about those of others, and it is refused when \
-         there are some you have not fetched."
+        "It replaces {to} with {branch} of {name}. Commits there that {branch} does not have are \
+         gone then. You are asked first about those of others, and it is refused when there are some \
+         you have not fetched."
     );
     let title = format!("Push {branch} with force?");
     let answers = vec![("Push with Force", Sync::Push(Push::Force))];

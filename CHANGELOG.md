@@ -364,7 +364,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   for either. It said what to configure.
 - A push that is refused for commits the branch does not have offers the pull, the push with force, or the
   fetch that it needs.
-- A push with force that would take commits of others from the remote's branch names their authors.
+- A push with force that would take commits of others from the remote's branch names their authors, also those
+  you had and dropped in a rebase.
+- A push that goes elsewhere than the branch's upstream (`pushRemote`, `remote.pushDefault`) names that branch in
+  what it asks, and offers to fetch from it.
 - What the window and a diff have to say is over the foot of the panes, which no longer move as it comes and
   goes.
 - A commit being made says so in its box, with Cancel there.
