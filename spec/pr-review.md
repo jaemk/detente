@@ -520,7 +520,8 @@ in every pull request and after a restart (`layout::toggle_fold`). The comments 
 timeline, and an issue's comments, are laid out and drawn only while in view once their height is
 known, so a long conversation takes no longer to draw than a short one (`in_view::in_view`). Checks are
 listed failed first, then those cancelled or unfinished, then the rest, and lead with an icon for their
-state; the checks are cancelled where GitHub counts them as failed though none did. States and thread states are chips; reviewers, thread authors, comments, and reviews
+state. Those skipped are last, left out until Show N skipped is clicked when there are more than 2, and the
+heading counts them all by state, folded too. The checks are cancelled where GitHub counts them as failed though none did. States and thread states are chips; reviewers, thread authors, comments, and reviews
 lead with the author's avatar, and other timeline events with an icon for their kind, and when
 it was on the right. Labels one account added or removed one after the other are in one row, in
 their colors, and so are the reviews it requested, the people it assigned, and its force-pushes,
