@@ -1,5 +1,6 @@
-//! Going from one pull request that asks for the user's review to the next (REVIEW-1): through
-//! those of the For You tab while it shows, else those of the listed repository.
+//! Going from one pull request that asks for the user's review to the next, then to those pushed to
+//! since their review (REVIEW-1): through those of the For You tab while it shows, else those of the
+//! listed repository.
 
 use super::*;
 use crate::diff::ReviewSent;
@@ -7,15 +8,38 @@ use crate::diff::ReviewSent;
 /// How often a list being read is looked at, to go on once it is here.
 const LISTED: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// A pull request that asks for the user's review.
+/// A pull request to review.
 struct Asking {
     pull: Numbered,
     title: String,
     branches: Option<github::Branches>,
-    row: Listed,
+    /// Whether it asks for no review, but was pushed to since the user's.
+    pushed: bool,
+    /// Of any repository, as For You lists it; none for the listed repository's.
+    item: Option<Item>,
 }
 
 impl Asking {
+    fn across((repository, item): &(Repository, Item), pushed: bool) -> Asking {
+        Asking {
+            pull: (repository.clone(), item.number),
+            title: item.title.clone(),
+            branches: item.branches.clone(),
+            pushed,
+            item: Some(item.clone()),
+        }
+    }
+
+    fn listed(repository: &Repository, listed: &PullSummary, pushed: bool) -> Asking {
+        Asking {
+            pull: (repository.clone(), listed.number),
+            title: listed.title.clone(),
+            branches: listed.branches.clone(),
+            pushed,
+            item: None,
+        }
+    }
+
     /// Whether it is stacked on the one of `branches`, of `repository`.
     fn on(&self, repository: &Repository, branches: Option<&github::Branches>) -> bool {
         let both = self.branches.as_ref().zip(branches);
@@ -28,62 +52,115 @@ impl Asking {
 pub struct NextUp {
     pub number: u64,
     pub title: String,
-    /// How many ask for review, with it.
+    /// How many ask for review.
     pub left: usize,
+    /// How many ask for none, but were pushed to since the user's.
+    pub pushed: usize,
+}
+
+impl NextUp {
+    /// Which it is, and how many there are: `#7 Fix it (2 ask for your review)`.
+    pub fn text(&self) -> String {
+        let asking = match (self.left, self.pushed) {
+            (0, _) => None,
+            (1, 0) => Some("the last that asks for your review".to_owned()),
+            (1, _) => Some("1 asks for your review".to_owned()),
+            (left, _) => Some(format!("{left} ask for your review")),
+        };
+        let pushed = (self.pushed > 0).then(|| match self.left {
+            0 => format!("{} pushed since your review", self.pushed),
+            _ => format!("{} pushed since it", self.pushed),
+        });
+        let more: Vec<String> = asking.into_iter().chain(pushed).collect();
+        format!("#{} {} ({})", self.number, self.title, more.join(", "))
+    }
+}
+
+/// `listed` in its order but for those of a stack, the lowest of which is first: what is on it is
+/// read more easily after it.
+fn lowest_first(listed: Vec<Asking>) -> impl Iterator<Item = Asking> {
+    let on = |at: usize| {
+        let of: &Asking = &listed[at];
+        (listed.iter()).position(|a| of.on(&a.pull.0, a.branches.as_ref()))
+    };
+    let order = github::stack_order(listed.len(), on, false);
+    let mut listed: Vec<Option<Asking>> = listed.into_iter().map(Some).collect();
+    order.into_iter().filter_map(move |at| listed[at].take())
+}
+
+impl ForYou {
+    /// The pull requests that ask for the user's review, and those they reviewed, while it lists
+    /// either.
+    fn reviews(&self) -> Option<[&Vec<(Repository, Item)>; 2]> {
+        match self.concern {
+            Concern::Review => Some([&self.requests, &self.beside]),
+            Concern::Reviewed => Some([&self.beside, &self.requests]),
+            _ => None,
+        }
+    }
+
+    /// Takes pull request `sent`, whose review was just sent, out of those that ask for one, and
+    /// its mark off that it was pushed to since.
+    fn review_sent(&mut self, sent: &Numbered) {
+        let is = |(repository, item): &(Repository, Item)| {
+            item.number == sent.1 && repository.same(&sent.0)
+        };
+        let listed = self.requests.len();
+        let (requested, reviewed) = match self.concern {
+            Concern::Review => (&mut self.requests, &mut self.beside),
+            Concern::Reviewed => (&mut self.beside, &mut self.requests),
+            _ => return,
+        };
+        requested.retain(|request| !is(request));
+        for (_, item) in reviewed.iter_mut().filter(|request| is(request)) {
+            item.pushed = false;
+        }
+        self.total -= (listed - self.requests.len()) as u64;
+    }
 }
 
 impl PullList {
-    /// Whether the For You tab shows, listing what asks for the user's review.
-    fn lists_requests(&self) -> bool {
-        self.tab == ListTab::ForYou && !self.inbox.shown && self.for_you.concern == Concern::Review
+    /// What the For You tab lists to review, while it shows that.
+    fn requests(&self) -> Option<[&Vec<(Repository, Item)>; 2]> {
+        let shows = self.tab == ListTab::ForYou && !self.inbox.shown;
+        self.for_you.reviews().filter(|_| shows)
     }
 
-    /// The pull requests asking for the user's review, in the list's order but for those of a
-    /// stack, the lowest of which is first: what is on it is read more easily after it.
+    /// The pull requests asking for the user's review, then those pushed to since their review.
     fn asking(&self) -> Vec<Asking> {
-        let listed = self.asking_as_listed();
-        let on = |at: usize| {
-            let of: &Asking = &listed[at];
-            (listed.iter()).position(|a| of.on(&a.pull.0, a.branches.as_ref()))
+        let [requested, pushed]: [Vec<Asking>; 2] = match (self.requests(), &self.repository) {
+            (Some([requested, reviewed]), _) => {
+                let pushed = reviewed.iter().filter(|(_, item)| item.pushed);
+                [
+                    requested.iter().map(|r| Asking::across(r, false)).collect(),
+                    pushed.map(|r| Asking::across(r, true)).collect(),
+                ]
+            }
+            (None, Some(repository)) => {
+                let listed = |pulls: &[PullSummary], pushed: bool| {
+                    let pulls = pulls.iter();
+                    pulls
+                        .map(|p| Asking::listed(repository, p, pushed))
+                        .collect()
+                };
+                [
+                    listed(&self.lists.review_requested, false),
+                    listed(&self.lists.pushed, true),
+                ]
+            }
+            (None, None) => return Vec::new(),
         };
-        let order = github::stack_order(listed.len(), on, false);
-        let mut listed: Vec<Option<Asking>> = listed.into_iter().map(Some).collect();
-        order
-            .into_iter()
-            .filter_map(|at| listed[at].take())
-            .collect()
-    }
-
-    fn asking_as_listed(&self) -> Vec<Asking> {
-        if self.lists_requests() {
-            let requests = self.for_you.requests.iter().enumerate();
-            return requests
-                .map(|(at, (repository, item))| Asking {
-                    pull: (repository.clone(), item.number),
-                    title: item.title.clone(),
-                    branches: item.branches.clone(),
-                    row: Listed::Request(at),
-                })
-                .collect();
-        }
-        let Some(repository) = &self.repository else {
-            return Vec::new();
-        };
-        (self.lists.review_requested.iter())
-            .map(|listed| Asking {
-                pull: (repository.clone(), listed.number),
-                title: listed.title.clone(),
-                branches: listed.branches.clone(),
-                row: Listed::Pull(listed.number),
-            })
+        lowest_first(requested)
+            .chain(lowest_first(pushed))
             .collect()
     }
 
     /// Whether what would list them is being read, and nothing is known of it yet.
     fn asking_unread(&self) -> bool {
-        match self.lists_requests() {
-            true => self.for_you.loading && self.for_you.requests.is_empty(),
-            false => self.loading && self.lists.review_requested.is_empty(),
+        let lists = &self.lists;
+        match self.requests() {
+            Some(known) => self.for_you.loading && known.iter().all(|pulls| pulls.is_empty()),
+            None => self.loading && lists.review_requested.is_empty() && lists.pushed.is_empty(),
         }
     }
 }
@@ -93,7 +170,7 @@ fn same(a: &Numbered, b: &Numbered) -> bool {
 }
 
 impl Workspace {
-    /// The pull requests asking for the user's review but `shown`, from the one after it, around
+    /// The pull requests to review ([`PullList::asking`]) but `shown`, from the one after it, around
     /// the list's end. One reviewed is no longer listed: from where it was.
     fn asking_after(&self, shown: Option<&Numbered>) -> Vec<Asking> {
         let Some(list) = &self.pull_list else {
@@ -117,8 +194,8 @@ impl Workspace {
         asking
     }
 
-    /// Opens the next pull request that asks for the user's review, listing them first when they
-    /// are not.
+    /// Opens the next pull request that asks for the user's review or was pushed to since it,
+    /// listing them first when they are not.
     pub fn next_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pull_list.is_none()
             && let Err(error) = self.list_pulls(cx)
@@ -157,17 +234,18 @@ impl Workspace {
             }
             return;
         };
-        match next.row {
-            Listed::Request(at) => self.open_request(at, window, cx),
-            _ => {
-                let result = self.open_listed(next.pull.1, window, cx);
+        let (repository, number) = next.pull;
+        match next.item {
+            Some(item) => self.open_across(repository, item, window, cx),
+            None => {
+                let result = self.open_listed(number, window, cx);
                 self.list_failed(result, cx);
             }
         }
     }
 
-    /// Takes the pull request of `diff`, whose review was just sent, out of those asking for one,
-    /// and has the view offer the next.
+    /// Takes the pull request of `diff`, whose review was just sent, out of those to review, and
+    /// has the view offer the next.
     pub(crate) fn review_sent(
         &mut self,
         diff: &Entity<crate::diff::DiffView>,
@@ -184,22 +262,20 @@ impl Workspace {
             return;
         };
         list.reviewed = (at, asking.swap_remove(at).branches);
-        if list.for_you.concern == Concern::Review {
-            let requests = &mut list.for_you.requests;
-            let requested = requests.len();
-            requests.retain(|(repository, item)| !same(&(repository.clone(), item.number), &shown));
-            list.for_you.total -= (requested - requests.len()) as u64;
-        }
+        list.for_you.review_sent(&shown);
         if (list.repository.as_ref()).is_some_and(|listed| listed.same(&shown.0)) {
             let mut lists = list.lists.clone();
             lists.review_requested.retain(|p| p.number != shown.1);
+            lists.pushed.retain(|p| p.number != shown.1);
             list.take(lists);
         }
         let asking = self.asking_after(Some(&shown));
+        let pushed = asking.iter().filter(|a| a.pushed).count();
         let next = asking.first().map(|next| NextUp {
             number: next.pull.1,
             title: next.title.clone(),
-            left: asking.len(),
+            left: asking.len() - pushed,
+            pushed,
         });
         diff.update(cx, |diff, cx| {
             diff.pr.next_review = next;

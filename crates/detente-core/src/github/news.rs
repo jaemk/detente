@@ -126,14 +126,14 @@ impl Client {
         )?;
         let viewer = data["viewer"]["login"].as_str().unwrap_or_default();
         let mut news = Vec::new();
-        for node in found(&json!({ "search": data["asking"] })) {
+        for node in found(&data["asking"]) {
             let mut asked = self.news_of(node, What::Asked)?;
             asked.id = format!("{}#{}", asked.repository, asked.number);
             asked.who = timeline::handle(&node["author"]);
             news.push(asked);
         }
         for list in ["in", "reviewed"] {
-            for node in found(&json!({ "search": data[list] })) {
+            for node in found(&data[list]) {
                 for thread in nodes(&node["reviewThreads"]) {
                     news.extend(self.replies(node, thread, since, viewer)?);
                 }

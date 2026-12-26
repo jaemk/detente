@@ -2397,9 +2397,18 @@ fn review_requests_of_every_repository_open_from_a_known_folder(cx: &mut TestApp
         cx.set_global(GitHub(Arc::new(move |_: &str| {
             let (record, requests) = (record.clone(), requests.clone());
             Ok(Client::new(Box::new(move |body: Value| {
-                if let Some(q) = body["variables"]["q"].as_str() {
+                if let Some(q) = body["variables"]["q0"].as_str() {
                     record.lock().unwrap().push(q.to_owned());
-                    return Ok(json!({"data": {"search": {"issueCount": 2, "nodes": requests}}}));
+                    let mut found = requests.clone();
+                    // Of those reviewed, the second was pushed to since.
+                    if q.contains("reviewed-by") {
+                        for (pull, commit) in found.iter_mut().zip(["h1", "h0"]) {
+                            pull["headRefOid"] = json!("h1");
+                            pull["viewerLatestReview"] =
+                                json!({"state": "APPROVED", "commit": {"oid": commit}});
+                        }
+                    }
+                    return Ok(json!({"data": {"s0": {"issueCount": 2, "nodes": found}}}));
                 }
                 if body["variables"]["requested"].is_string() {
                     return Ok(
@@ -2444,20 +2453,32 @@ fn review_requests_of_every_repository_open_from_a_known_folder(cx: &mut TestApp
         ["is:pr is:open review-requested:@me archived:false sort:updated-desc"]
     );
 
-    // Those assigned to the viewer, or mentioning them, list there too.
-    for (button, qualifier) in [
-        ("concern-opened", "author"),
-        ("concern-assigned", "assignee"),
-        ("concern-mentioned", "mentions"),
-        ("concern-review", "review-requested"),
+    // Those assigned to the viewer, or mentioning them, list there too, and those they reviewed.
+    let reviewed = "reviewed-by:@me -author:@me -review-requested:@me";
+    for (button, qualifiers, first) in [
+        ("concern-opened", "author:@me", "#3 Fix tool"),
+        ("concern-reviewed", reviewed, "#4 Fix else"),
+        ("concern-assigned", "assignee:@me", "#3 Fix tool"),
+        ("concern-mentioned", "mentions:@me", "#3 Fix tool"),
+        ("concern-review", "review-requested:@me", "#3 Fix tool"),
     ] {
         let button = vcx.debug_bounds(button).expect("the button");
         vcx.simulate_click(button.center(), gpui::Modifiers::none());
         vcx.run_until_parked();
         let last = searched.lock().unwrap().last().cloned();
-        let query = format!("is:pr is:open {qualifier}:@me archived:false sort:updated-desc");
+        let query = format!("is:pr is:open {qualifiers} archived:false sort:updated-desc");
         assert_eq!(last, Some(query));
         assert!(rows(vcx) == (ListTab::ForYou, both.clone(), 2));
+        // Those pushed to since the review come first, and say so.
+        let pushed = ["pushed-3", "pushed-4"].map(|chip| vcx.debug_bounds(chip).is_some());
+        assert_eq!(pushed, [false, qualifiers == reviewed]);
+        let at_first = vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.list_move(1, window, cx);
+                ws.pull_list.as_ref().unwrap().row_at_keys()
+            })
+        });
+        assert_eq!(at_first.as_deref(), Some(first));
     }
 
     // With no folder of its repository, it says so and offers its page.
@@ -3026,11 +3047,10 @@ fn stacked_pull_requests_are_joined_in_the_lists(cx: &mut TestAppContext) {
         cx.set_global(GitHub(Arc::new(move |_: &str| {
             let pulls = pulls.clone();
             Ok(Client::new(Box::new(move |body: Value| {
-                Ok(match body["variables"]["q"].is_string() {
-                    true => json!({"data": {"search": {"issueCount": 4, "nodes": pulls}}}),
-                    false => {
-                        json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": pulls}}})
-                    }
+                let found = json!({"issueCount": 4, "nodes": pulls});
+                Ok(match body["variables"]["requested"].is_string() {
+                    true => json!({"data": {"mine": found}}),
+                    false => json!({"data": {"search": found, "s0": found}}),
                 })
             })))
         })));

@@ -1599,14 +1599,9 @@ impl DiffView {
                     window.dispatch_action(Box::new(crate::NextReview), cx);
                 })
                 .into_any_element();
-            let more = match next.left {
-                1 => "the last that asks for your review".to_owned(),
-                left => format!("{left} ask for your review"),
-            };
-            let text = format!("#{} {} ({more})", next.number, next.title);
             message(
                 "dismiss-next-review",
-                text.into(),
+                next.text().into(),
                 Some(button),
                 muted,
                 |this| {

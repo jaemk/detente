@@ -402,7 +402,7 @@ pub fn size_text(bytes: u64) -> String {
 }
 
 /// A short label in a rounded fill of `color`, e.g. a revision or a state.
-pub fn chip(text: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
+pub fn chip(text: impl Into<SharedString>, color: Hsla) -> gpui::Div {
     div()
         .flex_none()
         .px(px(6.))

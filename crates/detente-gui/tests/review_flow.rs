@@ -627,7 +627,8 @@ fn many_files_are_marked_viewed_and_threads_resolved_at_once(cx: &mut TestAppCon
     );
 }
 
-/// A window of a repository in `dir` where `requested` ask for review, not listed yet.
+/// A window of a repository in `dir` where `requested` ask for review, but for those reviewed
+/// ([`pushed_to`]), not listed yet.
 fn asked_for_reviews<'a>(
     cx: &'a mut TestAppContext,
     d: &Path,
@@ -639,13 +640,16 @@ fn asked_for_reviews<'a>(
     let origin = "https://github.com/o/n.git";
     git(d, &["remote", "add", "origin", origin]);
     let head = pull.head_oid.clone();
+    let (reviewed, requested): (Vec<Value>, Vec<Value>) =
+        (requested.into_iter()).partition(|pull| pull["viewerLatestReview"].is_object());
     github(cx, move |query, vars| {
         if query.contains("mutation") {
             return None;
         }
         let Some(number) = vars["number"].as_u64() else {
             return Some(json!({"data": {
-                "requested": {"nodes": requested}, "mine": {"nodes": []},
+                "requested": {"nodes": requested}, "reviewed": {"nodes": reviewed},
+                "mine": {"nodes": []},
             }}));
         };
         Some(json!({"data": {"repository": {"pullRequest": {
@@ -678,6 +682,14 @@ fn asked_for_reviews<'a>(
 fn asking(n: u64, head: &str, base: &str) -> Value {
     json!({"number": n, "title": format!("T{n}"), "url": "u", "isDraft": false,
         "updatedAt": "t", "author": {"login": "them"}, "baseRefName": base, "headRefName": head})
+}
+
+/// Pull request `n`, reviewed and pushed to since.
+fn pushed_to(n: u64) -> Value {
+    let mut pull = asking(n, &format!("b{n}"), "main");
+    pull["headRefOid"] = json!("h1");
+    pull["viewerLatestReview"] = json!({"state": "APPROVED", "commit": {"oid": "h0"}});
+    pull
 }
 
 /// Goes to the next pull request asking for review, giving the one shown then, and the notice.
@@ -823,6 +835,35 @@ fn the_next_pull_request_asking_for_review_opens_until_none_does(cx: &mut TestAp
     assert_eq!(approve(&ws, vcx), None);
     let none = "no other pull request asks for your review";
     assert_eq!(next_asking(&ws, vcx), (1, none.into()));
+}
+
+#[gpui::test]
+fn the_next_review_goes_on_into_those_pushed_to_since_the_last(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let requested = vec![pushed_to(7), asking(1, "b1", "main"), pushed_to(8)];
+    let (ws, vcx) = asked_for_reviews(cx, dir.path(), requested);
+    let mut passed = || next_asking(&ws, vcx).0;
+    assert_eq!([passed(), passed(), passed(), passed()], [1, 7, 8, 1]);
+
+    let offered = |vcx: &mut VisualTestContext| {
+        approve(&ws, vcx);
+        vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            let diff = ws.active_view().unwrap().diff().unwrap().read(cx);
+            diff.pr.next_review.as_ref().map(|next| next.text())
+        })
+    };
+    let next = offered(vcx);
+    assert_eq!(next.as_deref(), Some("#7 T7 (2 pushed since your review)"));
+    assert_eq!(next_asking(&ws, vcx).0, 7);
+    let next = offered(vcx);
+    assert_eq!(
+        next.as_deref(),
+        Some("#8 T8 (1 pushed since your review)"),
+        "one reviewed again is out of it"
+    );
+    assert_eq!(next_asking(&ws, vcx).0, 8);
+    assert_eq!(offered(vcx), None);
 }
 
 #[gpui::test]
