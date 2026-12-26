@@ -353,11 +353,16 @@ impl Repo {
     }
 
     /// Makes the changes of stash `oid` in the work tree again, and with `drop` then drops it.
+    /// git applies none while files are unmerged.
     pub fn apply_stash(&self, oid: &str, drop: bool) -> Result<Applied, String> {
+        let failed = |why: &str| Err(format!("could not apply the stash: {why}"));
+        if self.has_unmerged() {
+            return failed("there are conflicts to resolve first");
+        }
         if let Err(error) = self.git(&["stash", "apply", "--quiet", oid]) {
-            return match self.unmerged().is_ok_and(|files| !files.is_empty()) {
+            return match self.has_unmerged() {
                 true => Ok(Applied::Conflicts),
-                false => Err(format!("could not apply the stash: {}", plain(error))),
+                false => failed(&plain(error)),
             };
         }
         if drop {
@@ -582,6 +587,23 @@ mod tests {
         assert!(d.join("new").exists());
         repo.drop_stash(&all[0].oid).unwrap();
         assert_eq!(repo.stashes().unwrap(), []);
+    }
+
+    #[test]
+    fn no_stash_is_applied_over_conflicts() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        for text in ["first\n", "second\n"] {
+            std::fs::write(d.join("a"), text).unwrap();
+            repo.stash("").unwrap();
+        }
+        std::fs::write(d.join("a"), "committed\n").unwrap();
+        git(d, &["commit", "-qam", "committed"]);
+        let all = repo.stashes().unwrap();
+        assert_eq!(repo.apply_stash(&all[0].oid, true), Ok(Applied::Conflicts));
+        let refused = "could not apply the stash: there are conflicts to resolve first";
+        assert_eq!(repo.apply_stash(&all[1].oid, true), Err(refused.into()));
+        assert_eq!(repo.stashes().unwrap().len(), 2, "both are kept");
     }
 
     #[test]

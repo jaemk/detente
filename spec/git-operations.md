@@ -147,7 +147,8 @@ place of the graph, oldest first. Commits with a merge among them are refused.
   at a commit. Those move along only with `rebase.updateRefs`.
 - Rebase starts it, off the UI thread. git is given the list as its todo (`GIT_SEQUENCE_EDITOR`
   copies it), with each new message in a file of `.git/detente/rebase/`, read by an `exec` after
-  the commit's `pick`, which does nothing when that commit was skipped at a conflict.
+  the commit's `pick`, which does nothing when that commit was skipped at a conflict. When the pick
+  conflicts, Continue (GITOPS-6) shows the message in that file and writes the edited one to it.
 - It is refused when the branch moved since the commits were listed. When it stops for conflicts
   the conflict view opens. When it fails otherwise, e.g. a hook refuses a message, the branch is as
   it was, and the edited list stays with the error over it. The notice of one that is done says the
@@ -203,8 +204,8 @@ Built (`detente_core::branches`): StashChanges (Git menu) asks for a message, wh
 and stashes staged and unstaged changes and untracked files. ListStashes lists the stashes, newest
 first. For the one chosen, a second list offers to show what it changes in a diff tab (without its
 untracked files), apply it and drop it, apply it and keep it, or drop it. One that conflicts is
-kept, and the conflict view opens. A stash is known by its commit, so one made or dropped meanwhile
-does not change which is meant.
+kept, and the conflict view opens. None is applied while files are unmerged. A stash is known by its
+commit, so one made or dropped meanwhile does not change which is meant.
 
 ## GITOPS-8 History
 

@@ -322,6 +322,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Amend started from a message with what git says of the last commit's signature in it, with git's
   `log.showSignature` on.
 - `get_review` left out the pending review's comments on removed lines, and all but the first reply in a thread.
+- Applying a stash while files have conflicts, when git applies nothing, showed those conflicts as if they were
+  the stash's. It is refused, saying so.
+- Continue and Mark resolved in the conflict view held up the window while git staged the files, longer the more
+  files there were.
+- When a commit reworded in an interactive rebase conflicted, Continue showed its old message, and what was typed
+  there was replaced by the message chosen before the rebase. That one is shown, and what is typed is committed.
 
 ## [0.16.0] - 2026-12-24
 

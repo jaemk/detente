@@ -683,7 +683,7 @@ fn choices_wait_for_the_whole_result_s_edit(cx: &mut TestAppContext) {
         v.undo();
         assert_eq!(v.status, refused);
         v.status.clear();
-        v.mark_resolved();
+        v.mark_resolved(cx);
         assert_eq!(v.status, refused);
         let taken = v.take(Path::new("one"), 1, Some(Take::Ours), None, cx);
         assert!(taken.is_err_and(|e| e.contains("the user is editing")));
@@ -2105,6 +2105,44 @@ fn marking_a_file_goes_on_to_the_next_with_conflicts(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn files_are_staged_off_the_ui_thread(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    let read = |name: &str| std::fs::read_to_string(d.join(name)).unwrap();
+    let staged = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| (v.staged.clone(), v.busy));
+    cx.simulate_keystrokes("alt-left alt-left");
+
+    view.update(cx, |v, cx| {
+        v.select_file(0);
+        v.mark_resolved(cx);
+        assert_eq!((v.busy, v.status.as_str()), (true, "staging f..."));
+        assert!(v.staged.is_empty() && read("f").contains("<<<<<<< "));
+        // A choice made before it is done is still to be staged.
+        v.select_region(0);
+        v.set(State::Chosen(Choice::Theirs));
+    });
+    cx.run_until_parked();
+    assert_eq!(read("f"), "main\n");
+    assert_eq!(staged(cx), ([].into(), false));
+    // What was written is no edit by hand.
+    view.update(cx, |v, _| v.select_file(0));
+    cx.dispatch_action(MarkResolved);
+    assert_eq!(read("f"), "topic\n");
+    assert_eq!(staged(cx), ([0].into(), false));
+
+    view.update(cx, |v, cx| {
+        v.step(conflicts::Step::Continue, cx);
+        assert_eq!((v.busy, v.status.as_str()), (true, "staging g..."));
+    });
+    cx.run_until_parked();
+    assert_eq!(status(&view, cx), "merge finished");
+    assert_eq!(git(d, &["show", "HEAD:f", "HEAD:g"]), "topic\nmain\n");
+}
+
+#[gpui::test]
 fn merge_aborts_after_asking(cx: &mut TestAppContext) {
     let dir = two_conflicting_commits();
     let d = dir.path();
@@ -2430,6 +2468,41 @@ fn agents_mark_files_resolved_and_end_the_operation(cx: &mut TestAppContext) {
     };
     assert_eq!(status, "merge aborted");
     assert_eq!(git(d, &["log", "-1", "--format=%s"]).trim(), "ours");
+}
+
+#[gpui::test]
+fn agents_are_told_of_a_file_edited_by_hand(cx: &mut TestAppContext) {
+    use detente_core::command::{Command as Cmd, OperationStep, Outcome, Take};
+
+    cx.update(detente_gui::init);
+    let dir = edited_conflict();
+    let d = dir.path();
+    let repo = || d.to_path_buf();
+    let resolve = Cmd::ResolveConflict {
+        repo: repo(),
+        path: "file".into(),
+        conflict: 0,
+        take: Some(Take::Ours),
+        text: None,
+    };
+    run(cx, resolve).unwrap();
+    let mark = || Cmd::MarkResolved {
+        repo: repo(),
+        path: "file".into(),
+    };
+    let go_on = Cmd::StepOperation {
+        repo: repo(),
+        step: OperationStep::Continue,
+    };
+    for command in [mark(), go_on] {
+        let refused = run(cx, command).unwrap_err();
+        assert!(refused.starts_with("file was edited by hand"), "{refused}");
+    }
+    let Ok(Outcome::Conflicts { files, .. }) = run(cx, mark()) else {
+        panic!("no conflicts");
+    };
+    assert!(files[0].staged);
+    assert_eq!(std::fs::read_to_string(d.join("file")).unwrap(), "x = 2\n");
 }
 
 #[gpui::test]

@@ -26,6 +26,7 @@ mod cell;
 mod display;
 mod find;
 mod navigate;
+mod stage;
 mod watch;
 pub use agent::view_of;
 use cell::Cell;
@@ -196,7 +197,7 @@ pub struct ConflictView {
     columns: HashMap<(usize, Side), Column>,
     /// What ours and theirs changed from the base in each region, by file and region.
     changes: HashMap<(usize, usize), SideChanges>,
-    /// Whether a step is running.
+    /// Whether files are being staged or a step is running.
     pub busy: bool,
     /// The message of the commit continuing makes, shown to edit before the step runs.
     pub message: Option<Entity<TextareaState>>,
@@ -807,21 +808,6 @@ impl ConflictView {
         )
     }
 
-    /// Writes the shown file and stages it, when it has no open conflicts (CONFLI-5), then
-    /// goes to the next open conflict, when a later file or an earlier one has one. A file
-    /// edited by hand is overwritten only when marked resolved a second time.
-    pub fn mark_resolved(&mut self) {
-        let last = Cursor {
-            file: self.file,
-            region: usize::MAX,
-        };
-        if self.mark_file(self.file).is_ok()
-            && let Some(next) = self.session.next_open(Some(last))
-        {
-            self.go(Some(next));
-        }
-    }
-
     /// Drops a question asked and not answered: skipping, aborting, or writing the shown file.
     pub fn not_yet(&mut self) {
         self.confirming = None;
@@ -868,27 +854,6 @@ impl ConflictView {
             .into_any_element()
     }
 
-    /// Marks file `i` resolved as [`Self::mark_resolved`] does the shown one; the status says
-    /// what happened, and why when it failed.
-    fn mark_file(&mut self, i: usize) -> Result<(), String> {
-        self.confirming = None;
-        let Some(f) = self.session.files.get(i) else {
-            return Ok(());
-        };
-        let path = f.path.display().to_string();
-        let marked = self.stage(i, self.overwrite == Some(i), self.markers == Some(i));
-        if marked.is_ok() {
-            self.overwrite = None;
-            self.markers = None;
-        }
-        self.status = match &marked {
-            Ok(true) => format!("{path} resolved and staged; {}", self.summary()),
-            Ok(false) => format!("{path} was added with git; left as it is"),
-            Err(error) => error.clone(),
-        };
-        marked.map(|_| ())
-    }
-
     /// Resolves non-text conflict `i` (of the session's `other`) with one side's version as it
     /// is, or that side's deletion, and stages it (CONFLI-7); the status says which, or why it
     /// failed.
@@ -921,61 +886,10 @@ impl ConflictView {
         }
     }
 
-    /// Writes file `i` and stages it, when it has no open conflicts. False when the file was
-    /// edited and added outside the view, which is left as it is. A file edited and still
-    /// unmerged is written only with `overwrite`, and a result with a conflict marker left in
-    /// it only with `markers` (CONFLI-8); each refusal records the file for the next mark.
-    fn stage(&mut self, i: usize, overwrite: bool, markers: bool) -> Result<bool, String> {
-        if self.editing_whole(Some(i)) {
-            return Err(self.status.clone());
-        }
-        let Some(f) = self.session.files.get(i) else {
-            return Ok(true);
-        };
-        let path = f.path.display().to_string();
-        if !f.is_resolved() {
-            return Err(format!("{path} still has open conflicts"));
-        }
-        if !markers && let Some(line) = f.stray_marker() {
-            self.markers = Some(i);
-            return Err(format!(
-                "{path} has a conflict marker on line {line}; mark resolved again to save it as \
-                 it is"
-            ));
-        }
-        let Some(repo) = &self.repo else {
-            return Err(format!("{path}: no repository to write to"));
-        };
-        let failed = |error: String| format!("{path}: {error}");
-        let target = repo.root().join(&f.path);
-        let ours = self.written.get(&i).is_some_and(|written| {
-            std::fs::read_to_string(&target).is_ok_and(|found| found == *written)
-        });
-        if !overwrite && !ours && f.edited_by_hand(repo).map_err(|e| failed(e.to_string()))? {
-            let unmerged = repo.unmerged().map_err(|e| failed(e.to_string()))?;
-            if !unmerged.contains(&f.path) {
-                self.staged.insert(i);
-                return Ok(false);
-            }
-            self.overwrite = Some(i);
-            return Err(format!(
-                "{path} was edited by hand; mark resolved again to overwrite it, or `git add` it \
-                 to keep the edits"
-            ));
-        }
-        let result = f.result_for_work_tree(repo);
-        std::fs::write(&target, &result)
-            .map_err(|e| failed(e.to_string()))
-            .and_then(|()| repo.add(&f.path).map_err(|e| failed(e.to_string())))?;
-        self.written.insert(i, result);
-        self.staged.insert(i);
-        Ok(true)
-    }
-
     /// Ends the step the operation in progress stopped on (GITOPS-6). Continuing first writes
-    /// and stages every resolved file, and needs no open conflicts; aborting asks once. The git
-    /// command runs off the UI thread, then the unmerged files are read again: a rebase or
-    /// sequence that stops on a later commit shows its conflicts.
+    /// and stages every resolved file, and needs no open conflicts; aborting asks once. Git
+    /// runs off the UI thread, then the unmerged files are read again: a rebase or sequence that
+    /// stops on a later commit shows its conflicts.
     pub fn step(&mut self, step: Step, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -986,7 +900,20 @@ impl ConflictView {
         match step {
             Step::Continue => {
                 self.confirming = None;
-                if !self.settled() {
+                let Some(files) = self.settled() else {
+                    return;
+                };
+                if !files.is_empty() {
+                    let staging = self.stage(files, cx);
+                    cx.spawn(async move |this, cx| {
+                        if staging.await.is_ok() {
+                            let _ = this.update(cx, |this, cx| {
+                                this.step(step, cx);
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .detach();
                     return;
                 }
             }
@@ -1019,7 +946,20 @@ impl ConflictView {
             return;
         };
         self.confirming = None;
-        if !self.settled() {
+        let Some(files) = self.settled() else {
+            return;
+        };
+        if !files.is_empty() {
+            let staging = self.stage(files, cx);
+            cx.spawn_in(window, async move |this, cx| {
+                if staging.await.is_ok() {
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.continue_with_message(window, cx);
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
             return;
         }
         if let Some(input) = &self.message {
@@ -1061,35 +1001,6 @@ impl ConflictView {
             return None;
         };
         Some((repo, op))
-    }
-
-    /// Whether continuing can go on: no conflict is open or left to keep a side of, and every
-    /// resolved file is written and staged. The status says why not.
-    fn settled(&mut self) -> bool {
-        if self.session.open_count() > 0 {
-            self.status = format!("{}; resolve them before continuing", self.summary());
-            return false;
-        }
-        if let Some((path, _)) = self.session.other.first() {
-            let more = match self.session.other.len() {
-                1 => String::new(),
-                n => format!(" and {} more", n - 1),
-            };
-            self.status = format!("keep a side of {}{more} before continuing", path.display());
-            return false;
-        }
-        for i in 0..self.session.files.len() {
-            if !self.staged.contains(&i)
-                && let Err(error) = self.stage(i, false, false)
-            {
-                // Shown, for marking it resolved again.
-                self.show(i);
-                self.cursor = None;
-                self.status = error;
-                return false;
-            }
-        }
-        true
     }
 
     /// Opens the box holding `message` for editing; secondary-enter in it continues.
@@ -2140,7 +2051,7 @@ impl Render for ConflictView {
                 updated(cx);
             }))
             .on_action(cx.listener(move |this, _: &MarkResolved, _, cx| {
-                this.mark_resolved();
+                this.mark_resolved(cx);
                 updated(cx);
             }))
             .on_action(cx.listener(|this, _: &ContinueOperation, window, cx| {
