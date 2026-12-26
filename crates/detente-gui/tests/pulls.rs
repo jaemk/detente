@@ -6426,6 +6426,24 @@ fn the_header_names_a_forks_branch_and_dismisses_its_lines_and_failed_checks_com
     assert_eq!(narrow[1], wide[1]);
     assert!(narrow[2] < wide[2], "an icon in place of the word");
 
+    // A long base branch is cut too where there is no room for it.
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            d.pull.as_mut().unwrap().base_ref = "release/2026-12-with-a-long-name".into();
+            cx.notify();
+        })
+    });
+    let base = "head-release/2026-12-with-a-long-name";
+    let cut = [1400., 700.].map(|width| {
+        vcx.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.)));
+        vcx.run_until_parked();
+        let [row, counts, base] =
+            ["pull-summary", "pull-counts", base].map(|d| vcx.debug_bounds(d).unwrap());
+        assert!(counts.right() <= row.right(), "{counts:?} in {row:?}");
+        base.size.width
+    });
+    assert!(cut[1] < cut[0], "{cut:?}");
+
     let top = |vcx: &mut VisualTestContext, check| vcx.debug_bounds(check).unwrap().top();
     let tops = ["check-2", "check-1", "check-0", "check-3"].map(|check| top(vcx, check));
     assert!(tops.is_sorted_by(|a, b| a < b), "{tops:?}");
