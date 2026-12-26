@@ -153,6 +153,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   asks first when the commit is pushed. Amend, merge, and rebase say the commit the branch was at.
 - An agent can highlight and annotate lines of any changed file of a diff (`path`), not only of the one it
   shows, and is told which file it marked. It can move a finding to other lines with `update_finding`.
+- `get_messages` lists the questions, tours, and patches of an agent that wait for you, and those you decided
+  whose result it has not read, so that an agent that lost its place finds them again.
 - `get_conflicts` says whether you or the agent settled a conflict, and `get_layout` whether a tab
   shows conflicts, an issue, the settings, the commit graph, tests, or a run.
 
@@ -333,6 +335,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ask you about.
 - An agent's step, option, or finding with a `base` is of a diff without `diff` set, and one with lines its file does
   not have is refused with how many it has, as is a file opened at a line past its end.
+- An agent's question takes plain strings as options.
+- An agent's patch that does not apply to its files any more says that, and that the agent was told, in place
+  of git's words.
 
 ### Fixed
 
@@ -663,6 +668,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An agent's findings, and highlights and notes in a file or a diff, stay on their lines when the agent or
   another program edits the file. They stayed on the line numbers.
 - All the lines of a tour's step, an option, or a finding are highlighted in a diff, not the first alone.
+- An agent's calls made at once under a session name opened a window each.
 - A conflict that an agent settles comes to the front of its window when a file it opened covers it.
 - A question, a tour, or a patch that waits for you comes before findings in the side panel when the
   section you chose is gone.

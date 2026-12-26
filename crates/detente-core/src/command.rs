@@ -222,6 +222,27 @@ pub struct Visible {
     pub lines: Option<Lines>,
 }
 
+/// What an agent puts to the user for a decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskedKind {
+    Question,
+    Tour,
+    Patch,
+}
+
+/// A question, tour, or patch of the agent's the user has not decided, or whose result the agent
+/// has not read (AGENT-9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskedItem {
+    pub kind: AskedKind,
+    /// Unique among those of its kind in the window.
+    pub id: u64,
+    pub title: String,
+    /// Whether the user has yet to decide.
+    pub pending: bool,
+}
+
 /// A message the user sent the agent from a window (AGENT-9): a note, and the selection when
 /// the message was written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1224,10 +1245,13 @@ pub enum Outcome {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         files: Option<Vec<PathBuf>>,
     },
-    /// The messages the user sent from a window, oldest first.
+    /// The messages the user sent from a window, oldest first, and what the agent put to the
+    /// user there that is not done with.
     Messages {
         window: u64,
         messages: Vec<Message>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        asked: Vec<AskedItem>,
     },
     /// How many messages the user sent from a window wait to be read.
     MessageCount {

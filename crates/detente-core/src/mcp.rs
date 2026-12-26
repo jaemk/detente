@@ -585,7 +585,7 @@ impl<'a> Server<'a> {
             "get_messages" => {
                 self.take_back();
                 self.send_own_or_focused(Command::GetMessages)
-                    .and_then(to_value)
+                    .and_then(messages)
             }
             "get_visible" => self
                 .own_window()
@@ -1712,6 +1712,22 @@ fn to_value(outcome: Outcome) -> Result<Value, String> {
     serde_json::to_value(outcome).map_err(|e| e.to_string())
 }
 
+/// `outcome` of `get_messages`, with the call that reads each thing asked.
+fn messages(outcome: Outcome) -> Result<Value, String> {
+    let mut value = to_value(outcome)?;
+    let asked = value.get_mut("asked").and_then(Value::as_array_mut);
+    for item in asked.into_iter().flatten() {
+        let (tool, takes) = match item["kind"].as_str() {
+            Some("question") => ("await_answer", "question"),
+            Some("tour") => ("await_tour", "tour"),
+            _ => ("await_patch", "proposal"),
+        };
+        let args = json!({ takes: item["id"], "timeout_seconds": 0 });
+        item["read"] = json!(format!("{tool} {args}"));
+    }
+    Ok(value)
+}
+
 /// `outcome`, saying how many of what it lists were left out.
 fn shortened(outcome: Outcome, left_out: usize) -> Result<Value, String> {
     let mut value = to_value(outcome)?;
@@ -1835,8 +1851,8 @@ fn in_repo(repo: &crate::git::Repo, dir: &Path, path: &str) -> Result<PathBuf, S
 
 /// `args` of `name` (a tool, or an item of a list one takes) without the nulls, which count as
 /// absent. One that `schema` does not have is refused rather than ignored, as is a list or a
-/// boolean given as something else; the tool checks the rest. What is wrong in an item is said
-/// after `within`.
+/// boolean given as something else; the tool checks the rest. An item that needs only a label may be
+/// that, as a string. What is wrong in an item is said after `within`.
 fn given(name: &str, within: &str, schema: &Value, args: &Value) -> Result<Value, String> {
     let Some(known) = schema["properties"].as_object() else {
         return Ok(args.clone());
@@ -1861,11 +1877,14 @@ fn given(name: &str, within: &str, schema: &Value, args: &Value) -> Result<Value
             (Some("array"), Value::Array(items)) => (items.iter().enumerate())
                 .map(|(i, item)| {
                     let item_name = format!("{within}{} {i}", key.trim_end_matches('s'));
+                    let labelled = (item.as_str())
+                        .filter(|_| schema["items"]["required"] == json!(["label"]))
+                        .map(|label| json!({ "label": label }));
                     given(
                         &item_name,
                         &format!("{item_name}: "),
                         &schema["items"],
-                        item,
+                        labelled.as_ref().unwrap_or(item),
                     )
                 })
                 .collect::<Result<Value, _>>()?,
@@ -2374,6 +2393,7 @@ pub fn tools() -> Value {
                     "question": { "type": "string", "description": "The question, in Markdown." },
                     "options": {
                         "type": "array",
+                        "description": "One without code to show may be its label alone, as a string.",
                         "items": { "type": "object", "properties": choice, "required": ["label"] },
                     },
                     "multiple": { "type": "boolean", "description": "Allow choosing several options." },
@@ -2578,7 +2598,7 @@ pub fn tools() -> Value {
         {
             "name": "get_messages",
             "title": "Read the user's messages",
-            "description": "Read and clear the messages the user sent from this session's window and, when no other agent is connected, from windows that are no agent's, oldest first: each a note and the selection when it was written (view, file, lines, and text, as get_selection gives). The user sends them with Send selection in the window's side panel, or ctrl-alt-m (cmd-alt-m on macOS), and comments on lines of a diff that is not a pull request (alt-c) come here too. Call it when the user says they sent something from detente. To hear of them as they are sent, run `detente wait message --window W` in the background when there is nothing else to do, and call this when it ends.",
+            "description": "Read and clear the messages the user sent from this session's window and, when no other agent is connected, from windows that are no agent's, oldest first: each a note and the selection when it was written (view, file, lines, and text, as get_selection gives). The user sends them with Send selection in the window's side panel, or ctrl-alt-m (cmd-alt-m on macOS), and comments on lines of a diff that is not a pull request (alt-c) come here too. Call it when the user says they sent something from detente. asked lists the questions, tours, and patches of this session the user has yet to decide (pending) and those they decided whose result you have not read, each with read, the call that reads it: use it when you lost track of them, e.g. after your context was compacted. To hear of them as they are sent, run `detente wait message --window W` in the background when there is nothing else to do, and call this when it ends.",
             "inputSchema": { "type": "object", "properties": {} },
         },
         {
@@ -3271,6 +3291,15 @@ mod tests {
                         note: "why?".into(),
                         selection: None,
                     }],
+                    asked: match target {
+                        Target::Window(_) => vec![command::AskedItem {
+                            kind: command::AskedKind::Question,
+                            id: 1,
+                            title: "Which?".into(),
+                            pending: true,
+                        }],
+                        _ => Vec::new(),
+                    },
                 }),
                 (target, Command::GetSelection { view }) => Ok(Outcome::Selection {
                     window: match target {
@@ -4787,6 +4816,14 @@ mod tests {
         call(&mut server, 2, "open", json!({"path": "a.rs"}));
         let after = call(&mut server, 3, "get_messages", json!({}));
         assert_eq!(after["structuredContent"]["window"], 5);
+        assert_eq!(
+            after["structuredContent"]["asked"],
+            json!([{
+                "kind": "question", "id": 1, "title": "Which?", "pending": true,
+                "read": "await_answer {\"question\":1,\"timeout_seconds\":0}",
+            }]),
+            "what is asked, with the call that reads its result"
+        );
         let targets: Vec<Target> = sent.borrow().iter().map(|(t, _)| *t).collect();
         assert_eq!(targets[0], Target::Focused);
         assert_eq!(targets[2], Target::Window(5));
@@ -5336,8 +5373,8 @@ mod tests {
             ),
             (
                 "ask",
-                json!({"question": "q", "options": ["yes", "no"]}),
-                "option 0 needs an object of arguments",
+                json!({"question": "q", "options": ["yes", 2]}),
+                "option 1 needs an object of arguments",
             ),
             (
                 "draft_pull_request",
@@ -5367,6 +5404,15 @@ mod tests {
         assert!(matches!(
             &sent.borrow()[0].1,
             Command::Ask { question } if question.options[0].anchor.is_none()
+        ));
+        sent.borrow_mut().clear();
+        let labels = json!({"question": "q", "options": ["yes", {"label": "no"}]});
+        let asked = call(&mut server, 2, "ask", labels);
+        assert_eq!(asked["isError"], false, "{asked}");
+        assert!(matches!(
+            &sent.borrow()[0].1,
+            Command::Ask { question }
+                if question.options.iter().map(|o| o.label.as_str()).eq(["yes", "no"])
         ));
         let layout = call(&mut server, 3, "layout", json!({"layout": null}));
         assert_eq!(layout["content"][0]["text"], "layout needs a layout");
