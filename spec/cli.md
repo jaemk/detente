@@ -62,8 +62,8 @@ Opens files at a revision in the running app (ARCH-6): in the most recently focu
 given one, or a new one, each file as a tab with the cursor on its first line; later files go to
 the window the first opened in. A file already open at that revision reuses its tab, and the
 lines get a focus highlight (WORKSP-4). A link (`links::is_url`) is followed instead (AGENT-12). When no
-app answers on the socket, runs `detente serve` (hidden: the app with no window) and waits up to
-10s for it. Prints `PATH: window W, view V` per file opened, with `, highlight H` when it
+app answers on the socket, runs `detente serve --detached` (hidden: the app with no window, in a session of its
+own, away from this terminal) and waits up to 10s for it. Prints `PATH: window W, view V` per file opened, with `, highlight H` when it
 has lines. Exits 0 when every file opened, 2
 otherwise (a path outside a repository, a file missing at the revision, no app), with an error
 that names the file once and what is missing: `PATH: no such file`, `PATH: no such file in REV`,

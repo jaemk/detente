@@ -783,7 +783,8 @@ impl Repo {
 
     /// Commits what is staged with `message`, in place of the last commit with `amend`, and
     /// returns the commit. Signed as git is configured. A hook that refuses it fails with what
-    /// the hook said. It can be cancelled, as when a hook does not end.
+    /// the hook said. It can be cancelled, as when a hook does not end, which says what it had
+    /// said too.
     pub fn commit_staged(&self, message: &str, how: CommitAs) -> Result<String, String> {
         let CommitAs {
             amend,
@@ -806,10 +807,10 @@ impl Repo {
         let now = self.head_id();
         match done {
             Ok(_) => now.ok_or_else(|| "git said it committed, and HEAD has no commit".into()),
-            Err(e) if e.message == CANCELLED => match now {
+            Err(e) if e.message.lines().next() == Some(CANCELLED) => match now {
                 // It was made: a hook that runs after it was ended.
                 Some(now) if before.as_ref() != Some(&now) => Ok(now),
-                _ => Err("the commit was cancelled".into()),
+                _ => Err(e.message.replacen(CANCELLED, "the commit was cancelled", 1)),
             },
             Err(e) if e.message.is_empty() => Err("git did not commit, and did not say why".into()),
             Err(e) => Err(e.message),
@@ -1623,23 +1624,33 @@ mod tests {
             assert_eq!(commit("two", false, false).unwrap_err(), "no ticket");
             assert!(repo.refused_by_hook("no ticket"));
             assert!(!repo.refused_by_hook("error: gpg failed\nfatal: no commit"));
-            // Left out, it does not, and one that never ends can be cancelled.
+            // One that never ends can be cancelled, and left out.
             git(d, &["branch", "before"]);
-            std::fs::write(&hook, "#!/bin/sh\ntouch begun\nexec sleep 60\n").unwrap();
-            let wait = crate::wait::Wait::default();
-            let started = std::time::Instant::now();
-            let refused = std::thread::scope(|scope| {
-                scope.spawn(|| {
-                    while !d.join("begun").exists() && started.elapsed().as_secs() < 30 {
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
-                    wait.cancel();
+            let cancelled = |script: &str| {
+                std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
+                let wait = crate::wait::Wait::default();
+                let started = std::time::Instant::now();
+                let refused = std::thread::scope(|scope| {
+                    scope.spawn(|| {
+                        while !d.join("begun").exists() && started.elapsed().as_secs() < 30 {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        wait.cancel();
+                    });
+                    wait.during(|| commit("two", false, false))
                 });
-                wait.during(|| commit("two", false, false))
-            });
-            assert_eq!(refused.unwrap_err(), "the commit was cancelled");
-            assert!(started.elapsed().as_secs() < 30);
-            std::fs::remove_file(d.join("begun")).unwrap();
+                assert!(started.elapsed().as_secs() < 30);
+                std::fs::remove_file(d.join("begun")).unwrap();
+                refused.unwrap_err()
+            };
+            let said = cancelled("touch begun\nexec sleep 60");
+            assert_eq!(said, "the commit was cancelled");
+            // It puts back what it set aside, as it does on ctrl-c.
+            let said = cancelled(
+                "mv a aside\ntrap 'mv aside a; echo put back; exit 1' INT\ntouch begun\nsleep 60",
+            );
+            assert_eq!(said, "the commit was cancelled\nput back");
+            assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "2\n");
             let skip = CommitAs {
                 skip_hooks: true,
                 ..CommitAs::default()
