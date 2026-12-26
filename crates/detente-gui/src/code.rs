@@ -824,6 +824,11 @@ impl CodeView {
                     }
                     // A macro has the keys typed in the search box too.
                     this.vim_macro_key(&event.keystroke);
+                    if in_editor
+                        && this.vim_refuses(&event.keystroke, &event.context_stack, window, cx)
+                    {
+                        cx.stop_propagation();
+                    }
                 });
             })
         };

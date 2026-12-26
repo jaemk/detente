@@ -2754,6 +2754,232 @@ fn vim_text_objects(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "a = f;\n");
 }
 
+/// A view of `source`, a work tree file, in vim's normal mode with the cursor on its first line's
+/// `column`.
+fn vim_on_text<'a>(
+    cx: &'a mut TestAppContext,
+    source: &str,
+    column: usize,
+) -> (
+    tempfile::TempDir,
+    Entity<CodeView>,
+    &'a mut VisualTestContext,
+) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("a.rs"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("a.rs", 0, column));
+    vim(cx);
+    (dir, view, cx)
+}
+
+#[gpui::test]
+fn vim_keys_that_are_no_command_end_the_operator(cx: &mut TestAppContext) {
+    let source = "foo.bar = \"a b c\";\nlet (x, y);\n";
+    let (_dir, view, cx) = vim_on_text(cx, source, 5);
+    for keys in [
+        "d g x",
+        "d g shift-x",
+        "d i x",
+        "c a n",
+        "d [ {",
+        "d ] }",
+        "d x",
+        "c s",
+        "d q",
+        "d p",
+        "d v",
+        "d shift-d",
+        "d shift-y",
+        "d z z",
+        "d g d",
+        "d .",
+        "2 d 3 g x",
+        "\" a d g x",
+        "> g x",
+        "y ctrl-e",
+        "d ctrl-w l",
+        // With no operator, the keys are no command together either.
+        "g x",
+        "g shift-x",
+        "z x",
+        "3 g x",
+        "ctrl-w x",
+    ] {
+        cx.simulate_keystrokes(keys);
+        assert_eq!(text(&view, cx), source, "{keys}");
+        assert_eq!(cursor(&view, cx), (0, 5), "{keys}");
+        view.read_with(cx, |v, cx| {
+            assert_eq!(v.vim_mode(cx), Some("NORMAL"), "{keys}");
+            let vim = &v.vim;
+            let left = (vim.operator, vim.count, vim.register, vim.pending.clone());
+            assert_eq!(left, (None, None, None, None), "{keys}");
+        });
+    }
+    // The next key is a command of its own.
+    cx.simulate_keystrokes("d g x x");
+    assert_eq!(text(&view, cx), source.replacen("bar", "br", 1));
+    cx.simulate_keystrokes("u v i x");
+    assert_eq!(text(&view, cx), source);
+    assert_eq!(selected(&view, cx), "a", "the selection stays as it was");
+    // Escape is itself after the first key of a sequence.
+    cx.simulate_keystrokes("i escape");
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("NORMAL")));
+    cx.simulate_keystrokes("d i escape w");
+    assert_eq!(text(&view, cx), source);
+    // After `ctrl-o` it was the one command.
+    cx.simulate_keystrokes("i ctrl-o d g x");
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("INSERT")));
+}
+
+#[gpui::test]
+fn vim_an_operator_ends_when_its_sequence_is_not_gone_on_with(cx: &mut TestAppContext) {
+    let source = "foo bar baz\n";
+    let (_dir, view, cx) = vim_on_text(cx, source, 0);
+    cx.simulate_keystrokes("d i");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("w");
+    assert_eq!(text(&view, cx), source, "not `dw`");
+    assert_eq!(cursor(&view, cx), (0, 4));
+}
+
+#[gpui::test]
+fn vim_a_key_of_the_window_ends_the_operator_and_works(cx: &mut TestAppContext) {
+    let (_dir, view, cx) = vim_on_text(cx, "foo\nbar\n", 0);
+    cx.simulate_keystrokes("d ctrl-g");
+    view.read_with(cx, |v, _| {
+        assert!(v.going_to_line);
+        assert_eq!(v.vim.operator, None);
+    });
+    cx.simulate_keystrokes("escape d down");
+    assert_eq!(cursor(&view, cx), (1, 0));
+    view.read_with(cx, |v, _| assert_eq!(v.vim.operator, None));
+}
+
+#[gpui::test]
+fn vim_text_objects_of_big_words(cx: &mut TestAppContext) {
+    let source = "foo.bar = \"a b c\";\n";
+    let (_dir, view, cx) = vim_on_text(cx, source, 5);
+    cx.simulate_keystrokes("y i shift-w");
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("foo.bar"));
+    cx.simulate_keystrokes("4 l d a shift-w");
+    assert_eq!(
+        text(&view, cx),
+        "foo.bar = \"a b c\";\n".replacen("foo.bar ", "", 1)
+    );
+    cx.simulate_keystrokes("u 0 c i shift-w");
+    cx.simulate_input("X");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(text(&view, cx), "X = \"a b c\";\n");
+    cx.simulate_keystrokes("$ v i shift-w");
+    assert_eq!(selected(&view, cx), "c\";");
+}
+
+#[gpui::test]
+fn vim_brackets_ahead_of_the_cursor(cx: &mut TestAppContext) {
+    let source = "let a = f(x, [y]);\ng {\n    b;\n}\n";
+    let (_dir, view, cx) = vim_on_text(cx, source, 0);
+    cx.simulate_keystrokes("c i (");
+    cx.simulate_input("z");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(text(&view, cx), source.replace("x, [y]", "z"));
+    cx.simulate_keystrokes("u 0 d a [");
+    assert_eq!(text(&view, cx), source.replace("[y]", ""));
+    // Also in the lines after.
+    cx.simulate_keystrokes("u 0 d i {");
+    assert_eq!(text(&view, cx), source.replace("    b;\n", ""));
+    cx.simulate_keystrokes("u g g v i (");
+    assert_eq!(selected(&view, cx), "x, [y]");
+}
+
+#[gpui::test]
+fn vim_moves_by_sentences_lines_and_columns(cx: &mut TestAppContext) {
+    let source = "One. Two three.\n  four\n\nfive\n";
+    let (_dir, view, cx) = vim_on_text(cx, source, 0);
+    for (keys, expected) in [
+        (")", (0, 5)),
+        (")", (1, 2)),
+        ("(", (0, 5)),
+        ("+", (1, 2)),
+        ("$ _", (1, 2)),
+        ("2 _", (2, 0)),
+        ("-", (1, 2)),
+        ("-", (0, 0)),
+        ("8 |", (0, 7)),
+        ("|", (0, 0)),
+    ] {
+        cx.simulate_keystrokes(keys);
+        assert_eq!(cursor(&view, cx), expected, "after {keys}");
+    }
+    cx.simulate_keystrokes("d )");
+    assert_eq!(text(&view, cx), "Two three.\n  four\n\nfive\n");
+    cx.simulate_keystrokes("3 | x");
+    assert_eq!(text(&view, cx), "Tw three.\n  four\n\nfive\n");
+    cx.simulate_keystrokes("d +");
+    assert_eq!(text(&view, cx), "\nfive\n");
+    // As a jump, `ctrl-o` goes back from it.
+    cx.simulate_keystrokes(") ctrl-o");
+    assert_eq!(cursor(&view, cx), (0, 0));
+}
+
+#[gpui::test]
+fn vim_takes_the_searchs_match(cx: &mut TestAppContext) {
+    let source = "foo bar foo\nxfoo y\nend\n";
+    let (_dir, view, cx) = vim_on_text(cx, source, 4);
+    cx.simulate_keystrokes("g n");
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.vim_mode(cx), Some("NORMAL"));
+        assert_eq!(v.status, "no search to repeat");
+    });
+    cx.simulate_keystrokes("/");
+    cx.simulate_input("foo");
+    cx.simulate_keystrokes("enter g g c g n");
+    cx.simulate_input("ab");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(text(&view, cx), "ab bar foo\nxfoo y\nend\n");
+    cx.simulate_keystrokes(".");
+    assert_eq!(text(&view, cx), "ab bar ab\nxfoo y\nend\n");
+    cx.simulate_keystrokes("shift-g d g shift-n");
+    assert_eq!(text(&view, cx), "ab bar ab\nx y\nend\n");
+
+    // With none waiting it is selected, and in a visual mode the selection goes on to the next.
+    cx.simulate_keystrokes("u u u g g 4 l g n");
+    assert_eq!(selected(&view, cx), "foo");
+    cx.simulate_keystrokes("g n");
+    assert_eq!(selected(&view, cx), "foo\nxfoo");
+    cx.simulate_keystrokes("escape g shift-n o d");
+    assert_eq!(text(&view, cx), "foo bar foo\nx y\nend\n");
+}
+
+#[gpui::test]
+fn vim_an_operator_goes_to_the_word_searched_for(cx: &mut TestAppContext) {
+    let (_dir, view, cx) = vim_on_text(cx, "one two one\none\n", 1);
+    cx.simulate_keystrokes("d *");
+    assert_eq!(text(&view, cx), "oone\none\n");
+    cx.simulate_keystrokes("j 0 d #");
+    assert_eq!(text(&view, cx), "oone\none\n", "no other whole word");
+}
+
+#[gpui::test]
+fn vim_insert_ctrl_t_and_ctrl_d_indent_the_line(cx: &mut TestAppContext) {
+    let (_dir, view, cx) = vim_on_text(cx, "fn f() {\n    a;\n  b\n}\ng {\n    c\n}\n", 0);
+    cx.simulate_keystrokes("j shift-a ctrl-t");
+    cx.simulate_input("!");
+    assert_eq!(
+        text(&view, cx),
+        "fn f() {\n        a;!\n  b\n}\ng {\n    c\n}\n"
+    );
+    cx.simulate_keystrokes("ctrl-d ctrl-d");
+    assert_eq!(text(&view, cx), "fn f() {\na;!\n  b\n}\ng {\n    c\n}\n");
+    assert_eq!(cursor(&view, cx), (1, 3));
+    // Part of a level is made one, or taken.
+    cx.simulate_keystrokes("escape j shift-a ctrl-t");
+    assert_eq!(text(&view, cx), "fn f() {\na;!\n    b\n}\ng {\n    c\n}\n");
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("INSERT")));
+}
+
 #[gpui::test]
 fn vim_blocks_and_exclusive_motions_over_lines(cx: &mut TestAppContext) {
     let (dir, repo) = repo();

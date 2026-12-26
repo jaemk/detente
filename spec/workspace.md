@@ -893,17 +893,20 @@ Vim mode (`detente_core::vim` for where motions go, `crates/detente-gui/src/vim.
 and in `crates/detente-gui/tests/code.rs`): with `vim = true` a code view is in normal mode,
 where keys type nothing, and its status line names the mode. Normal mode has `h j k l`,
 `w b e ge`, `W B E gE` (runs of non-blank characters), `f F t T` with `; ,` to repeat them,
-`H M L` (lines in view), `0 ^ $`, `gg`, `G`, `{ }`, `%`, `ctrl-d ctrl-u` (scroll half the lines in
+`H M L` (lines in view), `0 ^ $`, `+ - _` (the first character that is not blank of the next line,
+the previous one, or the cursor's), `|` (the count's character), `gg`, `G`, `{ }`, `( )` (sentences, as
+vim has them), `%`, `ctrl-d ctrl-u` (scroll half the lines in
 view, or the count, and move the cursor by as many), `ctrl-e ctrl-y` (scroll a line, or the count, moving the cursor only to keep it in
 view), `zt zz zb` (scroll the cursor's line to the view's top, middle, or bottom), `gv` (the last
 visual selection), and counts (`3w`, `12G`). Searches, marks, and `H M L` are motions an operator
-covers to (`d/x`, `` y`a ``, `d'a` and `dL` by whole lines; `vim::span_range`); `i` and `a` enter insert mode in a work tree file, and escape returns.
+covers to (`d/x`, `` y`a ``, `d'a` and `dL` by whole lines; `vim::span_range`), and `gn` and `gN` take the
+match at or beside the cursor (`vim::match_near`), or select it with no operator; `i` and `a` enter insert mode in a work tree file, and escape returns.
 In a list of places over the text (results, definitions, a peek) `j` and `k` go down and up; what is typed in
 the finder's box, the find bar, and the other boxes is text (`vim::PICKER_CONTEXT`).
 `zc zo za` close, open, and toggle the innermost fold around the cursor, leaving the cursor on
 the line left showing, and `zM zR` close and open every fold; a motion, search, or jump landing
 in a closed fold opens it. The result editor has no folds.
-`gd` and `ctrl-]` go to the definition and `K` shows the hover (NAVIGA-7); `gg`, `G`, `{ }`, and `%` are jumps, which `ctrl-o` goes back to and
+`gd` and `ctrl-]` go to the definition and `K` shows the hover (NAVIGA-7); `gg`, `G`, `{ }`, `( )`, and `%` are jumps, which `ctrl-o` goes back to and
 `ctrl-i` forward again, in the view's back and forward lists (NAVIGA-3). The actions are in the `vim` namespace (`vim::NextWord`), bound
 in the `VimNormal` context.
 
@@ -938,7 +941,8 @@ waits for a window command (`h k W` the previous pane, `l j w ctrl-w` the next, 
 split right and down, `c` and `q` close the tab) and alone does nothing, in normal mode and a
 diff view's vim keys. `ctrl-[` does what escape does, in every mode of a code view and in its boxes
 (`VimSearch`). In insert mode `ctrl-w` deletes the word before the cursor, `ctrl-u` the line before
-it, and `ctrl-h` a character, and `ctrl-r` and a register types its text, in replace mode over the
+it, and `ctrl-h` a character, `ctrl-t` and `ctrl-d` indent the line a level more and less
+(`vim::shift_line`), and `ctrl-r` and a register types its text, in replace mode over the
 characters there (`CodeView::vim_insert_register`).
 
 Normal mode edits a work tree file with `x` and `X` (as `dl` and `dh`), `s` and `S` (as `cl` and
@@ -982,7 +986,7 @@ selection to the clipboard and returns to normal mode; in normal mode `yy` and `
 cursor's line (and with a count, that many lines).
 
 On a work tree file, `d` deletes and `c` changes (deletes, then enters insert mode) what the
-motion typed after it covers: `j k gg G` cover whole lines, `e $ %` the character they end on,
+motion typed after it covers: `j k gg G + - _` cover whole lines, `e $ %` the character they end on,
 and the others stop before it; `w` stops at its line's end, and `cw` on a word is `ce`. `dd`
 and `cc` cover the cursor's line (`cc` keeps its line break), `D` and `C` the rest of the
 line, and in the visual modes `d` and `c` cover the selection, `D C X Y S R` its lines (of a block,
@@ -997,13 +1001,16 @@ its least indentation from 2 to 8 spaces, else 4; empty lines stay empty; `>>` a
 line), and `gu`, `gU`, and `g~` lowercase, uppercase, and swap the case (`guu`, `gUU`, `g~~` the
 line). In the visual modes `>`, `<`, `u`, `U`, and `~` work on the selection; in normal mode `~`
 swaps the case of the cursor's character (and the count's) and moves past. While an operator
-waits the view has the `VimOperator` key context, and while `gc` does `VimComment` too. Text objects, after an operator or in a
+waits the view has the `VimOperator` key context, and while `gc` does `VimComment` too. A key that is
+no motion, text object, operator, or count then ends the operator and does nothing itself, unless it
+is the window's or the editor's own (`ctrl-g`); so does each key of a sequence that is no command
+(`gx`; `CodeView::vim_refuses`), which gpui would otherwise type one by one. Text objects, after an operator or in a
 visual mode (which selects them): `iw` and `aw` (a word, run of punctuation, or blanks; `aw` with
 the blanks after, else before, or on a blank with the word after; as many as the count, over line ends
-too), `i" a" i' a' i` a`` (the string around the cursor in its line,
+too), `iW` and `aW` (the same with punctuation in the word), `i" a" i' a' i` a`` (the string around the cursor in its line,
 else the next; inside, or with its quotes), and `i( a( ib ab`, `i{ a{ iB aB`, `i[ a[`, and
-`i< a<` (the brackets around the cursor, nested, the count's pair out; inside, or with them;
-`vim::object_range`). In a visual mode with more than a character selected `iw aw` take the next words
+`i< a<` (the brackets around the cursor, nested, the count's pair out, else the next after it; inside, or
+with them; `vim::object_range`). In a visual mode with more than a character selected `iw aw` take the next words
 too, with more than a line `ip ap` the next paragraphs, and `a(` and `at` selected the ones around them
 (`vim::select_object`).
 
