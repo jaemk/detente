@@ -17,7 +17,7 @@ The [diff](views.md#diff-view) of the uncommitted changes (Review > Show Changes
 
 A staged line has a tick beside its number, and a file staged in part a dashed box. Git > Discard File... discards the whole file. What you discard is also kept as a patch in `.git/detente/discarded/` for 30 days.
 
-Amend replaces the last commit, starting from its message. Git > Undo Last Commit takes the commit back: its changes stay staged, and its message is in the box again. When a hook refuses, what it says shows over the message, with a box to skip the hooks. During a merge, cherry-pick, or revert the message starts as the one git prepared, and the files that conflict lead to the [conflicts](conflicts.md).
+Amend replaces the last commit, starting from its message. It is for the commit that was the last when you ticked it: once another one is, it is off again. Git > Undo Last Commit takes the commit back: its changes stay staged, and its message is in the box again. When a hook refuses, what it says shows over the message, with a box to skip the hooks. During a merge, cherry-pick, or revert the message starts as the one git prepared, and the files that conflict lead to the [conflicts](conflicts.md).
 
 A submodule at another commit than the one recorded for it has Update in the place of Discard, which checks that commit out.
 

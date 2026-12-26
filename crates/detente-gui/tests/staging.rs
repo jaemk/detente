@@ -914,3 +914,60 @@ fn commits_are_listed_and_show_what_they_changed(cx: &mut TestAppContext) {
         assert_eq!(shown, [Path::new(path)]);
     }
 }
+
+#[gpui::test]
+fn amend_is_for_the_commit_it_was_ticked_for(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    for (text, message) in [("two\n", "two"), ("three\n", "three")] {
+        std::fs::write(d.join("b.rs"), text).unwrap();
+        git(d, &["add", "b.rs"]);
+        git(d, &["commit", "-qm", message, "--", "b.rs"]);
+    }
+    git(d, &["branch", "side", "HEAD~1"]);
+    let (diff, vcx) = open(cx, d);
+    let of = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let staging = &diff.read(cx).staging;
+            (
+                staging.amend,
+                staging.message.read(cx).value().trim().to_owned(),
+            )
+        })
+    };
+    let tick = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_amend(true, window, cx)));
+        vcx.run_until_parked();
+    };
+    tick(vcx);
+    assert_eq!(of(vcx), (true, "three".into()));
+
+    // Undone, its message is there for a commit of its own.
+    vcx.dispatch_action(detente_gui::UndoCommit);
+    vcx.run_until_parked();
+    assert_eq!(of(vcx), (false, "three".into()));
+    vcx.dispatch_action(detente_gui::WriteCommit);
+    vcx.run_until_parked();
+    // From the box to tick as well.
+    vcx.simulate_keystrokes("tab secondary-enter");
+    vcx.run_until_parked();
+    assert_eq!(git(d, &["log", "--format=%s"]), "three\ntwo\none\n");
+
+    // Another branch is checked out meanwhile.
+    tick(vcx);
+    git(d, &["checkout", "-q", "side"]);
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.check_work_tree(window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(of(vcx), (false, String::new()));
+    let notice = vcx.update(|_, cx| diff.read(cx).notice.clone().unwrap());
+    assert!(notice.starts_with("Amend is off: "), "{notice}");
+
+    // Not known yet when it is pressed, the commit is refused.
+    tick(vcx);
+    write(vcx, &diff, "mine");
+    git(d, &["checkout", "-q", "main"]);
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.commit(window, cx).unwrap()));
+    vcx.run_until_parked();
+    assert_eq!(git(d, &["log", "--format=%s"]), "three\ntwo\none\n");
+    assert_eq!(of(vcx), (false, "mine".into()));
+}

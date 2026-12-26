@@ -800,6 +800,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   It asked for a message, then showed git's refusal.
 - Coming back to the conflict tab while its result is edited gives the editor the keys. Typing did nothing
   until a click.
+- Amend replaced another commit than the one it was ticked for when one was made meanwhile, as in a terminal, with
+  the message of the first. It is off again then.
+- After a commit with vim mode the keys go back to the diff, not to a box with nothing to type.
 
 ## [0.16.0] - 2026-12-24
 
