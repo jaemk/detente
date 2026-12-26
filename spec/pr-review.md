@@ -214,7 +214,7 @@ header's GitHub opens the pull request's URL in the browser, and Refresh (f5 or 
 reads it and fetches its commits again off the UI thread, then shows it in place, keeping the
 shown file, whether the conversation is open, the reply box when its thread remains, and the
 threads open in the conversation panel; a failure shows in the header and leaves the view as it was
-(`DiffView::refresh_pull`, `DiffView::update_pull`, `crates/detente-gui/tests/pulls.rs`).
+(`DiffView::refresh_asked`, `DiffView::update_pull`, `crates/detente-gui/tests/pulls.rs`).
 While its window is in use, a shown pull request is asked every minute when it last changed, its
 checks' combined state, and whether it can be merged (`Client::pull_status`, a small query; while
 GitHub is still working out the last, up to 5 times more 4 s apart, what was known before showing until
@@ -222,7 +222,8 @@ then). Whether it can be merged shows
 at once; when either of the others moves, it is read again as Refresh does,
 unless the diff is limited to some commits, a reply or new comment box is open, or a comment is
 being sent, when the header says it changed and it is read once that ends, or on Refresh
-(`DiffView::polled`). What was read while one of these began is held the same way. When it then has
+(`DiffView::polled`). What was read while one of these began is held the same way, and so is reading it
+again after anything done to it here, whose outcome shows at once (`DiffView::read_again`). When it then has
 other commits while a merge waits to be confirmed or the review's box is open, the question is taken
 back and the header says that commits were pushed (`DiffView::pushed`).
 

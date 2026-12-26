@@ -375,7 +375,7 @@ impl DiffView {
                     });
                     match self.pr.refreshing || self.pr.partial {
                         true => Ok(()),
-                        false => self.refresh_pull(window, cx),
+                        false => self.refresh_asked(window, cx),
                     }
                 } else {
                     Err("it was deleted, or is not among those read".into())

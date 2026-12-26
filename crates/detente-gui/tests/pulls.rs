@@ -4038,6 +4038,9 @@ fn a_review_is_dismissed_with_a_reason_by_those_who_can_write(cx: &mut TestAppCo
     let error =
         |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).pr.sync_error.clone());
     click(vcx, "dismiss-1");
+    click(vcx, "cancel-dismiss");
+    assert!(vcx.debug_bounds("dismiss-review").is_none());
+    click(vcx, "dismiss-1");
     let dismissed = vcx.update(|window, cx| diff.update(cx, |d, cx| d.dismiss_review(window, cx)));
     assert_eq!(dismissed, Err("say why the review is dismissed".into()));
 
@@ -4054,11 +4057,8 @@ fn a_review_is_dismissed_with_a_reason_by_those_who_can_write(cx: &mut TestAppCo
     assert!(vcx.debug_bounds("dismiss-review").is_none());
     let one = json!({"review": "R_1", "why": "Fixed since"});
     assert_eq!(*sent.lock().unwrap(), [one.clone(), one]);
-
-    click(vcx, "dismiss-1");
-    click(vcx, "cancel-dismiss");
-    assert!(vcx.debug_bounds("dismiss-review").is_none());
-    assert_eq!(sent.lock().unwrap().len(), 2);
+    let again = vcx.debug_bounds("dismiss-1");
+    assert!(again.is_none(), "it is dismissed, also before it is read");
 }
 
 #[gpui::test]

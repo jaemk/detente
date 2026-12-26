@@ -1221,7 +1221,7 @@ impl Workspace {
         let at = root.clone();
         let client = move || connect.0(&github::repo_host(&at)?);
         cx.spawn(async move |this, cx| {
-            let sent = changes.send(id, client, cx).await;
+            let (_, sent) = changes.send(id, client, cx).await;
             let _ = this.update(cx, |this, cx| {
                 let Some(shown) = this.shown_issue(&root, number) else {
                     return;

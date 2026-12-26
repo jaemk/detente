@@ -275,28 +275,31 @@ impl Changes {
     }
 
     /// Sends those that wait to the issue or pull request with node id `to`, one after another,
-    /// also those added meanwhile. Fails with why the first that GitHub refused was, once the
-    /// others are sent. Nothing is awaited once the last is.
+    /// also those added meanwhile. Gives those GitHub made, and why the first that it refused was,
+    /// once the others are sent. Nothing is awaited once the last is.
     pub(crate) async fn send(
         &self,
         to: String,
         client: impl Fn() -> Result<Client, String> + Clone + Send + 'static,
         cx: &mut AsyncApp,
-    ) -> Result<(), String> {
-        let mut result = Ok(());
+    ) -> (Vec<PeopleChange>, Result<(), String>) {
+        let (mut made, mut result) = (Vec::new(), Ok(()));
         loop {
             let Some(change) = self.0.borrow_mut().pop_front() else {
-                return result;
+                return (made, result);
             };
             let what = change.what();
-            let (to, client) = (to.clone(), client.clone());
+            let (to, client, sending) = (to.clone(), client.clone(), change.clone());
             let sent = cx.update(|cx| {
                 crate::busy::spawn(format!("Changing {what}..."), cx, async move {
-                    change.send(&mut client()?, &to)
+                    sending.send(&mut client()?, &to)
                 })
             });
-            if let Err(error) = sent.await {
-                result = result.and(Err(format!("could not change {what}: {error}")));
+            match sent.await {
+                Ok(()) => made.push(change),
+                Err(error) => {
+                    result = result.and(Err(format!("could not change {what}: {error}")));
+                }
             }
         }
     }

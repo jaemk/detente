@@ -207,12 +207,7 @@ impl DiffView {
                             this.pr.committed.insert(id, Some(oid.clone()));
                         }
                         // The branch moved: what is shown is of the old head.
-                        match this.holds_refresh() {
-                            true => this.pr.held = true,
-                            false => {
-                                let _ = this.refresh_pull(window, cx);
-                            }
-                        }
+                        this.read_again(window, cx);
                         this.say_done(format!("committed {what} as {short}"), cx);
                     }
                     Err(error) => {

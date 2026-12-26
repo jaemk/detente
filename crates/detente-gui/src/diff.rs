@@ -5055,7 +5055,7 @@ impl Render for DiffView {
                 ))
             })
             .on_action(cx.listener(|this, _: &RefreshPull, window, cx| {
-                let result = this.refresh_pull(window, cx);
+                let result = this.refresh_asked(window, cx);
                 this.report(result, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::OpenInCode, window, cx| {

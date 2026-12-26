@@ -1,6 +1,6 @@
 //! A pull request's labels, assignees, and reviewers changed on GitHub (REVIEW-2).
 
-use detente_core::github::PullRequest;
+use detente_core::github::{Label, Person, PullRequest, Reviewer};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::tooltip::Tooltip;
@@ -19,12 +19,16 @@ fn applied(pull: &PullRequest, of: Pick, id: &str, name: &str) -> bool {
         Pick::Assignee => pull.assignees.iter().any(|a| a.id == id),
         Pick::Reviewer => {
             let author = pull.author.as_deref().map(crate::chrome::login);
-            let requested = |r: &detente_core::github::Reviewer| {
-                r.state.is_none() && r.user_id.as_deref() == Some(id)
-            };
+            let requested = |r: &Reviewer| r.state.is_none() && r.user_id.as_deref() == Some(id);
             author == Some(name) || pull.reviewers.iter().any(requested)
         }
     }
+}
+
+/// What [`PeopleChange`]s change of `pull`.
+fn people_of(pull: &PullRequest) -> (Vec<Label>, Vec<Person>, Vec<Reviewer>) {
+    let (labels, assignees) = (pull.labels.clone(), pull.assignees.clone());
+    (labels, assignees, pull.reviewers.clone())
 }
 
 impl DiffView {
@@ -98,6 +102,7 @@ impl DiffView {
         } else {
             self.begin(doing, cx)?;
         }
+        let before = self.pull.as_ref().map(people_of);
         if let Some(pull) = self.pull.as_mut() {
             change.show_on_pull(pull);
         }
@@ -111,14 +116,19 @@ impl DiffView {
         self.pr.people = Some(changes.clone());
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         cx.spawn_in(window, async move |this, cx| {
-            let sent = changes.send(id, move || connect.client(), cx).await;
+            let (made, sent) = changes.send(id, move || connect.client(), cx).await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
             drop(writing);
             let _ = this.update_in(cx, |this, window, cx| {
                 this.pr.people = None;
                 this.pr.acting = None;
-                // Also when one was refused, as it shows here. After it, as it clears both.
-                let _ = this.refresh_pull(window, cx);
+                // At once: reading it again takes a moment, and may be held.
+                if let (Err(_), Some(pull), Some(before)) = (&sent, this.pull.as_mut(), before) {
+                    (pull.labels, pull.assignees, pull.reviewers) = before;
+                    made.iter().for_each(|change| change.show_on_pull(pull));
+                }
+                this.read_again(window, cx);
+                // After it, as it clears both.
                 match sent {
                     Ok(()) => this.say_done(format!("changed {what}"), cx),
                     Err(error) => this.pr.sync_error = Some(error),
