@@ -1260,10 +1260,14 @@ impl Workspace {
     /// for the agent; conflict choices not written; and the user's triage of findings.
     pub fn loss(&self, cx: &gpui::App) -> Loss {
         let code = self.tabs().filter_map(|t| t.view.code());
-        let mut others = self.tabs().filter(|t| t.view.code().is_none());
+        let conflicts = || self.tabs().filter_map(|t| t.view.conflicts());
+        let mut others =
+            (self.tabs()).filter(|t| t.view.code().is_none() && t.view.conflicts().is_none());
         Loss {
             files: code.flat_map(|v| v.read(cx).all_unsaved(cx)).collect(),
+            conflicts: conflicts().flat_map(|v| v.read(cx).unwritten()).collect(),
             text: others.any(|t| t.view.modified(cx))
+                || conflicts().any(|v| v.read(cx).editing.is_some())
                 || self.has_unposted(cx)
                 || self.new_pulls.values().any(|form| form.written(cx))
                 || self.new_issues.values().any(|form| form.written(cx))
@@ -4271,11 +4275,19 @@ impl Workspace {
                 .filter(|t| kept.contains(&t.id))
                 .filter_map(|t| t.view.code().cloned())
                 .collect();
+            let kept_conflicts: Vec<_> = (self.tabs())
+                .filter(|t| kept.contains(&t.id))
+                .filter_map(|t| t.view.conflicts().cloned())
+                .collect();
             let loss = Loss {
                 files: (code.iter())
                     .flat_map(|v| v.read(cx).all_unsaved(cx))
                     .collect(),
-                text: kept.len() > code.len(),
+                conflicts: (kept_conflicts.iter())
+                    .flat_map(|v| v.read(cx).unwritten())
+                    .collect(),
+                text: kept.len() > code.len() + kept_conflicts.len()
+                    || kept_conflicts.iter().any(|v| v.read(cx).editing.is_some()),
                 findings: false,
             };
             let save = (!code.is_empty()).then(|| {
