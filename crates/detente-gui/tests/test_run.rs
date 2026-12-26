@@ -184,6 +184,23 @@ fn the_work_trees_tests_run_in_a_tab_whose_places_open(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_run_that_ends_leaves_the_user_at_the_line_they_went_to(cx: &mut TestAppContext) {
+    let command = "echo 'error at a.rs:1:1'; echo 'error at a.rs:2:3'
+        until [ -e go ]; do sleep 0.05; done; exit 1";
+    let mut s = setup(command, cx);
+    s.vcx.dispatch_action(RunTests);
+    let run = s.shown();
+    s.wait(&run, |run| run.lines.len() == 2);
+    s.vcx.dispatch_action(SelectNext);
+    s.vcx.dispatch_action(SelectNext);
+    let selected = |s: &mut Setup| s.vcx.update(|_, cx| run.read(cx).selected);
+    assert_eq!(selected(&mut s), Some(1));
+    std::fs::write(s.dir.path().join("go"), "").unwrap();
+    s.wait(&run, ended);
+    assert_eq!(selected(&mut s), Some(1));
+}
+
+#[gpui::test]
 fn the_tests_that_failed_are_counted_listed_and_run_again(cx: &mut TestAppContext) {
     // Stands for cargo: what it writes is by the tests asked for.
     let bin = tempfile::tempdir().unwrap();
@@ -537,6 +554,68 @@ fn a_test_in_a_pull_requests_diff_is_run_in_its_code(cx: &mut TestAppContext) {
         (s.vcx).update(|_, cx| (shown.read(cx).title(), shown.read(cx).lines.clone()));
     assert_eq!(title, "Tests: #7");
     assert_eq!(lines, ["given: test_a.py::test_one"]);
+}
+
+#[gpui::test]
+fn a_pull_request_that_moved_on_is_tested_as_it_is_now(cx: &mut TestAppContext) {
+    let mut s = setup("grep . a.rs", cx);
+    let d = s.dir.path().to_owned();
+    let base = git(&d, &["rev-parse", "HEAD"]);
+    git(&d, &["checkout", "-qb", "fix"]);
+    let commit = |text: &str| {
+        std::fs::write(d.join("a.rs"), text).unwrap();
+        git(&d, &["commit", "-qam", text]);
+        git(&d, &["rev-parse", "HEAD"])
+    };
+    let open = |head: &str, s: &mut Setup| {
+        let pull: PullRequest = serde_json::from_value(json!({
+            "id": "PR_1", "repository": {"owner": "o", "name": "n"}, "number": 7, "title": "t",
+            "body": "", "url": "u", "state": "open", "draft": false, "author": "ana",
+            "viewer_is_author": true,
+            "base_ref": "main", "head_ref": "fix", "base_oid": base, "head_oid": head,
+            "head_repository": "o/n", "additions": 1, "deletions": 3, "files": [], "threads": [],
+        }))
+        .unwrap();
+        let open = Command::OpenPr {
+            repo: d.clone(),
+            pull: Box::new(pull),
+            base: base.clone(),
+            pane: None,
+        };
+        run(s.vcx, open);
+    };
+    open(&commit("first"), &mut s);
+    s.vcx.dispatch_action(RunTests);
+    let shown = s.shown();
+    s.wait(&shown, ended);
+    let of = |s: &mut Setup| {
+        s.vcx.run_until_parked();
+        let newer = s.vcx.debug_bounds("test-newer").is_some();
+        (s.vcx).update(|_, cx| (shown.read(cx).lines.clone(), newer))
+    };
+    assert_eq!(of(&mut s), (vec!["first".into()], false));
+
+    // Its tab says so, and runs them there.
+    let head = commit("second");
+    open(&head, &mut s);
+    let focus = |s: &mut Setup| {
+        s.vcx.update(|window, cx| {
+            s.workspace.update(cx, |ws, cx| {
+                let mut tabs = ws.tabs();
+                let tab = tabs.find(|tab| matches!(tab.view, View::TestRun(_)));
+                let id = tab.unwrap().id;
+                drop(tabs);
+                ws.focus_view(Some(id), None, window, cx).unwrap()
+            })
+        });
+    };
+    focus(&mut s);
+    assert_eq!(of(&mut s), (vec!["first".into()], true));
+    s.vcx.dispatch_action(RunTests);
+    s.wait(&shown, |run| {
+        ended(run) && run.lines.first().is_some_and(|line| line == "second")
+    });
+    assert_eq!(of(&mut s), (vec!["second".into()], false));
 }
 
 #[gpui::test]

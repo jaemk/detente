@@ -773,8 +773,11 @@ pressed again (`runs::Run`); quitting the app stops it. Output is read
 every 100 ms with colors left out, the last 100,000 lines of it, and the end stays in view while it
 is. The places it names in the repository's files are links: a path from the root, a full one, or
 the end of only one file's, with a line (`runs::Files::places`). When the run fails, the first of
-them about a failure is selected (`runs::first_failure`). They open in a code view at the revision
-tested (`crates/detente-gui/tests/test_run.rs`). The tab is not shown again after a restart.
+them about a failure is selected (`runs::first_failure`), unless the user went to a line of the output
+meanwhile. They open in a code view at the revision tested
+(`crates/detente-gui/tests/test_run.rs`). When the pull request has another head since, where it
+is open, the tab says which and Run tests that one (`Workspace::run_newest`). The tab is not shown again
+after a restart.
 
 The output is read for how many tests passed, failed, and were skipped, and which failed
 (`detente_core::results::Results`): as they are named one by one, then as each run's summary counts
@@ -823,8 +826,9 @@ with who can approve it. A step opens the job's log at the line where it began
 deployment with a comment, let a run of a contributor new to the repository start, cancel the run,
 and start all of it, its failed jobs, or one job again. Those that start or stop a run are left out
 for a user without write access (`Client::can_write`), and shown when that could not be read. Rejecting, approving a deployment, and
-cancelling ask first. While the run goes on or waits, the shown tab of the focused app reads it
-again every 12 s, and sooner after it was acted on.
+cancelling ask first. While the run goes on or waits, or could not be read yet, the shown tab of the
+focused app reads it again every 12 s, and sooner after it was acted on. A log read once the user went
+to another tab opens behind it.
 
 ListRuns lists the repository's latest runs in the pull request list's place: all, those that wait
 for an approval, those that go on, and those that failed, and of these only one workflow's or the

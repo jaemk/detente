@@ -43,6 +43,8 @@ struct Hub {
     refuses: Mutex<Option<String>>,
     /// Whether the repository has more runs than are listed.
     many: Mutex<bool>,
+    /// Whether GitHub can not be reached.
+    away: Mutex<bool>,
 }
 
 impl Hub {
@@ -80,6 +82,9 @@ impl Hub {
             }
             RestMethod::Get => {
                 self.read.lock().unwrap().push(path.clone());
+                if *self.away.lock().unwrap() {
+                    return Err("no route to host".into());
+                }
                 let ended = self.state.lock().unwrap().1.is_some();
                 match path.as_str() {
                     "runs/9" => self.run(),
@@ -440,6 +445,71 @@ fn a_run_that_goes_on_is_read_again_until_it_ends(cx: &mut TestAppContext) {
     assert!(reads(vcx) > 0);
     follow(&ws, vcx, "detente://open?repo=o/r&path=a.rs");
     assert_eq!(reads(vcx), 0);
+}
+
+#[gpui::test]
+fn a_run_opened_without_the_network_comes_once_it_is_back(cx: &mut TestAppContext) {
+    let (_dir, hub, ws, vcx) = open(cx);
+    hub.stand("completed", Some("success"));
+    let away = |on: bool| *hub.away.lock().unwrap() = on;
+    let of = |vcx: &mut VisualTestContext| {
+        let run = shown(&ws, vcx);
+        run.read_with(vcx, |run, _| (run.title(), run.error.is_some()))
+    };
+    away(true);
+    follow(&ws, vcx, LINK);
+    assert_eq!(of(vcx), ("Run 9".into(), true));
+    assert!(vcx.debug_bounds("run-error").is_some());
+    // By itself, while it is in front.
+    away(false);
+    for _ in 0..4 {
+        vcx.executor().advance_clock(Duration::from_secs(3));
+        vcx.run_until_parked();
+    }
+    assert_eq!(of(vcx), ("release #7".into(), false));
+
+    // Or asked for.
+    vcx.dispatch_action(detente_gui::CloseTab);
+    vcx.run_until_parked();
+    away(true);
+    follow(&ws, vcx, LINK);
+    away(false);
+    click(vcx, "run-refresh");
+    assert_eq!(of(vcx), ("release #7".into(), false));
+}
+
+#[gpui::test]
+fn a_log_that_comes_late_does_not_take_the_user_off_what_they_went_to(cx: &mut TestAppContext) {
+    let (dir, hub, ws, vcx) = open(cx);
+    hub.stand("completed", Some("failure"));
+    follow(&ws, vcx, LINK);
+    let front = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| ws.read(cx).active_view().unwrap().title(cx))
+    };
+    let tabs = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).tabs().count());
+    let ask = |vcx: &mut VisualTestContext, name: &str| {
+        let show = detente_gui::ShowCheckLog {
+            root: dir.path().to_path_buf(),
+            repository: Repository::new("o", "r"),
+            job: 1,
+            name: name.into(),
+            step: None,
+            failed: true,
+        };
+        vcx.update(|window, cx| window.dispatch_action(Box::new(show), cx));
+    };
+    ask(vcx, "build");
+    let first = vcx.update(|_, cx| ws.read(cx).tabs().next().unwrap().id);
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.focus_view(Some(first), None, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert_eq!(front(vcx), "detente: a.rs @ work tree", "behind");
+    assert_eq!(tabs(vcx), 3);
+
+    // Asked for from where they stay, it shows.
+    ask(vcx, "test");
+    vcx.run_until_parked();
+    assert_ne!(front(vcx), "detente: a.rs @ work tree");
 }
 
 #[gpui::test]

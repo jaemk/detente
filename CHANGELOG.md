@@ -432,6 +432,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Edit on a second comment dropped the unsaved edit of the first. It is refused until that is saved or canceled.
 - Closing a tab with the last commit's message changed to amend it asks first.
 - A pull request is read again when merging it, or another of its actions, failed: the answer may have been lost.
+- Once a pull request was pushed to, the tab with its tests says so and runs them at the new head. Run again
+  tested the old one.
+- A run of tests that ends leaves the line gone to selected. It went to the first failure.
+- An Actions run that could not be read is tried again, and has Refresh. A job's log that is read once another
+  tab is in front opens behind that.
 - What `detente` prints of a title, a path, or a branch's name has its control characters escaped, so that
   none of it drives the terminal. Ending what reads it (`detente config keys | head`) is no panic.
 
