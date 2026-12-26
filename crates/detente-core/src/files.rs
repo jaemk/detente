@@ -51,10 +51,17 @@ fn make_parents(root: &Path, path: &Path) -> Result<(), String> {
     }
 }
 
-fn refuse_taken(root: &Path, path: &Path) -> Result<(), String> {
-    match is_there(&root.join(path)) {
-        true => Err(format!("{} is there already", path.display())),
-        false => Ok(()),
+/// Refuses to make anything at `path` where something is, or in what is no directory.
+pub fn refuse_taken(root: &Path, path: &Path) -> Result<(), String> {
+    if is_there(&root.join(path)) {
+        return Err(format!("{} is there already", path.display()));
+    }
+    let mut parents = path.ancestors().skip(1);
+    match parents.find(|parent| is_there(&root.join(parent))) {
+        Some(parent) if !root.join(parent).is_dir() => {
+            Err(format!("{} is not a folder", parent.display()))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -92,8 +99,8 @@ pub fn write_over(path: &Path, text: &str) -> std::io::Result<()> {
     file.set_len(text.len() as u64)
 }
 
-/// Moves the file or directory at `from` to `to`, making the directories it is then in.
-pub fn rename(root: &Path, from: &Path, to: &Path) -> Result<(), String> {
+/// Refuses to move what is at `from` to `to` into itself, or to where [`refuse_taken`] does.
+pub fn refuse_move(root: &Path, from: &Path, to: &Path) -> Result<(), String> {
     let (old, new) = (root.join(from), root.join(to));
     if to != from && to.starts_with(from) {
         return Err(format!("{} cannot go into itself", from.display()));
@@ -102,11 +109,17 @@ pub fn rename(root: &Path, from: &Path, to: &Path) -> Result<(), String> {
     let recased = from.parent() == to.parent()
         && from.as_os_str().eq_ignore_ascii_case(to.as_os_str())
         && old.canonicalize().ok() == new.canonicalize().ok();
-    if !recased {
-        refuse_taken(root, to)?;
+    match recased {
+        true => Ok(()),
+        false => refuse_taken(root, to),
     }
+}
+
+/// Moves the file or directory at `from` to `to`, making the directories it is then in.
+pub fn rename(root: &Path, from: &Path, to: &Path) -> Result<(), String> {
+    refuse_move(root, from, to)?;
     make_parents(root, to)?;
-    std::fs::rename(old, new).map_err(|e| failed("move", from, e))
+    std::fs::rename(root.join(from), root.join(to)).map_err(|e| failed("move", from, e))
 }
 
 /// Copies the file at `from` to `to`, making the directories that is in.
@@ -303,6 +316,8 @@ mod tests {
         let taken = Err("src/deep/a.rs is there already".to_owned());
         assert_eq!(create_file(root, path("src/deep/a.rs")), taken);
         assert_eq!(create_folder(root, path("src/deep/a.rs")), taken);
+        let in_file = Err("src/deep/a.rs is not a folder".to_owned());
+        assert_eq!(create_file(root, path("src/deep/a.rs/in/b.rs")), in_file);
         create_folder(root, path("empty/in")).unwrap();
         assert!(root.join("empty/in").is_dir());
 

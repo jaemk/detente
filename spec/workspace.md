@@ -1150,8 +1150,9 @@ Built: NewFile, NewFolder, RenameFile, DuplicateFile, and TrashFile, in a row's 
 (which gives the tree the keys), the File menu, and the command palette. They are of the row at the
 tree's cursor when the tree has the keys, else of the shown file. The first four ask for a path from the
 repository's root in the palette, with the start of one typed (the directory for a new file, the
-file's own path to rename it, a free `NAME copy.EXT` for a copy); a path out of the repository or
-into `.git` makes no entry. TrashFile asks to confirm, as does a row dragged onto a directory, or onto a
+file's own path to rename it, a free `NAME copy.EXT` for a copy). A path that ends in `/` makes no entry, and
+one that something is at, in a file, out of the repository, or into `.git` one that says so and cannot be
+chosen. Enter leaves the palette open while there is nothing to choose, here as in its other lists. TrashFile asks to confirm, as does a row dragged onto a directory, or onto a
 file for the directory it is in, or beside the rows for the root (`Workspace::drop_file`),
 which gives the tree the keys.
 
