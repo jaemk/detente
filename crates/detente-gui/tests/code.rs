@@ -2227,8 +2227,7 @@ fn vim_ctrl_e_and_ctrl_y_scroll_a_line_keeping_the_cursor_in_view(cx: &mut TestA
     assert!((4..90).contains(&rows), "{rows} lines in view");
     cx.simulate_keystrokes("9 5 ctrl-e");
     assert_eq!((top(&view, cx), cursor(&view, cx)), (100, (100, 2)));
-    let count: Vec<String> = rows.to_string().chars().map(String::from).collect();
-    cx.simulate_keystrokes(&format!("{} ctrl-y", count.join(" ")));
+    cx.simulate_keystrokes(&format!("{} ctrl-y", keys_of(rows)));
     assert_eq!(top(&view, cx), 100 - rows);
     assert_eq!(
         cursor(&view, cx),
@@ -2255,9 +2254,9 @@ fn vim_jumps_go_back_and_forward(cx: &mut TestAppContext) {
         ("{", (3, 0)),
         ("j %", (4, 19)),
         ("g g", (0, 0)),
-        // Half of the lines in view.
-        ("ctrl-d", (3, 0)),
-        ("1 ctrl-u", (2, 0)),
+        // More of the lines that fit in view than there are, then the count's.
+        ("ctrl-d", (4, 0)),
+        ("2 ctrl-u", (2, 0)),
     ] {
         cx.simulate_keystrokes(keys);
         assert_eq!(cursor(&view, cx), expected, "after {keys}");
@@ -3424,10 +3423,87 @@ fn vim_insert_keys_edit_and_ctrl_f_pages(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-f");
     let page = cursor(&view, cx).0;
     assert!(page > 5, "a page down: {page}");
-    cx.simulate_keystrokes("ctrl-b");
-    assert_eq!(cursor(&view, cx).0, 0);
-    cx.simulate_keystrokes("2 ctrl-f");
+    cx.simulate_keystrokes("g g 2 ctrl-f");
     assert_eq!(cursor(&view, cx).0, 2 * page);
+}
+
+#[gpui::test]
+fn vim_pages_scroll_the_text(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source: String = (1..=100).map(|n| format!("    line {n}\n")).collect();
+    std::fs::write(dir.path().join("long.txt"), &source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("long.txt", 0, 0));
+    vim(cx);
+    // The first line in view, and the cursor.
+    let run = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| {
+            let editor = v.editor.read(cx);
+            let height = f64::from(f32::from(editor.line_height().unwrap()));
+            let top = (-editor.scroll_y_f64() / height).round() as usize;
+            let at = editor.cursor_position();
+            (top, (at.line as usize, at.character))
+        })
+    };
+    cx.run_until_parked();
+    let rows = view.read_with(cx, |v, cx| {
+        let editor = v.editor.read(cx);
+        let height = f32::from(editor.line_height().unwrap());
+        (f32::from(editor.input_bounds().size.height) / height) as usize
+    });
+    assert!((10..45).contains(&rows), "{rows} rows in view");
+    let half = rows / 2;
+
+    // Half pages: the cursor keeps its place in the view and its column.
+    assert_eq!(run("5 j 3 l", cx), (0, (5, 3)));
+    assert_eq!(run("ctrl-d", cx), (half, (5 + half, 3)));
+    assert_eq!(run("3 ctrl-d", cx), (half + 3, (8 + half, 3)));
+    assert_eq!(run("3 ctrl-u", cx), (half, (5 + half, 3)));
+    assert_eq!(run("ctrl-u", cx), (0, (5, 3)));
+    // At the top of the file it goes on, and so it does at the end.
+    assert_eq!(run("ctrl-u", cx), (0, (0, 3)));
+    let (end, _) = run("shift-g", cx);
+    assert!(end > 100 - rows - 3, "{end}");
+    let near = 100 - half / 2;
+    assert_eq!(run(&format!("{} shift-g", keys_of(near)), cx).0, end);
+    assert_eq!(run("ctrl-d", cx), (end, (99, 4)));
+
+    // Pages: two lines stay in view, with the cursor on the first line in it, or on the last on the
+    // way up.
+    let page = rows - 2;
+    assert_eq!(run("g g ctrl-f", cx), (page, (page, 4)));
+    assert_eq!(run("ctrl-b", cx), (0, (rows - 1, 4)));
+    assert_eq!(run("ctrl-b", cx), (0, (rows - 1, 4)));
+    assert_eq!(run("5 0 shift-g z z ctrl-e", cx).1.0, 49);
+    let (top, _) = run("ctrl-y", cx);
+    let (over, at) = run("ctrl-f", cx);
+    assert_eq!(over, top + page);
+    assert!(at.0 == over || at.0 == over + 1, "{at:?} in the first line");
+    // At the end it goes to the last line, and the text as far up as the editor has it.
+    let (top, at) = run("9 ctrl-f", cx);
+    assert!(top >= end, "{top}");
+    assert_eq!(at, (99, 4));
+    assert_eq!(run("ctrl-d", cx), (top, (99, 4)));
+
+    // A selection goes with the cursor. An operator is dropped: these are no motions.
+    run("g g 0 v ctrl-d", cx);
+    view.read_with(cx, |v, cx| {
+        let selected = v.editor.read(cx).selected_range();
+        let lines = source[selected].matches('\n').count();
+        assert_eq!(lines, half);
+        assert_eq!(v.vim_mode(cx), Some("VISUAL"));
+    });
+    run("escape g g d ctrl-d", cx);
+    run("g g d ctrl-f", cx);
+    assert_eq!(text(&view, cx), source);
+    assert_eq!(run("j", cx), (0, (1, 4)));
+}
+
+/// The keys that type `count`.
+fn keys_of(count: usize) -> String {
+    let digits: Vec<String> = count.to_string().chars().map(String::from).collect();
+    digits.join(" ")
 }
 
 #[gpui::test]

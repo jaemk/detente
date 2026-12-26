@@ -19,9 +19,9 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `:` | an [ex command](#ex-commands), e.g. `:42` goes to line 42 |
 | `{ }` | previous and next empty line |
 | `%` | matching bracket |
-| `ctrl-d ctrl-u` | half the lines in view (or the count) |
+| `ctrl-d ctrl-u` | scroll half the lines in view down or up (or the count's), the cursor with them |
 | `ctrl-e ctrl-y` | scroll the view a line down or up (or the count's), keeping the cursor unless it would leave the view |
-| `ctrl-f ctrl-b` | a page down or up (or the count's pages) |
+| `ctrl-f ctrl-b` | scroll a page down or up (or the count's), leaving the cursor on the first line in view, or going up on the last |
 | `zt zz zb` | scroll the cursor's line to the top, middle, or bottom of the view |
 | `zc zo za` | close, open, or open and close the fold around the cursor |
 | `zM zR` | close or open every fold |

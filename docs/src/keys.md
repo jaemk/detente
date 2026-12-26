@@ -413,8 +413,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `}` | `vim::ParagraphForward` | Move to the next empty line (`}`). |
 | `{` | `vim::ParagraphBack` | Move to the previous empty line (`{`). |
 | `%` | `vim::MatchingBracket` | Move to the matching bracket (`%`). |
-| `ctrl-d` | `vim::HalfPageDown` | Move down half the lines in view, or the count (`ctrl-d`). |
-| `ctrl-u` | `vim::HalfPageUp` | Move up half the lines in view, or the count (`ctrl-u`). |
+| `ctrl-d` | `vim::HalfPageDown` | Scroll down half the lines in view, or the count, the cursor with them (`ctrl-d`). |
+| `ctrl-u` | `vim::HalfPageUp` | Scroll up half the lines in view, or the count, the cursor with them (`ctrl-u`). |
 | `g d` | `input::GoToDefinition` |  |
 | `shift-k` | `input::ShowHover` |  |
 | `ctrl-o` | `GoBack` | Go back to the previous location. |
@@ -493,8 +493,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 |------|--------|------|
 | `ctrl-e` | `vim::ScrollDown` | Scroll the view down a line, or the count's, keeping the cursor unless it would leave the view (`ctrl-e`). |
 | `ctrl-y` | `vim::ScrollUp` | Scroll the view up a line, or the count's, the same way (`ctrl-y`). |
-| `ctrl-f` | `vim::PageForward` | Move down the lines in view, or the count's pages (`ctrl-f`). |
-| `ctrl-b` | `vim::PageBack` | Move up the lines in view, or the count's pages (`ctrl-b`). |
+| `ctrl-f` | `vim::PageForward` | Scroll down a page, or the count's (`ctrl-f`). |
+| `ctrl-b` | `vim::PageBack` | Scroll up a page, or the count's (`ctrl-b`). |
 | `ctrl-[` | `vim::Normal` | Return to normal mode (`escape`). |
 | `ctrl-]` | `input::GoToDefinition` |  |
 | `ctrl-v` | `vim::VisualBlock` | Enter block visual mode, or leave it (`ctrl-v`). |

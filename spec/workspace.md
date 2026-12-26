@@ -871,8 +871,8 @@ Vim mode (`detente_core::vim` for where motions go, `crates/detente-gui/src/vim.
 and in `crates/detente-gui/tests/code.rs`): with `vim = true` a code view is in normal mode,
 where keys type nothing, and its status line names the mode. Normal mode has `h j k l`,
 `w b e ge`, `W B E gE` (runs of non-blank characters), `f F t T` with `; ,` to repeat them,
-`H M L` (lines in view), `0 ^ $`, `gg`, `G`, `{ }`, `%`, `ctrl-d ctrl-u` (half the lines in view,
-or the count), `ctrl-e ctrl-y` (scroll a line, or the count, moving the cursor only to keep it in
+`H M L` (lines in view), `0 ^ $`, `gg`, `G`, `{ }`, `%`, `ctrl-d ctrl-u` (scroll half the lines in
+view, or the count, and move the cursor by as many), `ctrl-e ctrl-y` (scroll a line, or the count, moving the cursor only to keep it in
 view), `zt zz zb` (scroll the cursor's line to the view's top, middle, or bottom), `gv` (the last
 visual selection), and counts (`3w`, `12G`). Searches, marks, and `H M L` are motions an operator
 covers to (`d/x`, `` y`a ``, `d'a` and `dL` by whole lines; `vim::span_range`); `i` and `a` enter insert mode in a work tree file, and escape returns.
@@ -905,8 +905,9 @@ block visual mode: the editor shows the cursor alone and the block's columns on 
 filled (`vim::block_ranges`); operators work per line, `I` and `A` repeat what is typed in the
 first line on the others.
 
-Vim's keys come before the window's and the editor's: `ctrl-f` and `ctrl-b` move a page (the
-lines in view less two, or the count's pages; in a diff view, a page of rows), and `ctrl-w`
+Vim's keys come before the window's and the editor's: `ctrl-f` and `ctrl-b` scroll a page (the
+lines in view less two, or the count's pages, leaving the cursor on the first line in view, or on the
+last on the way up, and at the file's end on its last line; in a diff view, a page of rows), and `ctrl-w`
 waits for a window command (`h k W` the previous pane, `l j w ctrl-w` the next, `v` and `s`
 split right and down, `c` and `q` close the tab) and alone does nothing, in normal mode and a
 diff view's vim keys. `ctrl-[` does what escape does, in every mode of a code view and in its boxes

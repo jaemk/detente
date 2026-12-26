@@ -118,18 +118,18 @@ actions!(
         ParagraphBack,
         /// Move to the matching bracket (`%`).
         MatchingBracket,
-        /// Move down half the lines in view, or the count (`ctrl-d`).
+        /// Scroll down half the lines in view, or the count, the cursor with them (`ctrl-d`).
         HalfPageDown,
-        /// Move up half the lines in view, or the count (`ctrl-u`).
+        /// Scroll up half the lines in view, or the count, the cursor with them (`ctrl-u`).
         HalfPageUp,
         /// Scroll the view down a line, or the count's, keeping the cursor unless it would
         /// leave the view (`ctrl-e`).
         ScrollDown,
         /// Scroll the view up a line, or the count's, the same way (`ctrl-y`).
         ScrollUp,
-        /// Move down the lines in view, or the count's pages (`ctrl-f`).
+        /// Scroll down a page, or the count's (`ctrl-f`).
         PageForward,
-        /// Move up the lines in view, or the count's pages (`ctrl-b`).
+        /// Scroll up a page, or the count's (`ctrl-b`).
         PageBack,
         /// Wait for a window command: `h j k l w W v s c q` after `ctrl-w`. On its own, nothing,
         /// so it never closes the tab (`ctrl-w`).
@@ -1581,37 +1581,100 @@ impl CodeView {
         self.vim_go(&text, to, window, cx);
     }
 
-    /// Moves the cursor half the lines in view, or the count typed, down or up.
+    /// How many rows fit in the view, and how high one is. `None` before the first layout.
+    fn vim_rows(&self, cx: &App) -> Option<(usize, f64)> {
+        let editor = self.editor.read(cx);
+        let height = f64::from(f32::from(editor.line_height()?));
+        let view = f64::from(f32::from(editor.input_bounds().size.height));
+        (height > 0.).then(|| (((view / height) as usize).max(1), height))
+    }
+
+    /// Whether an operator waits, which a command that scrolls ends, doing nothing, as in vim.
+    fn vim_ends_operator(&mut self, cx: &mut Context<Self>) -> bool {
+        let waits = self.vim.operator.take().is_some();
+        if waits {
+            self.vim.count = None;
+            self.vim_beep(cx);
+        }
+        waits
+    }
+
+    /// Scrolls the text and moves the cursor by half the lines in view, or the count typed, down or
+    /// up (`ctrl-d`, `ctrl-u`), so the cursor stays where it is in the view. At an end of the file
+    /// it goes on where the text can not.
     pub fn vim_half_page(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.vim.count.is_none() {
-            let rows = self.editor.read(cx).visible_row_range();
-            let half = rows.map_or(0, |rows| rows.len() / 2);
-            self.vim.count = Some(match half {
-                0 => HALF_PAGE,
-                half => half,
+        if self.vim_ends_operator(cx) {
+            return;
+        }
+        self.vim_sync(cx);
+        let rows = self.vim_rows(cx);
+        let half = rows.map_or(HALF_PAGE, |(rows, _)| (rows / 2).max(1));
+        let lines = self.vim.count.unwrap_or(half);
+        self.vim.count = Some(lines);
+        let motion = if down { Motion::Down } else { Motion::Up };
+        if let Some((rows, height)) = rows {
+            let (text, at) = self.vim_at(cx);
+            let to = vim::apply(&text, at, motion, Some(lines));
+            let last = vim::apply(&text, at, Motion::FileEnd, None);
+            self.editor.update(cx, |state, cx| {
+                let row = |at| state.display_map().offset_to_display_row(at, false) as f64;
+                let by = (row(to) - row(at)) * height;
+                // Down only until the last line is in view, though the editor scrolls past it.
+                let end = (row(last) + 1. - rows as f64) * height;
+                let left = (end + state.scroll_y_f64()).max(0.);
+                state.scroll_by_y_f64(-by.min(left), cx);
             });
         }
-        let motion = match down {
-            true => Motion::Down,
-            false => Motion::Up,
-        };
         self.vim_move(motion, window, cx);
     }
 
-    /// Moves the lines in view down or up, as many pages as the count typed (`ctrl-f`,
-    /// `ctrl-b`), less two lines kept in view as vim keeps them.
+    /// Scrolls the view down or up by the lines in it less two, as many times as the count typed
+    /// (`ctrl-f`, `ctrl-b`), and moves the cursor to the first line in view, or to the last on the way
+    /// up. At the end of the file it goes to where that line would be had the text scrolled on.
     pub fn vim_page(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vim_ends_operator(cx) {
+            return;
+        }
+        self.vim_sync(cx);
         let pages = self.vim.count.take().unwrap_or(1).max(1);
-        let rows = self.editor.read(cx).visible_row_range();
-        let page = rows
-            .map_or(2 * HALF_PAGE, |rows| rows.len())
-            .saturating_sub(2)
-            .max(1);
-        self.vim.count = Some(page.saturating_mul(pages));
-        let motion = match down {
-            true => Motion::Down,
-            false => Motion::Up,
+        let rows = self.vim_rows(cx);
+        let page = rows.map_or(2 * HALF_PAGE, |(rows, _)| rows);
+        let by = page.saturating_sub(2).max(1).saturating_mul(pages);
+        let Some((_, height)) = rows else {
+            self.vim.count = Some(by);
+            let motion = if down { Motion::Down } else { Motion::Up };
+            return self.vim_move(motion, window, cx);
         };
+        let top = |this: &Self, cx: &App| -this.editor.read(cx).scroll_y_f64() / height;
+        let was = top(self, cx);
+        let wanted = by as f64;
+        self.editor.update(cx, |state, cx| {
+            let delta = if down { -wanted } else { wanted };
+            state.scroll_by_y_f64(delta * height, cx);
+        });
+        let scrolled = (top(self, cx) - was).abs();
+        let Some((first, last)) = self.vim_lines_in_view(cx) else {
+            return;
+        };
+        let line = match down {
+            true if scrolled + 0.5 < wanted => {
+                let map = self.editor.read(cx).display_map();
+                let row = (was.round() as usize).saturating_add(by);
+                map.display_row_to_buffer_line(row.min(map.display_row_count() - 1))
+            }
+            true => first,
+            false if scrolled == 0. => return self.vim_beep(cx),
+            false => last,
+        };
+        let (text, at) = self.vim_at(cx);
+        let (line, at) = (line.min(last_line(&text)), vim::line_column(&text, at).0);
+        let motion = match line.cmp(&at) {
+            std::cmp::Ordering::Less => Motion::Up,
+            std::cmp::Ordering::Equal if scrolled == 0. => return self.vim_beep(cx),
+            std::cmp::Ordering::Equal => return cx.notify(),
+            std::cmp::Ordering::Greater => Motion::Down,
+        };
+        self.vim.count = Some(line.abs_diff(at));
         self.vim_move(motion, window, cx);
     }
 
