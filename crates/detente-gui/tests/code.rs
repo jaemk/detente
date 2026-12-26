@@ -3799,6 +3799,127 @@ fn vim_ex_commands_write_and_substitute(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn vim_substitute_asks_at_each_match(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = format!("a a a\nb\n  a a\n{}a\n", "c\n".repeat(200));
+    std::fs::write(dir.path().join("s.txt"), &source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("s.txt", 1, 0));
+    vim(cx);
+    let run = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        text(&view, cx).replace(&"c\n".repeat(200), "...\n")
+    };
+    let ex = |command: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(":");
+        cx.simulate_input(command);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+    };
+    let asked = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            (v.vim_question()).map(|question| (question, v.editor.read(cx).selected_range()))
+        })
+    };
+    let status = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.status.clone());
+    let question = |at: usize| format!("replace with \"x\"? ({at} of 6)");
+    let same = "a a a\nb\n  a a\n...\na\n";
+
+    // The matches are asked about one after another, each selected; other keys are no answer.
+    ex("%s/a/x/gc", cx);
+    assert_eq!(asked(cx), Some((question(1), 0..1)));
+    assert_eq!(run("j shift-y", cx), same);
+    assert_eq!(asked(cx), Some((question(1), 0..1)));
+    assert_eq!(run("y", cx), "x a a\nb\n  a a\n...\na\n");
+    assert_eq!(asked(cx), Some((question(2), 2..3)));
+    assert_eq!(run("n", cx), "x a a\nb\n  a a\n...\na\n");
+    assert_eq!(asked(cx), Some((question(3), 4..5)));
+    // All the rest, with the cursor on the last line changed, and all of it one change.
+    assert_eq!(run("a", cx), "x a x\nb\n  x x\n...\nx\n");
+    assert_eq!(asked(cx), None);
+    assert_eq!(cursor(&view, cx), (203, 0));
+    assert_eq!(status(cx), "3 lines changed");
+    assert_eq!(run("u", cx), same);
+    assert_eq!(run("ctrl-r", cx), "x a x\nb\n  x x\n...\nx\n");
+    assert_eq!(run("u", cx), same);
+
+    // `q` and escape stop at the match asked about; `l` replaces it first.
+    ex("%s/a/x/gc", cx);
+    assert_eq!(run("y y y n q", cx), "x x x\nb\n  a a\n...\na\n");
+    assert_eq!(cursor(&view, cx), (2, 4));
+    assert_eq!(status(cx), "1 line changed");
+    assert_eq!(run("u", cx), same);
+    ex("%s/a/x/gc", cx);
+    assert_eq!(run("n escape", cx), same);
+    assert_eq!((asked(cx), cursor(&view, cx)), (None, (0, 2)));
+    ex("%s/a/x/gc", cx);
+    assert_eq!(run("n l", cx), "a x a\nb\n  a a\n...\na\n");
+    assert_eq!((asked(cx), cursor(&view, cx)), (None, (0, 0)));
+    assert_eq!(run("u", cx), same);
+
+    // Without `g` it asks about the first in each line. One further down comes into view.
+    ex("%s/a/xy/c", cx);
+    assert_eq!(run("n y", cx), "a a a\nb\n  xy a\n...\na\n");
+    let last = source.len() + 1 - 2;
+    assert_eq!(asked(cx).unwrap().1, last..last + 1);
+    let rows = view.read_with(cx, |v, cx| v.editor.read(cx).visible_row_range());
+    assert!(rows.unwrap().contains(&203));
+    // Breaks put in lines move the matches after them.
+    run("q u", cx);
+    ex("1,3s/a/\\r-/gc", cx);
+    assert_eq!(run("n y y y", cx), "a \n- \n-\nb\n  \n- a\n...\na\n");
+    assert_eq!(run("q", cx), "a \n- \n-\nb\n  \n- a\n...\na\n");
+    assert_eq!(run("u", cx), same);
+
+    // `g&` asks as the last one did, and `&` does not.
+    run("g g", cx);
+    ex("s/a/x/gc", cx);
+    run("q", cx);
+    assert_eq!(run("g & n y q", cx), "a x a\nb\n  a a\n...\na\n");
+    assert_eq!(run("&", cx), "x x a\nb\n  a a\n...\na\n");
+    run("u u", cx);
+    // Not a change for `.`: that is still the `x` before it.
+    run("j x u", cx);
+    ex("%s/a/x/gc", cx);
+    run("n q", cx);
+    assert_eq!(run(".", cx), "a  a\nb\n  a a\n...\na\n");
+}
+
+#[gpui::test]
+fn vim_substitute_stops_asking_once_the_text_is_another(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("s.txt"), "a\na\n").unwrap();
+    std::fs::write(dir.path().join("other.txt"), "a\na\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("s.txt", 0, 0));
+    vim(cx);
+    let ask = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(":");
+        cx.simulate_input("%s/a/x/c");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.vim_question().is_some()));
+    };
+    ask(cx);
+    view.update_in(cx, |v, window, cx| {
+        (v.editor).update(cx, |state, cx| state.set_value("b\na\n", window, cx));
+    });
+    cx.simulate_keystrokes("y");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "b\na\n");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.vim_question(), None);
+        assert!(v.status.starts_with("the text changed"), "{}", v.status);
+    });
+    // Another file shown in its place.
+    ask(cx);
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("other.txt", 0, 0), window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| v.vim_question()), None);
+}
+
+#[gpui::test]
 fn vim_insert_ctrl_o_runs_one_command(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     std::fs::write(dir.path().join("o.txt"), "one two\n").unwrap();

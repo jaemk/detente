@@ -2709,8 +2709,11 @@ mod tests {
                 range: Some((Address::Line(0), Address::Last)),
                 pattern: "a/b".into(),
                 replacement: "[&]".into(),
-                global: true,
-                ignore_case: true,
+                flags: SubstituteFlags {
+                    global: true,
+                    ignore_case: true,
+                    confirm: false,
+                },
             })
         );
         assert_eq!(
@@ -2719,10 +2722,15 @@ mod tests {
                 range: Some((Address::VisualStart, Address::VisualEnd)),
                 pattern: "x".into(),
                 replacement: "y".into(),
-                global: false,
-                ignore_case: false,
+                flags: SubstituteFlags::default(),
             })
         );
+        let confirm = |typed| match parse_ex(typed) {
+            Ok(Ex::Substitute { flags, .. }) => flags.confirm,
+            other => panic!("{other:?}"),
+        };
+        assert!(confirm("s/a/b/gc"));
+        assert!(!confirm("s/a/c/g"));
         let range = |typed| match parse_ex(typed) {
             Ok(Ex::Substitute { range, .. }) => range,
             other => panic!("{other:?}"),
@@ -2800,6 +2808,26 @@ mod tests {
         assert_eq!(matching((1, 1), false), None);
     }
 
+    /// `text` after `:s` in its lines `first` to `last`, and how many of them it changed.
+    fn substitute(
+        text: &str,
+        first: usize,
+        last: usize,
+        pattern: &str,
+        with: &str,
+        global: bool,
+        ignore_case: bool,
+    ) -> Result<(String, usize), String> {
+        let flags = SubstituteFlags {
+            global,
+            ignore_case,
+            confirm: false,
+        };
+        let matches = substitutions(text, (first, last), pattern, with, flags)?;
+        let lines: std::collections::BTreeSet<_> = matches.iter().map(|m| m.line).collect();
+        Ok((replace_matches(text, &matches), lines.len()))
+    }
+
     #[test]
     fn substitutes_in_lines() {
         let text = "one two two\ntwo\nthree two";
@@ -2830,6 +2858,21 @@ mod tests {
         assert!(substitute(text, 0, 0, "(", "", false, false).is_err());
         let (upper, _) = substitute(text, 2, 2, "THREE", "3", false, true).unwrap();
         assert_eq!(upper, "one two two\ntwo\n3 two");
+        // Matches of no text, and ones beside each other.
+        assert_eq!(
+            sub(0, 2, "^", "> ", true).0,
+            "> one two two\n> two\n> three two"
+        );
+        assert_eq!(
+            sub(1, 1, "x*", "-", true).0,
+            "one two two\n-t-w-o-\nthree two"
+        );
+        let flags = SubstituteFlags::default();
+        let matches = substitutions(text, (1, 2), "(t)w", "\\1", flags).unwrap();
+        let matches: Vec<_> = (matches.iter())
+            .map(|m| (m.range.clone(), m.line, m.with.as_str()))
+            .collect();
+        assert_eq!(matches, [(12..14, 1, "t"), (22..24, 2, "t")]);
     }
 
     #[test]
@@ -3544,6 +3587,17 @@ pub struct SortBy {
     pub ignore_case: bool,
 }
 
+/// The flags of `:s`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SubstituteFlags {
+    /// `g`: every match in a line, not only the first.
+    pub global: bool,
+    /// `i`: whatever their case.
+    pub ignore_case: bool,
+    /// `c`: only the matches said yes to.
+    pub confirm: bool,
+}
+
 /// An ex command typed after `:`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ex {
@@ -3570,13 +3624,12 @@ pub enum Ex {
     /// pane below or to the right.
     Split { path: Option<String>, down: bool },
     /// `s/pattern/replacement/flags` over the lines `range` names (the cursor's when `None`;
-    /// `%` is the whole text). `g` replaces every match in a line, `i` ignores case.
+    /// `%` is the whole text).
     Substitute {
         range: Option<LineRange>,
         pattern: String,
         replacement: String,
-        global: bool,
-        ignore_case: bool,
+        flags: SubstituteFlags,
     },
     /// `d`: deletes the lines (the cursor's when `None`, as for the next one).
     Delete { range: Option<LineRange> },
@@ -3775,15 +3828,18 @@ fn substitute_command(range: Option<LineRange>, args: &str) -> Result<Ex, String
     let pattern = parts.next().unwrap_or_default();
     let replacement = parts.next().unwrap_or_default();
     let flags = parts.next().unwrap_or_default();
-    if let Some(bad) = flags.chars().find(|c| !"gi".contains(*c)) {
+    if let Some(bad) = flags.chars().find(|c| !"gic".contains(*c)) {
         return Err(format!("not a flag: {bad}"));
     }
     Ok(Ex::Substitute {
         range,
         pattern,
         replacement,
-        global: flags.contains('g'),
-        ignore_case: flags.contains('i'),
+        flags: SubstituteFlags {
+            global: flags.contains('g'),
+            ignore_case: flags.contains('i'),
+            confirm: flags.contains('c'),
+        },
     })
 }
 
@@ -3952,19 +4008,25 @@ fn replacement(vim: &str) -> String {
     out
 }
 
-/// What `:s` makes of `text` over its lines `first` to `last` (from 0): the new text and how
-/// many lines changed, or why the pattern is wrong. With nothing matched, the text is the same.
-pub fn substitute(
+/// A match that `:s` replaces: its bytes, its line (from 0), and what goes in its place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Substitution {
+    pub range: std::ops::Range<usize>,
+    pub line: usize,
+    pub with: String,
+}
+
+/// The matches that `:s` replaces in `text` over its lines `first` to `last` (from 0), in order,
+/// or why the pattern is wrong.
+pub fn substitutions(
     text: &str,
-    first: usize,
-    last: usize,
+    (first, last): (usize, usize),
     pattern: &str,
     with: &str,
-    global: bool,
-    ignore_case: bool,
-) -> Result<(String, usize), String> {
+    flags: SubstituteFlags,
+) -> Result<Vec<Substitution>, String> {
     let regex = regex::RegexBuilder::new(pattern)
-        .case_insensitive(ignore_case)
+        .case_insensitive(flags.ignore_case)
         .build()
         .map_err(|e| match e {
             regex::Error::Syntax(why) => why
@@ -3976,32 +4038,52 @@ pub fn substitute(
                 .to_owned(),
             e => e.to_string(),
         })?;
-    let with = replacement(with);
-    let mut changed = 0;
-    let mut out = String::with_capacity(text.len());
-    for (n, line) in text.split_inclusive('\n').enumerate() {
-        if n < first || n > last {
-            out.push_str(line);
-            continue;
-        }
-        let (body, end) = match (line.strip_suffix("\r\n"), line.strip_suffix('\n')) {
-            (Some(body), _) => (body, "\r\n"),
-            (None, Some(body)) => (body, "\n"),
-            (None, None) => (line, ""),
+    let template = replacement(with);
+    let most = match flags.global {
+        true => usize::MAX,
+        false => 1,
+    };
+    let mut matches = Vec::new();
+    let mut start = 0;
+    for (n, line) in text.split_inclusive('\n').enumerate().take(last + 1) {
+        let (body, crlf) = match line.strip_suffix("\r\n") {
+            Some(body) => (body, true),
+            None => (line.strip_suffix('\n').unwrap_or(line), false),
         };
-        let replaced = match global {
-            true => regex.replace_all(body, with.as_str()),
-            false => regex.replace(body, with.as_str()),
+        let found = match n < first {
+            true => 0,
+            false => most,
         };
-        if let std::borrow::Cow::Owned(_) = replaced {
-            changed += 1;
+        for captures in regex.captures_iter(body).take(found) {
+            let Some(whole) = captures.get(0) else {
+                continue;
+            };
+            let mut with = String::new();
+            captures.expand(&template, &mut with);
+            // Line breaks put in are the line's own kind.
+            if crlf {
+                with = with.replace('\n', "\r\n");
+            }
+            matches.push(Substitution {
+                range: start + whole.start()..start + whole.end(),
+                line: n,
+                with,
+            });
         }
-        // Line breaks put in are the line's own kind.
-        match end {
-            "\r\n" => out.push_str(&replaced.replace('\n', "\r\n")),
-            _ => out.push_str(&replaced),
-        }
-        out.push_str(end);
+        start += line.len();
     }
-    Ok((out, changed))
+    Ok(matches)
+}
+
+/// `text` with `matches` of it, in order, replaced.
+pub fn replace_matches(text: &str, matches: &[Substitution]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for found in matches {
+        out.push_str(&text[at..found.range.start]);
+        out.push_str(&found.with);
+        at = found.range.end;
+    }
+    out.push_str(&text[at..]);
+    out
 }

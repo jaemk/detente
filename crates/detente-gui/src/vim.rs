@@ -863,8 +863,8 @@ pub struct Vim {
     pub macros: std::collections::HashMap<char, Vec<gpui::Keystroke>>,
     /// The register of the last macro played, for `@@`.
     pub last_macro: Option<char>,
-    /// The last `:s`: its pattern, replacement, and whether it was global and ignored case.
-    pub last_substitute: Option<(String, String, bool, bool)>,
+    /// The last `:s`: its pattern, replacement, and flags.
+    pub last_substitute: Option<(String, String, vim::SubstituteFlags)>,
     /// In replace mode, what it typed since it started, which backspace takes back.
     pub replacing: Option<Vec<Replaced>>,
     /// Insert mode started on a block, until escape.
@@ -922,7 +922,7 @@ pub struct Register {
 }
 
 /// A command that takes the letter typed after it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Pending {
     /// `m`
     SetMark,
@@ -940,6 +940,23 @@ pub enum Pending {
     Record,
     /// `@`: the register to play, with the count typed before.
     Play(Option<usize>),
+    /// `:s` with `c`: what to do with the match it is at.
+    Substitute(Box<Asking>),
+}
+
+/// A `:s` with `c`, which asks at each match.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Asking {
+    /// The matches not yet answered for, by their place in the text now. It asks about the first.
+    left: std::collections::VecDeque<vim::Substitution>,
+    /// How many there were.
+    total: usize,
+    /// What replaces them, as typed.
+    with: String,
+    /// The lines changed, as counted when it began.
+    lines: std::collections::BTreeSet<usize>,
+    /// The text now.
+    text: Rope,
 }
 
 /// A visual mode's selection: from the character at `anchor` to the one at `head`, the
@@ -1090,7 +1107,8 @@ impl CodeView {
     /// The byte of the block drawn over the cursor's character: in normal and the visual
     /// modes, not while a search is typed. Insert mode keeps the editor's bar.
     pub(crate) fn vim_block(&self, cx: &App) -> Option<usize> {
-        if !self.vim_normal(cx) || self.vim.typing.is_some() {
+        let asked = self.vim_asked().is_some_and(|asked| !asked.is_empty());
+        if !self.vim_normal(cx) || self.vim.typing.is_some() || asked {
             return None;
         }
         let editor = self.editor.read(cx);
@@ -1213,7 +1231,10 @@ impl CodeView {
     /// sets the fills only when the search, the text, or those rows change.
     pub(crate) fn vim_paint_matches(&mut self, cx: &mut Context<Self>) {
         let typed = (self.vim.trying.as_ref()).filter(|trying| !trying.pattern.is_empty());
-        let next = typed.and_then(|typed| typed.next.clone());
+        let next = match typed {
+            Some(typed) => typed.next.clone(),
+            None => self.vim_asked(),
+        };
         let search = match typed {
             Some(typed) => Some((typed.pattern.clone(), false)),
             None => (self.vim.highlight && self.vim_on(cx))
@@ -2076,6 +2097,41 @@ impl CodeView {
         )
     }
 
+    /// The match that `:s` with `c` asks about.
+    fn vim_asked(&self) -> Option<std::ops::Range<usize>> {
+        match &self.vim.pending {
+            Some(Pending::Substitute(asking)) => asking.left.front().map(|m| m.range.clone()),
+            _ => None,
+        }
+    }
+
+    /// What `:s` with `c` asks, while it does.
+    pub fn vim_question(&self) -> Option<String> {
+        let Some(Pending::Substitute(asking)) = &self.vim.pending else {
+            return None;
+        };
+        let (at, total) = (asking.total - asking.left.len() + 1, asking.total);
+        Some(format!(
+            "replace with \"{}\"? ({at} of {total})",
+            asking.with
+        ))
+    }
+
+    /// The question of `:s` with `c` and its answers, where its command was typed.
+    pub(crate) fn vim_question_prompt(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let muted = gpui::component::ActiveTheme::theme(cx).muted_foreground;
+        let answers = "y: yes, n: no, a: all the rest, l: this one, then stop, q: stop";
+        let answers = gpui::div().text_sm().text_color(muted).child(answers);
+        Some(
+            gpui::div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(gpui::div().min_w_0().truncate().child(self.vim_question()?))
+                .child(answers.flex_none()),
+        )
+    }
+
     /// Adds `digit` to the count of the next motion.
     pub fn vim_count(&mut self, digit: usize, cx: &mut Context<Self>) {
         let count = self.vim.count.unwrap_or(0) * 10 + digit;
@@ -2794,6 +2850,10 @@ impl CodeView {
             return false;
         };
         cx.notify();
+        if let Pending::Substitute(asking) = pending {
+            self.vim_answer(*asking, key, window, cx);
+            return true;
+        }
         let mut chars = key.chars();
         if matches!(pending, Pending::Record | Pending::Play(_)) {
             let name = match (chars.next(), chars.next()) {
@@ -3271,16 +3331,8 @@ impl CodeView {
                 range,
                 pattern,
                 replacement,
-                global,
-                ignore_case,
-            } => self.vim_substitute(
-                range,
-                &pattern,
-                &replacement,
-                (global, ignore_case),
-                window,
-                cx,
-            ),
+                flags,
+            } => self.vim_substitute(range, &pattern, &replacement, flags, window, cx),
             vim::Ex::Delete { .. }
             | vim::Ex::Put { .. }
             | vim::Ex::Sort { .. }
@@ -3543,13 +3595,13 @@ impl CodeView {
     }
 
     /// `:s`: replaces `pattern` (the last search's when empty) with `replacement` in the lines
-    /// `range` names, every match in a line when `global`.
+    /// `range` names.
     fn vim_substitute(
         &mut self,
         range: Option<vim::LineRange>,
         pattern: &str,
         replacement: &str,
-        (global, ignore_case): (bool, bool),
+        flags: vim::SubstituteFlags,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -3557,48 +3609,130 @@ impl CodeView {
             self.vim_fail("no pattern: s/pattern/replacement/");
             return;
         };
-        self.vim.last_substitute =
-            Some((pattern.clone(), replacement.to_owned(), global, ignore_case));
+        self.vim.last_substitute = Some((pattern.clone(), replacement.to_owned(), flags));
         let text = self.editor.read(cx).text().to_string();
-        let (first, end) = match self.vim_ex_lines(&text, range, false, cx) {
+        let lines = match self.vim_ex_lines(&text, range, false, cx) {
             Ok(lines) => lines,
             Err(why) => return self.vim_fail(why),
         };
-        let replaced = vim::substitute(
-            &text,
-            first,
-            end,
-            &pattern,
-            replacement,
-            global,
-            ignore_case,
-        );
-        let (new, changed) = match replaced {
-            Ok(done) => done,
-            Err(why) => {
-                self.vim_fail(format!("bad pattern {pattern}: {why}"));
-                return;
-            }
+        let matches = match vim::substitutions(&text, lines, &pattern, replacement, flags) {
+            Ok(matches) => matches,
+            Err(why) => return self.vim_fail(format!("bad pattern {pattern}: {why}")),
         };
-        let Some(change) = vim::change(&text, &new) else {
-            self.vim_fail(format!("not found: {pattern}"));
-            return;
-        };
+        if matches.is_empty() {
+            return self.vim_fail(format!("not found: {pattern}"));
+        }
         if !self.vim_editable(cx) {
             return;
         }
         // Not a change for `.` to repeat.
         self.vim.recording.clear();
+        if flags.confirm {
+            let asking = Asking {
+                total: matches.len(),
+                left: matches.into(),
+                with: replacement.to_owned(),
+                lines: Default::default(),
+                text: self.editor.read(cx).text().clone(),
+            };
+            return self.vim_ask(asking, window, cx);
+        }
+        let new = vim::replace_matches(&text, &matches);
+        if let Some(change) = vim::change(&text, &new) {
+            let cursor = change.at;
+            self.vim_change(change, cursor, window, cx);
+        }
+        self.vim_say_changed(matches.iter().map(|m| m.line).collect());
+    }
+
+    /// Makes `change` to the text, then puts the cursor at byte `cursor`.
+    fn vim_change(
+        &mut self,
+        change: vim::Change,
+        cursor: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let edit = vim::Edit {
             range: change.at..change.at + change.old.len(),
-            cursor: change.at,
+            cursor,
             text: change.new,
         };
         self.vim_edit(edit, false, window, cx);
-        self.status = match changed {
-            1 => "1 line changed".into(),
-            n => format!("{n} lines changed"),
+    }
+
+    /// Says how many lines `:s` changed, once it is done.
+    fn vim_say_changed(&mut self, lines: std::collections::BTreeSet<usize>) {
+        self.status = match lines.len() {
+            0 => String::new(),
+            n => format!("{} changed", crate::activity::counted(n, "line")),
         };
+    }
+
+    /// Asks about the first of the matches left, with that selected and in view.
+    fn vim_ask(&mut self, asking: Asking, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(range) = asking.left.front().map(|next| next.range.clone()) else {
+            return;
+        };
+        self.vim_go(&asking.text.to_string(), range.start, window, cx);
+        self.editor.update(cx, |state, cx| {
+            state.set_selected_range_with_direction(range, true, cx);
+        });
+        self.vim.pending = Some(Pending::Substitute(Box::new(asking)));
+    }
+
+    /// Takes `key` as the answer for the match asked about: `y` replaces it, `n` does not, `a`
+    /// replaces it and all the rest, `l` it alone, and `q` none more. After another key it asks
+    /// again.
+    fn vim_answer(
+        &mut self,
+        mut asking: Asking,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Not keys for `.` to type.
+        self.vim.recording.clear();
+        if *self.editor.read(cx).text() != asking.text {
+            return self.vim_fail("the text changed; no more is replaced");
+        }
+        let replaced = match key {
+            "y" | "l" => 1,
+            "a" => asking.left.len(),
+            "n" | "q" => 0,
+            _ => return self.vim_ask(asking, window, cx),
+        };
+        let mut cursor = asking.left.front().map_or(0, |asked| asked.range.start);
+        let replaced: Vec<_> = asking.left.drain(..replaced).collect();
+        match key {
+            "n" => drop(asking.left.pop_front()),
+            "l" | "q" => asking.left.clear(),
+            _ => {}
+        }
+        if let Some(last) = replaced.last() {
+            let text = asking.text.to_string();
+            let new = vim::replace_matches(&text, &replaced);
+            let after = |at: usize| new.len() - (text.len() - at);
+            for next in &mut asking.left {
+                next.range = after(next.range.start)..after(next.range.end);
+            }
+            // As vim leaves it.
+            let motion = match key {
+                "a" => Motion::FirstNonBlank,
+                _ => Motion::LineStart,
+            };
+            cursor = vim::apply(&new, after(last.range.end), motion, None);
+            if let Some(change) = vim::change(&text, &new) {
+                self.vim_change(change, cursor, window, cx);
+            }
+            asking.lines.extend(replaced.iter().map(|m| m.line));
+            asking.text = self.editor.read(cx).text().clone();
+        }
+        if !asking.left.is_empty() {
+            return self.vim_ask(asking, window, cx);
+        }
+        self.vim_go(&asking.text.to_string(), cursor, window, cx);
+        self.vim_say_changed(asking.lines);
     }
 
     /// Whether the view is in plain normal mode, waiting for a command: where a change's keys
@@ -3735,6 +3869,7 @@ impl CodeView {
         vim.visual = None;
         vim.operator = None;
         vim.replacing = None;
+        (vim.pending).take_if(|pending| matches!(pending, Pending::Substitute(_)));
     }
 
     /// Where mark `mark` is kept: a lowercase letter's in the shown file, as in vim, another's
@@ -3861,22 +3996,18 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         self.vim.count = None;
-        let Some((pattern, replacement, global, ignore_case)) = self.vim.last_substitute.clone()
-        else {
+        let Some((pattern, replacement, last)) = self.vim.last_substitute.clone() else {
             self.vim_fail("no substitute to repeat");
             cx.notify();
             return;
         };
         let (range, flags) = match everywhere {
-            true => (
-                Some((vim::Address::Line(0), vim::Address::Last)),
-                (global, ignore_case),
-            ),
-            false => (None, (false, false)),
+            true => (Some((vim::Address::Line(0), vim::Address::Last)), last),
+            false => (None, Default::default()),
         };
         self.vim_substitute(range, &pattern, &replacement, flags, window, cx);
         // `&` keeps the flags of the `:s` it repeats for the next `g&`.
-        self.vim.last_substitute = Some((pattern, replacement, global, ignore_case));
+        self.vim.last_substitute = Some((pattern, replacement, last));
         cx.notify();
     }
 
@@ -4180,9 +4311,13 @@ impl CodeView {
         self.vim.register = None;
         self.vim.count = None;
         self.vim.operator = None;
-        if self.vim.pending.take().is_some() {
-            cx.notify();
-            return;
+        match self.vim.pending.take() {
+            None => {}
+            Some(Pending::Substitute(asking)) => {
+                cx.notify();
+                return self.vim_answer(*asking, "q", window, cx);
+            }
+            Some(_) => return cx.notify(),
         }
         if self.vim_search_close(window, cx).is_some() {
             return;
@@ -4375,7 +4510,9 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
                 return;
             }
             let keystroke = &event.keystroke;
-            if keystroke.key == "escape" {
+            let modifiers = keystroke.modifiers;
+            let shortcut = modifiers.control || modifiers.alt || modifiers.platform;
+            if keystroke.key == "escape" || shortcut && this.vim_asked().is_some() {
                 return;
             }
             let key = keystroke.key_char.clone().unwrap_or(keystroke.key.clone());

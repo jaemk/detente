@@ -3534,6 +3534,10 @@ impl Render for CodeView {
                     .map(|prompt| div().px_2().border_t_1().border_color(border).child(prompt)),
             )
             .children(
+                self.vim_question_prompt(cx)
+                    .map(|prompt| div().px_2().border_t_1().border_color(border).child(prompt)),
+            )
+            .children(
                 self.line_prompt()
                     .map(|prompt| div().px_2().border_t_1().border_color(border).child(prompt)),
             )

@@ -893,8 +893,9 @@ file from disk again; with unsaved edits only `e!`, which drops them), `e PATH` 
 the file tree does), `sp` and `vs` (the file, or `PATH`, in a new pane below or to the right;
 `PATH` is from the repository's root, else from the shown file's directory, and the result editor
 refuses all three), and
-`[range]s/pattern/replacement/[gi]` (`vim::substitute`; ranges `%`, `.`, `$`, numbers, and
-`'<,'>`, which `:` in a visual mode starts with). On such ranges too are `d`, `m` and `t` (`vim::put_lines`),
+`[range]s/pattern/replacement/[gic]` (`vim::substitutions`; ranges `%`, `.`, `$`, numbers, and
+`'<,'>`, which `:` in a visual mode starts with; with `c` it asks at each match, selected and in
+view, and stops once something else changed the text: `CodeView::vim_answer`). On such ranges too are `d`, `m` and `t` (`vim::put_lines`),
 `sort[!] [niu]` (`vim::sort_lines`), and `g/pattern/d` and `v/pattern/d` (`vim::delete_matching`). `ctrl-o` in insert mode runs one normal mode
 command and returns to insert mode. `gc` (`gcc`) comments lines out or back in by the file's
 extension (`vim::comment_style`, `vim::toggle_comment`), and `=` (`==`) indents lines from the
