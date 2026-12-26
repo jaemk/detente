@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
@@ -17,7 +18,8 @@ use detente_core::lsp::{
 use detente_core::navigate::{Declared, Location};
 use detente_core::within::Within;
 use gpui::assets::IconName;
-use gpui::component::input::{HoverProvider, Rope};
+use gpui::base::input::DiagnosticEntry;
+use gpui::component::input::{HoverProvider, Rope, RopeExt as _};
 use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon, Sizable, h_flex};
 use gpui::{
@@ -553,25 +555,57 @@ pub fn running(root: &Path, path: &Path, cx: &App) -> Option<Arc<Client>> {
 /// file with no server, or one not started.
 pub fn state(root: &Path, path: &Path, cx: &App) -> Option<(String, State)> {
     let servers = servers(cx)?;
-    let program = servers.command(path)?.into_iter().next()?;
-    let program = (Path::new(&program).file_name())
-        .map_or(program.clone(), |name| name.to_string_lossy().into_owned());
+    let program = detente_core::lsp::program(&servers.command(path)?);
     match servers.state(root, path) {
         State::None => None,
         state => Some((program, state)),
     }
 }
 
-/// The diagnostics the running servers of the work tree at `root` published, sorted by place;
-/// none when no server runs (NAVIGA-10).
-pub fn problems(root: &Path, cx: &App) -> Option<Vec<Problem>> {
-    let clients = servers(cx)?.clients(root);
-    if clients.is_empty() {
-        return None;
-    }
+/// The diagnostics the running servers of the work tree at `root` published, sorted by place
+/// (NAVIGA-10), or why there are none ([`no_problems`]).
+pub fn problems(root: &Path, cx: &App) -> Result<Vec<Problem>, String> {
+    let clients = servers(cx).map_or(Vec::new(), |servers| servers.clients(root));
     let mut problems: Vec<Problem> = clients.iter().flat_map(|c| c.problems()).collect();
+    if problems.is_empty() {
+        return Err(no_problems(root, "", cx));
+    }
     problems.sort_by(|a, b| a.location.cmp(&b.location));
-    Some(problems)
+    Ok(problems)
+}
+
+/// What a running server of the work tree at `root` says is wrong with it: it may know of few
+/// problems, or none, for that.
+pub(crate) fn trouble(root: &Path, cx: &App) -> Option<String> {
+    let running = servers(cx)?.named_clients(root);
+    (running.iter()).find_map(|(program, client)| {
+        let trouble = client.trouble()?;
+        Some(format!("{program}: {}", trouble.line()))
+    })
+}
+
+/// Why a revision without a server's work tree has no problems to show.
+pub(crate) const NONE_READS: &str = "no language server reads this revision";
+
+/// What is said where the servers of the work tree at `root` published no problems `within` (" in
+/// this file", or nothing for all of it): that there are none only when they would know.
+pub(crate) fn no_problems(root: &Path, within: &str, cx: &App) -> String {
+    let servers = servers(cx);
+    let running = (servers.as_ref()).map_or(Vec::new(), |servers| servers.named_clients(root));
+    if running.is_empty() {
+        let starting = |servers: Arc<Servers>| servers.readers(root).iter().any(|r| r.starting);
+        return match servers.is_some_and(starting) {
+            true => "the language server is starting".into(),
+            false => "no language server is running".into(),
+        };
+    }
+    let none = format!("no problems{within}");
+    let busy = (running.iter()).find_map(|(program, client)| Some((program, client.busy()?)));
+    match (trouble(root, cx), busy) {
+        (Some(trouble), _) => trouble,
+        (None, Some((program, work))) => format!("{none} so far ({program}: {work})"),
+        (None, None) => none,
+    }
 }
 
 /// How many errors and warnings the servers of a work tree published for each of its files, for a
@@ -720,7 +754,7 @@ pub fn problem_counts(problems: &[Problem]) -> String {
 /// Diagnostics as the editor shows them: those of the same range as one, as severe as the most
 /// severe of them, whose message has the others' below it. The editor underlines a range in the
 /// color of the last of its diagnostics, and shows the first one's message.
-pub(crate) fn joined(found: Vec<lsp_types::Diagnostic>) -> Vec<lsp_types::Diagnostic> {
+fn joined(found: Vec<lsp_types::Diagnostic>) -> Vec<lsp_types::Diagnostic> {
     let mut ranges: Vec<Vec<lsp_types::Diagnostic>> = Vec::new();
     for diagnostic in found {
         let same = (ranges.iter_mut().rev())
@@ -751,6 +785,50 @@ pub(crate) fn joined(found: Vec<lsp_types::Diagnostic>) -> Vec<lsp_types::Diagno
             Some(worst)
         })
         .collect()
+}
+
+/// The diagnostics `found` for the editor showing `text`: each underlines something, and those of the
+/// same range are one. The box the editor shows at the mouse reads a message, which is plain text, as
+/// Markdown: it gets one that is drawn the same, and [`said`] the message.
+pub(crate) fn for_editor(
+    mut found: Vec<lsp_types::Diagnostic>,
+    text: &Rope,
+) -> Vec<lsp_types::Diagnostic> {
+    for diagnostic in &mut found {
+        let (start, end) = (&mut diagnostic.range.start, &mut diagnostic.range.end);
+        if start.line == end.line {
+            let line = text.slice_line(start.line as usize).to_string();
+            let length = line.trim_end_matches('\r').chars().count();
+            let columns = underlined(start.character..end.character, length as u32);
+            (start.character, end.character) = (columns.start, columns.end);
+        }
+    }
+    found.sort_by_key(|d| (d.range.start.line, d.range.start.character));
+    let mut shown = joined(found);
+    for diagnostic in &mut shown {
+        let markdown = detente_core::github::plain_markdown(&diagnostic.message);
+        let message = std::mem::replace(&mut diagnostic.message, markdown);
+        diagnostic.data = Some(message.into());
+    }
+    shown
+}
+
+/// The message of one of the diagnostics [`for_editor`] gave the editor.
+pub(crate) fn said(diagnostic: &DiagnosticEntry) -> SharedString {
+    match &diagnostic.data {
+        Some(serde_json::Value::String(message)) => message.clone().into(),
+        _ => diagnostic.message.clone(),
+    }
+}
+
+/// The characters to underline in a line `length` long for a problem at `columns`. One between two
+/// characters, as a missing `;` is, has the one after it, or at the end of the line the one before.
+pub(crate) fn underlined(columns: Range<u32>, length: u32) -> Range<u32> {
+    match columns.start {
+        _ if !columns.is_empty() => columns,
+        start if start < length => start..start + 1,
+        _ => length.saturating_sub(1)..length,
+    }
 }
 
 /// What to ask a server about a symbol.
@@ -1336,7 +1414,7 @@ impl HoverProvider for Hovers {
         &self,
         text: &Rope,
         offset: usize,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Task<anyhow::Result<Option<lsp_types::Hover>>> {
         let path = self.path.borrow().clone();
@@ -1345,13 +1423,37 @@ impl HoverProvider for Hovers {
             return Task::ready(Ok(None));
         };
         let text = text.to_string();
+        let boxed = boxes_code(window, cx);
         cx.background_spawn(async move {
-            Ok(client
-                .hover(&path, &text, offset, HOVER_WAIT)
-                .unwrap_or_else(|error| {
-                    log::debug!("language server: {error}");
-                    None
-                }))
+            let hover = client.hover(&path, &text, offset, HOVER_WAIT);
+            let hover = hover.unwrap_or_else(|error| {
+                log::debug!("language server: {error}");
+                None
+            });
+            Ok(hover.map(|hover| match boxed {
+                true => hover,
+                false => without_boxes(hover),
+            }))
         })
     }
+}
+
+/// Whether the editor's own Markdown can draw a box behind code in text. It is as high as the font's
+/// capitals, and for a font that does not say how high those are (DejaVu Sans Mono) it is a bar
+/// through the text.
+fn boxes_code(window: &Window, cx: &App) -> bool {
+    let theme = cx.theme();
+    let fonts = window.text_system();
+    let font = fonts.resolve_font(&gpui::font(theme.mono_font_family.clone()));
+    fonts.cap_height(font, theme.mono_font_size) > gpui::px(0.)
+}
+
+/// `hover` with the code in its text as plain text.
+fn without_boxes(hover: lsp_types::Hover) -> lsp_types::Hover {
+    let markdown = hover_markdown(hover.contents);
+    let contents = lsp_types::HoverContents::Markup(lsp_types::MarkupContent {
+        kind: lsp_types::MarkupKind::Markdown,
+        value: detente_core::github::with_plain_code(&markdown),
+    });
+    lsp_types::Hover { contents, ..hover }
 }
