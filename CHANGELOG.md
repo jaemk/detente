@@ -719,6 +719,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   front. The side panel is about the one in front, its arrows go to the others' diffs, and only a patch whose
   diff is in view can be accepted. A click on a notification goes to the patch or question it was about.
 - The status bar of a narrow diff cut its words in the middle.
+- The window that an agent's question, tour, or findings made lists the files of its repository.
 - An agent's patch is not applied to a file with unsaved edits in any window, nor taken back from one: either
   the edits or what the patch changed was lost. The same goes for a file it renames.
 - An agent that starts again in the same directory takes back the window it left, with its findings and

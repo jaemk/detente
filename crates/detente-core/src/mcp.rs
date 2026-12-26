@@ -66,8 +66,7 @@ pub struct Server<'a> {
     github: Box<Clients<'a>>,
     /// What `set_label` titles the session's windows with, in place of the session's name.
     label: Option<String>,
-    /// Since when it runs, when it takes back the window an earlier process of the session left,
-    /// and tells its own windows the directory it works in so that the next one can.
+    /// Since when it runs, when it takes back the window an earlier process of the session left.
     resumes: Option<Instant>,
     /// Whether the user closed a window of the session: it does not take back another's then.
     lost_window: bool,
@@ -1112,10 +1111,8 @@ impl<'a> Server<'a> {
             && self.window != Some(window)
         {
             self.window = Some(window);
-            if self.resumes.is_some() || self.label.is_some() {
-                // What was asked for is done whether or not the window takes this.
-                let _ = self.describe(window);
-            }
+            // What was asked for is done whether or not the window takes this.
+            let _ = self.describe(window);
         }
         Ok(outcome)
     }
@@ -3120,6 +3117,10 @@ mod tests {
                     let first = !std::mem::replace(&mut advised, true);
                     return Ok(Ok(Outcome::Advised { first }));
                 }
+                // Follows each window made: left out of what a tool sent.
+                Command::DescribeSession { label: None, .. } => {
+                    return Ok(Ok(Outcome::Session { window: None }));
+                }
                 command => command,
             };
             sent.borrow_mut().push((target, command.clone()));
@@ -4546,10 +4547,16 @@ mod tests {
         // What a server that starts anew sends for `tool`, with window `left` disconnected.
         let started = |left: Option<u64>, tool: &str, args: Value| {
             let sent = RefCell::new(Vec::new());
-            let mut app = app(&sent);
+            let log = &sent;
+            let mut app = app(log);
             let answer = move |target, command| match command {
                 Command::LeftWindow { .. } => Ok(Ok(Outcome::Session { window: left })),
-                command => app(target, command),
+                command => {
+                    if matches!(command, Command::DescribeSession { .. }) {
+                        log.borrow_mut().push((target, command.clone()));
+                    }
+                    app(target, command)
+                }
             };
             let mut server = Server::new(dir.clone(), answer).resuming();
             let result = call(&mut server, 1, tool, args);

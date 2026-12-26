@@ -46,6 +46,9 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     held: false,
                     edits: Default::default(),
                 },
+                Cmd::DescribeSession { .. } => Outcome::Session {
+                    window: Some(window),
+                },
                 Cmd::Highlight { view: 9, .. } => return Err("no view 9".into()),
                 Cmd::Highlight { .. } => Outcome::Highlighted {
                     highlight: 8,
@@ -138,6 +141,7 @@ fn calls_share_the_named_sessions_window() {
             let command = match r.command {
                 Cmd::SessionWindow { .. } => "session_window",
                 Cmd::Open { .. } => "open",
+                Cmd::DescribeSession { .. } => "describe_session",
                 Cmd::Highlight { .. } => "highlight",
                 Cmd::EndSession { .. } => "end_session",
                 _ => "other",
@@ -150,11 +154,20 @@ fn calls_share_the_named_sessions_window() {
         [
             (Target::Focused, "session_window"),
             (Target::New, "open"),
+            (Target::Window(5), "describe_session"),
             (Target::Focused, "session_window"),
             (Target::Window(5), "highlight"),
             (Target::Focused, "end_session"),
         ],
         "each call finds the session's window first, and the second uses it"
+    );
+    let describes = Cmd::DescribeSession {
+        label: None,
+        dir: std::fs::canonicalize(dir).unwrap(),
+    };
+    assert_eq!(
+        seen[2].command, describes,
+        "the window made is told where the agent works"
     );
     assert!(
         seen.iter()
@@ -188,6 +201,7 @@ fn the_session_is_named_by_the_environment_else_the_repository() {
         .lock()
         .unwrap()
         .iter()
+        .filter(|r| !matches!(r.command, Cmd::DescribeSession { .. }))
         .map(|r| r.session.clone())
         .collect();
     assert_eq!(
@@ -239,7 +253,12 @@ fn refusals_exit_1_and_bad_calls_exit_2() {
         .lock()
         .unwrap()
         .iter()
-        .filter(|r| !matches!(r.command, Cmd::SessionWindow { .. }))
+        .filter(|r| {
+            !matches!(
+                r.command,
+                Cmd::SessionWindow { .. } | Cmd::DescribeSession { .. }
+            )
+        })
         .map(|r| format!("{:?}", r.target))
         .collect();
     assert_eq!(

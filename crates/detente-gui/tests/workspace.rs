@@ -4056,6 +4056,36 @@ fn the_tree_names_the_branch_checked_out(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_window_made_for_a_session_lists_the_files_it_works_on(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::create_dir(d.join("src")).unwrap();
+    std::fs::write(d.join("src/lib.rs"), "lib\n").unwrap();
+    let question = detente_core::command::Question {
+        text: "Which?".into(),
+        options: Vec::new(),
+        multiple: false,
+        free_text: true,
+    };
+    run_for(Some("s"), cx, Target::New, Command::Ask { question }).unwrap();
+    let describe = Command::DescribeSession {
+        label: None,
+        dir: d.join("src"),
+    };
+    run_for(Some("s"), cx, Target::Window(1), describe).unwrap();
+    let ws = cx.update(|cx| cx.global::<Instance>().windows[0].workspace.clone());
+    let (heading, rows) = cx.update(|cx| {
+        let ws = ws.read(cx);
+        let rows = ws.tree.rows().iter().map(|r| r.name.to_string());
+        (ws.tree_heading(), rows.collect::<Vec<_>>())
+    });
+    let name = d.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(heading, (name, None));
+    assert_eq!(rows, ["src", "a.rs", "b.rs"]);
+}
+
+#[gpui::test]
 fn the_file_tree_lists_the_shown_repository_and_collapses(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

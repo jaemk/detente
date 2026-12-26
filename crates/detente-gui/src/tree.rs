@@ -581,6 +581,30 @@ impl Workspace {
         }
     }
 
+    /// Lists the files of the repository the agent's session works in, `dir` or one above it,
+    /// until the window shows something of one.
+    pub(crate) fn list_session_files(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        if self.tree.shown.is_some() || self.tabs().next().is_some() {
+            return;
+        }
+        let listed = cx.background_spawn(async move {
+            let root = Repo::discover(&dir).ok()?.root().to_path_buf();
+            let listed = list(&root, None);
+            Some((root, listed))
+        });
+        cx.spawn(async move |this, cx| {
+            let Some((root, listed)) = listed.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.tree.shown.is_none() && this.tree_subject(cx).is_none() {
+                    this.show_listed((root, None), listed, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Shows what was listed for `key` (repository root and revision).
     fn show_listed(
         &mut self,

@@ -786,8 +786,9 @@ impl Workspace {
         if let Some(label) = label {
             session.label = label;
         }
-        session.dir = Some(dir);
+        session.dir = Some(dir.clone());
         self.hold(session, window, cx);
+        self.list_session_files(dir, cx);
     }
 
     fn hold(&mut self, session: AgentSession, window: &mut Window, cx: &mut Context<Self>) {
