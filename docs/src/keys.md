@@ -70,6 +70,12 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `shift-f12` | `FindReferences` | List the references to the identifier at the cursor. |
 | `ctrl-f12` | `GoToImplementation` | List where the identifier at the cursor is implemented. |
 | `alt-f12` | `PeekDefinition` | Show the definition of the identifier at the cursor below its line, without leaving the view. |
+| `secondary-/` | `ToggleComment` | Comment the lines the cursors or selections are in, or take the comments out when all of them are commented. |
+| `alt-up` | `MoveLinesUp` | Move the lines the cursors or selections are in up by one. |
+| `alt-down` | `MoveLinesDown` | Move the lines the cursors or selections are in down by one. |
+| `alt-shift-up / ctrl-alt-shift-up` | `DuplicateLinesUp` | Put a copy of the lines the cursors or selections are in above them, and go to it. |
+| `alt-shift-down / ctrl-alt-shift-down` | `DuplicateLinesDown` | Put a copy of the lines the cursors or selections are in below them, and go to it. |
+| `secondary-shift-k` | `DeleteLines` | Delete the lines the cursors or selections are in. |
 | `f7` | `NextChange` | Go to the next change: of a diff, across files, or in a work tree file, of its changes from HEAD. |
 | `shift-f7` | `PreviousChange` | Go to the previous change. |
 | `f8` | `NextProblem` | Go to the next error or warning the language servers reported, across the work tree's files, or in a diff, on the shown file's rows. |

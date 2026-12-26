@@ -2754,6 +2754,216 @@ fn vim_text_objects(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "a = f;\n");
 }
 
+/// The text of `view`, with `|` where its cursors are and `[` and `]` around what is selected.
+fn marked(view: &Entity<CodeView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |v, cx| {
+        let editor = v.editor.read(cx);
+        let mut text = editor.value().to_string();
+        let mut selections = editor.selections();
+        selections.sort_by_key(|(range, _)| range.start);
+        for (range, _) in selections.into_iter().rev() {
+            if range.is_empty() {
+                text.insert(range.start, '|');
+                continue;
+            }
+            text.insert(range.end, ']');
+            text.insert(range.start, '[');
+        }
+        text
+    })
+}
+
+/// Selects from one byte to another in `view`, for each of `ranges`.
+fn select(view: &Entity<CodeView>, ranges: &[(usize, usize)], cx: &mut VisualTestContext) {
+    let selections = (ranges.iter())
+        .map(|(start, end)| (*start..*end, false))
+        .collect();
+    view.update(cx, |v, cx| {
+        v.editor
+            .update(cx, |state, cx| state.set_selections(selections, cx))
+    });
+}
+
+#[gpui::test]
+fn lines_are_commented_moved_duplicated_and_deleted(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("a.rs"), "a;\n  bb;\nc;\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("a.rs", 1, 3));
+    let mac = cfg!(target_os = "macos");
+    let key = |mac_key: &'static str, other: &'static str| if mac { mac_key } else { other };
+    let undo = key("cmd-z", "ctrl-z");
+    let comment = key("cmd-/", "ctrl-/");
+    let delete = key("cmd-shift-k", "ctrl-shift-k");
+    let up = key("alt-shift-up", "ctrl-alt-shift-up");
+    let down = key("alt-shift-down", "ctrl-alt-shift-down");
+    for (keys, after) in [
+        (comment, "a;\n  // bx|b;\nc;\n"),
+        ("alt-up", "  bx|b;\na;\nc;\n"),
+        ("alt-down", "a;\nc;\n  bx|b;\n"),
+        (up, "a;\n  bx|b;\n  bxb;\nc;\n"),
+        (down, "a;\n  bxb;\n  bx|b;\nc;\n"),
+        (delete, "a;\nc;|\n"),
+    ] {
+        // What is typed first is a step of its own.
+        cx.simulate_input("x");
+        cx.simulate_keystrokes(keys);
+        assert_eq!(marked(&view, cx), after, "{keys}");
+        cx.simulate_keystrokes(undo);
+        assert_eq!(marked(&view, cx), "a;\n  bx|b;\nc;\n", "{keys} undone");
+        cx.simulate_keystrokes(undo);
+        assert_eq!(
+            marked(&view, cx),
+            "a;\n  b|b;\nc;\n",
+            "{keys} and the typing"
+        );
+    }
+
+    // Of what is selected, which stays so, and of several cursors.
+    select(&view, &[(0, 9)], cx);
+    cx.simulate_keystrokes("alt-down");
+    assert_eq!(marked(&view, cx), "c;\n[a;\n  bb;\n]");
+    cx.simulate_keystrokes("alt-down");
+    assert_eq!(
+        marked(&view, cx),
+        "c;\n[a;\n  bb;\n]",
+        "there is no line below"
+    );
+    cx.simulate_keystrokes("alt-up");
+    assert_eq!(marked(&view, cx), "[a;\n  bb;\n]c;\n");
+    cx.simulate_keystrokes(comment);
+    assert_eq!(marked(&view, cx), "// [a;\n//   bb;\n]c;\n");
+    cx.simulate_keystrokes(comment);
+    select(&view, &[(1, 1), (10, 10)], cx);
+    cx.simulate_keystrokes(comment);
+    assert_eq!(marked(&view, cx), "// a|;\n  bb;\n// c|;\n");
+    cx.simulate_keystrokes(delete);
+    assert_eq!(marked(&view, cx), "  bb|;\n|");
+
+    // Not from a box of the view.
+    cx.simulate_keystrokes("ctrl-g");
+    cx.simulate_keystrokes(comment);
+    cx.simulate_keystrokes(delete);
+    assert_eq!(marked(&view, cx), "  bb|;\n|");
+}
+
+#[gpui::test]
+fn line_edits_leave_a_read_only_file(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, Some("HEAD"), at("main.rs", 1, 0));
+    let edits: [&dyn gpui::Action; 6] = [
+        &detente_gui::ToggleComment,
+        &detente_gui::MoveLinesUp,
+        &detente_gui::MoveLinesDown,
+        &detente_gui::DuplicateLinesUp,
+        &detente_gui::DuplicateLinesDown,
+        &detente_gui::DeleteLines,
+    ];
+    let before = text(&view, cx);
+    for edit in edits {
+        cx.update(|window, cx| window.dispatch_action(edit.boxed_clone(), cx));
+        cx.run_until_parked();
+        assert_eq!(text(&view, cx), before, "{}", edit.name());
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.status, "a revision's file is read-only")
+        });
+    }
+}
+
+#[gpui::test]
+fn a_file_whose_comments_are_not_known_says_so(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("notes.zzz"), "a\nb\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("notes.zzz", 0, 0));
+    cx.simulate_keystrokes(&format!("{}-/", detente_gui::SECONDARY));
+    assert_eq!(text(&view, cx), "a\nb\n");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "no comment known for notes.zzz")
+    });
+}
+
+#[gpui::test]
+fn a_line_is_cut_copied_and_pasted_whole(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("a.rs"), "one\ntwo\nthree").unwrap();
+    let (view, cx) = open(cx, repo, None, at("a.rs", 1, 1));
+    let press = |key: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(&format!("{}-{key}", detente_gui::SECONDARY));
+        marked(&view, cx)
+    };
+    let clipboard = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    };
+    assert_eq!(press("c", cx), "one\nt|wo\nthree");
+    assert_eq!(clipboard(cx).as_deref(), Some("two\n"));
+    // Above the line, not in its middle.
+    assert_eq!(press("v", cx), "one\ntwo\nt|wo\nthree");
+    assert_eq!(press("z", cx), "one\nt|wo\nthree");
+    assert_eq!(press("x", cx), "one\nt|hree");
+    assert_eq!(
+        press("x", cx),
+        "o|ne",
+        "the last line goes with its line break"
+    );
+    assert_eq!(clipboard(cx).as_deref(), Some("three\n"));
+    assert_eq!(press("v", cx), "three\no|ne");
+
+    // Each cursor its own.
+    select(&view, &[(1, 1), (7, 7)], cx);
+    assert_eq!(press("c", cx), "t|hree\no|ne");
+    assert_eq!(press("v", cx), "three\nt|hree\none\no|ne");
+
+    // What is selected is cut, copied, and replaced as before, as is text from elsewhere.
+    select(&view, &[(0, 2)], cx);
+    assert_eq!(press("x", cx), "|ree\nthree\none\none");
+    assert_eq!(clipboard(cx).as_deref(), Some("th"));
+    assert_eq!(press("v", cx), "th|ree\nthree\none\none");
+}
+
+// macOS draws this menu itself, so that no keys reach it here.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn the_right_click_menu_copies_the_line_with_nothing_selected(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("a.rs"), "one\ntwo\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("a.rs", 1, 1));
+    let bounds = view.read_with(cx, |v, cx| v.editor.read(cx).range_to_bounds(&(5..6)));
+    let at = bounds.expect("in view").center();
+    let none = gpui::Modifiers::none();
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, none);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, none);
+    cx.run_until_parked();
+    // Go to Definition, Find References, Cut, Copy.
+    cx.simulate_keystrokes("down down down down enter");
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("two\n"));
+}
+
+#[gpui::test]
+fn line_edits_keep_vims_modes(cx: &mut TestAppContext) {
+    let (_dir, view, cx) = vim_on_text(cx, "aa\nbb\ncc\ndd\n", 1);
+    let mode = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.vim_mode(cx));
+    cx.simulate_keystrokes("alt-down");
+    assert_eq!(marked(&view, cx), "bb\na|a\ncc\ndd\n");
+    assert_eq!(mode(cx), Some("NORMAL"));
+    cx.simulate_keystrokes("shift-v j alt-down");
+    assert_eq!(mode(cx), Some("VISUAL LINE"));
+    assert_eq!(text(&view, cx), "bb\ndd\naa\ncc\n");
+    cx.simulate_keystrokes("alt-up alt-up");
+    assert_eq!(text(&view, cx), "aa\ncc\nbb\ndd\n");
+    cx.simulate_keystrokes("d");
+    assert_eq!(text(&view, cx), "bb\ndd\n", "the lines moved are selected");
+    for before in [
+        "aa\ncc\nbb\ndd\n",
+        "bb\naa\ncc\ndd\n",
+        "bb\ndd\naa\ncc\n",
+        "bb\naa\ncc\ndd\n",
+        "aa\nbb\ncc\ndd\n",
+    ] {
+        cx.simulate_keystrokes("u");
+        assert_eq!(text(&view, cx), before);
+    }
+}
+
 /// A view of `source`, a work tree file, in vim's normal mode with the cursor on its first line's
 /// `column`.
 fn vim_on_text<'a>(
