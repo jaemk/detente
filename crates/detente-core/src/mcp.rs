@@ -438,7 +438,7 @@ impl<'a> Server<'a> {
         };
         let args = &match args {
             Value::Null => json!({}),
-            args => given(name, "", &tool["inputSchema"], args)?,
+            args => given(name, "", &tool["inputSchema"], &own_names(name, args))?,
         };
         match name {
             "open" => self.open(args),
@@ -1145,6 +1145,9 @@ impl<'a> Server<'a> {
             let label = string(option, "label")?.ok_or(format!("option {i} needs a label"))?;
             let anchor = match option.get("path") {
                 Some(_) => Some(self.place(option).map_err(|e| format!("option {i}: {e}"))?),
+                None if option.get("start_line").is_some() && option.get("patch").is_none() => {
+                    return Err(format!("option {i}: start_line needs a path"));
+                }
                 None => None,
             };
             let patch = match string(option, "patch")? {
@@ -1642,7 +1645,6 @@ impl<'a> Server<'a> {
     }
 
     fn highlight(&mut self, args: &Value) -> Result<Value, String> {
-        let view = int(args, "view")?.ok_or("highlight needs a view")?;
         let path = string(args, "path")?.map(|path| self.dir.join(path));
         let lines = lines(args)?.ok_or("highlight needs start_line")?;
         let style = style(args)?.unwrap_or_default();
@@ -1655,38 +1657,55 @@ impl<'a> Server<'a> {
             (Some(_), Some(_)) => return Err("columns are counted from 1".into()),
             _ => return Err("start_column and end_column go together".into()),
         };
-        let target = self.own_window()?;
-        let outcome = self.send(
-            target,
+        self.mark("highlight", args, path.as_deref(), |view| {
             Command::Highlight {
                 view,
-                path,
+                path: path.clone(),
                 lines,
                 columns,
                 style,
-            },
-        )?;
-        to_value(outcome)
+            }
+        })
+    }
+
+    /// Sends what `mark` makes for the view `args` name, else for the one that shows `path`,
+    /// which the answer then names.
+    fn mark(
+        &mut self,
+        tool: &str,
+        args: &Value,
+        path: Option<&Path>,
+        mark: impl Fn(u64) -> Command,
+    ) -> Result<Value, String> {
+        let target = self.own_window()?;
+        if let Some(view) = int(args, "view")? {
+            return to_value(self.send(target, mark(view))?);
+        }
+        let path = path
+            .ok_or_else(|| format!("{tool} needs a view, or the path of a file one shows"))?
+            .to_path_buf();
+        let Outcome::Found { view } = self.send(target, Command::FindView { path })? else {
+            return Err("the app did not find the view".into());
+        };
+        let mut value = to_value(self.send(target, mark(view))?)?;
+        value["view"] = json!(view);
+        Ok(value)
     }
 
     fn annotate(&mut self, args: &Value) -> Result<Value, String> {
-        let view = int(args, "view")?.ok_or("annotate needs a view")?;
         let path = string(args, "path")?.map(|path| self.dir.join(path));
         let lines = lines(args)?.ok_or("annotate needs start_line")?;
         let note = string(args, "note")?.ok_or("annotate needs a note")?;
         let style = style(args)?;
-        let target = self.own_window()?;
-        let outcome = self.send(
-            target,
+        self.mark("annotate", args, path.as_deref(), |view| {
             Command::Annotate {
                 view,
-                path,
+                path: path.clone(),
                 lines,
-                note,
+                note: note.clone(),
                 style,
-            },
-        )?;
-        to_value(outcome)
+            }
+        })
     }
 
     fn clear(&mut self, args: &Value) -> Result<Value, String> {
@@ -1904,6 +1923,24 @@ fn in_repo(repo: &crate::git::Repo, dir: &Path, path: &str) -> Result<PathBuf, S
         .map_err(|_| format!("{path} is not in {}", repo.root().display()))
 }
 
+/// `args` of tool `name`, with an argument that `detente wait` or another tool names otherwise
+/// under the name it has here.
+fn own_names(name: &str, args: &Value) -> Value {
+    let mut args = args.clone();
+    let (other, own) = match name {
+        "await_patch" | "cancel_patch" => ("patch", "proposal"),
+        "annotate" => ("text", "note"),
+        _ => return args,
+    };
+    if let Some(args) = args.as_object_mut()
+        && args.get(own).is_none_or(Value::is_null)
+        && let Some(value) = args.remove(other)
+    {
+        args.insert(own.to_owned(), value);
+    }
+    args
+}
+
 /// `args` of `name` (a tool, or an item of a list one takes) without the nulls, which count as
 /// absent. One that `schema` does not have is refused rather than ignored, as is a list or a
 /// boolean given as something else; the tool checks the rest. An item that needs only a label may be
@@ -2095,7 +2132,7 @@ pub fn tools() -> Value {
         "pane": { "type": "integer", "description": "Pane id (from get_layout) to open in; the focused pane when omitted. With a pane, only a tab of that pane is reused." },
     });
     let mut highlight = json!({
-        "view": { "type": "integer", "description": "View id returned by open." },
+        "view": { "type": "integer", "description": "View id returned by open; the view that shows path when omitted." },
         "path": { "type": "string", "description": "In a diff view, the changed file the lines are of, absolute or relative to the server's directory: give it, as the user may have another in front. That one when omitted." },
         "style": {
             "type": "string",
@@ -2111,7 +2148,8 @@ pub fn tools() -> Value {
     let mut annotate = highlight.clone();
     highlight["start_column"] = json!({ "type": "integer", "minimum": 1, "description": "With end_column, highlights only characters of the lines: the first character, 1-based, in start_line. get_selection's `columns` are these." });
     highlight["end_column"] = json!({ "type": "integer", "minimum": 1, "description": "The column after the last character, in end_line." });
-    annotate["note"] = json!({ "type": "string", "description": "Markdown." });
+    annotate["note"] =
+        json!({ "type": "string", "description": "Markdown. `text` is taken for it too." });
     annotate["style"]["description"] = json!("Defaults to info.");
     let mut mark = annotate.clone();
     if let Some(fields) = mark.as_object_mut() {
@@ -2351,7 +2389,7 @@ pub fn tools() -> Value {
             "name": "highlight",
             "title": "Highlight lines",
             "description": "Highlight lines, or with columns a range of characters, of the file a view shows; in a diff view, lines of the new version of path, colored at their line numbers. Returns the highlight id, and in a diff view the path of the file.",
-            "inputSchema": { "type": "object", "properties": highlight, "required": ["view", "start_line"] },
+            "inputSchema": { "type": "object", "properties": highlight, "required": ["start_line"] },
         },
         {
             "name": "clear",
@@ -2702,7 +2740,7 @@ pub fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "proposal": { "type": "integer" },
+                    "proposal": { "type": "integer", "description": "The proposal's id. `patch` is taken for it too." },
                     "timeout_seconds": { "type": "integer", "minimum": 0 },
                 },
                 "required": ["proposal"],
@@ -2714,7 +2752,7 @@ pub fn tools() -> Value {
             "description": "Withdraw a proposed patch the user has not decided on, closing its diff.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "proposal": { "type": "integer" } },
+                "properties": { "proposal": { "type": "integer", "description": "The proposal's id. `patch` is taken for it too." } },
                 "required": ["proposal"],
             },
         },
@@ -2722,7 +2760,7 @@ pub fn tools() -> Value {
             "name": "annotate",
             "title": "Annotate lines",
             "description": "Highlight lines of the file a view shows with a Markdown note, drawn below them. In a diff view the lines are of the new version of path. Returns the highlight id, and in a diff view the path of the file; clear removes it.",
-            "inputSchema": { "type": "object", "properties": annotate, "required": ["view", "start_line", "note"] },
+            "inputSchema": { "type": "object", "properties": annotate, "required": ["start_line", "note"] },
         },
         {
             "name": "list_highlights",
@@ -3300,6 +3338,10 @@ mod tests {
                     side: None,
                     held: false,
                 }),
+                (_, Command::FindView { path }) => match path.ends_with("a.rs") {
+                    true => Ok(Outcome::Found { view: 1 }),
+                    false => Err("no view shows it".into()),
+                },
                 (Target::Window(window), Command::GetLayout) => Ok(Outcome::Layout {
                     window,
                     layout: Layout::Pane(command::Pane {
@@ -4509,6 +4551,70 @@ mod tests {
         let read = call(&mut server, 3, "get_messages", json!({}));
         assert_eq!(read["isError"], false, "{read}");
         assert_eq!(sent.borrow().last().unwrap().0, Target::Focused);
+    }
+
+    #[test]
+    fn marks_go_to_the_view_that_shows_their_path() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        call(&mut server, 1, "open", json!({"path": "a.rs"}));
+        let note = json!({"path": "a.rs", "start_line": 3, "note": "n"});
+        let noted = call(&mut server, 2, "annotate", note);
+        assert_eq!(noted["structuredContent"]["view"], 1, "{noted}");
+        let lines = json!({"path": "a.rs", "start_line": 3});
+        let marked = call(&mut server, 3, "highlight", lines);
+        assert_eq!(marked["structuredContent"]["view"], 1, "{marked}");
+        let missing = json!({"path": "b.rs", "start_line": 3, "note": "n"});
+        let missing = call(&mut server, 4, "annotate", missing);
+        assert_eq!(missing["content"][0]["text"], "no view shows it");
+        let bare = json!({"start_line": 3, "note": "n"});
+        let bare = call(&mut server, 5, "annotate", bare);
+        assert_eq!(
+            bare["content"][0]["text"],
+            "annotate needs a view, or the path of a file one shows"
+        );
+        let sent = sent.borrow();
+        assert!(matches!(&sent[2].1, Command::Annotate { view: 1, .. }));
+        assert!(matches!(&sent[4].1, Command::Highlight { view: 1, .. }));
+    }
+
+    #[test]
+    fn arguments_may_have_the_name_another_tool_gives_them() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        call(&mut server, 1, "open", json!({"path": "a.rs"}));
+        let waited = json!({"patch": 4, "timeout_seconds": 0});
+        let waited = call(&mut server, 2, "await_patch", waited);
+        assert_eq!(waited["structuredContent"]["proposal"], 4, "{waited}");
+        let cancelled = call(&mut server, 3, "cancel_patch", json!({"patch": 4}));
+        assert_eq!(cancelled["isError"], false, "{cancelled}");
+        let text = json!({"view": 1, "start_line": 3, "text": "why", "note": null});
+        call(&mut server, 4, "annotate", text);
+        assert!(sent.borrow().iter().any(|(_, command)| matches!(
+            command,
+            Command::Annotate { note, .. } if note == "why"
+        )));
+        // Not in place of the one given.
+        let both = json!({"view": 1, "start_line": 3, "text": "why", "note": "n"});
+        let both = call(&mut server, 5, "annotate", both);
+        assert_eq!(both["isError"], true, "{both}");
+    }
+
+    #[test]
+    fn an_option_with_lines_needs_a_path() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let options = json!([{"label": "a", "path": "a.rs"}, {"label": "b", "start_line": 2}]);
+        let asked = json!({"question": "Which?", "options": options});
+        let asked = call(&mut server, 1, "ask", asked);
+        assert_eq!(
+            asked["content"][0]["text"],
+            "option 1: start_line needs a path"
+        );
+        assert!(sent.borrow().is_empty());
     }
 
     #[test]

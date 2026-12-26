@@ -597,6 +597,10 @@ pub fn connection_closed(connection: u64, cx: &mut App) {
     }
 }
 
+/// Tells an agent session that has no window of its own, so no messages either, how it gets one.
+const NO_WINDOW_YET: &str = "the session has no window yet for the user to write in; call open, \
+                             ask, tour, or add_findings first";
+
 /// The windows whose messages are read or counted for the agent of the window `to`, that one
 /// first: also those that no session holds, when no other agent is connected (AGENT-9). An
 /// agent session (`session`) reading the focused window has none of its own yet, and does not
@@ -606,13 +610,16 @@ fn message_windows(
     to: Target,
     cx: &mut App,
 ) -> Result<Vec<WorkspaceWindow>, String> {
-    let target = window(to, false, cx)?;
+    let own = !(session && matches!(to, Target::Focused));
+    let target = window(to, false, cx).map_err(|error| match own {
+        true => error,
+        false => NO_WINDOW_YET.to_owned(),
+    })?;
     let id = target.workspace.entity_id();
     let held = target.workspace.read(cx).session.clone();
     if !session && !held.as_ref().is_some_and(AgentSession::connected) {
         return Ok(vec![target]);
     }
-    let own = !(session && matches!(to, Target::Focused));
     let others = session_windows(AgentSession::connected, cx)
         .iter()
         .any(|w| !own || w.workspace.entity_id() != id);
@@ -635,7 +642,7 @@ fn message_windows(
         );
     }
     match windows.is_empty() {
-        true => Err("the window focused last is another agent session's".into()),
+        true => Err(NO_WINDOW_YET.into()),
         false => Ok(windows),
     }
 }
@@ -1123,6 +1130,11 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         Command::GetLayout => {
             let target = window(request.target, false, cx)?;
             Ok(layout(&target, cx))
+        }
+        Command::FindView { path } => {
+            let target = window(request.target, false, cx)?;
+            let view = target.workspace.read(cx).view_with(&path, cx)?;
+            Ok(Outcome::Found { view })
         }
         Command::SetLayout { layout: new } => {
             let target = window(request.target, false, cx)?;

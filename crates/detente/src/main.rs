@@ -425,6 +425,7 @@ fn wait(what: Waited, id: Option<u64>, window: Option<u64>, timeout: Option<u64>
         }
     };
     let start = Instant::now();
+    let mut answers = false;
     loop {
         let held = Instant::now();
         let left = timeout.map_or(Duration::MAX, |secs| {
@@ -436,7 +437,7 @@ fn wait(what: Waited, id: Option<u64>, window: Option<u64>, timeout: Option<u64>
             timeout_ms: hold.as_millis() as u64,
         };
         let answered = client.call(target, wait);
-        if let Some(why) = gone(target, &answered) {
+        if let Some(why) = gone(target, &answered, answers) {
             return match cancelled(&check, &why) {
                 Some(ended) => {
                     println!("{ended}");
@@ -459,6 +460,7 @@ fn wait(what: Waited, id: Option<u64>, window: Option<u64>, timeout: Option<u64>
                 return ExitCode::from(2);
             }
         };
+        answers = true;
         let pending = outcome.pending();
         let late = timeout.is_some_and(|secs| start.elapsed() >= Duration::from_secs(secs));
         if !pending || late {
@@ -485,17 +487,25 @@ fn wait(what: Waited, id: Option<u64>, window: Option<u64>, timeout: Option<u64>
     }
 }
 
-/// Why there is no more window to ask, when what the app `answered` for `target` says so.
+/// Why there is no window to ask, when what the app `answered` for `target` says so; `before`,
+/// when it was there.
 #[cfg(unix)]
 fn gone(
     target: Target,
     answered: &std::io::Result<Result<detente_core::command::Outcome, String>>,
+    before: bool,
 ) -> Option<String> {
     use std::io::ErrorKind::{BrokenPipe, ConnectionReset, UnexpectedEof};
 
     match (answered, target) {
         (Ok(Err(error)), Target::Window(id)) if *error == format!("no window {id}") => {
-            Some(format!("window {id} is not open: the user closed it"))
+            Some(match before {
+                true => format!("window {id} is not open: the user closed it"),
+                false => format!(
+                    "window {id} is not open: the user closed it, the app quit since, or there \
+                     never was one; what was asked in it has to be asked again"
+                ),
+            })
         }
         (Err(error), _) => matches!(error.kind(), BrokenPipe | ConnectionReset | UnexpectedEof)
             .then(|| "the detente app quit, and its windows with it".into()),

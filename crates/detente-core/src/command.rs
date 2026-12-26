@@ -812,6 +812,9 @@ pub enum Command {
     },
     /// Reads the window's layout.
     GetLayout,
+    /// Finds the view that shows file `path`, or a diff that has it among its changes: one in
+    /// front before one behind it, the focused pane's first.
+    FindView { path: PathBuf },
     /// Rearranges the window's views into `layout`, which places each view exactly once.
     SetLayout { layout: Layout },
     /// Closes view `view`, and its pane when that was its last tab.
@@ -1292,6 +1295,10 @@ pub enum Outcome {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         asked: Vec<AskedItem>,
     },
+    /// The view [`Command::FindView`] found.
+    Found {
+        view: u64,
+    },
     /// How many messages the user sent from a window wait to be read.
     MessageCount {
         window: u64,
@@ -1440,6 +1447,7 @@ impl Outcome {
             | Outcome::UnsavedFiles { .. }
             | Outcome::Session { .. }
             | Outcome::Highlighted { .. }
+            | Outcome::Found { .. }
             | Outcome::Cleared { .. }
             | Outcome::Tour { .. }
             | Outcome::Proposal { .. }

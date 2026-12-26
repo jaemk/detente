@@ -14,7 +14,8 @@ use detente_core::ipc::{self, Bound};
 
 /// A stand-in app that records requests, each an `await` it answers at once. Question 7 is
 /// answered, tour 3 done, and two messages wait from the third time they are asked about;
-/// proposal 4 stays pending; there is nothing else. Window 6 is closed.
+/// proposal 4 stays pending; there is nothing else. Window 6 is closed, and window 8 after the
+/// first request.
 fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let record = seen.clone();
@@ -29,8 +30,10 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
             let Cmd::Await { check, .. } = request.command else {
                 return Err("not an await".into());
             };
-            if request.target == Target::Window(6) {
-                return Err("no window 6".into());
+            match request.target {
+                Target::Window(6) => return Err("no window 6".into()),
+                Target::Window(8) if seen.len() > 1 => return Err("no window 8".into()),
+                _ => {}
             }
             match *check {
                 Cmd::GetAnswer { question: 7 } => Ok(Outcome::Answer {
@@ -169,7 +172,8 @@ fn a_closed_window_cancels_what_was_asked_in_it() {
     let socket = sockets.path().join("detente.sock");
     app(&socket);
 
-    let closed = "window 6 is not open: the user closed it";
+    let closed = "window 6 is not open: the user closed it, the app quit since, or there never \
+                  was one; what was asked in it has to be asked again";
     for (what, id, outcome) in [
         ("question", "1", "answer"),
         ("tour", "2", "tour"),
@@ -183,6 +187,16 @@ fn a_closed_window_cancels_what_was_asked_in_it() {
     wait(&socket, &["message", "--window", "6"])
         .code(2)
         .stderr(format!("error: {closed}\n"));
+}
+
+#[test]
+fn a_window_that_goes_while_waiting_was_closed_by_the_user() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    app(&socket);
+    let ended = printed(wait(&socket, &["question", "7", "--window", "8"]).success());
+    assert_eq!(ended["status"], "cancelled");
+    assert_eq!(ended["reason"], "window 8 is not open: the user closed it");
 }
 
 #[test]

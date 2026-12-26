@@ -1489,7 +1489,48 @@ impl Workspace {
         self.tabs().find(|t| t.id == id)?.view.diff()
     }
 
-    /// The code view with id `id`, or why there is none.
+    /// Why there is no view `id`, for an agent: with the views there are.
+    fn no_view(&self, id: u64, cx: &gpui::App) -> String {
+        format!("no view {id}; {}", self.views_open(cx))
+    }
+
+    /// The views of the window, in a sentence.
+    fn views_open(&self, cx: &gpui::App) -> String {
+        let named = |tab: &Tab| {
+            let title = tab.view.title(cx);
+            let title = title.strip_prefix("detente: ").unwrap_or(&title);
+            format!("{} ({title})", tab.id)
+        };
+        let views: Vec<String> = self.tabs().map(named).collect();
+        match views.is_empty() {
+            true => "the window has none".into(),
+            false => format!("the window has {}", views.join(", ")),
+        }
+    }
+
+    /// The view that shows file `path`, or has it among its changes
+    /// ([`detente_core::command::Command::FindView`]).
+    pub(crate) fn view_with(&self, path: &std::path::Path, cx: &gpui::App) -> Result<u64, String> {
+        let panes = self.panes();
+        let mut views: Vec<_> = (panes.iter())
+            .flat_map(|pane| {
+                let elsewhere = pane.id != self.focused;
+                let tabs = pane.tabs.iter().enumerate();
+                tabs.map(move |(i, tab)| ((i != pane.active, elsewhere), tab.id))
+            })
+            .collect();
+        views.sort_by_key(|(order, _)| *order);
+        (views.into_iter().map(|(_, id)| id))
+            .find(|id| self.marked_file(*id, Some(path), cx).is_ok())
+            .ok_or_else(|| {
+                format!(
+                    "no view shows {}: open it first; {}",
+                    path.display(),
+                    self.views_open(cx)
+                )
+            })
+    }
+
     /// The id of the focused pane's shown tab.
     pub(crate) fn active_tab(&self) -> Option<u64> {
         let panes = self.panes();
@@ -1497,11 +1538,12 @@ impl Workspace {
         pane.tabs.get(pane.active).map(|tab| tab.id)
     }
 
-    pub(crate) fn code_view(&self, id: u64) -> Result<Entity<CodeView>, String> {
+    /// The code view with id `id`, or why there is none.
+    pub(crate) fn code_view(&self, id: u64, cx: &gpui::App) -> Result<Entity<CodeView>, String> {
         let tab = self
             .tabs()
             .find(|t| t.id == id)
-            .ok_or(format!("no view {id}"))?;
+            .ok_or_else(|| self.no_view(id, cx))?;
         match &tab.view {
             View::Code(code) => Ok(code.clone()),
             View::Diff(_) => Err(format!("view {id} is a diff, not a file")),
@@ -1525,7 +1567,7 @@ impl Workspace {
             let Some(path) = path else {
                 return Ok(None);
             };
-            let code = self.code_view(view)?;
+            let code = self.code_view(view, cx)?;
             let code = code.read(cx);
             let shown = &code.location.path;
             return match crate::instance::within(code.repo(), path)? == *shown {
@@ -1612,7 +1654,7 @@ impl Workspace {
             };
             return self.mark_diff(view, mark, cx);
         }
-        let code = self.code_view(view)?;
+        let code = self.code_view(view, cx)?;
         let text = code.read(cx).editor.read(cx).text().to_string();
         if lines.byte_range(&text).is_some() && columns.byte_range(lines, &text).is_none() {
             return Err(not_a_range);
@@ -1664,7 +1706,7 @@ impl Workspace {
             };
             return self.mark_diff(view, mark, cx);
         }
-        let entity = self.code_view(view)?;
+        let entity = self.code_view(view, cx)?;
         entity.read(cx).check_lines(lines, cx)?;
         let id = self.next_highlight;
         self.next_highlight += 1;
@@ -1720,7 +1762,7 @@ impl Workspace {
             .collect();
         let views: Vec<Entity<CodeView>> = match view {
             Some(_) if !diffs.is_empty() => Vec::new(),
-            Some(id) => vec![self.code_view(id)?],
+            Some(id) => vec![self.code_view(id, cx)?],
             None => self.tabs().filter_map(|t| t.view.code().cloned()).collect(),
         };
         let named = highlight.is_some() || owner == Some(Owner::User);
@@ -1794,7 +1836,7 @@ impl Workspace {
             Some(id) => self
                 .tabs()
                 .find(|t| t.id == id)
-                .ok_or(format!("no view {id}"))?,
+                .ok_or_else(|| self.no_view(id, cx))?,
             None => self
                 .panes()
                 .into_iter()
@@ -1961,7 +2003,7 @@ impl Workspace {
                 .panes()
                 .into_iter()
                 .find_map(|p| Some((p.id, p.tabs.iter().position(|t| t.id == id)?)))
-                .ok_or(format!("no view {id}"))?,
+                .ok_or_else(|| self.no_view(id, cx))?,
             (None, Some(id)) => self
                 .panes()
                 .into_iter()
@@ -1988,7 +2030,7 @@ impl Workspace {
         let tab = self
             .tabs()
             .find(|t| t.id == view)
-            .ok_or(format!("no view {view}"))?;
+            .ok_or_else(|| self.no_view(view, cx))?;
         match (tab.view.clone(), lines, path) {
             (_, None, None) => Err("scroll takes lines or a path".into()),
             (View::Code(_), _, Some(_)) => Err(format!("view {view} is not a diff")),
@@ -2391,7 +2433,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Ok(code) = self.code_view(id) else {
+        let Ok(code) = self.code_view(id, cx) else {
             return;
         };
         code.update(cx, |code, cx| {
@@ -2964,7 +3006,7 @@ impl Workspace {
                     let id = this.keep_front(here, window, cx, |this, window, cx| {
                         this.show_text(repo, None, location, text, None, window, cx)
                     })?;
-                    let view = this.code_view(id)?;
+                    let view = this.code_view(id, cx)?;
                     view.update(cx, |view, cx| view.mark_log(marks, cx));
                     Ok(id)
                 });
@@ -3103,7 +3145,7 @@ impl Workspace {
                 };
                 let opened = this
                     .show(repo, Some(before), location, None, window, cx)
-                    .and_then(|id| this.code_view(id));
+                    .and_then(|id| this.code_view(id, cx));
                 match opened {
                     Ok(view) => view.update(cx, |view, cx| {
                         if !view.blaming {
@@ -4544,7 +4586,7 @@ impl Workspace {
             .panes()
             .into_iter()
             .find_map(|p| Some((p.id, p.tabs.iter().position(|t| t.id == view)?)))
-            .ok_or(format!("no view {view}"))?;
+            .ok_or_else(|| self.no_view(view, cx))?;
         let visited = self.visited.clone();
         let Some(p) = self.pane_mut(pane) else {
             return Err(format!("no view {view}"));

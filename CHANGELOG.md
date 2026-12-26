@@ -155,6 +155,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   asks first when the commit is pushed. Amend, merge, and rebase say the commit the branch was at,
   also when they stopped for conflicts.
 - An agent can open a diff at lines of a file, and `open` and `open_diff` put a `note` on the lines.
+- `highlight` and `annotate` take a `path` without a `view`: the view that shows the file.
 - An agent can highlight and annotate lines of any changed file of a diff (`path`), not only of the one it
   shows, and is told which file it marked. It can move a finding to other lines with `update_finding`.
 - The box for messages to the agent says whether the agent is waiting for them, was told of one, or reads them
@@ -408,6 +409,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Right-click menus show all the keys of an action that has two after each other.
 - The question before unsaved edits are lost names the files.
 - An agent that waits for its patch is told when you could not accept it for unsaved edits. The patch stays.
+- What an agent is refused says what to do: the views there are when it names one that is not, and how a
+  session without a window gets one to be written to. `detente wait` no longer says that you closed a window
+  that may never have been.
+- `await_patch` and `cancel_patch` take the id as `patch` too, and `annotate` the note as `text`.
 - A failure stays in the notice only until other git work begins.
 - Closing a pane gives the keys to the one that had them before, not to the one beside it.
 - A closing bracket typed on a line of its own goes where the line that opens it starts.

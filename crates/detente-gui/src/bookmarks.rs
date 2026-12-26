@@ -282,7 +282,7 @@ impl Workspace {
                 (diff.path().to_path_buf(), first.trim().to_owned())
             }
             None => {
-                let code = self.code_view(view)?;
+                let code = self.code_view(view, cx)?;
                 let code = code.read(cx);
                 let text = code.editor.read(cx).text().to_string();
                 let first = bookmarks::first_line(&text, lines.start);
@@ -305,7 +305,7 @@ impl Workspace {
                 }
             });
         } else {
-            let code = self.code_view(view)?;
+            let code = self.code_view(view, cx)?;
             code.update(cx, |code, _| {
                 for h in code.highlights.iter_mut().filter(|h| h.id == highlight) {
                     h.bookmark = Some(id);

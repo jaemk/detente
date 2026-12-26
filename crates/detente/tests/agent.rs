@@ -225,7 +225,7 @@ fn refusals_exit_1_and_bad_calls_exit_2() {
     agent(&socket, dir, &["highlight", r#"{"start_line":1}"#])
         .assert()
         .code(1)
-        .stderr("error: highlight needs a view\n");
+        .stderr("error: highlight needs a view, or the path of a file one shows\n");
     agent(&socket, dir, &["nope"])
         .assert()
         .code(2)

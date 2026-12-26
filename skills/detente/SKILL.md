@@ -103,7 +103,8 @@ Keep the `view` id: later calls name it.
 - `highlight`: `{"view": 1, "start_line": 44, "end_line": 46, "style": "warning"}`. Styles:
   focus, info, warning, error, added, removed. In a diff add the changed file as `path`, here and
   for `annotate`: without it the lines are of the file in front, which the user may have changed.
-- `annotate`: `{"view": 1, "start_line": 44, "note": "This retries forever."}` (Markdown).
+- `annotate`: `{"view": 1, "start_line": 44, "note": "This retries forever."}` (Markdown). With a
+  `path` and no `view`, it and `highlight` take the view that shows the file.
 - `clear`: `{"owner": "agent"}` removes your highlights and leaves the user's.
 - `layout`, `focus`, `scroll`, `close`, `raise` arrange the window.
 - `get_status` reads the branch and what is changed and staged.

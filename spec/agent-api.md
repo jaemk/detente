@@ -45,7 +45,9 @@ user focused last), and `ask`, `await_answer`, and
 `await_patch`, and `cancel_patch` (AGENT-7). Tool
 results carry the command's outcome as JSON text and structured content; refusals are tool
 errors. An argument the tool's schema does not have, also in an item of a list, is refused with
-those it takes, and null counts as leaving one out. Each request carries the session's name (the repository's directory name, else the
+those it takes, and null counts as leaving one out (`await_patch` and `cancel_patch` take `patch` for
+`proposal`, as `detente wait patch` names it, and `annotate` `text` for `note`). A view that is not
+there is refused with those there are. Each request carries the session's name (the repository's directory name, else the
 working directory's); the app gives the window a request ran in to the session's connection (not the window the user focused, when the request reached it as that, e.g. `get_selection` before the session has a window),
 puts `LABEL - ` before its title, and when that connection closes, `LABEL (disconnected) - `
 with a bar saying so, until the session's next command
@@ -64,7 +66,9 @@ name left in that directory before the asking server started, `RUNNING` ms ago.
   version of one of them when given. `open` and it put a `note` on the lines, as `annotate` does.
 - `open_pr`: a pull request by number or URL, on its overview, a file, or a thread (REVIEW-*).
 - `layout`: the whole split tree and which views each pane holds (WORKSP-2).
-- `highlight`, `annotate`, `clear`, `list_highlights` (WORKSP-4).
+- `highlight`, `annotate`, `clear`, `list_highlights` (WORKSP-4). The first two take the view that shows
+  `path` when no `view` is given (`find_view`: one in front before one behind it, the focused pane's
+  first).
 - `focus`, `scroll`, `close`: a view, pane, or range.
 - `raise`: bring the session's window to the foreground, unless the user turned that off
   (WORKSP-7).

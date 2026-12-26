@@ -551,7 +551,7 @@ fn highlights_are_added_and_cleared(cx: &mut TestAppContext) {
     );
     assert_eq!(
         run(cx, Target::Focused, highlight(9, 1, 1, Style::Info)),
-        Err("no view 9".into())
+        Err("no view 9; the window has 1 (a.rs @ work tree), 2 (b.rs @ work tree)".into())
     );
     assert_eq!(highlights(cx, 1).1, vec![0..3, 8..13]);
 
@@ -1164,7 +1164,8 @@ fn keys_split_and_close_panes(cx: &mut TestAppContext) {
         )
     );
     let close = |view| Command::Close { view };
-    assert_eq!(run(vcx, Target::Focused, close(7)), Err("no view 7".into()));
+    let gone = run(vcx, Target::Focused, close(7)).unwrap_err();
+    assert!(gone.starts_with("no view 7; the window has "), "{gone}");
     run(vcx, Target::Focused, close(3)).unwrap();
     assert_eq!(layout(vcx), (pane(Some(3), &[2], Some(2)), 3));
     run(vcx, Target::Focused, close(2)).unwrap();
@@ -1316,10 +1317,14 @@ fn selections_are_read_with_their_text(cx: &mut TestAppContext) {
     assert_eq!(selection(cx, Some(1)).1, 1, "another view by id");
     assert_eq!(
         run(cx, Target::Focused, get(Some(9))),
-        Err("no view 9".into())
+        Err("no view 9; the window has 1 (b.rs @ work tree), 2 (a.rs @ work tree)".into())
     );
     run(cx, Target::Focused, Command::Close { view: 1 }).unwrap();
     run(cx, Target::Focused, Command::Close { view: 2 }).unwrap();
+    assert_eq!(
+        run(cx, Target::Focused, get(Some(9))),
+        Err("no view 9; the window has none".into())
+    );
     assert_eq!(
         run(cx, Target::Focused, get(None)),
         Err("nothing is open".into())
@@ -1340,7 +1345,7 @@ fn views_are_focused_and_scrolled_and_what_is_in_view_read(cx: &mut TestAppConte
     assert_eq!(layout, pane(Some(1), &[1, 2], Some(1)));
     assert_eq!(
         run(cx, Target::Focused, focus(Some(9), None)),
-        Err("no view 9".into())
+        Err("no view 9; the window has 1 (b.rs @ work tree), 2 (a.rs @ work tree)".into())
     );
     assert_eq!(
         run(cx, Target::Focused, focus(None, Some(9))),
@@ -1481,15 +1486,64 @@ fn messages_to_the_agent_carry_the_selection_until_read(cx: &mut TestAppContext)
         .unwrap();
     let other = as_session("b", Target::Focused, Command::GetMessages);
     let taken = cx.update(|cx| instance::execute_on(2, other, cx));
-    assert_eq!(
-        taken,
-        Err("the window focused last is another agent session's".into())
-    );
+    assert_eq!(taken, Err(NO_WINDOW_YET.into()));
     let own = as_session("a", Target::Window(1), Command::GetMessages);
     match cx.update(|cx| instance::execute_on(1, own, cx)) {
         Ok(Outcome::Messages { messages, .. }) => assert_eq!(messages[0].note, "for a"),
         other => panic!("{other:?}"),
     }
+}
+
+const NO_WINDOW_YET: &str = "the session has no window yet for the user to write in; call open, \
+                             ask, tour, or add_findings first";
+
+#[gpui::test]
+fn a_session_without_a_window_is_told_how_to_get_one_for_messages(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let messages = |session, cx: &mut TestAppContext| {
+        run_for(session, cx, Target::Focused, Command::GetMessages)
+    };
+    assert_eq!(messages(Some("a"), cx), Err(NO_WINDOW_YET.into()));
+    assert_eq!(messages(None, cx), Err("no window is open".into()));
+}
+
+#[gpui::test]
+fn a_view_is_found_by_the_file_it_shows(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("a.rs"), "changed\n").unwrap();
+    let diff = Command::OpenDiff {
+        repo: d.into(),
+        path: None,
+        base: None,
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    let find = |path: &str, cx: &mut TestAppContext| {
+        let path = d.join(path);
+        match run(cx, Target::Focused, Command::FindView { path }) {
+            Ok(Outcome::Found { view }) => Ok(view),
+            Ok(other) => panic!("{other:?}"),
+            Err(error) => Err(error),
+        }
+    };
+    run(cx, Target::Focused, diff).unwrap();
+    assert_eq!(find("a.rs", cx), Ok(1), "a changed file of a diff");
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    assert_eq!(find("a.rs", cx), Ok(3), "the one in front");
+    let focus = Command::Focus {
+        view: Some(1),
+        pane: None,
+    };
+    run(cx, Target::Focused, focus).unwrap();
+    assert_eq!(find("a.rs", cx), Ok(1));
+    assert_eq!(find("b.rs", cx), Ok(2), "one behind another tab");
+    let missing = find("c.rs", cx).unwrap_err();
+    assert!(missing.starts_with("no view shows "), "{missing}");
+    assert!(missing.contains("2 (b.rs @ work tree)"), "{missing}");
 }
 
 #[gpui::test]
