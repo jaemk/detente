@@ -124,6 +124,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `ctrl-u`, `gg`, and `G` with vim mode.
 - In vim mode `''` and ` `` ` go back to where the last jump was made from, searches take a count
   (`3/foo`, `d2/foo`), and escape leaves a line with nothing but the indentation it began with empty.
+- Vim's `( )`, `+`, `-`, `_`, `|`, `gn` and `gN`, `iW` and `aW`, and `ctrl-t` and `ctrl-d` in insert mode.
+- Vim's `i(` and the other brackets take the next ones after the cursor when there are none around it.
 - Vim's ex commands `:d`, `:m`, `:t`, `:sort`, and `:g/pattern/d` with `:v/pattern/d`, on a range of lines.
 - Vim's `:s` with the flag `c` asks at each match: `y`, `n`, `a`, `l`, or `q`.
 - The lines of vim's ex commands can be marks and count from others (`:.,+3d`, `:'a,'b-1s/x/y/`), and such a
@@ -378,6 +380,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the code's room.
 - A side kept of a file that is not a text merge (deleted on one side, binary, a link) can be undone with
   Undo like other choices. Its row stays in place, marked, until then.
+- In vim mode an operator followed by keys that are no command (`dgx`, `d[{`, `dx`) does nothing. It ran
+  with the last of them, or on the line. `gx` and the like do nothing either.
+- Vim's `d*` and `d#` delete to the word they find.
 - A commit that a hook or a passphrase window holds up can be cancelled. Once a hook refused a commit, Skip
   hooks is beside Sign off.
 - Cancel on a pull or fetch ends all that git started for it. The fetch of a pull went on. Once a pull

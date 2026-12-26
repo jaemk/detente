@@ -45,6 +45,19 @@ pub enum Motion {
     WordEndBack,
     /// `gE`: the end of the previous run of characters that are not blank.
     BigWordEndBack,
+    /// `)`: the start of the next sentence, or an empty line after text.
+    SentenceForward,
+    /// `(`: the start of the sentence, or of the one before.
+    SentenceBack,
+    /// `+`: the first character that is not blank of the line below.
+    LineBelow,
+    /// `-`: the first character that is not blank of the line above.
+    LineAbove,
+    /// `_`: the first character that is not blank of the line, or with a count of the line that
+    /// many lines on, counting this one.
+    LineOn,
+    /// `|`: the line's first character, or with a count that character.
+    Column,
     /// `f` (`forward`) and `F`: `target` in the cursor's line, after or before it; `t` and
     /// `T` (`till`): the character before (or after) it. `again` is a repeat (`;` `,`), which
     /// does not stop where `t` and `T` already are.
@@ -66,6 +79,8 @@ impl Motion {
                 | Motion::ParagraphForward
                 | Motion::ParagraphBack
                 | Motion::MatchingBracket
+                | Motion::SentenceForward
+                | Motion::SentenceBack
         )
     }
 }
@@ -99,6 +114,14 @@ fn kind(c: char) -> Kind {
     }
 }
 
+/// [`kind`], with punctuation as a word's when `big` (`W`, `B`, `E`, `iW`, `aW`).
+fn kind_as(c: char, big: bool) -> Kind {
+    match kind(c) {
+        Kind::Punctuation if big => Kind::Word,
+        kind => kind,
+    }
+}
+
 /// The text and the cursor, as a byte offset on a character boundary. Positions step by
 /// whole characters; the text is never copied or indexed as a whole, so a motion costs as
 /// much as the text it passes over.
@@ -129,12 +152,8 @@ impl<'a> Cursor<'a> {
         self.char(i).map(kind)
     }
 
-    /// [`Cursor::kind`], with punctuation as a word's when `big` (`W`, `B`, `E`).
     fn kind_of(&self, i: usize, big: bool) -> Option<Kind> {
-        self.kind(i).map(|k| match (big, k) {
-            (true, Kind::Punctuation) => Kind::Word,
-            (_, k) => k,
-        })
+        self.char(i).map(|c| kind_as(c, big))
     }
 
     /// The character after the one at `i`; past the text, one byte further.
@@ -263,6 +282,12 @@ impl<'a> Cursor<'a> {
     /// in its line.
     fn same_column(&self, start: usize) -> usize {
         let column = self.text[self.line_start(self.at)..self.at].chars().count();
+        self.at_column(start, column)
+    }
+
+    /// The place in the line starting at `start` at `column`, in characters from 0, or its last
+    /// one when it has fewer.
+    fn at_column(&self, start: usize, column: usize) -> usize {
         let last = self.line_last(start);
         let end = self.line_break(start);
         self.text[start..end]
@@ -385,7 +410,163 @@ impl<'a> Cursor<'a> {
                 0
             }
             Motion::MatchingBracket => self.matching_bracket(at).unwrap_or(at),
+            Motion::LineBelow => match self.line_break(at) {
+                end if end + 1 >= len => at,
+                end => self.first_non_blank(end + 1),
+            },
+            Motion::LineAbove => match self.line_start(at) {
+                0 => at,
+                start => self.first_non_blank(start - 1),
+            },
+            // Their counts are not repeats: see [`apply`].
+            Motion::LineOn => self.first_non_blank(at),
+            Motion::Column => self.line_start(at),
+            Motion::SentenceForward | Motion::SentenceBack => {
+                let forward = motion == Motion::SentenceForward;
+                self.sentence(forward, 1).map_or(at, |i| self.rest(i))
+            }
         }
+    }
+
+    /// Whether `i` is the end of the text's last line, before its line break if it has one.
+    fn text_end(&self, i: usize) -> bool {
+        self.text
+            .get(i..)
+            .is_none_or(|rest| matches!(rest, "" | "\n" | "\r\n"))
+    }
+
+    /// The start of the line after the one ending at `i`, or `i` at the text's end.
+    fn over_break(&self, i: usize) -> usize {
+        match self.text_end(i) {
+            true => i,
+            false => self.line_break(i) + 1,
+        }
+    }
+
+    /// The character or empty line after `i`, or before it when not `forward`. `Err` with where
+    /// the text ends (or starts) when there is none.
+    fn beside(&self, i: usize, forward: bool) -> Result<usize, usize> {
+        if !forward {
+            let before = self.prev(i).ok_or(0usize)?;
+            if !self.on_break(before) {
+                return Ok(before);
+            }
+            let end = before_cr(self.text, before);
+            return Ok(match self.empty_line(end) {
+                true => end,
+                false => self.prev(end).unwrap_or(end),
+            });
+        }
+        if self.text_end(i) {
+            return Err(i);
+        }
+        let next = match self.on_break(i) {
+            true => self.over_break(i),
+            false => self.next(i),
+        };
+        match ends_line(self.text, next) && !starts_line(self.text, next) {
+            false => Ok(next),
+            true if self.text_end(next) => Err(next),
+            true => Ok(self.over_break(next)),
+        }
+    }
+
+    /// Where `)` goes, or `(` when not `forward`, from the cursor, `count` times: the start of a
+    /// sentence, an empty line, or the text's ends. As in vim, a sentence ends with `.`, `!`, or
+    /// `?`, any closing brackets and quotes, and a blank or the line's end. `None` when the text
+    /// ends before the `count`th.
+    fn sentence(&self, forward: bool, count: usize) -> Option<usize> {
+        let mut at = self.at;
+        let mut left = count;
+        while left > 0 {
+            left -= 1;
+            let to = match self.sentence_from(at, forward) {
+                Ok(to) => to,
+                Err(end) if left == 0 => end,
+                Err(_) => return None,
+            };
+            at = match to == at {
+                false => to,
+                // Already there: once more, from the next character.
+                true => match self.beside(at, forward) {
+                    Ok(next) => {
+                        left += 1;
+                        next
+                    }
+                    Err(end) if left == 0 => end,
+                    Err(_) => return None,
+                },
+            };
+        }
+        Some(at)
+    }
+
+    /// The sentence start or empty line [`Cursor::sentence`] finds from `at`, which may be `at`.
+    /// `Err` with the text's end when it gets there first.
+    fn sentence_from(&self, at: usize, forward: bool) -> Result<usize, usize> {
+        let is = |i: usize, chars: &str| self.char(i).is_some_and(|c| chars.contains(c));
+        let ends = |i: usize| ends_line(self.text, i);
+        let past_blanks = |mut i: usize| {
+            while is(i, " \t") {
+                match self.beside(i, true) {
+                    Ok(next) => i = next,
+                    Err(end) => return end,
+                }
+            }
+            i
+        };
+        let mut i = at;
+        if ends(i) {
+            // Over the empty lines.
+            while ends(i) {
+                match self.beside(i, forward) {
+                    Ok(next) => i = next,
+                    Err(end) => {
+                        i = end;
+                        break;
+                    }
+                }
+            }
+            if forward {
+                return Ok(past_blanks(i));
+            }
+        } else if !forward {
+            i = self.beside(i, false).unwrap_or(i);
+        }
+        // Back to the end of the sentence before the blanks there.
+        let mut ended = false;
+        while is(i, " \t.!?)]\"'") {
+            let Ok(before) = self.beside(i, false) else {
+                break;
+            };
+            let closing = is(i, ")]\"'") && !is(before, ".!?)]\"'");
+            if ended || closing || (forward && ends(before)) {
+                break;
+            }
+            ended = is(i, ".!?");
+            i = before;
+        }
+        let line = self.line_start(i);
+        while !ends(i) {
+            if is(i, ".!?") {
+                let mut after = self.next(i);
+                while is(after, ")]\"'") {
+                    after = self.next(after);
+                }
+                if ends(after) {
+                    return Ok(past_blanks(self.over_break(after)));
+                }
+                if is(after, " \t") {
+                    return Ok(past_blanks(after));
+                }
+            }
+            i = self.beside(i, forward)?;
+        }
+        // An empty line, which starts a sentence only for `)`.
+        if !forward && self.line_start(i) != line {
+            i = self.over_break(i);
+        }
+        Ok(past_blanks(i))
     }
 
     /// The byte offset of position `i`, the text's length past its end.
@@ -478,6 +659,18 @@ pub fn apply(text: &str, at: usize, motion: Motion, count: Option<usize>) -> usi
         let line = text[..cursor.at].matches('\n').count();
         let start = cursor.line(line.saturating_add(n - 1));
         return cursor.byte(cursor.line_last(start));
+    }
+    match (motion, count) {
+        (Motion::LineOn, Some(n @ 2..)) => return apply(text, at, Motion::LineBelow, Some(n - 1)),
+        (Motion::Column, Some(n)) => {
+            let start = cursor.line_start(cursor.at);
+            return cursor.byte(cursor.at_column(start, n.saturating_sub(1)));
+        }
+        (Motion::SentenceForward | Motion::SentenceBack, Some(n)) => {
+            let to = cursor.sentence(motion == Motion::SentenceForward, n);
+            return cursor.byte(to.map_or(cursor.at, |i| cursor.rest(i)));
+        }
+        _ => {}
     }
     // `%` with a count is not a repeat in vim; it goes to the match once.
     let times = match motion {
@@ -896,6 +1089,8 @@ pub fn reindent(text: &str, range: std::ops::Range<usize>, unit: &str) -> String
 pub enum Object {
     /// `w`: a word, a run of punctuation, or a run of blanks.
     Word,
+    /// `W`: a run of characters that are not blank, or a run of blanks.
+    BigWord,
     /// A string between two of these quotes, in one line.
     Quote(char),
     /// A block between these brackets, which nest.
@@ -1035,23 +1230,24 @@ fn line_after(text: &str, at: usize) -> Option<usize> {
     (next < text.len()).then_some(next)
 }
 
-/// The end of the characters like the one at byte `at` of `text`, in its line.
-fn run_after(text: &str, at: usize) -> usize {
+/// The end of the characters like the one at byte `at` of `text`, in its line. Punctuation is
+/// like a word's characters when `big`, here and in what follows.
+fn run_after(text: &str, at: usize, big: bool) -> usize {
     let mut chars = text[at..].char_indices();
     match chars.next() {
         Some((_, first)) if !ends_line(text, at) => chars
-            .find(|&(i, c)| kind(c) != kind(first) || ends_line(text, at + i))
+            .find(|&(i, c)| kind_as(c, big) != kind_as(first, big) || ends_line(text, at + i))
             .map_or(text.len(), |(i, _)| at + i),
         _ => at,
     }
 }
 
 /// The start of the characters like the one before byte `at` of `text`, in its line.
-fn run_before(text: &str, at: usize) -> usize {
+fn run_before(text: &str, at: usize, big: bool) -> usize {
     let mut chars = text[..at].char_indices().rev();
     match chars.next() {
         Some((start, last)) if last != '\n' => chars
-            .take_while(|&(_, c)| c != '\n' && kind(c) == kind(last))
+            .take_while(|&(_, c)| c != '\n' && kind_as(c, big) == kind_as(last, big))
             .last()
             .map_or(start, |(i, _)| i),
         _ => at,
@@ -1060,13 +1256,13 @@ fn run_before(text: &str, at: usize) -> usize {
 
 /// The end of the blanks at byte `at` of `text`, over line ends too, and of the word after them.
 /// An empty line past the first one ends them as a word does. `None` when no word follows.
-fn blanks_and_word(text: &str, mut at: usize) -> Option<usize> {
+fn blanks_and_word(text: &str, mut at: usize, big: bool) -> Option<usize> {
     loop {
         if blank_at(text, at) {
-            at = run_after(text, at);
+            at = run_after(text, at, big);
         }
         if !ends_line(text, at) {
-            return Some(run_after(text, at));
+            return Some(run_after(text, at, big));
         }
         at = line_after(text, at)?;
         if empty_line(text, at) {
@@ -1077,26 +1273,26 @@ fn blanks_and_word(text: &str, mut at: usize) -> Option<usize> {
 
 /// The end of what one more `iw`, or `aw` with `around`, takes after byte `end` of `text`: a
 /// run of one kind of character, or a word and the blanks around it. An empty line is one too.
-fn word_after(text: &str, end: usize, around: bool) -> Option<usize> {
+fn word_after(text: &str, end: usize, around: bool, big: bool) -> Option<usize> {
     let from = match ends_line(text, end) {
         true => line_after(text, end)?,
         false => end,
     };
     if !around {
-        return Some(run_after(text, from));
+        return Some(run_after(text, from, big));
     }
     if blank_at(text, from) || ends_line(text, from) {
-        return blanks_and_word(text, from);
+        return blanks_and_word(text, from, big);
     }
-    let end = run_after(text, from);
+    let end = run_after(text, from, big);
     Some(match blank_at(text, end) {
-        true => run_after(text, end),
+        true => run_after(text, end, big),
         false => end,
     })
 }
 
 /// [`word_after`] the other way: the start of what one more takes before byte `start`.
-fn word_before(text: &str, start: usize, around: bool) -> Option<usize> {
+fn word_before(text: &str, start: usize, around: bool, big: bool) -> Option<usize> {
     // Over a line's start to the end of the one before.
     let over = |at: usize| match starts_line(text, at) {
         true => Some(before_cr(text, at.checked_sub(1)?)),
@@ -1104,22 +1300,22 @@ fn word_before(text: &str, start: usize, around: bool) -> Option<usize> {
     };
     let from = over(start)?;
     if !around {
-        return Some(run_before(text, from));
+        return Some(run_before(text, from, big));
     }
     if !blank_before(text, from) && !starts_line(text, from) {
-        let word = run_before(text, from);
+        let word = run_before(text, from, big);
         return Some(match blank_before(text, word) {
-            true => run_before(text, word),
+            true => run_before(text, word, big),
             false => word,
         });
     }
     let mut at = from;
     loop {
         if blank_before(text, at) {
-            at = run_before(text, at);
+            at = run_before(text, at, big);
         }
         if !starts_line(text, at) {
-            return Some(run_before(text, at));
+            return Some(run_before(text, at, big));
         }
         at = over(at)?;
         if starts_line(text, at) {
@@ -1128,26 +1324,32 @@ fn word_before(text: &str, start: usize, around: bool) -> Option<usize> {
     }
 }
 
-/// `iw` and `aw` at byte `at` of `text`: the run of characters of one kind there, then the
-/// count's next ones; with `around`, the word there with the blanks after it, else before it, or
-/// the blanks there with the word after them, then the count's next. They go on in the lines
-/// after. `None` when there are fewer.
-fn words(text: &str, at: usize, around: bool, count: usize) -> Option<std::ops::Range<usize>> {
-    let same = |start: usize| start < at && run_after(text, start) > at;
-    let start = Some(run_before(text, at))
+/// `iw` and `aw`, or `iW` and `aW` when `big`, at byte `at` of `text`: the run of characters of
+/// one kind there, then the count's next ones; with `around`, the word there with the blanks
+/// after it, else before it, or the blanks there with the word after them, then the count's
+/// next. They go on in the lines after. `None` when there are fewer.
+fn words(
+    text: &str,
+    at: usize,
+    around: bool,
+    count: usize,
+    big: bool,
+) -> Option<std::ops::Range<usize>> {
+    let same = |start: usize| start < at && run_after(text, start, big) > at;
+    let start = Some(run_before(text, at, big))
         .filter(|&start| same(start))
         .unwrap_or(at);
     let blanks = blank_at(text, start) || ends_line(text, start);
     let mut end = match (around, blanks) {
-        (true, true) => blanks_and_word(text, start)?,
-        (true, false) => word_after(text, start, true)?,
-        (false, _) => run_after(text, start),
+        (true, true) => blanks_and_word(text, start, big)?,
+        (true, false) => word_after(text, start, true, big)?,
+        (false, _) => run_after(text, start, big),
     };
     for _ in 1..count {
-        end = word_after(text, end, around)?;
+        end = word_after(text, end, around, big)?;
     }
     // A line's indentation is not the blanks before its first word.
-    let before = run_before(text, start);
+    let before = run_before(text, start, big);
     let spaced = around && !blanks && !blank_before(text, end);
     match spaced && blank_at(text, before) && !starts_line(text, before) {
         true => Some(before..end),
@@ -1227,9 +1429,9 @@ fn tag_object(text: &str, at: usize, around: bool, count: usize) -> Option<std::
 
 /// The bytes of `text` text object `object` covers at byte `at`, inside it or with `around`
 /// its delimiters too (for a word, the blanks after it, else before it). The `count` takes as many
-/// words or paragraphs, and the `count`th pair around the cursor (or the one it is on); a quote,
-/// the pair around the cursor in its line, else the next one in the line. `None` when there is
-/// none, or fewer words.
+/// words or paragraphs, and the `count`th pair around the cursor (or the one it is on), else with
+/// no pair around it the next one after it, or the `count`th one in; a quote, the pair around the
+/// cursor in its line, else the next one in the line. `None` when there is none, or fewer words.
 pub fn object_range(
     text: &str,
     at: usize,
@@ -1241,7 +1443,10 @@ pub fn object_range(
     let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
     let line_end = text[at..].find('\n').map_or(text.len(), |i| at + i);
     match object {
-        Object::Word => words(text, at, around, count.unwrap_or(1)),
+        Object::Word | Object::BigWord => {
+            let big = object == Object::BigWord;
+            words(text, at, around, count.unwrap_or(1), big)
+        }
         Object::Quote(quote) => {
             let line = &text[line_start..line_end];
             let mut quotes = Vec::new();
@@ -1273,8 +1478,9 @@ pub fn object_range(
         Object::Pair(open, close) => {
             // Back to the `count`th unclosed opening bracket, counting one the cursor is on
             // (and on a closing one, its pair: the scan starts before it).
+            let count = count.unwrap_or(1).max(1);
             let mut depth = 0;
-            let mut needed = count.unwrap_or(1).max(1);
+            let mut found = 0;
             let mut start = None;
             let from = match text[at..].starts_with(open) {
                 true => at + open.len_utf8(),
@@ -1285,13 +1491,32 @@ pub fn object_range(
                     depth += 1;
                 } else if c == open {
                     if depth == 0 {
-                        needed -= 1;
-                        if needed == 0 {
+                        found += 1;
+                        if found == count {
                             start = Some(i);
                             break;
                         }
                     } else {
                         depth -= 1;
+                    }
+                }
+            }
+            // With none around the cursor, on to one that opens after it: each one further is
+            // inside the last.
+            if found == 0 {
+                let after = Cursor::new(text, at).next(at).min(text.len());
+                depth = 0;
+                for (i, c) in text[after..].char_indices() {
+                    if c == close {
+                        depth += 1;
+                    } else if c == open && depth > 0 {
+                        depth -= 1;
+                    } else if c == open {
+                        found += 1;
+                        if found == count {
+                            start = Some(after + i);
+                            break;
+                        }
                     }
                 }
             }
@@ -1336,7 +1561,7 @@ pub fn object_range(
 /// The last character that `range` of `text`, which `object` gave, covers, where a visual mode's
 /// cursor goes: an empty line that words end on is one.
 pub fn last_in(text: &str, object: Object, range: &std::ops::Range<usize>) -> usize {
-    if object == Object::Word
+    if matches!(object, Object::Word | Object::BigWord)
         && range.end > range.start
         && empty_line(text, range.end)
         && !text[range.end..].is_empty()
@@ -1379,7 +1604,8 @@ pub fn select_object(
     let back = head < anchor;
     let lines = text[anchor.min(head)..anchor.max(head)].contains('\n');
     match object {
-        Object::Word if anchor != head => {
+        Object::Word | Object::BigWord if anchor != head => {
+            let big = object == Object::BigWord;
             let mut to = match back {
                 true => head,
                 false => head + text[head..].chars().next().map_or(0, char::len_utf8),
@@ -1390,8 +1616,8 @@ pub fn select_object(
             }
             for _ in 0..times {
                 to = match back {
-                    true => word_before(text, to, around)?,
-                    false => word_after(text, to, around)?,
+                    true => word_before(text, to, around, big)?,
+                    false => word_after(text, to, around, big)?,
                 };
             }
             let head = match back {
@@ -1452,9 +1678,9 @@ fn exclusive(
 }
 
 /// The bytes of `text` an operator covers with `motion` from byte `at`, done `count` times,
-/// and whether they are whole lines. Line motions (`j`, `k`, `gg`, `G`) cover whole lines,
-/// `e`, `$` and `%` cover the character they end on, and the others stop before it. As in
-/// vim, `w` stops at its line's end, and `cw` on a word is `ce`.
+/// and whether they are whole lines. Line motions (`j`, `k`, `gg`, `G`, `+`, `-`, `_`) cover
+/// whole lines, `e`, `$` and `%` cover the character they end on, and the others stop before it.
+/// As in vim, `w` stops at its line's end, and `cw` on a word is `ce`.
 pub fn motion_range(
     text: &str,
     at: usize,
@@ -1473,7 +1699,13 @@ pub fn motion_range(
         before_cr(text, end).max(i)
     };
     match motion {
-        Motion::Up | Motion::Down | Motion::FileStart | Motion::FileEnd => {
+        Motion::Up
+        | Motion::Down
+        | Motion::FileStart
+        | Motion::FileEnd
+        | Motion::LineBelow
+        | Motion::LineAbove
+        | Motion::LineOn => {
             let to = apply(text, at, motion, count);
             return (line_range(text, at, to, operator), true);
         }
@@ -1491,14 +1723,10 @@ pub fn motion_range(
         {
             // The end of the word the cursor is in, then of the count's next words.
             let big = motion == Motion::NextBigWord;
-            let kind_of = |c: char| match (big, kind(c)) {
-                (true, Kind::Punctuation) => Kind::Word,
-                (_, k) => k,
-            };
-            let same = kind_of(next_char(at).unwrap_or(' '));
+            let same = kind_as(next_char(at).unwrap_or(' '), big);
             let mut last = at;
             for (i, c) in text[at..].char_indices() {
-                if kind_of(c) != same {
+                if kind_as(c, big) != same {
                     break;
                 }
                 last = at + i;
@@ -1512,6 +1740,14 @@ pub fn motion_range(
                 last = apply(text, last, end, Some(more));
             }
             return (at..last + next_char(last).map_or(0, char::len_utf8), false);
+        }
+        // Up to the text's end, not its last character.
+        Motion::SentenceForward | Motion::SentenceBack => {
+            let forward = motion == Motion::SentenceForward;
+            let cursor = Cursor::new(text, at);
+            let to = cursor.sentence(forward, count.unwrap_or(1).max(1));
+            let to = to.unwrap_or(at);
+            return exclusive(text, at.min(to), at.max(to), operator);
         }
         _ => {}
     }
@@ -1576,8 +1812,8 @@ pub fn motion_range(
 }
 
 /// Whether `motion` from byte `at` fails, as vim's does, so that an operator with it does
-/// nothing: `f` `t` `F` `T` with no such character in the line, `%` with no bracket, and `j`
-/// on the last line or `k` on the first.
+/// nothing: `f` `t` `F` `T` with no such character in the line, `%` with no bracket, `j` or `+`
+/// on the last line, `k` or `-` on the first, and `(` or `)` with fewer sentences.
 pub fn motion_fails(text: &str, at: usize, motion: Motion, count: Option<usize>) -> bool {
     let cursor = Cursor::new(text, at.min(text.len()));
     match motion {
@@ -1592,6 +1828,15 @@ pub fn motion_fails(text: &str, at: usize, motion: Motion, count: Option<usize>)
         }
         Motion::MatchingBracket | Motion::Up | Motion::Down => {
             apply(text, at, motion, count) == cursor.at
+        }
+        Motion::LineBelow => cursor.line_break(cursor.at) + 1 >= text.len(),
+        Motion::LineAbove => cursor.line_start(cursor.at) == 0,
+        Motion::LineOn if count > Some(1) => motion_fails(text, at, Motion::LineBelow, None),
+        Motion::SentenceForward | Motion::SentenceBack => {
+            let forward = motion == Motion::SentenceForward;
+            cursor
+                .sentence(forward, count.unwrap_or(1).max(1))
+                .is_none()
         }
         _ => false,
     }
@@ -1860,11 +2105,14 @@ pub fn whole_word(word: &str) -> String {
     format!(r"\b{}\b", regex::escape(word))
 }
 
+/// What a search looks for, as [`search_pattern`] reads it.
+pub type Pattern = regex::Regex;
+
 /// What a search looks for: `pattern` as a regular expression (the `regex` crate's syntax,
 /// where `^` and `$` match at each line's start and end), or with `word`, the text as written
 /// as a whole word, as `*` and `#` search. Case counts. An empty pattern finds nothing; one
 /// that is not a regular expression is an error saying why.
-pub fn search_pattern(pattern: &str, word: bool) -> Result<Option<regex::Regex>, String> {
+pub fn search_pattern(pattern: &str, word: bool) -> Result<Option<Pattern>, String> {
     if pattern.is_empty() {
         return Ok(None);
     }
@@ -1903,7 +2151,7 @@ pub fn search(text: &str, at: usize, pattern: &str, forward: bool, word: bool) -
 pub fn search_count(
     text: &str,
     at: usize,
-    pattern: &regex::Regex,
+    pattern: &Pattern,
     forward: bool,
     count: usize,
 ) -> Option<usize> {
@@ -1935,8 +2183,65 @@ pub fn search_count(
     Some(starts[i])
 }
 
+/// The match of `pattern` in `text` that `gn` takes from byte `at`: the one there or the
+/// `count`th from it on, or before it when not `forward` (`gN`), going around the text's ends.
+pub fn match_near(
+    text: &str,
+    at: usize,
+    pattern: &Pattern,
+    forward: bool,
+    count: usize,
+) -> Option<std::ops::Range<usize>> {
+    let found: Vec<_> = matches(text, pattern).collect();
+    let steps = (count.max(1) - 1).checked_rem(found.len())?;
+    let i = match forward {
+        true => found.partition_point(|m| m.end <= at) + steps,
+        false => found.partition_point(|m| m.start <= at) + found.len() - 1 - steps,
+    };
+    Some(found[i % found.len()].clone())
+}
+
+/// The end of a visual mode's selection that `gn` moves from byte `head` of `text`: to the last
+/// character of the `count`th match of `pattern` that ends after it, or for `gN` (not `forward`)
+/// to the first of one that starts before it. `None` when there is none that way.
+pub fn match_beyond(
+    text: &str,
+    head: usize,
+    pattern: &Pattern,
+    forward: bool,
+    count: usize,
+) -> Option<usize> {
+    let skip = count.max(1) - 1;
+    let last = |m: &std::ops::Range<usize>| {
+        let last = text[m.clone()].char_indices().next_back();
+        m.start + last.map_or(0, |(i, _)| i)
+    };
+    match forward {
+        true => matches(text, pattern)
+            .map(|m| last(&m))
+            .filter(|&last| last > head)
+            .nth(skip),
+        false => {
+            let before: Vec<_> = matches(text, pattern)
+                .map(|m| m.start)
+                .take_while(|&start| start < head)
+                .collect();
+            before.into_iter().rev().nth(skip)
+        }
+    }
+}
+
+/// The matches of `pattern` in `text` that have characters.
+fn matches<'a>(
+    text: &'a str,
+    pattern: &'a Pattern,
+) -> impl Iterator<Item = std::ops::Range<usize>> + 'a {
+    let all = pattern.find_iter(text).map(|m| m.range());
+    all.filter(|m| !m.is_empty())
+}
+
 /// Which match of `pattern` in `text` starts at byte `at`, from 1, and how many there are.
-pub fn match_place(text: &str, at: usize, pattern: &regex::Regex) -> (usize, usize) {
+pub fn match_place(text: &str, at: usize, pattern: &Pattern) -> (usize, usize) {
     let (mut place, mut all) = (0, 0);
     for found in pattern.find_iter(text) {
         all += 1;
@@ -2182,6 +2487,35 @@ pub fn open_line(text: &str, at: usize, above: bool) -> Edit {
             cursor: end + newline.len() + indent.len(),
         },
     }
+}
+
+/// `ctrl-t` (`more`) and `ctrl-d` in insert mode: the line byte `at` is in, indented by one level
+/// (`unit`) more or less, to whole levels, with the cursor on the character it was on. `None` when
+/// there is no indentation to take.
+pub fn shift_line(text: &str, at: usize, unit: &str, more: bool) -> Option<Edit> {
+    /// How many spaces a tab is as wide as, in a file indented by tabs.
+    const TAB: usize = 8;
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line = &text[start..];
+    let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
+    let level = match unit {
+        "\t" => TAB,
+        spaces => spaces.len().max(1),
+    };
+    let width: usize = indent
+        .chars()
+        .map(|c| if c == '\t' { level } else { 1 })
+        .sum();
+    let levels = match more {
+        true => width / level + 1,
+        false => width.checked_sub(1)? / level,
+    };
+    let new = unit.repeat(levels);
+    Some(Edit {
+        range: start..start + indent.len(),
+        cursor: (at + new.len()).saturating_sub(indent.len()).max(start),
+        text: new,
+    })
 }
 
 /// `r`: replaces the character at byte `at` and the `count` minus one after it with `with`,
@@ -2565,6 +2899,86 @@ mod tests {
     }
 
     #[test]
+    fn sentences_end_with_punctuation_and_a_blank() {
+        let text = "One e.g. two. (Three?) four!  Five\ngoes on.\n\n\n  Six. Seven";
+        // Each start, and the empty line after the paragraph.
+        let mut starts = vec![0];
+        while let Some(&at) = starts.last()
+            && starts.len() < 20
+        {
+            starts.push(apply(text, at, Motion::SentenceForward, None));
+        }
+        let last = text.len() - 1;
+        starts.truncate(starts.iter().position(|&at| at == last).unwrap() + 1);
+        assert_eq!(starts, [0, 9, 14, 23, 30, 44, 48, 53, last]);
+        let mut back = vec![last];
+        while back.last() != Some(&0) && back.len() < 20 {
+            back.push(apply(
+                text,
+                back[back.len() - 1],
+                Motion::SentenceBack,
+                None,
+            ));
+        }
+        assert_eq!(back, [last, 53, 48, 45, 30, 23, 14, 9, 0]);
+        assert_eq!(apply(text, 2, Motion::SentenceForward, Some(3)), 23);
+        assert_eq!(apply(text, 25, Motion::SentenceBack, Some(2)), 14);
+        assert!(motion_fails(text, 50, Motion::SentenceForward, Some(9)));
+
+        let covers = |at, motion| {
+            let (range, line) = motion_range(text, at, motion, None, Operator::Delete);
+            (&text[range], line)
+        };
+        assert_eq!(covers(9, Motion::SentenceForward), ("two. ", false));
+        assert_eq!(covers(20, Motion::SentenceBack), ("(Three", false));
+        assert_eq!(
+            covers(55, Motion::SentenceForward),
+            ("ven", false),
+            "to the end"
+        );
+        assert_eq!(covers(30, Motion::SentenceForward).0, "Five\ngoes on.");
+        assert_eq!(apply("a.\r\nb.\r\n", 0, Motion::SentenceForward, None), 4);
+    }
+
+    #[test]
+    fn lines_by_their_first_character_and_columns() {
+        let text = "one two\n  three four\n\n\tfive\n   \nsix seven";
+        let go = |at, motion, count| apply(text, at, motion, count);
+        assert_eq!(go(4, Motion::LineBelow, None), 10);
+        assert_eq!(go(12, Motion::LineBelow, Some(2)), 23, "past the tab");
+        assert_eq!(go(12, Motion::LineAbove, None), 0);
+        assert_eq!(go(24, Motion::LineAbove, Some(2)), 10);
+        assert_eq!(go(12, Motion::LineOn, None), 10);
+        assert_eq!(go(4, Motion::LineOn, Some(3)), 21);
+        assert_eq!(go(4, Motion::LineOn, Some(99)), 32);
+        for (motion, count, at) in [
+            (Motion::LineBelow, None, 34),
+            (Motion::LineAbove, None, 4),
+            (Motion::LineOn, Some(2), 34),
+        ] {
+            assert!(motion_fails(text, at, motion, count), "{motion:?}");
+        }
+        assert!(!motion_fails(text, 34, Motion::LineOn, None));
+
+        assert_eq!(go(15, Motion::Column, None), 8);
+        assert_eq!(go(15, Motion::Column, Some(3)), 10);
+        assert_eq!(go(4, Motion::Column, Some(99)), 6);
+
+        let covers = |at, motion, count| {
+            let (range, line) = motion_range(text, at, motion, count, Operator::Delete);
+            (&text[range], line)
+        };
+        assert_eq!(
+            covers(4, Motion::LineBelow, None),
+            ("one two\n  three four\n", true)
+        );
+        assert_eq!(covers(12, Motion::LineOn, None), ("  three four\n", true));
+        assert_eq!(covers(23, Motion::LineAbove, None), ("\n\tfive\n", true));
+        assert_eq!(covers(4, Motion::LineAbove, None), ("", false));
+        assert_eq!(covers(4, Motion::Column, Some(2)), ("ne ", false));
+    }
+
+    #[test]
     fn finds_characters_in_the_line() {
         let text = "fn f(a, b, c)\nx, y";
         let find = |forward, till, again| Motion::Find {
@@ -2918,6 +3332,47 @@ mod tests {
         assert_eq!((c.at, c.old.as_str(), c.new.as_str()), (0, "é", "è"));
     }
 
+    #[test]
+    fn the_match_at_or_after_the_cursor() {
+        let text = "foo bar foo\nxfoo y\nend";
+        let foo = search_pattern("foo", false).unwrap().unwrap();
+        let near = |at, forward, count| match_near(text, at, &foo, forward, count).unwrap().start;
+        assert_eq!(near(2, true, 1), 0, "the one it is in");
+        assert_eq!(near(3, true, 1), 8);
+        assert_eq!(near(3, true, 2), 13);
+        assert_eq!(near(20, true, 1), 0, "around the end");
+        assert_eq!(near(2, false, 1), 0);
+        assert_eq!(near(9, false, 1), 8);
+        assert_eq!(near(4, false, 2), 13, "around the start");
+        let beyond = |at, forward, count| match_beyond(text, at, &foo, forward, count);
+        assert_eq!(beyond(0, true, 1), Some(2));
+        assert_eq!(beyond(2, true, 1), Some(10));
+        assert_eq!(beyond(2, true, 2), Some(15));
+        assert_eq!(beyond(15, true, 1), None);
+        assert_eq!(beyond(10, false, 1), Some(8));
+        assert_eq!(beyond(8, false, 1), Some(0));
+        assert_eq!(beyond(0, false, 1), None);
+        let none = search_pattern("zz|$", false).unwrap().unwrap();
+        assert_eq!(match_near(text, 0, &none, true, 1), None, "nothing to take");
+    }
+
+    #[test]
+    fn a_line_shifts_by_whole_levels() {
+        let shift = |text: &str, at, unit, more| {
+            let edit = shift_line(text, at, unit, more)?;
+            Some((edited(text, &edit), edit.cursor))
+        };
+        let to = |text: &str, at| Some((text.to_owned(), at));
+        assert_eq!(shift("a\n   bc", 6, "    ", true), to("a\n    bc", 7));
+        assert_eq!(shift("     bc", 6, "    ", true), to("        bc", 9));
+        assert_eq!(shift("     bc", 6, "    ", false), to("    bc", 5));
+        assert_eq!(shift("  bc", 0, "    ", false), to("bc", 0));
+        assert_eq!(shift("", 0, "  ", true), to("  ", 2));
+        assert_eq!(shift("\tbc", 2, "\t", true), to("\t\tbc", 3));
+        assert_eq!(shift("\tbc", 2, "\t", false), to("bc", 1));
+        assert_eq!(shift("bc", 1, "    ", false), None);
+    }
+
     /// `text` with `edit` made.
     fn edited(text: &str, edit: &Edit) -> String {
         let mut out = text.to_owned();
@@ -3197,7 +3652,17 @@ mod tests {
         assert_eq!(obj(20, paren, false), Some("y + z"), "on the closing one");
         let out = object_range(text, 16, paren, false, Some(2)).map(|r| &text[r]);
         assert_eq!(out, Some("x, (y + z)"));
-        assert_eq!(obj(2, paren, false), None);
+        // With none around the cursor, the next one, also in a line after.
+        assert_eq!(obj(2, paren, false), Some("x, (y + z)"));
+        assert_eq!(obj(2, paren, true), Some("(x, (y + z))"));
+        let ahead = |text: &'static str, at, count| {
+            object_range(text, at, paren, false, count).map(|r| &text[r])
+        };
+        assert_eq!(ahead(text, 2, Some(2)), Some("y + z"), "one further in");
+        assert_eq!(ahead("a (b) (c)", 0, Some(2)), None, "not the one after");
+        assert_eq!(ahead("a;\nf(b)", 0, None), Some("b"));
+        assert_eq!(ahead("f(a);", 4, None), None);
+        assert_eq!(ahead("a (b", 0, None), None);
         // Strings in the line, an escaped quote inside; before one, the next.
         let quote = Object::Quote('"');
         assert_eq!(obj(28, quote, false), Some("s \\\" t"));
@@ -3234,6 +3699,18 @@ mod tests {
         assert_eq!(words("a\r\n\r\nb", 3, true, None), Some("\r\nb"));
         assert_eq!(words("a\n\n\nb", 0, false, Some(2)), Some("a\n"));
 
+        // `iW` and `aW` have punctuation in the word.
+        let line = "x foo.bar = \"a b\";";
+        let words = |at, around, count| {
+            object_range(line, at, Object::BigWord, around, count).map(|r| &line[r])
+        };
+        assert_eq!(words(6, false, None), Some("foo.bar"));
+        assert_eq!(words(6, true, None), Some("foo.bar "));
+        assert_eq!(words(9, false, None), Some(" "));
+        assert_eq!(words(6, false, Some(3)), Some("foo.bar ="));
+        assert_eq!(words(6, true, Some(2)), Some("foo.bar = "));
+        assert_eq!(words(16, true, None), Some(" b\";"));
+
         assert!(takes_lines("a\n\nb", &(2..4)));
         assert!(takes_lines("  a\nb \nc", &(2..5)));
         assert!(!takes_lines("  a\nb c", &(2..5)), "c is left");
@@ -3255,6 +3732,12 @@ mod tests {
         assert_eq!(word((9, 7), false, None), Some((9, 4)));
         assert_eq!(word((9, 7), true, None), Some((9, 3)));
         assert_eq!(word((9, 0), true, None), None);
+
+        let big = |at| select_object("a.b c-d e", at, Object::BigWord, false, None);
+        assert_eq!(big((1, 1)), Some((0, 2)));
+        assert_eq!(big((0, 2)), Some((0, 3)));
+        assert_eq!(big((0, 3)), Some((0, 6)));
+        assert_eq!(big((8, 6)), Some((8, 4)), "back");
 
         let text = "a\n\nb\nb\n\nc\n";
         let lines = |at, around| select_object(text, at, Object::Paragraph, around, None);
@@ -4053,7 +4536,7 @@ pub fn sort_lines(text: &str, (first, last): (usize, usize), by: SortBy) -> Stri
 pub fn delete_matching(
     text: &str,
     (first, last): (usize, usize),
-    pattern: &regex::Regex,
+    pattern: &Pattern,
     others: bool,
 ) -> Option<(String, usize, usize)> {
     let mut deleted = 0;
