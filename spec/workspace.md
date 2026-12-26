@@ -92,14 +92,17 @@ in the `Workspace` key context:
 | NextPane / PreviousPane | secondary-k secondary-right / secondary-k secondary-left |
 | MoveTabToNextPane / MoveTabToPreviousPane | secondary-k shift-right / secondary-k shift-left |
 
+A tab's label is as wide as its text, up to 72 characters. When the tabs do not fit their pane, those with
+more than 30 are cut down to 250 px, and then the strip scrolls.
+
 The last 20 closed tabs can be opened again, the latest first, each in its pane and place when
 the pane is still there: a file at its revision and line, a diff, or a pull request. Conflict
 views and diffs of patches are not kept.
 
 `GoToRecent` (Go > Go to Recent...) lists in the palette's place the last 50 files, diffs, pull
 requests, issues, and runs the window showed (`used::Used`), the latest first, without the one
-shown, then the tabs not looked at yet, each with its path or title, and the repository's name when
-it is not the shown one's. Typing narrows them by either. The key again chooses the next, and enter
+shown, then the tabs not looked at yet, each with its path or full title where its name is not that, and the
+repository's name when it is not the shown one's. Typing narrows them by either. The key again chooses the next, and enter
 goes to its tab, or opens it in the focused pane, a file at the line it was left at
 (`Workspace::list_used`, `Workspace::show_used`). What only a tab holds, as a conflict view, is
 listed while its tab is open.
