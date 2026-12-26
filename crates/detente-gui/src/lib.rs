@@ -363,7 +363,8 @@ actions!(
         /// Put back what was discarded last in a work tree diff, then what was before it
         /// (GITOPS-1).
         PutBackDiscarded,
-        /// Go to the box the message of a commit is written in (GITOPS-2).
+        /// Go to the box the message of a commit is written in, in the changes since `HEAD`
+        /// (GITOPS-2).
         WriteCommit,
         /// Fetch from the remote of the shown repository's branch (GITOPS-3).
         FetchBranch,
@@ -1313,6 +1314,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-r", "ctrl-alt-r"), MarkReviewed, w),
         KeyBinding::new(secondary("cmd-alt-s", "ctrl-alt-s"), SwitchBranch, w),
         KeyBinding::new(secondary("cmd-alt-g", "ctrl-alt-g"), ShowGraph, w),
+        KeyBinding::new("ctrl-shift-g", ShowChanges, w),
         KeyBinding::new(secondary("cmd-ctrl-h", "alt-h"), ToggleHighlight, w),
         KeyBinding::new(secondary("cmd-ctrl-shift-h", "alt-shift-h"), NoteLines, w),
         KeyBinding::new(secondary("cmd-ctrl-g", "alt-g"), GoToAgent, w),

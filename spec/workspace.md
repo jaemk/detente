@@ -81,7 +81,12 @@ or into the parent split when that runs the same way. The file of a pane's only 
 new view at the cursor, or at the first line in view when the cursor is not; one with unsaved edits is to
 be saved first, and another view alone does not split, and says so (`Workspace::split`). Neither is a file
 with unsaved edits opened in a second tab: what goes to it shows the tab that has them, and `open` with a
-`pane` is refused (`Workspace::tab_of`, `CodeView::kept_beside`). Keys,
+`pane` is refused (`Workspace::tab_of`, `CodeView::kept_beside`).
+
+What the window has to say, its notice and where the agent went, and what the diff in front has (why the last
+thing asked for failed, what was done, a discard asked about or done) is over the foot of the panes, with a
+button that takes it away (`Workspace::said_bars`, `chrome::over_foot`). The panes keep their size and place
+as it comes and goes, so a click lands on what was under the pointer. Keys,
 in the `Workspace` key context:
 
 | Action | Keys |
@@ -1035,6 +1040,9 @@ connection may be down.
 
 A list, issue, conversation, or list of threads read for the first time shows grey rows where
 its content will be.
+
+A commit says so in the box its message is in (GITOPS-2), with its Cancel, and not at the foot of the window
+while that is in view.
 
 Built (`crates/detente-gui/src/busy.rs`; tests there and in `crates/detente-gui/tests/busy.rs`):
 `busy::spawn(label, cx, work)` runs `work` as `background_spawn` does and shows `label` while

@@ -11,6 +11,7 @@ use detente_core::staging::{
 };
 use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{Escape, Textarea};
+use gpui::component::spinner::Spinner;
 use gpui::component::tooltip::Tooltip;
 
 use super::*;
@@ -67,6 +68,14 @@ impl Discard {
     }
 }
 
+/// What is said while a commit is made.
+const COMMITTING: &str = "Committing...";
+
+/// What is said of the commit being made, once it takes a while.
+pub(crate) fn committing(cx: &App) -> Option<SharedString> {
+    crate::busy::label(cx).filter(|label| label.starts_with(COMMITTING))
+}
+
 /// What a work tree diff knows of the index, and the commit being written.
 pub struct StagingState {
     /// How much of each changed file is staged.
@@ -90,6 +99,8 @@ pub struct StagingState {
     /// The message of the commit to amend, once read, and whether it is pushed.
     amended: Option<String>,
     pub amends_pushed: bool,
+    /// The message put in the box when the last commit was undone.
+    undone: Option<String>,
     pub signoff: bool,
     /// Whether to commit without the hooks, asked once one refused the commit.
     pub skip_hooks: Option<bool>,
@@ -113,7 +124,7 @@ impl StagingState {
     pub(super) fn new(window: &mut Window, cx: &mut Context<DiffView>) -> Self {
         let message = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .rows(3)
+                .auto_grow(3, 10)
                 .placeholder("Commit message")
         });
         cx.subscribe_in(&message, window, |this, _, event, window, cx| match event {
@@ -138,6 +149,7 @@ impl StagingState {
             prepared: None,
             amend: false,
             amended: None,
+            undone: None,
             amends_pushed: false,
             signoff: false,
             skip_hooks: None,
@@ -311,7 +323,7 @@ impl DiffView {
     }
 
     /// Reads what is staged once the last commit was undone, and puts its `message` in the box,
-    /// unless something is written there.
+    /// unless something is written there: over that of the commit undone before it.
     pub(crate) fn commit_undone(
         &mut self,
         message: String,
@@ -319,9 +331,16 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) {
         self.read_staging(window, cx);
-        if !self.message_written(cx) {
-            (self.staging.message).update(cx, |state, cx| state.set_value(message, window, cx));
-        }
+        let undone = self.staging.undone.take();
+        let written = self.staging.message.read(cx).value();
+        let message = match undone.filter(|undone| *undone == *written) {
+            // The one undone just before is nowhere else.
+            Some(undone) => format!("{}\n\n{undone}", message.trim_end()),
+            None if self.message_written(cx) => return,
+            None => message,
+        };
+        (self.staging.message).update(cx, |state, cx| state.set_value(&message, window, cx));
+        self.staging.undone = Some(message);
     }
 
     /// Whether the commit message is the user's own: not blank, nor the one git prepared.
@@ -771,7 +790,7 @@ impl DiffView {
         cx.notify();
         let (repo, sent) = (self.repo.clone(), message.clone());
         // A hook can take a while: the tests, a formatter. So can a window for a passphrase.
-        let made = crate::busy::transfer("Committing...", cx, async move {
+        let made = crate::busy::transfer(COMMITTING, cx, async move {
             put(&repo, &again, true).map_err(|error| (error, false))?;
             let was = repo.head_id().filter(|_| how.amend);
             let made = repo.commit_staged(&sent, how).map_err(|error| {
@@ -1044,7 +1063,7 @@ impl DiffView {
             1 => Some("1 file conflicts".to_owned()),
             n => Some(format!("{n} files conflict")),
         };
-        let committing = self.staging.working && !text.trim().is_empty() && why.is_some();
+        let starts = self.staging.working && !text.trim().is_empty() && why.is_some();
         v_flex()
             .debug_selector(|| "commit-box".into())
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
@@ -1143,21 +1162,32 @@ impl DiffView {
                         )
                     })),
             )
-            .child(
-                Button::new("commit")
+            .child(match committing(cx).filter(|_| self.staging.working) {
+                Some(said) => h_flex()
+                    .debug_selector(|| "committing".into())
+                    .h_6()
+                    .gap_2()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(Spinner::new().xsmall().color(muted))
+                    .child(div().flex_1().min_w_0().truncate().child(said))
+                    .children(crate::busy::cancel_button("commit-cancel", cx))
+                    .into_any_element(),
+                None => Button::new("commit")
                     .primary()
                     .small()
                     .w_full()
                     .label(label)
-                    .loading(committing)
+                    .loading(starts)
                     .disabled(why.is_some())
                     .debug_selector(|| "commit".into())
                     .when_some(why, |b, why| b.tooltip(why))
                     .on_click(cx.listener(|this, _, window, cx| {
                         let result = this.commit(window, cx);
                         this.report(result, cx);
-                    })),
-            )
+                    }))
+                    .into_any_element(),
+            })
             .into_any_element()
     }
 }
