@@ -11,12 +11,37 @@ use gpui::{Context, PromptLevel, Window, prelude::*};
 
 use crate::workspace::Workspace;
 
+/// What a question was about, for its answer to be about that too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Of {
+    /// The branch that was checked out.
+    branch: String,
+    /// Where it was pushed to (`origin/fix`), when that was in it.
+    to: Option<String>,
+}
+
+impl Of {
+    /// Why an answer is not to be followed any more, if so.
+    fn check(&self, repo: &Repo) -> Result<(), String> {
+        let Of { branch, to } = self;
+        if repo.checked_out().ok().as_ref() != Some(branch) {
+            return Err(format!("{branch} is not checked out any more"));
+        }
+        match to {
+            Some(to) if repo.pushes_to()?.1 != *to => {
+                Err(format!("{branch} is not pushed to {to} any more"))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 /// What to do with the branch and its remote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sync {
     Fetch,
-    /// From another remote than the branch's.
-    FetchFrom(String),
+    /// From another remote than the branch's, this branch of it (`origin/fix`) too.
+    FetchFrom(String, String),
     /// With how to join what both have, when that was asked.
     Pull(Option<Join>),
     /// From the branch of its name at a remote, which is its upstream from then on.
@@ -37,7 +62,7 @@ impl Sync {
     /// What is said while it lasts.
     fn label(&self) -> &'static str {
         match self {
-            Sync::Fetch | Sync::FetchFrom(_) => "Fetching...",
+            Sync::Fetch | Sync::FetchFrom(..) => "Fetching...",
             Sync::Pull(_) | Sync::PullFrom(_) | Sync::StashAndPull(_) => "Pulling...",
             Sync::Push(_) => "Pushing...",
         }
@@ -46,7 +71,7 @@ impl Sync {
     fn run(self, repo: &Repo) -> Result<Synced, String> {
         match self {
             Sync::Fetch => repo.fetch().map(Started::Done).map(Synced::Started),
-            Sync::FetchFrom(remote) => (repo.fetch_from(&remote))
+            Sync::FetchFrom(remote, to) => (repo.fetch_from(&remote, &to))
                 .map(Started::Done)
                 .map(Synced::Started),
             Sync::Pull(join) => repo.pull(join).map(Synced::Started),
@@ -99,7 +124,7 @@ impl Workspace {
                     .debug_selector(move || id.into())
                     .on_click(cx.listener(move |this, _, window, cx| match &what {
                         Sync::Push(Push::Force) => this.ask_force_of(repo.clone(), window, cx),
-                        what => this.sync_of(repo.clone(), what.clone(), window, cx),
+                        what => this.sync_of(repo.clone(), what.clone(), None, window, cx),
                     })),
             )
         };
@@ -148,11 +173,19 @@ impl Workspace {
     /// and says what that did. A pull that stops for conflicts shows them.
     pub fn sync(&mut self, what: Sync, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(repo) = self.git_repo(cx) {
-            self.sync_of(repo, what, window, cx);
+            self.sync_of(repo, what, None, window, cx);
         }
     }
 
-    fn sync_of(&mut self, repo: Repo, what: Sync, window: &mut Window, cx: &mut Context<Self>) {
+    /// Does `what`, which is the answer to a question about `of` when there was one.
+    fn sync_of(
+        &mut self,
+        repo: Repo,
+        what: Sync,
+        of: Option<Of>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.syncing {
             self.tell("wait for the fetch, pull, or push under way", cx);
             return;
@@ -165,15 +198,23 @@ impl Workspace {
             _ => None,
         };
         let (label, steps) = (what.label(), matches!(what, Sync::StashAndPull(_)));
-        let work = async move { what.run(&repo) };
-        let went =
-            |done: &Result<Synced, String>| matches!(done, Ok(Synced::Started(Started::Done(_))));
+        let work = async move {
+            let branch = repo.checked_out().unwrap_or_default();
+            let done = match of.map_or(Ok(()), |of| of.check(&repo)) {
+                Ok(()) => what.run(&repo),
+                Err(why) => Err(why),
+            };
+            (done, Of { branch, to: None })
+        };
+        let went = |(done, _): &(Result<Synced, _>, Of)| {
+            matches!(done, Ok(Synced::Started(Started::Done(_))))
+        };
         let done = match steps {
             true => crate::busy::steps(label, true, cx, work, went),
             false => crate::busy::transfer(label, cx, work),
         };
         cx.spawn_in(window, async move |this, cx| {
-            let done = done.await;
+            let (done, of) = done.await;
             let late = match &done {
                 Ok(Synced::Started(done)) => crate::branches::late(done),
                 Ok(Synced::Pushed(_)) => None,
@@ -187,7 +228,7 @@ impl Workspace {
                         let (title, detail, yes) =
                             crate::branches::stash_first("pull", "Stash and Pull");
                         let answers = vec![(yes, Sync::StashAndPull(join))];
-                        ask_sync(&title, &detail, answers, shown, window, cx)
+                        ask_sync(&title, &detail, answers, (shown, of), window, cx)
                     }
                     Ok(Synced::Started(Started::Apart {
                         branch,
@@ -208,7 +249,7 @@ impl Workspace {
                             ("Merge", Sync::Pull(Some(Join::Merge))),
                             ("Rebase", Sync::Pull(Some(Join::Rebase))),
                         ];
-                        ask_sync(&title, &detail, answers, shown, window, cx)
+                        ask_sync(&title, &detail, answers, (shown, of), window, cx)
                     }
                     Ok(Synced::Started(done)) => this.started(done, shown, window, cx),
                     Ok(Synced::Pushed(done)) => this.pushed(done, shown, window, cx),
@@ -228,6 +269,10 @@ impl Workspace {
 
     /// Says what a push did, or asks about what kept it from being done.
     fn pushed(&mut self, done: Pushed, repo: Repo, window: &mut Window, cx: &mut Context<Self>) {
+        let of = |branch: &str, to: &str| Of {
+            branch: branch.into(),
+            to: Some(to.into()),
+        };
         match done {
             Pushed::Done(said) => self.did(said, repo, window, cx),
             Pushed::OfPull { branch, to, pull } => {
@@ -236,8 +281,9 @@ impl Workspace {
                     "It was made at the head of {pull}, and nothing says where that is from. Check \
                      Out in the pull request's Actions sets it, and a push then goes there."
                 );
+                let of = of(&branch, &format!("{to}/{branch}"));
                 let answers = vec![("Push as New Branch", Sync::Push(Push::New))];
-                ask_sync(&title, &detail, answers, repo, window, cx)
+                ask_sync(&title, &detail, answers, (repo, of), window, cx)
             }
             Pushed::Refused {
                 branch,
@@ -249,7 +295,9 @@ impl Workspace {
                 let more = format!("It has commits {branch} does not.");
                 let fetch = match &from {
                     From::Upstream => Sync::Fetch,
-                    From::New(remote) | From::Other(remote) => Sync::FetchFrom(remote.clone()),
+                    From::New(remote) | From::Other(remote) => {
+                        Sync::FetchFrom(remote.clone(), to.clone())
+                    }
                 };
                 let (title, detail, answer) = match (has, from) {
                     (Kept::More, From::Upstream) => (
@@ -290,7 +338,8 @@ impl Workspace {
                     ),
                 };
                 self.read_marks_now(cx);
-                ask_sync(&title, &detail, vec![answer], repo, window, cx)
+                let about = (repo, of(&branch, &to));
+                ask_sync(&title, &detail, vec![answer], about, window, cx)
             }
             Pushed::Replaces {
                 branch,
@@ -310,7 +359,14 @@ impl Workspace {
                     detail += &format!("\nand {more} more");
                 }
                 let answers = vec![("Replace", Sync::Push(Push::Over(at)))];
-                ask_sync(&title, &detail, answers, repo, window, cx)
+                ask_sync(
+                    &title,
+                    &detail,
+                    answers,
+                    (repo, of(&branch, &to)),
+                    window,
+                    cx,
+                )
             }
         }
     }
@@ -344,15 +400,20 @@ fn ask_force(
     );
     let title = format!("Push {branch} with force?");
     let answers = vec![("Push with Force", Sync::Push(Push::Force))];
-    ask_sync(&title, &detail, answers, repo, window, cx)
+    let of = Of {
+        branch,
+        to: Some(to),
+    };
+    ask_sync(&title, &detail, answers, (repo, of), window, cx)
 }
 
-/// Asks a question, with more of it, and does in `repo` what goes with the answer given.
+/// Asks a question, with more of it, and does in the repository what goes with the answer given,
+/// if what it was about is as it was.
 fn ask_sync(
     title: &str,
     detail: &str,
     answers: Vec<(&'static str, Sync)>,
-    repo: Repo,
+    (repo, of): (Repo, Of),
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
@@ -363,7 +424,9 @@ fn ask_sync(
         let Some((_, what)) = answer.await.ok().and_then(|n| answers.into_iter().nth(n)) else {
             return;
         };
-        let _ = this.update_in(cx, |this, window, cx| this.sync_of(repo, what, window, cx));
+        let _ = this.update_in(cx, |this, window, cx| {
+            this.sync_of(repo, what, Some(of), window, cx)
+        });
     })
     .detach();
 }

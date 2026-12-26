@@ -43,9 +43,9 @@ fn names(out: Vec<u8>) -> BTreeSet<String> {
 }
 
 impl Repo {
-    /// Runs `git stash apply` with `args` for stash `oid`. When it conflicts, how the files were is
-    /// kept, for [`Self::take_stash_out`].
-    pub(crate) fn apply_keeping(&self, args: &[&str], oid: &str) -> Result<Laid, Error> {
+    /// Runs `git stash apply` with `args` for `oid`, all or a part of stash `of`. When it conflicts,
+    /// how the files were is kept, for [`Self::take_stash_out`].
+    pub(crate) fn apply_keeping(&self, args: &[&str], oid: &str, of: &str) -> Result<Laid, Error> {
         let index = self.git(&["write-tree"]).map(text);
         match self.git(&[&["stash", "apply", "--quiet"], args, &[oid]].concat()) {
             Ok(_) => Ok(Laid::Clean),
@@ -60,7 +60,7 @@ impl Repo {
             Err(_) => {
                 if let (Ok(index), Some(head)) = (index, self.head_id()) {
                     // Without it, what conflicts is still there to resolve.
-                    let _ = self.keep_applied(oid, head, index);
+                    let _ = self.keep_applied(of, head, index);
                 }
                 Ok(Laid::Conflicts)
             }
@@ -104,16 +104,19 @@ impl Repo {
     }
 
     /// Whether the other side of what conflicts is stash `oid`, not one applied after it: no file
-    /// has another version of it than the stash.
+    /// has another version of it than the stash, or none where the stash has it.
     fn conflicts_with(&self, oid: &str) -> Result<bool, Error> {
         let listed = self.git(&["ls-files", "--unmerged", "-z"])?;
-        let theirs: BTreeMap<String, String> = (names(listed).into_iter())
-            .filter_map(|entry| {
-                let (meta, path) = entry.split_once('\t')?;
-                let object = meta.strip_suffix(" 3")?.split(' ').nth(1)?;
-                Some((path.to_owned(), object.to_owned()))
-            })
-            .collect();
+        let mut theirs = BTreeMap::<String, Option<String>>::new();
+        for entry in names(listed) {
+            let Some((meta, path)) = entry.split_once('\t') else {
+                continue;
+            };
+            let object = theirs.entry(path.to_owned()).or_default();
+            if let Some(meta) = meta.strip_suffix(" 3") {
+                *object = meta.split(' ').nth(1).map(str::to_owned);
+            }
+        }
         let args = [
             "--literal-pathspecs",
             "ls-tree",
@@ -124,12 +127,13 @@ impl Repo {
         ];
         let paths = theirs.keys().map(String::as_str);
         let has = names(self.git(&args.into_iter().chain(paths).collect::<Vec<_>>())?);
-        // A file the stash does not have is one that was renamed here.
-        Ok(!theirs.is_empty()
-            && has.iter().all(|entry| {
-                let (meta, path) = entry.split_once('\t').unwrap_or_default();
-                (theirs.get(path)).is_none_or(|object| meta.ends_with(object.as_str()))
-            }))
+        // A file the stash does not have was renamed here, or deleted by it.
+        Ok(has.iter().all(|entry| {
+            let (meta, path) = entry.split_once('\t').unwrap_or_default();
+            (theirs.get(path)).is_none_or(|object| {
+                (object.as_ref()).is_some_and(|object| meta.ends_with(object.as_str()))
+            })
+        }))
     }
 
     /// Puts the files `applied` changed back as they were before it, in the index and the work
@@ -166,7 +170,7 @@ impl Repo {
         Ok("took the stash out again: it is still in Git > Stashes...".into())
     }
 
-    /// Deletes the untracked files stash `oid` has that are as it has them.
+    /// Deletes the untracked files stash `oid` has that are as it has them, and not in git since.
     fn delete_untracked_of(&self, oid: &str) -> Result<(), Error> {
         let untracked = format!("{oid}^3");
         if !self.has_commit(&untracked) {
@@ -179,7 +183,11 @@ impl Repo {
             };
             let at = self.root().join(path);
             let file = at.symlink_metadata().is_ok_and(|meta| meta.is_file());
-            if !file || !of.ends_with(&text(self.git(&["hash-object", "--", path])?)) {
+            let tracked = self.git(&["--literal-pathspecs", "ls-files", "-z", "--", path])?;
+            if !file
+                || !tracked.is_empty()
+                || !of.ends_with(&text(self.git(&["hash-object", "--", path])?))
+            {
                 continue;
             }
             let _ = std::fs::remove_file(&at);

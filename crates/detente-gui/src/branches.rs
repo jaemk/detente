@@ -190,7 +190,7 @@ fn ask_reset(
 pub(crate) fn late(done: &Started) -> Option<String> {
     match done {
         Started::Done(_) => None,
-        Started::StashConflicts(said) => Some(said.clone()),
+        Started::StashKept(said) | Started::StashConflicts(said) => Some(said.clone()),
         Started::Conflicts => Some("there are conflicts to resolve".into()),
         Started::WouldLose | Started::Apart { .. } => Some("it was not begun".into()),
     }
@@ -865,6 +865,11 @@ impl Workspace {
     ) {
         match done {
             Started::Done(said) => self.did(said, repo, window, cx),
+            // It stays, as an error does, until it is read.
+            Started::StashKept(said) => {
+                self.read_marks_now(cx);
+                self.tell_failed(said, cx)
+            }
             Started::Conflicts => {
                 self.read_marks_now(cx);
                 self.show_conflicts_of(repo, window, cx)

@@ -128,7 +128,10 @@ it prunes the remote's branches that are gone there (`--prune`, not tags), unles
 - A push that is refused for what the remote has (`Pushed::Refused`) asks to do what it needs: Pull, for
   commits the branch does not have; Push with Force, for those it had before it was amended, rebased, or
   reset; Fetch, for a push with force over commits that were not seen here. When the branch it goes to is not
-  the upstream, Pull makes it that where there is none, and else Fetch reads it, to be merged by its name.
+  the upstream, Pull makes it that where there is none, and else Fetch reads it, to be merged by its name. So
+  it is for a branch that git is not configured to fetch, as in a clone of a single branch
+  (`Repo::fetch_from`), which can not be followed. Where it was pushed is kept then too, for a push with force.
+- An answer does nothing but say so when another branch is checked out by then, or it is pushed elsewhere.
 - Push with Force asks first, naming the branch and the repository, and replaces only what was last seen
   here (`--force-with-lease=NAME:COMMIT`): it is refused when the remote has more. When it has commits the
   branch never had, by its reflog, or commits by others (not the name or address git gives yours) that are gone
@@ -201,8 +204,8 @@ An operation or a pull that git does not begin, for changes that are not committ
 offers Stash and Merge, Stash and Rebase, Stash and Pull, and so on (`Repo::with_changes_aside`): they are
 stashed, untracked files too, and put back once it is done, those staged staged where that does not
 conflict. When it stops for conflicts, or they conflict with it, they stay in the stash, and the notice
-says so. An untracked file that is there by then is left as it is, named, and the rest put back: the stash is
-kept for it. So it is when `rerere` resolved the conflicts. Changes that can not all be taken away, for a folder
+says so. An untracked file whose place is taken by then, by a file or for a folder it was in, is named, and the
+rest put back: the stash is kept for it (`Started::StashKept`). So it is when `rerere` resolved the conflicts. Changes that can not all be taken away, for a folder
 that can not be written, are put back at once and nothing begins. Quitting, or closing the last window, while
 they are set aside asks first (`busy::steps`, `guard.rs`): Quit When Done, Quit Now, or Cancel. Quit When Done
 asks about unsaved edits and text only then, and does not quit when the changes are not all back, for that to be

@@ -521,6 +521,34 @@ fn what_a_pull_left_is_said_in_another_window_once_its_own_is_closed(cx: &mut Te
 }
 
 #[gpui::test]
+fn an_answer_is_of_the_branch_it_was_asked_about(cx: &mut TestAppContext) {
+    let (_dir, ours, theirs) = clones();
+    commit(&theirs, "theirs\n");
+    git(&theirs, &["push", "-q"]);
+    commit(&ours, "ours\n");
+    git(&ours, &["branch", "side"]);
+    let (ws, vcx) = open(cx, &ours);
+    vcx.dispatch_action(detente_gui::PushBranch);
+    vcx.run_until_parked();
+    let (title, _) = vcx.pending_prompt().expect("a question");
+    assert_eq!(title, "Pull from origin/main first?");
+    git(&ours, &["switch", "-q", "side"]);
+    vcx.simulate_prompt_answer("Pull");
+    vcx.run_until_parked();
+    assert_eq!(notice(vcx, &ws), "main is not checked out any more");
+
+    // Or of where that was pushed to.
+    git(&ours, &["switch", "-q", "main"]);
+    vcx.dispatch_action(detente_gui::ForcePush);
+    vcx.run_until_parked();
+    git(&ours, &["config", "branch.main.pushRemote", "../theirs"]);
+    vcx.simulate_prompt_answer("Push with Force");
+    vcx.run_until_parked();
+    let said = notice(vcx, &ws);
+    assert_eq!(said, "main is not pushed to origin/main any more");
+}
+
+#[gpui::test]
 fn a_forced_push_asks_about_the_commits_of_others(cx: &mut TestAppContext) {
     let (_dir, ours, theirs) = clones();
     for text in ["1\n", "2\n", "3\n", "4\n", "5\n", "6\n"] {
