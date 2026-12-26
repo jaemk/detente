@@ -15,6 +15,7 @@ use gpui::component::highlighter::{HighlightTheme, SyntaxHighlighter};
 use gpui::component::input::{Escape, InputEvent, Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use std::ops::Range;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
@@ -199,6 +200,9 @@ pub struct ConflictView {
     pub editing: Option<ResultEdit>,
     /// What each choice made changed, the latest last.
     undo: Vec<Undo>,
+    /// What an agent settled conflicts with, by their file and number in it: one in another state
+    /// since was settled by the user.
+    by_agent: HashMap<(PathBuf, usize), State>,
     /// The operation in progress in `repo`.
     pub operation: Option<Operation>,
     /// The stash whose changes are what conflicts, when that is so.
@@ -302,6 +306,7 @@ impl ConflictView {
             narrow: false,
             editing: None,
             undo: Vec::new(),
+            by_agent: HashMap::new(),
             index: None,
             index_stamp: None,
         };
