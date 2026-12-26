@@ -159,10 +159,17 @@ Files of the work tree can be edited. Other revisions are read-only.
 | `secondary-shift-i` | format the file |
 | `secondary-k e` | open it in [your own editor](settings.md#your-editor) |
 | `secondary-k t` | open a terminal at the repository |
+| `secondary-/` | comment the cursor's line or the selected ones out, or back in when all are |
+| `alt-up`, `alt-down` | move them |
+| `ctrl-alt-shift-up`, `ctrl-alt-shift-down` (`alt-shift-up`, `alt-shift-down` on macOS) | copy them above or below |
+| `secondary-shift-k` | delete them |
+| `shift-alt-up`, `shift-alt-down`, or alt-click | add a cursor on the line above or below, or where you click; `escape` leaves one |
 
 Rename, code actions, and formatting come from the [language server](#language-servers). Rename changes the shown file and writes the others. Undoing it in the shown file takes it back in all of them. It is refused while one of them has unsaved edits in another tab or window. Code actions that run a command in the server are not listed. Formatting is one edit, and is not saved.
 
 Tab and `enter` indent as the file does, with tabs or by its number of spaces.
+
+With nothing selected, cut and copy take the cursor's whole line, and pasting puts it above the cursor's line. Dragging with alt and shift held selects a block of columns, with a cursor on each line. Typing, pasting, and the keys for lines work at every cursor; with as many lines copied as there are cursors, each gets one.
 
 A file without unsaved edits follows changes made on disk, and undo brings the text before them back. One with unsaved edits keeps them, also while you go to other files, is not opened in a second tab, and is saved over a change made on disk only when you save twice. A file deleted while open keeps its text, and saving writes it again. Closing a tab or window with unsaved edits offers Save, Discard, and Cancel.
 

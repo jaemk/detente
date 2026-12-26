@@ -555,6 +555,23 @@ impl CodeView {
     ) {
         let (range, with) = changed_span(before, after);
         let cursor = moved(self.editor.read(cx).cursor(), moves);
+        self.replace_span(before, range, with, window, cx);
+        self.editor.update(cx, |state, cx| {
+            let cursor = cursor.min(after.len());
+            state.set_selected_range_with_direction(cursor..cursor, false, cx);
+        });
+    }
+
+    /// Replaces the bytes `range` of the shown text `before` with `with`, as one edit. Where the
+    /// cursor is after it is the caller's to say.
+    pub(super) fn replace_span(
+        &mut self,
+        before: &str,
+        range: Range<usize>,
+        with: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.editor.update(cx, |state, cx| {
             // Undoing it selects what was selected before it: not what it replaced, which typing
             // would then replace. One in vim's normal mode is undone by that.
@@ -567,8 +584,6 @@ impl CodeView {
                 let range = start..start + units(&before[range]);
                 state.replace_text_in_range(Some(range), with, window, cx);
             }
-            let cursor = cursor.min(after.len());
-            state.set_selected_range_with_direction(cursor..cursor, false, cx);
         });
     }
 }
