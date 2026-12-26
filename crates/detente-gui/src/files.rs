@@ -1,9 +1,10 @@
 //! Making, renaming, copying, moving, and trashing files from the file tree (WORKSP-18).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use detente_core::command::{Unsaved, UnsavedFile};
 use detente_core::files;
 use detente_core::navigate::Location;
 use gpui::{AppContext as _, Context, Entity, PromptLevel, Window};
@@ -416,6 +417,30 @@ pub(crate) fn unsaved_files(root: &Path, cx: &gpui::App) -> BTreeSet<PathBuf> {
     (views.filter(|view| view.repo().root() == root))
         .flat_map(|view| view.edited(cx).cloned())
         .collect()
+}
+
+/// [`unsaved_files`], with how each stands to its file on disk.
+pub(crate) fn unsaved_edits(root: &Path, cx: &gpui::App) -> Vec<UnsavedFile> {
+    let mut files = BTreeMap::new();
+    for view in crate::code::views(cx) {
+        let view = view.read(cx);
+        if view.repo().root() != root {
+            continue;
+        }
+        for path in view.edited(cx) {
+            *files.entry(path.clone()).or_default() |= view.differs_on_disk(path);
+        }
+    }
+    let files = files
+        .into_iter()
+        .map(|(path, changed_on_disk)| UnsavedFile {
+            path,
+            edits: Unsaved {
+                unsaved: true,
+                changed_on_disk,
+            },
+        });
+    files.collect()
 }
 
 impl CodeView {

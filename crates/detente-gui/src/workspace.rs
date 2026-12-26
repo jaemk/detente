@@ -234,6 +234,11 @@ impl View {
         }
     }
 
+    /// How the text of the file it shows stands to that, for an agent.
+    pub(crate) fn edits(&self, cx: &gpui::App) -> command::Unsaved {
+        (self.code()).map_or_else(Default::default, |v| v.read(cx).edits(cx))
+    }
+
     /// What the view's tab says under the mouse: its title, and the files navigated away from with
     /// unsaved edits, which the label does not name.
     pub fn tooltip(&self, cx: &gpui::App) -> String {
@@ -1759,7 +1764,7 @@ impl Workspace {
 
     /// What each view shows, by view id.
     pub fn views(&self, cx: &gpui::App) -> Vec<ViewInfo> {
-        let mut views: Vec<ViewInfo> = self.tabs().map(|tab| self.info(tab, cx)).collect();
+        let mut views: Vec<ViewInfo> = self.tabs().map(|tab| self.told(tab, cx)).collect();
         views.sort_by_key(|v| v.view);
         views
     }
@@ -1806,7 +1811,7 @@ impl Workspace {
                     (None, None) => return Err(format!("view {} shows no lines", tab.id)),
                 };
                 return Ok(command::Selected {
-                    view: self.info(tab, cx),
+                    view: self.told(tab, cx),
                     lines,
                     base_lines,
                     columns: diff.columns(),
@@ -1819,7 +1824,7 @@ impl Workspace {
         let range = editor.selected_range();
         let selected = text.get(range.clone()).unwrap_or_default().to_owned();
         Ok(command::Selected {
-            view: self.info(tab, cx),
+            view: self.told(tab, cx),
             lines: Lines::spanning(&text, range.clone()),
             base_lines: None,
             columns: Some(command::Columns::spanning(&text, range)),
@@ -1905,7 +1910,7 @@ impl Workspace {
                 };
                 Some(command::Visible {
                     pane: pane.id,
-                    view: self.info(tab, cx),
+                    view: self.told(tab, cx),
                     lines,
                 })
             })
@@ -3457,6 +3462,54 @@ impl Workspace {
         .detach();
         cx.subscribe_in(view, window, Self::go_beside).detach();
         cx.subscribe_in(view, window, Self::leave_search).detach();
+        cx.subscribe_in(view, window, Self::compare_with_disk)
+            .detach();
+    }
+
+    /// Shows how the unsaved edits in `view` differ from the file on disk, as a diff read off the
+    /// UI thread.
+    fn compare_with_disk(
+        &mut self,
+        view: &Entity<CodeView>,
+        _: &crate::code::on_disk::CompareWithDisk,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let code = view.read(cx);
+        let (repo, path) = (code.repo().clone(), code.location.path.clone());
+        let edited = code.text_to_save(cx);
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let label = format!("{name}: on disk -> yours");
+        let (asked, here) = (self.next_show(), self.shown());
+        let read = repo.clone();
+        let reading = crate::busy::read("Comparing", cx, async move {
+            let (disk, yours) = read.trees_beside(&path, &edited)?;
+            let diff = crate::diff::Read::new(&read, &disk, Some(&yours), None)?;
+            Ok((disk, yours, diff))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.shows_asked != asked {
+                    return;
+                }
+                let shown = read.and_then(|(disk, yours, read)| {
+                    this.keep_front(here, window, cx, |this, window, cx| {
+                        let (yours, read) = (Some(yours), Some(read));
+                        this.open_diff_read(repo, None, disk, yours, read, None, window, cx)
+                    })
+                });
+                match shown.map(|view| this.diff(view).cloned()) {
+                    Ok(Some(diff)) => diff.update(cx, |diff, cx| {
+                        diff.label = Some(label);
+                        cx.notify();
+                    }),
+                    Ok(None) => {}
+                    Err(error) => this.tell(error, cx),
+                }
+            });
+        })
+        .detach();
     }
 
     /// Goes to a place asked for in `view` in the tab that keeps its file's unsaved edits.
@@ -5442,6 +5495,14 @@ impl Workspace {
         self.agent_views.contains(&view)
     }
 
+    /// What `tab` shows, and whether that has unsaved edits, which is read from disk.
+    fn told(&self, tab: &Tab, cx: &gpui::App) -> ViewInfo {
+        ViewInfo {
+            edits: tab.view.edits(cx),
+            ..self.info(tab, cx)
+        }
+    }
+
     pub(crate) fn info(&self, tab: &Tab, cx: &gpui::App) -> ViewInfo {
         let of = |shows, repo: &std::path::Path, path| ViewInfo {
             view: tab.id,
@@ -5451,6 +5512,7 @@ impl Workspace {
             rev: None,
             base: None,
             agent: self.agent_views.contains(&tab.id),
+            edits: Default::default(),
         };
         let issue = |number| std::path::PathBuf::from(format!("issue #{number}"));
         let run = |id| std::path::PathBuf::from(format!("run {id}"));

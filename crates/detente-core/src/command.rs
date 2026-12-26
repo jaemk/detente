@@ -177,6 +177,26 @@ pub enum Shows {
     Run,
 }
 
+/// How the text of a work tree file that a view has stands to the file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unsaved {
+    /// Whether it has edits that are not saved.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsaved: bool,
+    /// Whether the file on disk is not the text the edits were made to, or was deleted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub changed_on_disk: bool,
+}
+
+/// A file with unsaved edits in a view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnsavedFile {
+    /// Relative to the repository.
+    pub path: PathBuf,
+    #[serde(flatten)]
+    pub edits: Unsaved,
+}
+
 /// What a view shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewInfo {
@@ -194,6 +214,8 @@ pub struct ViewInfo {
     /// Whether an agent session opened it (WORKSP-7).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent: bool,
+    #[serde(flatten)]
+    pub edits: Unsaved,
 }
 
 /// The panel at a window's side.
@@ -914,6 +936,8 @@ pub enum Command {
         #[serde(default = "yes")]
         resolved: bool,
     },
+    /// Lists the files of the work tree at `repo` with unsaved edits in a view of any window.
+    UnsavedFiles { repo: PathBuf },
     /// Reads the conflicts of the repository at `repo` from its conflict tab, opening one
     /// when none is open (AGENT-8).
     GetConflicts { repo: PathBuf },
@@ -1095,6 +1119,12 @@ pub enum Outcome {
         highlight: Option<u64>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         held: bool,
+        #[serde(flatten)]
+        edits: Unsaved,
+    },
+    /// The files of a work tree with unsaved edits.
+    UnsavedFiles {
+        files: Vec<UnsavedFile>,
     },
     /// The window raised, or, when `raised` is false, the window that asked for attention
     /// because the settings turn raising off.
@@ -1398,6 +1428,7 @@ impl Outcome {
             Outcome::Pong { .. }
             | Outcome::Starting
             | Outcome::Snapshot { .. }
+            | Outcome::UnsavedFiles { .. }
             | Outcome::Session { .. }
             | Outcome::Highlighted { .. }
             | Outcome::Cleared { .. }

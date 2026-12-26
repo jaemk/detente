@@ -81,6 +81,11 @@ suffix. Tools return the ids of the views and marks they made.
 - `get_selection`: the focused view's selection, or a given view's, with its text.
 - `get_visible`: each pane's visible line range.
 
+These, `open`, and the files of `get_status` say `unsaved` of a view or file whose edits are not saved,
+which the file on disk is then without, and `changed_on_disk` when the file on disk is not the text the
+view read (`command::Unsaved`). Both are left out when false. The file is read when an agent asks.
+`get_status` lists a file with unsaved edits that git finds unchanged as `unchanged`.
+
 Built: `focus` shows a view in its pane (or a pane's shown view) and focuses it; `scroll` moves
 a view's cursor to a line without a highlight, in a diff of the shown file's new version, and
 with a `path` shows that changed file of a diff;
@@ -224,7 +229,8 @@ written through a temporary index, so nothing changes) in a tab named after the 
 The side panel shows one pending patch, the one whose diff was in front last, with buttons
 stepping to the others and their diffs when several are pending: its title, how many files it
 changes, and Accept, Reject, and Show; Accept applies it, and if that fails it stays pending with
-the error, which `get_proposal` tells the agent once as `failed`, ending a wait for the decision;
+the error, which `get_proposal` tells the agent once as `failed`, ending a wait for the decision
+(as does an Accept refused for unsaved edits, below);
 after that the status is `pending` again, as the user can accept it once more. While no pane shows its diff, Accept is disabled and Show is the button to press. Once
 it is decided, the next one's diff takes its place, and one proposed while the user writes about
 another opens behind it. A patch of several files

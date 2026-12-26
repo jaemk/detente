@@ -85,6 +85,7 @@ fn opened(window: u64, view: u64) -> Result<Outcome, String> {
         view,
         highlight: None,
         held: false,
+        edits: Default::default(),
     })
 }
 
@@ -94,6 +95,7 @@ fn highlighted(window: u64, view: u64, highlight: u64) -> Result<Outcome, String
         view,
         highlight: Some(highlight),
         held: false,
+        edits: Default::default(),
     })
 }
 
@@ -829,6 +831,7 @@ fn layouts_split_windows_into_panes(cx: &mut TestAppContext) {
             base: None,
             agent: false,
             shows: None,
+            edits: Default::default(),
         }
     );
 
@@ -902,6 +905,87 @@ fn layouts_split_windows_into_panes(cx: &mut TestAppContext) {
     // Back to one pane; a split of one child is that child.
     set(cx, row(vec![pane(None, &[4, 3, 2, 1], None)])).unwrap();
     assert_eq!(layout(cx), (pane(Some(3), &[4, 3, 2, 1], Some(4)), 3));
+}
+
+#[gpui::test]
+fn agents_are_told_of_unsaved_edits_and_of_files_changed_under_them(cx: &mut TestAppContext) {
+    use detente_core::command::UnsavedFile;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let show = open(d, "a.rs", None, None);
+    run(cx, Target::Focused, show.clone()).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let ws = w.workspace.clone();
+    let edit = |cx: &mut TestAppContext, text: &str| {
+        let text = text.to_owned();
+        let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+        vcx.update(|window, cx| {
+            let editor = ws.read(cx).view(1).unwrap().read(cx).editor.clone();
+            editor.update(cx, |editor, cx| editor.set_value(text, window, cx));
+        });
+        vcx.run_until_parked();
+    };
+    let root = cx.update(|cx| {
+        ws.read(cx)
+            .view(1)
+            .unwrap()
+            .read(cx)
+            .repo()
+            .root()
+            .to_owned()
+    });
+    // As each answer that has the view gives it, which are all alike.
+    let told = |cx: &mut TestAppContext| {
+        let Ok(Outcome::Opened { edits, .. }) = run(cx, Target::Focused, show.clone()) else {
+            panic!()
+        };
+        let Ok(Outcome::Layout { views, .. }) = run(cx, Target::Focused, Command::GetLayout) else {
+            panic!()
+        };
+        assert_eq!(views[0].edits, edits);
+        cx.update(|cx| {
+            let ws = ws.read(cx);
+            assert_eq!(ws.selection(Some(1), cx).unwrap().view.edits, edits);
+            assert_eq!(ws.visible(cx)[0].view.edits, edits);
+        });
+        let list = Command::UnsavedFiles { repo: root.clone() };
+        let files = run(cx, Target::Focused, list).unwrap();
+        let expected = edits.unsaved.then(|| UnsavedFile {
+            path: "a.rs".into(),
+            edits,
+        });
+        let expected = Vec::from_iter(expected);
+        assert_eq!(files, Outcome::UnsavedFiles { files: expected });
+        (edits.unsaved, edits.changed_on_disk)
+    };
+    assert_eq!(told(cx), (false, false));
+    edit(cx, "mine\n");
+    assert_eq!(told(cx), (true, false));
+    std::fs::write(d.join("a.rs"), "theirs\n").unwrap();
+    assert_eq!(told(cx), (true, true));
+
+    // Compare shows the text on disk against the edits.
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.update(|window, cx| {
+        let view = ws.read(cx).view(1).unwrap().clone();
+        view.update(cx, |view, cx| view.check_disk(window, cx));
+    });
+    vcx.run_until_parked();
+    let at = vcx.debug_bounds("disk-compare").unwrap().center();
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        let diff = ws.diff(2).expect("a diff").read(cx);
+        assert_eq!(diff.label.as_deref(), Some("a.rs: on disk -> yours"));
+        let paths: Vec<_> = diff.files.iter().map(|file| file.path.clone()).collect();
+        assert_eq!(paths, [PathBuf::from("a.rs")]);
+        assert!(ws.view(1).unwrap().read(cx).modified(cx));
+    });
+
+    edit(cx, "theirs\n");
+    assert_eq!(told(cx), (true, true), "saving it is still to do");
 }
 
 #[gpui::test]
@@ -1895,6 +1979,7 @@ diff --git a/a.rs b/a.rs
 
 #[gpui::test]
 fn a_patch_is_not_applied_over_unsaved_edits(cx: &mut TestAppContext) {
+    use detente_core::command::ProposalStatus;
     cx.update(detente_gui::init);
     let dir = repo();
     let d = dir.path();
@@ -1934,9 +2019,23 @@ fn a_patch_is_not_applied_over_unsaved_edits(cx: &mut TestAppContext) {
     let why = Some("a.rs has unsaved edits: save it first".to_owned());
     let (before, after) = ("one\ntwo\nthree\nfour\n", "one\nTWO\nthree\nfour\n");
 
+    // The agent that waits is told why, with the patch still there to accept.
+    let told = |vcx: &mut VisualTestContext| {
+        let get = Command::GetProposal { proposal: 1 };
+        let wait = Command::Await {
+            check: Box::new(get.clone()),
+            timeout_ms: 60_000,
+        };
+        [wait, get].map(|command| match run(vcx, Target::Focused, command) {
+            Ok(Outcome::Proposal { status, error, .. }) => (status, error),
+            other => panic!("{other:?}"),
+        })
+    };
     edit(vcx, "mine\n");
     assert_eq!(click(vcx, "accept-patch"), why);
     assert_eq!(read(), before);
+    let refused = [ProposalStatus::Failed, ProposalStatus::Pending];
+    assert_eq!(told(vcx), refused.map(|status| (status, why.clone())));
     edit(vcx, before);
     assert_eq!(click(vcx, "accept-patch"), None);
     assert_eq!(read(), after);
@@ -3497,6 +3596,7 @@ fn agent_moves_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppCon
             view: 1,
             highlight: Some(2),
             held: true,
+            edits: Default::default(),
         }),
         "the agent is told its move was held"
     );

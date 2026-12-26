@@ -44,6 +44,7 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     view: 1,
                     highlight: None,
                     held: false,
+                    edits: Default::default(),
                 },
                 Cmd::Highlight { view: 9, .. } => return Err("no view 9".into()),
                 Cmd::Highlight { .. } => Outcome::Highlighted {

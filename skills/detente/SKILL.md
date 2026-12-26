@@ -106,6 +106,9 @@ Keep the `view` id: later calls name it.
 - `clear`: `{"owner": "agent"}` removes your highlights and leaves the user's.
 - `layout`, `focus`, `scroll`, `close`, `raise` arrange the window.
 - `get_status` reads the branch and what is changed and staged.
+- `"unsaved": true` on a view or a file means the user has edits in it that the file on disk does
+  not have. Do not write to that file: ask them to save it first. `"changed_on_disk": true` means the
+  file was changed since they made those edits: a bar over it lets them merge the two.
 - `stage`: `{"paths": ["src/auth.rs"], "start_line": 40, "end_line": 52}` stages only the changes
   at those lines. Without lines it stages whole files and directories.
 - `commit`: `{"message": "handle the empty list"}` commits what is staged and lists the commit in
@@ -195,8 +198,9 @@ The pending result repeats this in its `next` field.
   `git diff` prints it. The user accepts (detente applies it), edits, or rejects it. Do not apply
   it yourself as well. `files` in the result means they applied only those, and `note` says why
   they rejected it. `"status": "failed"` means they accepted it and it could not be applied, as
-  `error` says: withdraw it with `cancel_patch` and propose one that fits the files as they are
-  now. They can take an accepted one back; a `get_messages` note then says its changes are gone.
+  `error` says. When it says that a file has unsaved edits, the patch still fits: they save the
+  file and accept again, so wait again. Otherwise withdraw it with `cancel_patch` and propose one
+  that fits the files as they are now. They can take an accepted one back; a `get_messages` note then says its changes are gone.
 
 ## Findings and pull request reviews
 

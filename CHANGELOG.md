@@ -161,6 +161,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `get_messages` lists the questions, tours, and patches of an agent that wait for you, and those you decided
   whose result it has not read, so that an agent that lost its place finds them again.
 - A click on a conflicted file that is not text to merge, as one that one side deleted, shows it.
+- A file with unsaved edits that changed on disk has a bar that stays, with buttons that merge the two, show
+  how they differ, reload the file, or save over it.
+- Agents are told which views have unsaved edits and which files changed on disk since (`open`, `get_layout`,
+  `get_visible`, `get_selection`, `get_status`).
 - `get_conflicts` says whether you or the agent settled a conflict, and `get_layout` whether a tab
   shows conflicts, an issue, the settings, the commit graph, tests, or a run.
 - `ctrl-shift-g` shows the changes since `HEAD` (Show Changes), and `alt-m` goes to the commit message from any
@@ -397,6 +401,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The counts that push and pull are beside Changes and Files too, when the file tree lists what changed.
 - Right-click menus show all the keys of an action that has two after each other.
 - The question before unsaved edits are lost names the files.
+- An agent that waits for its patch is told when you could not accept it for unsaved edits. The patch stays.
 - A failure stays in the notice only until other git work begins.
 - Closing a pane gives the keys to the one that had them before, not to the one beside it.
 - A closing bracket typed on a line of its own goes where the line that opens it starts.

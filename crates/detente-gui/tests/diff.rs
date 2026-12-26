@@ -128,6 +128,7 @@ fn opened(view: u64) -> Result<Outcome, String> {
         view,
         highlight: None,
         held: false,
+        edits: Default::default(),
     })
 }
 

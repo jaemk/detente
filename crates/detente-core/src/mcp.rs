@@ -1312,15 +1312,26 @@ impl<'a> Server<'a> {
         crate::git::Repo::discover(&self.repo_dir(args)?).map_err(|e| e.to_string())
     }
 
-    /// What is checked out, changed, and staged.
-    fn work_status(&self, args: &Value) -> Result<Value, String> {
-        let status = self.repo(args)?.work_status();
-        serde_json::to_value(status.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    /// What is checked out, changed, and staged, and what has edits in a window that are not
+    /// saved, when the app runs.
+    fn work_status(&mut self, args: &Value) -> Result<Value, String> {
+        let repo = self.repo(args)?;
+        let mut status = repo.work_status().map_err(|e| e.to_string())?;
+        let unsaved = Command::UnsavedFiles {
+            repo: repo.root().to_path_buf(),
+        };
+        let call = self.watch.as_mut().unwrap_or(&mut self.call);
+        if let Ok(Ok(Outcome::UnsavedFiles { files })) = call(Target::Focused, unsaved) {
+            for file in files {
+                status.note_unsaved(file);
+            }
+        }
+        serde_json::to_value(status).map_err(|e| e.to_string())
     }
 
     /// Stages files, or the changes at lines of one, or takes them out of the index. The status
     /// then, as [`Self::work_status`] says it.
-    fn stage(&self, args: &Value) -> Result<Value, String> {
+    fn stage(&mut self, args: &Value) -> Result<Value, String> {
         let dir = self.repo_dir(args)?;
         let repo = self.repo(args)?;
         let paths = args.get("paths").and_then(Value::as_array);
@@ -2220,7 +2231,7 @@ pub fn tools() -> Value {
         {
             "name": "open",
             "title": "Open a file",
-            "description": "Show a file in this session's detente window, as a new tab or the tab already showing it. With lines, moves the cursor there and highlights them (replacing the highlight of the previous open in that tab). Returns the window, view, and highlight ids. Refused when start_line is past the end of the file. While the user writes in a file or a comment, or uses the window with follow_agent off, the window does not move there: the result has held: true and the window shows a bar the user can follow; do not repeat the call.",
+            "description": "Show a file in this session's detente window, as a new tab or the tab already showing it. With lines, moves the cursor there and highlights them (replacing the highlight of the previous open in that tab). Returns the window, view, and highlight ids, and unsaved: true when the view has edits of the user's that are not saved, which it shows in place of the file's text, with changed_on_disk: true when the file on disk is no longer the text they edited. Refused when start_line is past the end of the file. While the user writes in a file or a comment, or uses the window with follow_agent off, the window does not move there: the result has held: true and the window shows a bar the user can follow; do not repeat the call.",
             "inputSchema": { "type": "object", "properties": open, "required": ["path"] },
         },
         {
@@ -2302,7 +2313,7 @@ pub fn tools() -> Value {
         {
             "name": "get_layout",
             "title": "Read the layout",
-            "description": "Read this session's window: its split tree of panes (each with its tabs as view ids and the shown view), what each view shows (repo, path, rev, and shows for one that is neither a file nor a diff: conflicts, issue, settings, graph, tests, or run), the focused pane, and the side panel (the section in front, hidden when it is folded away).",
+            "description": "Read this session's window: its split tree of panes (each with its tabs as view ids and the shown view), what each view shows (repo, path, rev, and shows for one that is neither a file nor a diff: conflicts, issue, settings, graph, tests, or run; unsaved and changed_on_disk as for open), the focused pane, and the side panel (the section in front, hidden when it is folded away).",
             "inputSchema": { "type": "object", "properties": {} },
         },
         {
@@ -2367,7 +2378,7 @@ pub fn tools() -> Value {
         {
             "name": "get_selection",
             "title": "Read the user's selection",
-            "description": "Read what the user selected in this session's window (before the session opened one, the detente window the user focused last): the view and file, the lines the selection spans (the cursor's line when nothing is selected), and the selected text. In a diff, `lines` are in `rev` and `base_lines` in `base`; a selection of removed lines only has both in `base`. `columns` are the 1-based characters the selection starts at in its first line and ends before in its last: always in a code view (the cursor's column when nothing is selected), and in a diff when the user selected text within lines rather than rows. Use it when the user refers to code they selected or the place their cursor is.",
+            "description": "Read what the user selected in this session's window (before the session opened one, the detente window the user focused last): the view and file, the lines the selection spans (the cursor's line when nothing is selected), and the selected text; unsaved and changed_on_disk as for open. In a diff, `lines` are in `rev` and `base_lines` in `base`; a selection of removed lines only has both in `base`. `columns` are the 1-based characters the selection starts at in its first line and ends before in its last: always in a code view (the cursor's column when nothing is selected), and in a diff when the user selected text within lines rather than rows. Use it when the user refers to code they selected or the place their cursor is.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "view": { "type": "integer", "description": "View id; the focused pane's shown view when omitted." } },
@@ -2592,7 +2603,7 @@ pub fn tools() -> Value {
         {
             "name": "get_visible",
             "title": "Read what is in view",
-            "description": "Read what each pane of this session's window shows: the pane, its shown view and file, and the lines in view (in a diff, of the shown file's new version; its old version when only removed lines are). Use it to see what the user is looking at.",
+            "description": "Read what each pane of this session's window shows: the pane, its shown view and file (unsaved and changed_on_disk as for open), and the lines in view (in a diff, of the shown file's new version; its old version when only removed lines are). Use it to see what the user is looking at.",
             "inputSchema": { "type": "object", "properties": {} },
         },
         {
@@ -2604,7 +2615,7 @@ pub fn tools() -> Value {
         {
             "name": "propose_patch",
             "title": "Propose a patch",
-            "description": "Show changes to files to the user as a diff view without applying them, with Accept and Reject in the window's side panel. Give edits, each the text of a file to replace and what it becomes, or a unified diff (as git diff prints it, against the work tree), which can also make, delete, and rename files. Accepting applies it with git apply. Returns at once with status pending, the proposal id, and `wait`: a shell command that exits when the user accepts or rejects it, printing the result as JSON. Run `wait` as a background shell command, never in the foreground and without polling, so the user can keep talking to you and you are told when they are done; if they answer in the chat instead, call cancel_patch. With timeout_seconds the call itself waits that long first, which blocks the chat. Statuses: accepted, rejected, cancelled, pending, and failed: the user accepted it and it could not be applied, as error says. That is told once, and the patch stays open for them to try again: call cancel_patch and propose one that fits the files as they are now, or run `wait` again. edited is the patch as the user edited it before deciding, when they did (an accepted patch was applied as edited); files lists the files of an accepted patch the user chose to apply, when not all of them (the others were not changed); note is what they said rejecting it. Fails when the patch does not apply to the work tree.",
+            "description": "Show changes to files to the user as a diff view without applying them, with Accept and Reject in the window's side panel. Give edits, each the text of a file to replace and what it becomes, or a unified diff (as git diff prints it, against the work tree), which can also make, delete, and rename files. Accepting applies it with git apply. Returns at once with status pending, the proposal id, and `wait`: a shell command that exits when the user accepts or rejects it, printing the result as JSON. Run `wait` as a background shell command, never in the foreground and without polling, so the user can keep talking to you and you are told when they are done; if they answer in the chat instead, call cancel_patch. With timeout_seconds the call itself waits that long first, which blocks the chat. Statuses: accepted, rejected, cancelled, pending, and failed: the user accepted it and it could not be applied, as error says (e.g. they have unsaved edits of its file). That is told once, and the patch stays open for them to try again: call cancel_patch and propose one that fits the files as they are now, or run `wait` again. edited is the patch as the user edited it before deciding, when they did (an accepted patch was applied as edited); files lists the files of an accepted patch the user chose to apply, when not all of them (the others were not changed); note is what they said rejecting it. Fails when the patch does not apply to the work tree.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2737,7 +2748,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "get_status",
         "title": "Read what is changed and staged",
-        "description": "Read the state of a repository's work tree: the branch checked out, its upstream and how many commits it is ahead and behind (`upstream_gone` when it was deleted), the operation in progress (a merge, a rebase), and each changed file with its change (added, modified, deleted, untracked, unmerged) and how much of it is staged (no, part, all, conflict). A renamed file is listed as one deleted and one added.",
+        "description": "Read the state of a repository's work tree: the branch checked out, its upstream and how many commits it is ahead and behind (`upstream_gone` when it was deleted), the operation in progress (a merge, a rebase), and each changed file with its change (added, modified, deleted, untracked, unmerged) and how much of it is staged (no, part, all, conflict). A renamed file is listed as one deleted and one added. A file the user edited in a window without saving has unsaved, and changed_on_disk, as for open; one with nothing else changed is unchanged.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -3053,6 +3064,7 @@ mod tests {
                     view: 1,
                     highlight: lines.map(|_| 2),
                     held: false,
+                    edits: Default::default(),
                 }),
                 (target, Command::OpenPr { .. } | Command::Follow { .. }) => Ok(Outcome::Opened {
                     window: match target {
@@ -3062,6 +3074,7 @@ mod tests {
                     view: 6,
                     highlight: None,
                     held: false,
+                    edits: Default::default(),
                 }),
                 (target, Command::OpenDiff { .. }) => Ok(Outcome::Opened {
                     window: match target {
@@ -3071,6 +3084,7 @@ mod tests {
                     view: 4,
                     highlight: None,
                     held: false,
+                    edits: Default::default(),
                 }),
                 (target, Command::AddFindings { findings }) => Ok(Outcome::Findings {
                     window: match target {
@@ -3115,6 +3129,15 @@ mod tests {
                 (_, Command::MarkReviewed { .. }) => Ok(Outcome::Snapshot {
                     commit: "abc".into(),
                     previous: None,
+                }),
+                (_, Command::UnsavedFiles { .. }) => Ok(Outcome::UnsavedFiles {
+                    files: vec![command::UnsavedFile {
+                        path: "edited.rs".into(),
+                        edits: command::Unsaved {
+                            unsaved: true,
+                            changed_on_disk: false,
+                        },
+                    }],
                 }),
                 (Target::Window(window), Command::GetReview { pull }) => Ok(Outcome::Review {
                     window,
@@ -3278,6 +3301,7 @@ mod tests {
                             base: None,
                             agent: false,
                             shows: None,
+                            edits: Default::default(),
                         },
                         lines: Some(Lines { start: 1, end: 40 }),
                     }],
@@ -3315,6 +3339,7 @@ mod tests {
                             base: None,
                             agent: false,
                             shows: None,
+                            edits: Default::default(),
                         },
                         lines: Lines { start: 2, end: 3 },
                         base_lines: None,
@@ -3839,6 +3864,7 @@ mod tests {
                     view: 1,
                     highlight: None,
                     held: false,
+                    edits: Default::default(),
                 },
             }))
         });
@@ -4933,7 +4959,9 @@ mod tests {
         let made = &made["structuredContent"];
         assert_eq!(made["subject"], "one");
         assert_eq!(made["commit"], git(&["rev-parse", "HEAD"]));
-        assert!(made.get("window").is_none() && sent.borrow().is_empty());
+        assert!(made.get("window").is_none());
+        let told = |sent: &(Target, Command)| matches!(sent.1, Command::Committed { .. });
+        assert!(!sent.borrow().iter().any(told));
 
         call(&mut server, 3, "open", json!({"path": "a.rs"}));
         let edited = lines.replace("2\n", "two\n").replace("8\n", "eight\n");
@@ -4963,7 +4991,10 @@ mod tests {
         let files = &status["structuredContent"]["files"];
         assert_eq!(
             files,
-            &json!([{"path": "a.rs", "change": "modified", "staged": "no"}])
+            &json!([
+                {"path": "a.rs", "change": "modified", "staged": "no"},
+                {"path": "edited.rs", "change": "unchanged", "staged": "no", "unsaved": true},
+            ])
         );
         for (args, why) in [
             (json!({}), "stage needs paths"),

@@ -42,6 +42,7 @@ mod job_log;
 mod lines;
 mod notes;
 pub(crate) mod occurrences;
+pub(crate) mod on_disk;
 mod place;
 mod preview;
 mod problems;
@@ -620,8 +621,8 @@ pub struct CodeView {
     texts_put: usize,
     /// The last edit made in several files at once, which undoing it here takes back in all.
     together: Option<refactor::Together>,
-    /// Contents on disk that differ from the edited text, already reported.
-    stale: Option<String>,
+    /// What is on disk, once it was seen that the unsaved edits were not made to that.
+    stale: Option<on_disk::Stale>,
     /// The shown file's size and modification time when it was last read from disk.
     pub(crate) disk_stamp: Option<(u64, std::time::SystemTime)>,
     /// Whether the shown work tree file was deleted on disk since it was read.
@@ -868,6 +869,9 @@ impl CodeView {
             if this.texts_put > 0 {
                 this.texts_put -= 1;
                 return;
+            }
+            if let Some(stale) = &mut this.stale {
+                stale.edited();
             }
             this.vim_text_changed(cx);
             this.lsp_synced = false;
@@ -2441,7 +2445,7 @@ impl CodeView {
             Some(disk) if *disk != edits.0 => BACK_TO_CHANGED,
             _ => BACK,
         };
-        self.stale = disk.filter(|disk| *disk != edits.0);
+        self.stale = (disk.filter(|disk| *disk != edits.0)).map(on_disk::Stale::new);
         self.unsaved.insert(path.to_owned(), edits);
         Some(says)
     }
@@ -2465,6 +2469,8 @@ impl CodeView {
         match self.save_shown(overwrite.as_deref(), window, cx) {
             Ok(path) => self.status = format!("saved {}", path.display()),
             Err(SaveError::ChangedOnDisk(disk)) => {
+                let text = String::from_utf8(disk.clone()).ok();
+                self.stale = text.map(on_disk::Stale::new);
                 self.overwrite = Some(disk);
                 self.status = "changed on disk; save again to overwrite it".into();
             }
@@ -2554,6 +2560,7 @@ impl CodeView {
         self.write_file(&path, &saved, &text, overwrite)?;
         crate::lsp::saved(self.repo.root(), &path, &text, false, cx);
         self.overwrite = None;
+        self.stale = None;
         self.gone = false;
         if crate::lsp::running(self.repo.root(), &path, cx).is_some() {
             self.lsp_synced = true;
@@ -2668,7 +2675,9 @@ impl CodeView {
         // Not read again while its size and time stay, once they have settled.
         let stamp = self.disk_stamp_of(&path);
         let settled = stamp.is_some_and(|(_, at)| at.elapsed().is_ok_and(|age| age > DISK_SETTLED));
-        if settled && stamp == self.disk_stamp {
+        // What is on disk was not shown for the edits' sake, which are undone.
+        let undone = self.stale.is_some() && !self.modified(cx);
+        if settled && stamp == self.disk_stamp && !undone {
             return false;
         }
         self.disk_stamp = stamp;
@@ -2698,9 +2707,9 @@ impl CodeView {
             return false;
         }
         if self.modified(cx) {
-            if self.stale.as_ref() != Some(&disk) {
+            if self.stale.as_ref().is_none_or(|stale| stale.text != disk) {
                 self.status = "changed on disk; your unsaved edits are kept".into();
-                self.stale = Some(disk);
+                self.stale = Some(on_disk::Stale::new(disk));
                 cx.notify();
             }
             return false;
@@ -2739,10 +2748,21 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.reload_as(text.clone(), text, window, cx);
+    }
+
+    /// [`Self::reload_text`] of a file that holds `saved`, showing `text` as edits of it.
+    fn reload_as(
+        &mut self,
+        saved: String,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let at = self.editor.read(cx).cursor_position();
         let was = self.editor.read(cx).text().clone();
         self.vim_settle(cx);
-        self.saved = text.clone();
+        self.saved = saved;
         self.stale = None;
         self.overwrite = None;
         let path = self.location.path.clone();
@@ -2829,6 +2849,9 @@ impl CodeView {
                     }
                     self.unsaved.remove(&to.path);
                     self.overwrite = None;
+                    if back.is_none() {
+                        self.stale = None;
+                    }
                     self.gone = restored && self.missing(&to.path);
                     self.disk_stamp = match self.rev {
                         None if !restored => self.disk_stamp_of(&to.path),
@@ -3679,6 +3702,7 @@ impl Render for CodeView {
             }))
         });
         view.when(!scratch, |d| d.child(self.header(modified, cx)))
+            .children(self.disk_bar(modified, cx))
             .children(self.find_bar(cx))
             .child(
                 div()

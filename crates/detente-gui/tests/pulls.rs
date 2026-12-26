@@ -200,6 +200,7 @@ fn pull_requests_show_their_changes_from_the_merge_base(cx: &mut TestAppContext)
             view: 1,
             highlight: None,
             held: false,
+            edits: Default::default(),
         })
     );
     let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
@@ -241,6 +242,7 @@ fn pull_requests_show_their_changes_from_the_merge_base(cx: &mut TestAppContext)
             view: 1,
             highlight: None,
             held: false,
+            edits: Default::default(),
         })
     );
     assert_eq!(shown(vcx).2, "Fix again");
@@ -261,6 +263,7 @@ fn pull_requests_show_their_changes_from_the_merge_base(cx: &mut TestAppContext)
             view: 2,
             highlight: None,
             held: false,
+            edits: Default::default(),
         })
     );
     let labels = vcx.update(|_, cx| {

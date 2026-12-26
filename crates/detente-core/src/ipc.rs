@@ -445,6 +445,7 @@ mod tests {
                         view: 1,
                         highlight: None,
                         held: false,
+                        edits: Default::default(),
                     }),
                     _ => Err(format!("no window for {}", path.display())),
                 },
@@ -481,6 +482,7 @@ mod tests {
                 view: 1,
                 highlight: None,
                 held: false,
+                edits: Default::default(),
             })
         );
         assert_eq!(

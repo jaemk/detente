@@ -29,6 +29,7 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     view: seen.len() as u64,
                     highlight: lines.map(|_| 1),
                     held: false,
+                    edits: Default::default(),
                 }),
                 Cmd::Follow { link, .. } if link.ends_with("/8") => {
                     Err("o/n is in no folder opened here".into())
@@ -41,6 +42,7 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     view: seen.len() as u64,
                     highlight: None,
                     held: false,
+                    edits: Default::default(),
                 }),
                 _ => Err("unsupported".into()),
             }

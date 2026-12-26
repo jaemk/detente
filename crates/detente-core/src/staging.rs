@@ -204,9 +204,28 @@ pub struct WorkStatus {
 pub struct FileStatus {
     /// Its path from the repository's root.
     pub path: PathBuf,
-    /// `added`, `modified`, `deleted`, `untracked`, or `unmerged`.
+    /// `added`, `modified`, `deleted`, `untracked`, or `unmerged`; `unchanged` for one listed
+    /// only for its unsaved edits.
     pub change: &'static str,
     pub staged: Staged,
+    /// What a view of it has that the work tree does not.
+    #[serde(flatten)]
+    pub edits: crate::command::Unsaved,
+}
+
+impl WorkStatus {
+    /// Notes the unsaved edits of `file`, listing it when nothing else is changed in it.
+    pub fn note_unsaved(&mut self, file: crate::command::UnsavedFile) {
+        match self.files.iter_mut().find(|f| f.path == file.path) {
+            Some(changed) => changed.edits = file.edits,
+            None => self.files.push(FileStatus {
+                path: file.path,
+                change: "unchanged",
+                staged: Staged::No,
+                edits: file.edits,
+            }),
+        }
+    }
 }
 
 impl Repo {
@@ -229,6 +248,7 @@ impl Repo {
                     path,
                     change,
                     staged,
+                    edits: Default::default(),
                 }
             })
             .collect();
@@ -741,6 +761,27 @@ impl Repo {
         })
     }
 
+    /// Two trees of `HEAD`, one with the file at `path` as it is on disk and one with `edited` as
+    /// its text, for a diff to show how they differ.
+    pub fn trees_beside(&self, path: &Path, edited: &str) -> Result<(String, String), String> {
+        let from = match self.has_commit("HEAD") {
+            true => "HEAD",
+            false => "--empty",
+        };
+        let disk = self.read(None, path).map_err(|e| e.to_string())?;
+        let with = |text: &str| {
+            self.tree_from(from, |env| {
+                let write = ["hash-object", "-w", "--no-filters", "--stdin"];
+                let id = self.git_with(&write, &[], text.as_bytes())?;
+                let id = String::from_utf8_lossy(&id).trim().to_owned();
+                let entry = format!("100644,{id},{}", path.to_string_lossy());
+                let put = ["update-index", "--add", "--replace", "--cacheinfo", &entry];
+                self.git_with(&put, env, b"").map(drop)
+            })
+        };
+        Ok((with(&disk)?, with(edited)?))
+    }
+
     /// A tree of `HEAD` with `files` as the work tree has them.
     fn tree_with(&self, files: &[ChangedPath]) -> Result<String, String> {
         let from = match self.has_commit("HEAD") {
@@ -1180,6 +1221,51 @@ mod tests {
             repo.stage_paths(&path(""), true),
             Err("nothing is changed".into())
         );
+    }
+
+    #[test]
+    fn the_status_notes_unsaved_edits() {
+        use crate::command::{Unsaved, UnsavedFile};
+        let (dir, repo) = repo(&[("a", "1\n"), ("b", "1\n")]);
+        std::fs::write(dir.path().join("a"), "2\n").unwrap();
+        let mut status = repo.work_status().unwrap();
+        for (path, changed_on_disk) in [("a", true), ("b", false)] {
+            status.note_unsaved(UnsavedFile {
+                path: path.into(),
+                edits: Unsaved {
+                    unsaved: true,
+                    changed_on_disk,
+                },
+            });
+        }
+        assert_eq!(
+            serde_json::to_value(&status.files).unwrap(),
+            serde_json::json!([
+                {
+                    "path": "a", "change": "modified", "staged": "no",
+                    "unsaved": true, "changed_on_disk": true,
+                },
+                {"path": "b", "change": "unchanged", "staged": "no", "unsaved": true},
+            ])
+        );
+    }
+
+    #[test]
+    fn the_trees_of_an_edited_file_differ_only_in_it() {
+        let (dir, repo) = repo(&[("a", "1\n"), ("b", "1\r\n")]);
+        let d = dir.path();
+        std::fs::write(d.join("a"), "changed\n").unwrap();
+        std::fs::write(d.join("b"), "disk\r\n").unwrap();
+        let path = Path::new("b");
+        let (disk, edited) = repo.trees_beside(path, "edited\r\n").unwrap();
+        assert_eq!(repo.read(Some(&disk), path).unwrap(), "disk\r\n");
+        assert_eq!(repo.read(Some(&edited), path).unwrap(), "edited\r\n");
+        let changed = repo.changed(&disk, Some(&edited), None).unwrap();
+        let changed: Vec<_> = changed.iter().map(|file| file.path.as_path()).collect();
+        assert_eq!(changed, [path]);
+        // Neither the index nor the work tree is touched.
+        let status = git(d, &["status", "--porcelain"]);
+        assert_eq!(status, " M a\n M b\n");
     }
 
     #[test]

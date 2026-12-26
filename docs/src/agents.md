@@ -76,7 +76,7 @@ A patch shows as a diff, and changes nothing until you Accept it. Edit lets you 
 
 ![A proposed patch as a diff, with Accept, Reject, Edit, and Show in the side panel](images/patch.png)
 
-A patch that does not apply, as when its file changed meanwhile, stays open with the error, and the agent is told. Save a file's unsaved edits first: a patch is neither applied to such a file nor taken back from it.
+A patch that does not apply, as when its file changed meanwhile, stays open with the error, and the agent is told. Save a file's unsaved edits first: a patch is neither applied to such a file nor taken back from it, and the agent is told that this stopped you.
 
 ## Sending context to the agent
 

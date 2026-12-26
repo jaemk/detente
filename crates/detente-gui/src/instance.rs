@@ -888,12 +888,13 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                     })
                 })
                 .map_err(|e| e.to_string())??;
-            let window = target.workspace.read(cx).id;
+            let ws = target.workspace.read(cx);
             Ok(Outcome::Opened {
-                window,
+                window: ws.id,
                 view,
                 highlight,
-                held: target.workspace.read(cx).held,
+                held: ws.held,
+                edits: (ws.view(view)).map_or_else(Default::default, |v| v.read(cx).edits(cx)),
             })
         }
         Command::OpenDiff { rev, pane, .. } => {
@@ -933,6 +934,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 view,
                 highlight: None,
                 held: target.workspace.read(cx).held,
+                edits: Default::default(),
             })
         }
         Command::OpenPr {
@@ -965,6 +967,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 view,
                 highlight: None,
                 held: target.workspace.read(cx).held,
+                edits: Default::default(),
             })
         }
         Command::Follow { .. } => {
@@ -992,6 +995,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 view,
                 highlight: None,
                 held: target.workspace.read(cx).held,
+                edits: Default::default(),
             })
         }
         Command::Highlight {
@@ -1250,6 +1254,9 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             let target = window(request.target, false, cx)?;
             target.workspace.read(cx).review_state(pull, cx)
         }
+        Command::UnsavedFiles { repo } => Ok(Outcome::UnsavedFiles {
+            files: crate::files::unsaved_edits(&repo, cx),
+        }),
         Command::GetConflicts { .. } => {
             let (_, view) = conflict_view(read, cx)?;
             let shown = shown_in(request.target, &view, cx);

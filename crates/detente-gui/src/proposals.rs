@@ -39,7 +39,8 @@ pub struct Proposing {
     pub status: ProposalStatus,
     /// Why accepting it last failed, or the last edit was refused.
     pub error: Option<String>,
-    /// Whether accepting it failed since the agent last read where it stands.
+    /// Whether accepting it failed, or was refused for unsaved edits, since the agent last read
+    /// where it stands.
     pub(crate) failed: bool,
     /// Whether `error` is git's, of applying it.
     unapplied: bool,
@@ -491,10 +492,16 @@ impl Workspace {
         let files = both_names(p.files.as_ref().unwrap_or(&p.paths), &p.renamed);
         let root = p.repo.root().to_path_buf();
         if let Some(why) = self.unsaved_among(&root, &files, cx) {
+            let p = self.proposing(id)?;
+            p.error = Some(why.clone());
+            p.failed = true;
+            p.unapplied = false;
+            cx.notify();
             return Err(why);
         }
         let p = self.proposing(id)?;
         p.deciding = true;
+        p.error = None;
         p.failed = false;
         p.unapplied = false;
         p.rejecting = None;

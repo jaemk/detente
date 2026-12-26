@@ -1781,6 +1781,113 @@ fn a_file_changed_on_disk_is_reloaded_unless_it_has_unsaved_edits(cx: &mut TestA
 }
 
 #[gpui::test]
+fn a_bar_stays_while_unsaved_edits_and_the_file_on_disk_differ(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    let file = dir.path().join("main.rs");
+    let was = text(&view, cx);
+    let check = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| v.check_disk(window, cx));
+        cx.run_until_parked();
+    };
+    let click = |cx: &mut VisualTestContext, button: &'static str| {
+        let at = cx.debug_bounds(button).expect(button).center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    let shown = |cx: &mut VisualTestContext| cx.debug_bounds("changed-on-disk").is_some();
+
+    // Merge puts the line added on disk into the edited text, as edits still to save.
+    cx.simulate_input("x");
+    check(cx);
+    assert!(!shown(cx));
+    let disk = format!("{was}// theirs\n");
+    std::fs::write(&file, &disk).unwrap();
+    check(cx);
+    assert!(shown(cx));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(60));
+    cx.run_until_parked();
+    assert!(shown(cx), "it does not leave by itself");
+    click(cx, "disk-merge");
+    let merged = format!("x{disk}");
+    assert_eq!(text(&view, cx), merged);
+    assert!(!shown(cx));
+    view.read_with(cx, |v, cx| assert!(v.modified(cx)));
+    let save = format!("{}-s", detente_gui::SECONDARY);
+    cx.simulate_keystrokes(&save);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), merged);
+
+    // Where both changed one line nothing is merged, and Merge goes until more is typed.
+    cx.simulate_input("y");
+    std::fs::write(&file, merged.replacen('x', "z", 1)).unwrap();
+    check(cx);
+    let edited = text(&view, cx);
+    click(cx, "disk-merge");
+    assert_eq!(text(&view, cx), edited);
+    assert!(shown(cx) && cx.debug_bounds("disk-merge").is_none());
+    cx.simulate_input("y");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("disk-merge").is_some());
+    let edited = text(&view, cx);
+
+    // Keep Mine writes over it.
+    click(cx, "disk-keep");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+    assert!(!shown(cx));
+
+    // Reload asks, and drops the edits.
+    cx.simulate_input("w");
+    std::fs::write(&file, "theirs\n").unwrap();
+    check(cx);
+    let edited = text(&view, cx);
+    click(cx, "disk-reload");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), edited);
+    click(cx, "disk-reload");
+    cx.simulate_prompt_answer("Reload");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "theirs\n");
+    assert!(!shown(cx));
+}
+
+#[gpui::test]
+fn a_refused_save_shows_the_bar_and_undone_edits_give_way_to_the_disk(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    let file = dir.path().join("main.rs");
+    let was = text(&view, cx);
+    cx.simulate_input("x");
+    std::fs::write(&file, "theirs\n").unwrap();
+    // As long ago as a file read before has settled.
+    let settled = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let touched = std::fs::File::options().write(true).open(&file).unwrap();
+    touched.set_modified(settled).unwrap();
+    cx.simulate_keystrokes(&format!("{}-s", detente_gui::SECONDARY));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("changed-on-disk").is_some());
+
+    view.update_in(cx, |v, window, cx| {
+        assert!(!v.check_disk(window, cx));
+        (v.editor).update(cx, |editor, cx| editor.set_value(was, window, cx));
+        assert!(!v.modified(cx));
+        assert!(v.check_disk(window, cx));
+    });
+    assert_eq!(text(&view, cx), "theirs\n");
+    // The bar was of the other file, not of this one.
+    cx.simulate_input("y");
+    std::fs::write(&file, "theirs again\n").unwrap();
+    view.update_in(cx, |v, window, cx| {
+        v.check_disk(window, cx);
+        v.navigate(at("lib.rs", 0, 0), window, cx);
+    });
+    cx.simulate_input("z");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("changed-on-disk").is_none());
+}
+
+#[gpui::test]
 fn a_file_deleted_while_open_says_so_and_saving_writes_it_again(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let sub = dir.path().join("sub");
