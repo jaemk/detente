@@ -110,9 +110,12 @@ impl CodeView {
         };
         let (mut range, _) = changed_span(&before, &edited.text);
         if range.is_empty() {
-            // Undoing one of no bytes leaves the cursor there.
-            let next = before[range.end..].chars().next();
-            range.end += next.map_or(0, char::len_utf8);
+            // Undoing one of no bytes leaves the cursor there. The editor keeps no lone `\r`.
+            let after = &before[range.end..];
+            range.end += match after.starts_with("\r\n") {
+                true => 2,
+                false => after.chars().next().map_or(0, char::len_utf8),
+            };
         }
         let with = &edited.text[range.start..edited.text.len() - (before.len() - range.end)];
         self.vim_settle(cx);
