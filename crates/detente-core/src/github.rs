@@ -2958,6 +2958,15 @@ impl MergeMethod {
     }
 }
 
+/// How a pull request's branch gets the commits of its base that it lacks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateMethod {
+    /// The base is merged into it.
+    Merge,
+    /// Its commits are made anew on top of the base.
+    Rebase,
+}
+
 /// Whether an open pull request can be merged, as GitHub last worked it out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -4513,14 +4522,24 @@ impl Client {
         self.graphql(query, json!({ "branch": branch })).map(drop)
     }
 
-    /// Brings the head branch of the pull request with node id `pull` up to date by merging
-    /// its base into it, when its head is still `head`.
-    pub fn update_branch(&mut self, pull: &str, head: &str) -> Result<(), String> {
-        let query = "mutation($pull: ID!, $head: GitObjectID) { \
+    /// Brings the head branch of the pull request with node id `pull` up to date with its base
+    /// by `method`, when its head is still `head`.
+    pub fn update_branch(
+        &mut self,
+        pull: &str,
+        head: &str,
+        method: UpdateMethod,
+    ) -> Result<(), String> {
+        let query = "mutation($pull: ID!, $head: GitObjectID, \
+             $method: PullRequestBranchUpdateMethod) { \
              updatePullRequestBranch(input: {pullRequestId: $pull, expectedHeadOid: $head, \
-             updateMethod: MERGE}) { clientMutationId } }";
-        self.graphql(query, json!({ "pull": pull, "head": head }))
-            .map(drop)
+             updateMethod: $method}) { clientMutationId } }";
+        let method = match method {
+            UpdateMethod::Merge => "MERGE",
+            UpdateMethod::Rebase => "REBASE",
+        };
+        let variables = json!({ "pull": pull, "head": head, "method": method });
+        self.graphql(query, variables).map(drop)
     }
 
     /// Closes the pull request with node id `pull`, or reopens it.
@@ -6084,7 +6103,10 @@ mod tests {
         assert_eq!(client.set_open("PR_1", true), Ok(()));
         assert_eq!(client.ready_for_review("PR_1"), Ok(()));
         assert_eq!(client.request_review("PR_1", "U_bob"), Ok(()));
-        assert_eq!(client.update_branch("PR_1", "abc"), Ok(()));
+        assert_eq!(
+            client.update_branch("PR_1", "abc", UpdateMethod::Rebase),
+            Ok(())
+        );
         assert_eq!(
             client.merge("PR_1", MergeMethod::Rebase, "old", None),
             Err("Head branch was modified".into())
@@ -6128,7 +6150,11 @@ mod tests {
             sent[4]["variables"],
             json!({"pull": "PR_1", "user": "U_bob"})
         );
-        assert_eq!(sent[5]["variables"], json!({"pull": "PR_1", "head": "abc"}));
+        assert!(query(5).contains("updatePullRequestBranch(input"));
+        assert_eq!(
+            sent[5]["variables"],
+            json!({"pull": "PR_1", "head": "abc", "method": "REBASE"})
+        );
         assert_eq!(sent[6]["variables"]["method"], "REBASE");
         assert_eq!(
             sent[7]["variables"],

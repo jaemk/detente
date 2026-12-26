@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use detente_core::github::{
     About, Check, MergeMessage, MergeMethod, MergeState, Merging, PullRequest, PullState,
+    UpdateMethod,
 };
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
@@ -24,8 +25,8 @@ pub enum PullAction {
     Close,
     Reopen,
     Ready,
-    /// Merges the base into the head branch on GitHub.
-    UpdateBranch,
+    /// Brings the head branch up to date with the base on GitHub.
+    UpdateBranch(UpdateMethod),
     /// Has GitHub merge it once its requirements are met.
     AutoMerge(MergeMethod),
     DisableAutoMerge,
@@ -67,7 +68,8 @@ impl PullAction {
             PullAction::Close => "closed",
             PullAction::Reopen => "reopened",
             PullAction::Ready => "marked ready for review",
-            PullAction::UpdateBranch => "brought up to date with its base",
+            PullAction::UpdateBranch(UpdateMethod::Merge) => "brought up to date with its base",
+            PullAction::UpdateBranch(UpdateMethod::Rebase) => "rebased onto its base",
             PullAction::AutoMerge(_) => "set to merge when it is ready",
             PullAction::DisableAutoMerge => "taken off auto-merge",
             PullAction::Draft => "converted to a draft",
@@ -86,7 +88,12 @@ impl PullAction {
             PullAction::Close => "Closing".into(),
             PullAction::Reopen => "Reopening".into(),
             PullAction::Ready => "Marking it ready for review".into(),
-            PullAction::UpdateBranch => format!("Merging {base} into the branch"),
+            PullAction::UpdateBranch(UpdateMethod::Merge) => {
+                format!("Merging {base} into the branch")
+            }
+            PullAction::UpdateBranch(UpdateMethod::Rebase) => {
+                format!("Rebasing the branch onto {base}")
+            }
             PullAction::AutoMerge(_) => "Turning on auto-merge".into(),
             PullAction::DisableAutoMerge => "Turning off auto-merge".into(),
             PullAction::Draft => "Converting it to a draft".into(),
@@ -117,7 +124,8 @@ impl PullAction {
             PullAction::Close => "close",
             PullAction::Reopen => "reopen",
             PullAction::Ready => "mark it ready for review",
-            PullAction::UpdateBranch => "update the branch",
+            PullAction::UpdateBranch(UpdateMethod::Merge) => "update the branch",
+            PullAction::UpdateBranch(UpdateMethod::Rebase) => "rebase the branch",
             PullAction::AutoMerge(_) => "turn on auto-merge",
             PullAction::DisableAutoMerge => "turn off auto-merge",
             PullAction::Draft => "convert it to a draft",
@@ -357,6 +365,7 @@ impl DiffView {
         self.pr.delete_branch = false;
         self.pr.closing = false;
         self.pr.reverting = false;
+        self.pr.rebasing_branch = false;
         self.pr.rebasing = None;
         if open {
             self.pr.finishing = false;
@@ -538,8 +547,8 @@ impl DiffView {
             (PullAction::Close, PullState::Open) => true,
             (PullAction::Reopen, PullState::Closed) => true,
             (PullAction::Ready, PullState::Open) => pull.draft,
-            (PullAction::UpdateBranch, PullState::Open) if can_update_branch(pull) => true,
-            (PullAction::UpdateBranch, PullState::Open) => {
+            (PullAction::UpdateBranch(_), PullState::Open) if can_update_branch(pull) => true,
+            (PullAction::UpdateBranch(_), PullState::Open) => {
                 return Err("the branch cannot be updated".into());
             }
             (PullAction::AutoMerge(_), PullState::Open) if can_merge_when_ready(pull) => true,
@@ -634,7 +643,7 @@ impl DiffView {
                 PullAction::Close => client.set_open(&id, false)?,
                 PullAction::Reopen => client.set_open(&id, true)?,
                 PullAction::Ready => client.ready_for_review(&id)?,
-                PullAction::UpdateBranch => client.update_branch(&id, &head)?,
+                PullAction::UpdateBranch(by) => client.update_branch(&id, &head, by)?,
                 PullAction::AutoMerge(method) => {
                     let message = (message.as_ref()).map(|m| (&*m.headline, &*m.body));
                     client.enable_auto_merge(&id, method, &head, message)?;
@@ -668,6 +677,7 @@ impl DiffView {
                 this.pr.merging = None;
                 this.pr.closing = false;
                 this.pr.reverting = false;
+                this.pr.rebasing_branch = false;
                 match result {
                     Ok((kept, opened, merged)) => {
                         // At once: reading it again takes a moment, and may be held.
@@ -1178,14 +1188,56 @@ impl DiffView {
                 .tooltip("Its page there has a button that rebases each branch on the one below")
                 .on_click(move |_, _, cx| cx.open_url(&url))
         });
+        let base = &pull.base_ref;
         let update = (can_update_branch(pull) && !stacked).then(|| {
+            // A rebase replaces the branch's commits, so it asks first.
+            if self.pr.rebasing_branch {
+                let label = format!("Confirm: rebase the branch onto {base}");
+                let action = PullAction::UpdateBranch(UpdateMethod::Rebase);
+                return h_flex()
+                    .gap_2()
+                    .child(
+                        act("confirm-rebase", label, action, cx)
+                            .debug_selector(|| "confirm-rebase".into())
+                            .danger(),
+                    )
+                    .child(
+                        Button::new("keep-branch")
+                            .debug_selector(|| "keep-branch".into())
+                            .ghost()
+                            .small()
+                            .label("Not yet")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.pr.rebasing_branch = false;
+                                cx.notify();
+                            })),
+                    );
+            }
             let label = "Update branch".to_string();
-            act("update-branch", label, PullAction::UpdateBranch, cx)
-                .debug_selector(|| "update-branch".into())
-                .tooltip(format!(
-                    "Merge {} into the pull request's branch on GitHub",
-                    pull.base_ref
-                ))
+            let action = PullAction::UpdateBranch(UpdateMethod::Merge);
+            h_flex()
+                .gap_2()
+                .child(
+                    act("update-branch", label, action, cx)
+                        .debug_selector(|| "update-branch".into())
+                        .tooltip(format!(
+                            "Merge {base} into the pull request's branch on GitHub"
+                        )),
+                )
+                .child(
+                    Button::new("rebase-branch")
+                        .debug_selector(|| "rebase-branch".into())
+                        .ghost()
+                        .small()
+                        .label("Rebase branch")
+                        .tooltip(format!(
+                            "Put the branch's commits on top of {base} on GitHub, as new commits"
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.pr.rebasing_branch = true;
+                            cx.notify();
+                        })),
+                )
         });
         let disable = (pull.state == PullState::Open
             && pull.auto_merge.is_some()

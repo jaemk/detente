@@ -254,7 +254,8 @@ header's state (conflicts, behind, blocked), which opens the row. The row also h
 for an open one and Reopen for a closed one (`Client::set_open`); Check out (REVIEW-8); and
 Resolve conflicts and Push (REVIEW-10). Update branch shows for an open one behind its base, or
 that the viewer can update (`PullRequest::can_update_branch`), without conflicts: GitHub merges
-the base into its branch, at the head shown (`Client::update_branch`).
+the base into its branch, at the head shown (`Client::update_branch`). Rebase branch beside it, which
+asks to confirm as it replaces the branch's commits, has GitHub rebase the branch onto the base.
 While merging is blocked or the branch is behind and the viewer can turn auto-merge on
 (`PullRequest::can_enable_auto_merge`), the waiting merge also offers Merge when ready, which has
 GitHub make it once the requirements are met, with the same message

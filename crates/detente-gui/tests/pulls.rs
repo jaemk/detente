@@ -9,7 +9,8 @@ use detente_core::diff::Row;
 use detente_core::github::{
     AutoMerge, Check, Client, Event, Hiding, Label, MergeMessage, MergeMethod, MergeState,
     NewThread, Person, PullFile, PullRequest, PullState, PullStatus, Reaction, Repository,
-    RestMethod, ReviewComment, ReviewEvent, ReviewThread, Reviewer, Side, TimelineItem, Viewed,
+    RestMethod, ReviewComment, ReviewEvent, ReviewThread, Reviewer, Side, TimelineItem,
+    UpdateMethod, Viewed,
 };
 use detente_core::resolution::{Choice, State};
 use detente_core::settings::Settings;
@@ -2376,19 +2377,36 @@ fn a_branch_behind_its_base_is_updated_on_github(cx: &mut TestAppContext) {
     vcx.update(|_, cx| diff.update(cx, |d, cx| d.show_actions(true, cx)));
     vcx.run_until_parked();
 
-    let button = vcx.debug_bounds("update-branch").unwrap();
-    vcx.simulate_click(button.center(), gpui::Modifiers::none());
+    let click = |vcx: &mut VisualTestContext, name: &'static str| {
+        let button = vcx.debug_bounds(name).expect(name);
+        vcx.simulate_click(button.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    // What was sent, by which method, and the notice after.
+    let updated = |vcx: &mut VisualTestContext| {
+        let body = sent.lock().unwrap().pop().expect("a mutation");
+        let query = body["query"].as_str().unwrap();
+        assert!(query.contains("updatePullRequestBranch"), "{query}");
+        assert!(sent.lock().unwrap().is_empty(), "sent once");
+        let notice = vcx.update(|_, cx| diff.read(cx).notice.clone());
+        (body["variables"].clone(), notice.unwrap_or_default())
+    };
+    click(vcx, "update-branch");
+    let by = |method: &str| json!({"pull": "PR_12", "head": head, "method": method});
+    let done = "the pull request was brought up to date with its base";
+    assert_eq!(updated(vcx), (by("MERGE"), done.to_owned()));
+
+    // A rebase replaces the branch's commits: it asks first.
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.show_actions(true, cx)));
     vcx.run_until_parked();
-    let body = sent.lock().unwrap().last().unwrap().clone();
-    let query = body["query"].as_str().unwrap();
-    assert!(query.contains("updatePullRequestBranch"), "{query}");
-    assert!(query.contains("updateMethod: MERGE"), "{query}");
-    assert_eq!(body["variables"], json!({"pull": "PR_12", "head": head}));
-    let notice = vcx.update(|_, cx| diff.read(cx).notice.clone());
-    assert_eq!(
-        notice.as_deref(),
-        Some("the pull request was brought up to date with its base")
-    );
+    click(vcx, "rebase-branch");
+    assert!(vcx.debug_bounds("update-branch").is_none());
+    click(vcx, "keep-branch");
+    assert!(sent.lock().unwrap().is_empty());
+    click(vcx, "rebase-branch");
+    click(vcx, "confirm-rebase");
+    let done = "the pull request was rebased onto its base";
+    assert_eq!(updated(vcx), (by("REBASE"), done.to_owned()));
 
     // Not offered, and refused, when the branch has what its base has.
     vcx.update(|_, cx| {
@@ -2401,7 +2419,7 @@ fn a_branch_behind_its_base_is_updated_on_github(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("update-branch").is_none());
     let refused = vcx.update(|window, cx| {
         diff.update(cx, |d, cx| {
-            d.pull_action(PullAction::UpdateBranch, window, cx)
+            d.pull_action(PullAction::UpdateBranch(UpdateMethod::Rebase), window, cx)
         })
     });
     assert_eq!(refused, Err("the branch cannot be updated".into()));
