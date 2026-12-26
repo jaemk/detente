@@ -5,10 +5,10 @@ description: Drive the detente code review window from the shell with `detente a
 
 # detente
 
-detente is a desktop window for reviewing code that agents drive. `detente agent TOOL [ARGS]`
-calls one of its tools: ARGS is a JSON object, and the result prints as one line of JSON. Exit
-status 1 means the tool failed (the error is on standard error); 2 means a bad call (an unknown
-tool, or arguments that are not a JSON object).
+detente is a desktop app for reviewing code changes and pull requests, which agents can control.
+`detente agent TOOL [ARGS]` calls one of its tools: ARGS is a JSON object, and the result prints as
+one line of JSON. Exit status 1 means the tool failed (the error is on standard error); 2 means a
+bad call (an unknown tool, or arguments that are not a JSON object).
 
 ## Shortcuts
 
@@ -77,7 +77,7 @@ user links to pages on GitHub, pass them to `detente link` and give what it prin
 detente link https://github.com/OWNER/NAME/pull/12 https://github.com/OWNER/NAME/issues/3
 ```
 
-Each is printed as it was, as its page on detente's site, or as a `detente://` link, which opens
+Each is printed as it was, as its page in detente's web app, or as a `detente://` link, which opens
 the page in the app. When it prints `detente://` for the one pull request or file you are talking
 about, show it with `open_pr` or `open` too, and an issue, commit, or Actions run with `open_link`.
 Text you write on GitHub itself (pull requests, comments, commit messages) and files keep GitHub's
@@ -137,8 +137,8 @@ move; it shows a bar the user can follow. Do not repeat the call.
   Long lists stop at 100: `"left_out"` says how many more there are, and `limit` gives more.
 - `list_issues`, `get_issue`, `get_checks` (`pull`): issues and a pull request's checks on
   GitHub.
-- `list_pull_requests`: those that ask for the user's review, and their own. With `query` or
-  `state` it searches all of the repository's.
+- `list_pull_requests`: those that ask for the user's review, their own, and those opened lately.
+  With `query` or `state` it searches all of the repository's.
 - `get_check_log` (`pull`, `check`, `lines`): a GitHub Actions check's log around its first error
   and its end. Read it before guessing why a check failed.
 - `get_pull_request` (`number` or `url`): a pull request's description, files, checks, and
@@ -185,8 +185,9 @@ The pending result repeats this in its `next` field.
   `free_text` a written answer.
 - `tour`: `{"steps": [{"note": "Where the token is read.", "path": "src/auth.rs", "start_line":
   10}]}` walks the user through places. With `"diff": true` a step shows the file's changes not
-  committed yet, and with `"base"` (a commit or branch) those since that. The result has the user's reaction to each step. The user can end a tour early: `step` is the one
-  shown when it ended, and a step without a reaction may not have been seen.
+  committed yet, and with `"base"` (a commit or branch) those since that. The result has the user's
+  reaction to each step. The user can end a tour early: `step` is the one shown when it ended, and
+  a step without a reaction may not have been seen.
 - `propose_patch`: `{"title": "Handle the empty list", "edits": [{"path": "src/list.rs", "old":
   "items[0]", "new": "items.first()"}]}` shows changes to files, those of one file made in turn.
   The file must have `old` exactly once: give more of what is around it otherwise. To make,
@@ -245,8 +246,7 @@ detente's conflict tab rather than editing the markers yourself:
 - `step_operation`: `{"step": "continue"}` writes, stages, and commits every settled file, those
   not marked resolved too: call it once the user has looked at them, e.g. after an `ask`. It
   answers once the step ends (after a minute with `running` true: call `get_conflicts` until it is
-  false).
-  `skip` and `abort` lose the resolutions: only when the user asks.
+  false). `skip` and `abort` lose the resolutions: only when the user asks.
 
 ## Finish
 
