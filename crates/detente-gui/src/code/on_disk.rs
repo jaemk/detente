@@ -135,7 +135,7 @@ impl CodeView {
                 .px_3()
                 .py_1()
                 .text_sm()
-                .bg(cx.theme().warning.opacity(0.15))
+                .bg(crate::chrome::tint(cx.theme().warning, 0.15))
                 .child(div().min_w_0().child(said))
                 .child(
                     h_flex()

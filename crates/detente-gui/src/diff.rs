@@ -3556,7 +3556,7 @@ impl DiffView {
                 gpui::transparent_black()
             })
             .when(self.is_read(row), |d| d.opacity(READ))
-            .when_some(color, |d, c| d.bg(c.opacity(0.15)))
+            .when_some(color, |d, c| d.bg(crate::chrome::tint(c, 0.15)))
             .when(selected, |d| d.bg(selection.opacity(0.5)))
             .children(fill)
             .child(self.number(row, old, cx))
@@ -3645,7 +3645,7 @@ impl DiffView {
                     gpui::transparent_black()
                 })
                 .when(self.is_read(row), |d| d.opacity(READ))
-                .when_some(color, |d, c| d.bg(c.opacity(0.15)))
+                .when_some(color, |d, c| d.bg(crate::chrome::tint(c, 0.15)))
                 .when(selected, |d| d.bg(selection.opacity(0.5)))
                 .children(fill)
                 // An unchanged row is on both sides: its button stays on the new one.
@@ -3907,7 +3907,7 @@ impl DiffView {
     fn mark_fill(&self, row: usize, cx: &gpui::App) -> Option<gpui::Div> {
         let (m, _) = self.row_mark(row)?;
         let color = crate::code::style_color(m.style, cx.theme());
-        let fill = color.opacity(0.18 * crate::code::fill_share(m.style));
+        let fill = crate::chrome::tint(color, 0.18 * crate::code::fill_share(m.style));
         Some(
             div()
                 .debug_selector(move || format!("mark-fill-{row}"))
@@ -3965,7 +3965,8 @@ impl DiffView {
             .cursor_pointer()
             .text_color(theme.muted_foreground)
             .when(touched, |d| {
-                d.bg(theme.info.opacity(0.25)).text_color(theme.foreground)
+                d.bg(crate::chrome::tint(theme.info, 0.25))
+                    .text_color(theme.foreground)
             })
             .when(line.is_some() && self.row_staged(row), |d| {
                 let tick = Icon::from(IconName::Check).xsmall();
@@ -4030,7 +4031,8 @@ impl DiffView {
                 cx.stop_propagation();
                 this.comment_on(row, window, cx);
             }));
-        let fill = (marked.is_none() && self.touched(row)).then(|| theme.info.opacity(0.25));
+        let fill =
+            (marked.is_none() && self.touched(row)).then(|| crate::chrome::tint(theme.info, 0.25));
         Self::badge_cell(marked, cx)
             .relative()
             .when_some(fill, |d, fill| d.bg(fill))
@@ -4071,7 +4073,7 @@ impl DiffView {
                 .filter(|(r, _)| !r.is_empty());
             // The words that differ from the line's other version are filled more.
             let fill = gpui::HighlightStyle {
-                background_color: color.map(|c| c.opacity(0.35)),
+                background_color: color.map(|c| crate::chrome::tint(c, 0.35)),
                 ..Default::default()
             };
             let words = self.words_of(row).iter();
@@ -4088,7 +4090,10 @@ impl DiffView {
         .map(|(range, style)| {
             let color = crate::code::style_color(style, theme);
             let fill = gpui::HighlightStyle {
-                background_color: Some(color.opacity(0.35 * crate::code::fill_share(style))),
+                background_color: Some(crate::chrome::tint(
+                    color,
+                    0.35 * crate::code::fill_share(style),
+                )),
                 ..Default::default()
             };
             // `marked_columns` gives them as shown already.
@@ -4164,7 +4169,7 @@ impl DiffView {
         };
         let hidden = (detente_core::invisible::in_line(line).into_iter())
             .map(|r| self.shown_offset(line, r.start)..self.shown_offset(line, r.end))
-            .map(|r| (r, theme.warning.opacity(0.5)))
+            .map(|r| (r, crate::chrome::tint(theme.warning, 0.5)))
             .collect();
         let styles = crate::chrome::fill_over(styles, hidden);
         // Matches of the find bar's text are filled as the code view's search fills them: the

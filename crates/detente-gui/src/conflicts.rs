@@ -2104,10 +2104,10 @@ impl ConflictView {
         // The conflict acted on is outlined like the focused pane's tab.
         let accent = theme.info;
         let (open_bg, auto_bg, chosen_bg, merged_bg) = (
-            theme.danger.opacity(0.15),
-            theme.success.opacity(0.15),
-            theme.info.opacity(0.15),
-            theme.warning.opacity(0.10),
+            crate::chrome::tint(theme.danger, 0.15),
+            crate::chrome::tint(theme.success, 0.15),
+            crate::chrome::tint(theme.info, 0.15),
+            crate::chrome::tint(theme.warning, 0.10),
         );
         let current = self.cursor
             == Some(Cursor {
@@ -2260,7 +2260,10 @@ impl ConflictView {
                 .map(|r| (r, color));
             crate::chrome::fill_over(styles, changed.collect())
         };
-        let (ours_fill, theirs_fill) = (theme.success.opacity(0.3), theme.info.opacity(0.3));
+        let (ours_fill, theirs_fill) = (
+            crate::chrome::tint(theme.success, 0.3),
+            crate::chrome::tint(theme.info, 0.3),
+        );
         let ours_styles = fill(
             self.cell_styles(file, i, Side::Ours, region.ours(), show),
             ours_changed,
@@ -2307,7 +2310,7 @@ impl ConflictView {
                 tab_width,
                 styles,
                 bg,
-                hidden: theme.warning.opacity(0.5),
+                hidden: crate::chrome::tint(theme.warning, 0.5),
                 gutter,
                 spots: self.spots(i, side),
                 before,

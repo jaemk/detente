@@ -166,7 +166,7 @@ pub(crate) fn said_bar(color: gpui::Hsla) -> gpui::Div {
         .px_3()
         .py_1()
         .text_sm()
-        .bg(color.opacity(0.15))
+        .bg(tint(color, 0.15))
 }
 
 /// `bars` over the foot of the view they are put in, clear of its status line: what is under them
@@ -540,12 +540,22 @@ pub fn chip(text: impl Into<SharedString>, color: Hsla) -> gpui::Div {
         .px(px(6.))
         .rounded_sm()
         .text_xs()
-        .bg(color.opacity(0.15))
+        .bg(tint(color, 0.15))
         .text_color(color)
         .child(text.into())
 }
 
-/// What stands for an open or closed issue, and its color.
+/// A fill of `share` of `color`, one of the theme's for what is good, bad, or to be seen. In the light
+/// theme these are dark, for text to read well in, and a fill of one as dark would be dull.
+pub fn tint(color: Hsla, share: f32) -> Hsla {
+    let light = if color.s < 0.1 {
+        color.l
+    } else {
+        color.l.max(0.45)
+    };
+    Hsla { l: light, ..color }.opacity(share)
+}
+
 /// The icon of an issue closed for `reason`: `completed`, `not planned`, or `duplicate`.
 pub fn closed_icon(reason: Option<&str>) -> IconName {
     match reason {
@@ -554,6 +564,7 @@ pub fn closed_icon(reason: Option<&str>) -> IconName {
     }
 }
 
+/// What stands for an open or closed issue, and its color.
 pub fn issue_icon(open: bool, cx: &App) -> (IconName, Hsla) {
     match open {
         true => (IconName::CircleDot, cx.theme().success),
@@ -708,7 +719,7 @@ pub fn state(icon: IconName, name: impl Into<SharedString>, color: Hsla) -> impl
         .px(px(6.))
         .py(px(1.))
         .rounded_full()
-        .bg(color.opacity(0.15))
+        .bg(tint(color, 0.15))
         .text_color(color)
         .text_xs()
         .child(Icon::from(icon).xsmall())

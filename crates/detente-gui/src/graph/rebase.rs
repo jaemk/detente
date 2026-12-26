@@ -354,7 +354,7 @@ impl GraphView {
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
                     .text_color(color)
-                    .hover(|d| d.bg(color.opacity(0.15)))
+                    .hover(|d| d.bg(crate::chrome::tint(color, 0.15)))
                     .child(name(&step.action))
                     .on_mouse_down(
                         MouseButton::Left,

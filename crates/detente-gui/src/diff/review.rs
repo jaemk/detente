@@ -76,7 +76,7 @@ fn suggestion_box(replaced: Option<&str>, suggested: &str, cx: &App) -> AnyEleme
         let text = if text.is_empty() { " " } else { text };
         h_flex()
             .w_full()
-            .bg(color.opacity(0.15))
+            .bg(crate::chrome::tint(color, 0.15))
             .child(div().w(px(3.)).flex_none().self_stretch().bg(color))
             .child(div().flex_1().min_w_0().px_2().child(text.to_owned()))
     };

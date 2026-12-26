@@ -67,7 +67,7 @@ impl CodeView {
                 .px_3()
                 .py_1()
                 .text_sm()
-                .bg(cx.theme().warning.opacity(0.15))
+                .bg(crate::chrome::tint(cx.theme().warning, 0.15))
                 .child(div().min_w_0().child(format!(
                     "{said}, or ones that reorder the text: the code may not be what it looks like."
                 )))

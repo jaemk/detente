@@ -538,7 +538,7 @@ impl CodeView {
         let (active, muted, fg) = (theme.list_active, theme.muted_foreground, theme.foreground);
         let fill = HighlightStyle {
             color: Some(fg),
-            background_color: Some(theme.warning.opacity(0.25)),
+            background_color: Some(crate::chrome::tint(theme.warning, 0.25)),
             ..Default::default()
         };
         // A file by its name, then its directory.

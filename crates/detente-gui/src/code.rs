@@ -2129,13 +2129,13 @@ impl CodeView {
         ranges: Vec<std::ops::Range<usize>>,
         cx: &mut Context<Self>,
     ) {
-        let color = cx.theme().yellow.opacity(0.35);
+        let color = crate::chrome::tint(cx.theme().yellow, 0.35);
         let next = of.as_ref().and_then(|of| of.next.clone());
         let fills = ranges
             .into_iter()
             .map(|range| {
                 let color = match next.as_ref() == Some(&range) {
-                    true => cx.theme().yellow.opacity(0.75),
+                    true => crate::chrome::tint(cx.theme().yellow, 0.75),
                     false => color,
                 };
                 RangeDecoration::new(range)
@@ -2186,7 +2186,9 @@ impl CodeView {
         // Whole lines are banded across the editor; only some columns are filled.
         *self.decorations.bands.colors.borrow_mut() = drawn
             .iter()
-            .map(|(_, color, _, whole, share)| whole.then(|| color.opacity(0.18 * share)))
+            .map(|(_, color, _, whole, share)| {
+                whole.then(|| crate::chrome::tint(*color, 0.18 * share))
+            })
             .collect();
         let fills = drawn
             .iter()
@@ -2194,7 +2196,7 @@ impl CodeView {
             .map(|(range, color, _, _, share)| {
                 RangeDecoration::new(range.clone())
                     .with_style(RangeDecorationStyle::Fill)
-                    .with_color(color.opacity(0.25 * share))
+                    .with_color(crate::chrome::tint(*color, 0.25 * share))
             })
             .collect();
         let gutter = drawn

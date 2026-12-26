@@ -227,7 +227,7 @@ impl Workspace {
                 .px_3()
                 .py_1()
                 .text_sm()
-                .bg(theme.info.opacity(0.15))
+                .bg(crate::chrome::tint(theme.info, 0.15))
                 .child(div().min_w_0().child(format!("The agent moved to {place}")))
                 .child(
                     Button::new("pending-go")
