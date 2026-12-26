@@ -240,12 +240,7 @@ fn questions_are_answered_in_the_panel(cx: &mut TestAppContext) {
         [1]
     );
 
-    // The text box took focus when the question was asked; showing the anchor moved it.
-    let text = vcx.update(|_, cx| ws.read(cx).questions[0].text.clone().unwrap());
-    vcx.update(|window, cx| {
-        use gpui::Focusable;
-        window.focus(&text.focus_handle(cx), cx);
-    });
+    // The text box took the focus when the question was asked, and has it still.
     vcx.simulate_input("because");
     let submitted = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.submit(1, cx)));
     let answered = Answer::Answered {
@@ -604,6 +599,59 @@ fn a_question_leaves_the_focus_where_the_user_types(cx: &mut TestAppContext) {
         assert_eq!(answer, "so");
     });
     assert_eq!(written(vcx).0, text);
+}
+
+#[gpui::test]
+fn keys_meant_for_another_box_answer_no_question(cx: &mut TestAppContext) {
+    use gpui::Focusable as _;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let anchor = Anchor {
+        repo: d.to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: Some(Lines { start: 2, end: 2 }),
+        diff: false,
+        base: None,
+        pull: None,
+    };
+    let options = vec![choice("a", Some(anchor)), choice("b", None)];
+    run(cx, ask(options, false, true)).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let send = format!("{}-enter", detente_gui::SECONDARY);
+
+    // The key that sends a message for the agent.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.compose_message(window, cx)));
+    vcx.simulate_input("wait");
+    vcx.simulate_keystrokes(&format!("{CHOOSE}-2"));
+    vcx.simulate_keystrokes(&send);
+    vcx.run_until_parked();
+    let sent = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.take_messages(cx)));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].note, "wait");
+    assert_eq!(answer(vcx, 1), Ok(Answer::Pending));
+
+    // Choosing with a key shows the option's code, and what is typed next goes on in the box.
+    let text = vcx.update(|_, cx| ws.read(cx).questions[0].text.clone().unwrap());
+    vcx.update(|window, cx| window.focus(&text.focus_handle(cx), cx));
+    vcx.simulate_input("be");
+    vcx.simulate_keystrokes(&format!("{CHOOSE}-1"));
+    vcx.run_until_parked();
+    assert_eq!(vcx.update(|_, cx| ws.read(cx).views(cx).len()), 1);
+    vcx.simulate_input("cause");
+    vcx.simulate_keystrokes(&send);
+    vcx.run_until_parked();
+    let answered = Answer::Answered {
+        chosen: vec![0],
+        labels: vec!["a".into()],
+        text: Some("because".into()),
+    };
+    assert_eq!(answer(vcx, 1), Ok(answered));
+    assert_eq!(vcx.update(|_, cx| ws.read(cx).notice.clone()), None);
 }
 
 #[gpui::test]

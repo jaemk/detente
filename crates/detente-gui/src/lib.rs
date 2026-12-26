@@ -1884,14 +1884,19 @@ pub fn init(cx: &mut App) {
         .detach();
     });
     // A key press in a workspace window is the user using it (WORKSP-7).
-    cx.observe_keystrokes(|_, window, cx| {
+    cx.observe_keystrokes(|event, window, cx| {
         let handle = window.window_handle();
         let workspace = cx.try_global::<instance::Instance>().and_then(|instance| {
             let window = instance.windows.iter().find(|w| w.handle == handle)?;
             Some(window.workspace.clone())
         });
         if let Some(workspace) = workspace {
-            workspace.update(cx, |ws, _| ws.touched());
+            let keys = &event.keystroke;
+            let wrote = keys.key_char.is_some()
+                && !(keys.modifiers.control || keys.modifiers.platform)
+                && chrome::in_text(window)
+                && !vim::commands(window);
+            workspace.update(cx, |ws, _| ws.pressed(wrote));
         }
     })
     .detach();

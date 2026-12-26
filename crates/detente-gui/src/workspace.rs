@@ -506,6 +506,10 @@ pub struct Workspace {
     pub menu_bar: Option<Entity<MenuBar>>,
     /// When the user last pressed a key or button in the window.
     pub(crate) last_input: Option<Instant>,
+    /// When the last key that wrote a character was.
+    pub(crate) last_typed: Option<Instant>,
+    /// Whether an agent's command that moves a view is running.
+    pub(crate) of_agent: bool,
     /// Whether an agent's command is running with its moves held (WORKSP-7).
     pub(crate) holding: bool,
     /// Set when a held command moved the focus anyway, since what had it went away: the focus
@@ -676,6 +680,8 @@ impl Workspace {
             focus: None,
             menu_bar: None,
             last_input: None,
+            last_typed: None,
+            of_agent: false,
             holding: false,
             refocused: false,
             held: false,
@@ -2059,10 +2065,13 @@ impl Workspace {
         })
     }
 
-    /// The side panel's section in front: the one chosen while it is there, else the first.
+    /// The side panel's section in front: the one chosen while it is there, else the first that
+    /// waits for the user, or the first.
     pub fn side_front(&self) -> Option<SideTab> {
+        let mut present = self.side_present.iter().copied();
         self.side_tab
             .filter(|tab| self.side_present.contains(tab))
+            .or_else(|| present.find(|tab| self.side_waits(*tab)))
             .or_else(|| self.side_present.first().copied())
     }
 
@@ -3692,12 +3701,13 @@ impl Workspace {
     ) {
         let asked = self.next_show();
         if place.pull.is_some() {
-            let shown = self.show_pull_place(&place, window, cx);
-            then(self, shown, window, cx);
-            return;
+            return self.keep_box(self.of_agent, window, cx, |this, window, cx| {
+                let shown = this.show_pull_place(&place, window, cx);
+                then(this, shown, window, cx);
+            });
         }
         // Held now, so held when it shows.
-        let holding = self.holding;
+        let (holding, of_agent) = (self.holding, self.of_agent);
         let reading =
             cx.background_spawn(async move { PlaceRead::new(&place).map(|read| (place, read)) });
         cx.spawn_in(window, async move |this, cx| {
@@ -3707,9 +3717,11 @@ impl Workspace {
                     return;
                 }
                 this.resume(holding, window, cx, |this, window, cx| {
-                    let shown =
-                        read.and_then(|(place, read)| this.open_place(place, read, window, cx));
-                    then(this, shown, window, cx);
+                    this.keep_box(of_agent, window, cx, |this, window, cx| {
+                        let shown =
+                            read.and_then(|(place, read)| this.open_place(place, read, window, cx));
+                        then(this, shown, window, cx);
+                    });
                 });
             });
         })

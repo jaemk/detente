@@ -647,6 +647,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A run says that its jobs were started again only until they have ended.
 - The next letters were taken as commands when a question of an agent's was dismissed, or closed, while a
   comment was written.
+- An agent that opened a file or moved the view while you wrote took the keys: the next letters went into
+  the file it showed. While you type in a file or in a diff's comment box its moves wait behind the bar at the
+  top, and a box of the side panel keeps the keys. So it does when you choose an option by its key or step a tour.
+- `secondary-enter` that sent a comment or a message also answered an agent's open question, with whatever was
+  chosen. In the question's own box it answered and then said that there is no open question.
+- A question, a tour, or a patch that waits for you comes before findings in the side panel when the
+  section you chose is gone.
 
 ## [0.16.0] - 2026-12-24
 

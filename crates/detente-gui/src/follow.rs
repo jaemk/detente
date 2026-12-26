@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use detente_core::command::Lines;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::{ActiveTheme, Sizable, h_flex};
-use gpui::{AnyElement, Context, Window, div, prelude::*};
+use gpui::{AnyElement, App, Context, FocusHandle, Focusable, Window, div, prelude::*};
 
 use crate::workspace::Workspace;
 
@@ -28,27 +28,88 @@ impl Workspace {
         self.last_input = Some(Instant::now());
     }
 
+    /// Notes a key press of the user's, which wrote a character when `wrote`.
+    pub fn pressed(&mut self, wrote: bool) {
+        self.touched();
+        if wrote {
+            self.last_typed = self.last_input;
+        }
+    }
+
+    /// Whether the user is writing: a text box or an editor has the focus, and they typed text
+    /// within [`BUSY`].
+    fn writing(&self, window: &Window) -> bool {
+        (self.last_typed).is_some_and(|at| at.elapsed() < BUSY) && crate::chrome::in_text(window)
+    }
+
+    /// The text boxes of the side panel, which stay where they are as tabs change.
+    fn panel_boxes(&self, cx: &App) -> Vec<FocusHandle> {
+        let boxes = (self
+            .questions
+            .iter()
+            .filter_map(|asked| asked.text.as_ref()))
+        .chain(self.tours.iter().map(|tour| &tour.comment))
+        .chain(self.proposals.iter().filter_map(|p| p.editor.as_ref()))
+        .chain(&self.finding_comment)
+        .chain(self.composing.as_ref().map(|composing| &composing.note));
+        let reasons = self.proposals.iter().filter_map(|p| p.rejecting.as_ref());
+        (boxes.map(|text| text.focus_handle(cx)))
+            .chain(reasons.map(|text| text.focus_handle(cx)))
+            .collect()
+    }
+
+    /// The one of them that has the focus.
+    fn panel_box(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
+        let focused = window.focused(cx)?;
+        self.panel_boxes(cx).contains(&focused).then_some(focused)
+    }
+
+    /// Runs `show`, which may move the focus to what it shows, and gives the focus back to the
+    /// side panel's box when that had it: what is typed next is still meant for it. For an
+    /// agent's move (`of_agent`) only while the user writes there.
+    pub(crate) fn keep_box<T>(
+        &mut self,
+        of_agent: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        show: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) -> T,
+    ) -> T {
+        let written_in = (self.panel_box(window, cx)).filter(|_| !of_agent || self.writing(window));
+        let shown = show(self, window, cx);
+        if let Some(written_in) = written_in.filter(|own| self.panel_boxes(cx).contains(own)) {
+            window.focus(&written_in, cx);
+        }
+        shown
+    }
+
     /// Whether the user pressed a key or button within [`BUSY`].
     pub fn busy(&self) -> bool {
         self.last_input.is_some_and(|at| at.elapsed() < BUSY)
     }
 
-    /// Runs an agent's command that moves the focus or a view. With the `follow_agent`
-    /// setting off and the user busy, the move is held: views open and update, but the focus,
-    /// the shown tabs, and where views are stay, and [`Self::pending`] says where it went.
-    /// [`Self::held`] says whether it was.
+    /// Runs a command that moves the focus or a view. While the user writes in a view and an
+    /// agent's session sent it (`by_agent`), or is busy with the `follow_agent` setting off, the
+    /// move is held: views open and update, but the focus, the shown tabs, and where views are
+    /// stay, and [`Self::pending`] says where it went. [`Self::held`] says whether it was.
     pub fn moving<T>(
         &mut self,
+        by_agent: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
         run: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) -> T,
     ) -> T {
-        self.holding = !crate::settings::settings(cx).follow_agent && self.busy();
+        let writes_in_view =
+            by_agent && self.writing(window) && self.panel_box(window, cx).is_none();
+        let follows = crate::settings::settings(cx).follow_agent;
+        self.holding = writes_in_view || !follows && self.busy();
         self.held = self.holding;
         self.refocused = false;
         if !self.holding {
             self.pending = None;
-            return run(self, window, cx);
+            self.of_agent = true;
+            let ran = self.keep_box(true, window, cx, run);
+            self.of_agent = false;
+            return ran;
         }
         self.resume(true, window, cx, run)
     }
