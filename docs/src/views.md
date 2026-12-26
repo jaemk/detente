@@ -99,7 +99,7 @@ A diff of the work tree from `HEAD` (Review > Show Changes, or `detente diff`) s
 - The box beside a file stages it, or takes it out of the index; the one over the list does all of them. A dashed box is a file staged in part. `alt-shift-i` is the shown file's.
 - `alt-i` stages the selected lines, or the change the cursor is in, and unstages them when they are. A staged line has a tick beside its number.
 - `alt-backspace` puts the selected lines, or the change the cursor is in, back as the last commit has them, and Git > Discard File... the whole file, once you confirm (`enter`, or `escape` for no). `alt-shift-backspace` puts back the last discard, then the one before it; each is also kept as a patch in `.git/detente/discarded/` for 30 days.
-- `alt-m` goes to the commit message under the list, `secondary-enter` in it commits, and `escape` goes back to the diff. Amend replaces the last commit, starting from its message. Hooks and signing run as git is configured, and what a hook says when it refuses shows over the message. During a merge, cherry-pick, or revert the message starts as the one git prepared.
+- `alt-m` goes to the commit message under the list, `secondary-enter` in it commits, and `escape` goes back to the diff. Amend replaces the last commit, starting from its message. Hooks and signing run as git is configured, and what a hook says when it refuses shows over the message. A file of the commit with unsaved edits is asked about first. During a merge, cherry-pick, or revert the message starts as the one git prepared.
 
 What is staged elsewhere (a terminal, an agent) shows within 2 seconds.
 

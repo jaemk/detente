@@ -283,6 +283,34 @@ fn changes_in_the_way_are_stashed_and_brought_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_stash_asks_about_unsaved_edits(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    let (ws, vcx) = open(cx, d);
+    vcx.update(|window, cx| {
+        let view = ws.read(cx).active_view().unwrap().code().unwrap().clone();
+        let editor = view.read(cx).editor.clone();
+        editor.update(cx, |state, cx| state.set_value("typed\n", window, cx));
+    });
+    let stash = |vcx: &mut VisualTestContext, answer: &str| {
+        list(vcx, detente_gui::StashChanges);
+        choose(vcx, &ws, "Stash without a message");
+        let (_, detail) = vcx.pending_prompt().expect("a question");
+        let why = "a.rs has unsaved edits, which the stash would not have.";
+        assert_eq!(detail, why);
+        vcx.simulate_prompt_answer(answer);
+        vcx.run_until_parked();
+    };
+    stash(vcx, "Back");
+    stash(vcx, "Stash Without Them");
+    assert_eq!(git(d, &["stash", "list"]), "", "nothing is changed");
+    stash(vcx, "Save and Stash");
+    let stashed = git(d, &["show", "stash@{0}:a.rs"]);
+    let read = std::fs::read_to_string(d.join("a.rs")).unwrap();
+    assert_eq!((stashed.as_str(), read.as_str()), ("typed", "two\n"));
+}
+
+#[gpui::test]
 fn a_merge_offers_to_stash_the_changes_in_its_way(cx: &mut TestAppContext) {
     let dir = repo();
     let d = dir.path();

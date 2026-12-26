@@ -278,6 +278,90 @@ fn what_a_hook_says_shows_and_the_message_stays(cx: &mut TestAppContext) {
     assert_eq!(git(d, &["log", "--format=%s"]), "one\n");
 }
 
+/// Shows `path` of `d` in a tab of its own and types `text` at its start, without saving.
+fn type_in(vcx: &mut VisualTestContext, d: &Path, path: &str, text: &str) {
+    let command = Command::Open {
+        repo: d.to_path_buf(),
+        path: path.into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(&mut vcx.cx, command).unwrap();
+    vcx.run_until_parked();
+    let ws = vcx.update(|_, cx| cx.global::<Instance>().windows[0].workspace.clone());
+    vcx.update(|window, cx| {
+        let view = ws.read(cx).active_view().unwrap().code().unwrap().clone();
+        let editor = view.read(cx).editor.clone();
+        editor.update(cx, |state, cx| {
+            let edited = format!("{text}{}", state.value());
+            state.set_value(edited, window, cx);
+        });
+        assert!(view.read(cx).modified(cx));
+    });
+    vcx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_commit_asks_about_unsaved_edits_of_its_files(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    let (diff, vcx) = open(cx, d);
+    let commit = |vcx: &mut VisualTestContext, text: &str| {
+        // As when its tab is shown again.
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.check_work_tree(window, cx)));
+        write(vcx, &diff, text);
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.commit(window, cx)))
+            .unwrap();
+        vcx.run_until_parked();
+    };
+    let last = |path: &str| git(d, &["log", "-1", "--format=%s", "-p", "--", path]);
+    type_in(vcx, d, "a.rs", "typed\n");
+    type_in(vcx, d, "b.rs", "typed\n");
+
+    // Not about files it does not have.
+    git(d, &["add", "new.rs"]);
+    commit(vcx, "new");
+    assert_eq!(vcx.pending_prompt(), None);
+    assert!(last("new.rs").starts_with("new"));
+
+    git(d, &["add", "b.rs"]);
+    commit(vcx, "change b");
+    let asked = vcx.pending_prompt().expect("a question");
+    let detail = "b.rs has unsaved edits, which the commit would not have.";
+    assert_eq!(asked.1, detail);
+    vcx.simulate_prompt_answer("Back");
+    vcx.run_until_parked();
+    assert_eq!(last("b.rs").lines().next(), Some("one"));
+    commit(vcx, "change b");
+    vcx.simulate_prompt_answer("Commit Without Them");
+    vcx.run_until_parked();
+    assert!(last("b.rs").ends_with("-b\n+bb\n"));
+    assert_eq!(std::fs::read_to_string(d.join("b.rs")).unwrap(), "bb\n");
+
+    // What is saved is staged only of a file that was staged whole.
+    std::fs::write(d.join("b.rs"), "bbb\n").unwrap();
+    git(d, &["add", "a.rs"]);
+    std::fs::write(d.join("c.rs"), "c\n").unwrap();
+    git(d, &["add", "c.rs"]);
+    std::fs::write(d.join("c.rs"), "cc\n").unwrap();
+    type_in(vcx, d, "c.rs", "typed\n");
+    commit(vcx, "change a");
+    let (_, detail) = vcx.pending_prompt().expect("a question");
+    let named = "a.rs and c.rs have unsaved edits";
+    assert!(detail.starts_with(named), "{detail}");
+    assert!(detail.contains("committed as it is staged"), "{detail}");
+    vcx.simulate_prompt_answer("Save and Commit");
+    vcx.run_until_parked();
+    assert_eq!(error(vcx, &diff), None);
+    assert!(last("a.rs").contains("+typed\n"));
+    assert!(last("c.rs").ends_with("+c\n"));
+    let read = |path: &str| std::fs::read_to_string(d.join(path)).unwrap();
+    assert!(read("a.rs").starts_with("typed\n"));
+    assert_eq!(read("c.rs"), "typed\ncc\n");
+    assert_eq!(read("b.rs"), "bbb\n", "not of the commit");
+}
+
 #[gpui::test]
 fn changes_are_discarded_once_confirmed_and_put_back(cx: &mut TestAppContext) {
     let dir = changed_repo();

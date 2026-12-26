@@ -1,5 +1,6 @@
 //! Making, renaming, copying, moving, and trashing files from the file tree (WORKSP-18).
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -383,14 +384,26 @@ impl Workspace {
     }
 }
 
+/// The files of the work tree at `root` with unsaved edits in a view of any window.
+pub(crate) fn unsaved_files(root: &Path, cx: &gpui::App) -> BTreeSet<PathBuf> {
+    let views = crate::code::views(cx);
+    let views = views.iter().map(|view| view.read(cx));
+    (views.filter(|view| view.repo().root() == root))
+        .flat_map(|view| view.edited(cx).cloned())
+        .collect()
+}
+
 impl CodeView {
-    /// A file at or in `path` with unsaved edits, shown here or navigated away from.
-    pub(crate) fn unsaved_in(&self, path: &Path, cx: &gpui::App) -> Option<PathBuf> {
+    /// The files with unsaved edits, shown here or navigated away from.
+    fn edited(&self, cx: &gpui::App) -> impl Iterator<Item = &PathBuf> {
         let shown = (self.modified(cx)).then_some(&self.location.path);
         let left = (self.unsaved.iter()).filter(|(_, (saved, edited))| saved != edited);
-        (shown.into_iter().chain(left.map(|(path, _)| path)))
-            .find(|file| file.starts_with(path))
-            .cloned()
+        shown.into_iter().chain(left.map(|(path, _)| path))
+    }
+
+    /// A file at or in `path` with unsaved edits, shown here or navigated away from.
+    pub(crate) fn unsaved_in(&self, path: &Path, cx: &gpui::App) -> Option<PathBuf> {
+        (self.edited(cx).find(|file| file.starts_with(path))).cloned()
     }
 
     /// Whether the text of the file at `path` is only here: it has unsaved edits, or it was

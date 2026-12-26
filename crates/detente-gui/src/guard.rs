@@ -1,5 +1,6 @@
 //! Asking before a window or the app closes over unsaved edits (NAVIGA-9).
 
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{AnyWindowHandle, App, Global, PromptLevel, Window};
@@ -146,6 +147,50 @@ fn quit_asking(mut done: Vec<AnyWindowHandle>, end: Rc<dyn Fn(&mut App)>, cx: &m
     if asked.is_err() {
         end(cx);
     }
+}
+
+/// Asks whether to save `files` of the work tree at `root`, which have unsaved edits that `act`
+/// (`Commit`) would not take, and runs `then` with whether they were, unless told to go back.
+/// One that can not be saved is an error to it.
+pub(crate) fn ask_to_save(
+    act: &str,
+    (root, files): (PathBuf, Vec<PathBuf>),
+    also: &str,
+    window: &mut Window,
+    cx: &mut App,
+    then: impl FnOnce(Result<bool, String>, &mut Window, &mut App) + 'static,
+) {
+    let handle = window.window_handle();
+    let what = act.to_lowercase();
+    let title = format!("Save unsaved edits before the {what}?");
+    let have = match files.as_slice() {
+        [file] => format!("{} has", file.display()),
+        [file, other] => format!("{} and {} have", file.display(), other.display()),
+        [file, rest @ ..] => format!("{} and {} more files have", file.display(), rest.len()),
+        [] => String::new(),
+    };
+    let detail = format!("{have} unsaved edits, which the {what} would not have.{also}");
+    let answers = [
+        &format!("Save and {act}"),
+        &format!("{act} Without Them"),
+        "Back",
+    ];
+    let answer = window.prompt(PromptLevel::Warning, &title, Some(&detail), &answers, cx);
+    cx.spawn(async move |cx| {
+        let save = match answer.await {
+            Ok(0) => true,
+            Ok(1) => false,
+            _ => return,
+        };
+        let _ = handle.update(cx, |_, window, cx| {
+            let saved = match save {
+                true => crate::code::save_work_tree(&root, Some(&files), window, cx),
+                false => Ok(()),
+            };
+            then(saved.map(|()| save), window, cx)
+        });
+    })
+    .detach();
 }
 
 /// Asks whether to discard `loss`, which closing would lose, and runs `then` on Discard. With

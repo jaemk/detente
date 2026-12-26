@@ -299,7 +299,7 @@ impl TestRun {
         (self.selected, self.failure) = (None, None);
         cx.notify();
         if self.of == Of::WorkTree
-            && let Err(error) = crate::code::save_work_tree(self.repo.root(), window, cx)
+            && let Err(error) = crate::code::save_work_tree(self.repo.root(), None, window, cx)
         {
             return self.refuse(error, cx);
         }

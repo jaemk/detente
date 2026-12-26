@@ -1325,7 +1325,7 @@ impl Workspace {
         let mut written = 0;
         let mut refused = None;
         for view in views {
-            match view.update(cx, |view, cx| view.save_files(deleted, window, cx)) {
+            match view.update(cx, |view, cx| view.save_files(deleted, None, window, cx)) {
                 Ok(count) => written += count,
                 Err(error) => {
                     refused.get_or_insert(error);

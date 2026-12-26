@@ -60,6 +60,10 @@ git or a hook says when it fails shows over the message, which is kept. A first 
 characters is counted. A message not committed counts as unsent when the tab is closed, but not the
 one of the commit to amend as it was given.
 
+When a file of the commit has unsaved edits, in any window, Commit first asks: Save and Commit (and stage
+them, where the file was staged whole), Commit Without Them, or Back. A stash (GITOPS-7) asks the same
+about any file of the work tree.
+
 During a merge, cherry-pick, or revert the box holds the message git prepared
 (`Repo::prepared_message`), unless something is written there. It is put there once, is not unsent
 until it is changed, and is taken away when the operation ends elsewhere. A merge that changes no
