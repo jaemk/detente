@@ -16,6 +16,7 @@ use detente_core::git::{NOT_TEXT, Repo};
 use detente_core::github::{
     self, Client, PullRequest, PullState, Repository, ReviewEvent, ReviewThread, Side, Viewed,
 };
+use detente_core::line_shift::{Trail, Version};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::highlighter::SyntaxHighlighter;
@@ -570,8 +571,9 @@ pub struct DiffView {
     glance: glance::Glance,
     /// Lines highlighted while a tour step shows them (AGENT-5).
     pub marks: Vec<Mark>,
-    /// The text of the new version the lines of each of them are of, by its id.
-    marked_in: HashMap<u64, Arc<str>>,
+    /// The text of the new version the lines of each of them are of, and where they were in others,
+    /// by its id.
+    marked_in: HashMap<u64, (Version, Trail)>,
     /// The bookmarks shown.
     pub(crate) bookmarks: crate::bookmarks::Shown,
     /// The rows the new comment box is on; empty for a comment on the whole file.
@@ -1472,7 +1474,8 @@ impl DiffView {
     /// Adds highlight `mark`.
     pub fn add_mark(&mut self, mark: Mark, cx: &mut Context<Self>) {
         if let Some(text) = self.new_text(&mark.path) {
-            self.marked_in.insert(mark.id, text);
+            let text = Version::of(text);
+            self.marked_in.insert(mark.id, (text, Trail::default()));
         }
         self.marks.push(mark);
         self.lay_out();
