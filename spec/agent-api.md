@@ -147,7 +147,12 @@ and the text), `dismissed` by the user, `cancelled` by the agent, or `pending`
 is a place as for a tour step (AGENT-5): with `diff`, choosing it shows the file's changes at
 its line. Alt-1 to alt-9 (with cmd on macOS) choose the open question's options and secondary-enter
 answers it (also from its text box). The text box of a question asked with none open takes the focus,
-unless the user is typing in another box or an editor (WORKSP-7); once a question closes, the focus
+unless the user is typing in another box or an editor (WORKSP-7). One the agent cancels while the
+user is at its text box, or wrote there, stays in the panel with "The agent withdrew this question",
+its text, and a Close button in place of its options, so that the next letters do not go to a file. The text
+written until then is in the answer (`text` of `cancelled`). It goes with Close, DismissQuestion,
+or, with nothing written, once the focus leaves its box, and a new question takes its place unless the
+user is at it (`Asked::kept`). Once a question closes, the focus
 moves to the next one's text box, else the focused pane's view, else the window, but stays in a box of
 something else, as a comment's (`Workspace::focus_after_question`). An option may instead carry a `patch`, a unified
 diff checked against the work tree as for `propose_patch` (AGENT-7): choosing it shows the patch
@@ -172,7 +177,8 @@ A line under the heading has a part for each step, colored by what the user made
 the step when clicked (`Workspace::step_line`). The step number opens a list of the steps, each with its finding's title, the first line of its
 note, or its place, and what the user made of it, and clicking one shows it. End tour, on every step, finishes the tour with
 what was judged so far.
-When that tour ends, the next open one's step is shown.
+When that tour ends, the next open one's step is shown. One the agent cancels while the user is at
+its comment box stays, as a question does (AGENT-4), until they press Close or leave the empty box.
 The result is the status (`pending`, `done`, or `cancelled`), the current step, and each step's
 verdict and comment (`crates/detente-gui/tests/tours.rs`, `crates/detente-core/src/mcp.rs`).
 A file step may list `highlights` (lines, a style defaulting to `info`, and a Markdown note

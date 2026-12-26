@@ -323,7 +323,8 @@ that is not held drops it. The outcome of a held command has `held: true`
 (`crates/detente-gui/tests/workspace.rs`). A held question or tour still shows its panel: the
 question's text box does not take the focus, and the tour's first step waits behind the bar
 (`crates/detente-gui/tests/tours.rs`). Nor does it with the setting on, while the user is typing: a text
-box or an editor has the focus, and a key or button was pressed within those 5 seconds
+box or an editor has the focus, and a key wrote a character within those 5 seconds. What was typed in
+a box that is gone, as the answer before, does not count
 (`crates/detente-gui/tests/questions.rs`).
 
 What the user writes is not interrupted, whatever the setting. Moves of an agent's session are held as

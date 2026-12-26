@@ -427,12 +427,22 @@ fn the_next_tour_shows_when_one_ends(cx: &mut TestAppContext) {
     };
     assert_eq!(shown(vcx), Path::new("b.rs"));
 
-    // Cancelled while its comment is being written: the next tour's first step shows, and
-    // the keys work.
+    // Cancelled while its comment is being written, it stays until the user leaves it. Then the
+    // next tour's first step shows, and the keys work.
     let comment = vcx.update(|_, cx| ws.read(cx).tours[0].comment.clone());
     vcx.update(|window, cx| window.focus(&comment.focus_handle(cx), cx));
     vcx.simulate_input("half");
     run(vcx, Command::CancelTour { tour: 1 }).unwrap();
+    vcx.simulate_input(" a word");
+    assert_eq!(shown(vcx), Path::new("b.rs"));
+    let (status, _, reactions) = state(vcx, 1);
+    assert_eq!(status, TourStatus::Cancelled);
+    assert_eq!(reactions[0].comment.as_deref(), Some("half"));
+    let text = vcx.update(|_, cx| comment.read(cx).value().to_string());
+    assert_eq!(text, "half a word");
+    let close = vcx.debug_bounds("close-withdrawn").unwrap().center();
+    vcx.simulate_click(close, gpui::Modifiers::none());
+    vcx.run_until_parked();
     assert_eq!(shown(vcx), Path::new("a.rs"));
     vcx.simulate_keystrokes("f9");
     assert_eq!(state(vcx, 2).1, 1);

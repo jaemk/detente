@@ -101,6 +101,7 @@ impl Workspace {
     /// Drops the message being written and focuses the shown view again.
     pub fn cancel_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.composing = None;
+        self.left_box();
         if let Some(view) = self.active_view().cloned() {
             window.focus(&view.focus_handle(cx), cx);
         }

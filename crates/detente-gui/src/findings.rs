@@ -17,7 +17,7 @@ use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::component::{Disableable, Sizable, StyledExt};
 use gpui::{AnyElement, App, ClickEvent, Context, Entity, Task, Window, div, prelude::*};
 
-use crate::chrome::PathText;
+use crate::chrome::{PathText, written};
 use crate::diff::DiffView;
 use crate::ids::{self, Counted};
 use crate::workspace::{View, Workspace};
@@ -1152,10 +1152,4 @@ impl Workspace {
             .children(self.finding_comment.as_ref().map(Textarea::new))
             .into_any_element()
     }
-}
-
-/// The text written in `comment`, trimmed, when there is any.
-fn written(comment: &Entity<TextareaState>, cx: &App) -> Option<String> {
-    let text = comment.read(cx).value().trim().to_owned();
-    (!text.is_empty()).then_some(text)
 }

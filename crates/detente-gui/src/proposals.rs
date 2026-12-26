@@ -13,7 +13,7 @@ use gpui::component::input::{Input, InputEvent, InputState, Textarea, TextareaSt
 use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
 
-use crate::chrome::PathText;
+use crate::chrome::{PathText, focused};
 use crate::ids::{self, Counted};
 use crate::workspace::Workspace;
 
@@ -154,12 +154,6 @@ pub struct Taken {
 /// Why a proposal git is working on refuses to change.
 fn busy(id: u64) -> String {
     format!("git is still working on proposal {id}")
-}
-
-/// Whether the box editing a patch has the focus.
-fn typing(editor: &Entity<TextareaState>, window: &Window, cx: &gpui::App) -> bool {
-    use gpui::Focusable;
-    editor.focus_handle(cx).is_focused(window)
 }
 
 impl Workspace {
@@ -372,7 +366,7 @@ impl Workspace {
         if p.deciding {
             return Err(busy(id));
         }
-        let typing = p.editor.take().is_some_and(|e| typing(&e, window, cx));
+        let typing = p.editor.take().is_some_and(|e| focused(&e, window, cx));
         p.cancelling = false;
         p.rejecting = None;
         p.editor = open.then(|| {
@@ -461,7 +455,7 @@ impl Workspace {
         p.failed = false;
         p.cancelling = false;
         let same = p.editor.as_ref().map(|e| e.read(cx).value().to_string()) == typed;
-        let typing = same && p.editor.take().is_some_and(|e| typing(&e, window, cx));
+        let typing = same && p.editor.take().is_some_and(|e| focused(&e, window, cx));
         let view = p.view;
         if typing {
             self.focus_shown(window, cx);
@@ -702,7 +696,7 @@ impl Workspace {
             });
         }
         let p = self.proposing(id)?;
-        let typing = p.editor.take().is_some_and(|e| typing(&e, window, cx))
+        let typing = p.editor.take().is_some_and(|e| focused(&e, window, cx))
             || rejecting.is_some_and(|e| {
                 use gpui::Focusable;
                 e.focus_handle(cx).is_focused(window)

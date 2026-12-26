@@ -2570,7 +2570,7 @@ pub fn tools() -> Value {
         {
             "name": "cancel_question",
             "title": "Cancel a question",
-            "description": "Take a pending question off the window. Returns where it stands: cancelled, or the answer if the user answered first.",
+            "description": "Take a pending question off the window. Returns where it stands: cancelled, with any text the user had typed, or the answer if the user answered first.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "question": { "type": "integer" } },
@@ -3205,7 +3205,7 @@ mod tests {
                 }),
                 (_, Command::CancelQuestion { question }) => Ok(Outcome::Answer {
                     question,
-                    answer: command::Answer::Cancelled,
+                    answer: command::Answer::Cancelled { text: None },
                 }),
                 (target, Command::Open { lines, .. }) => Ok(Outcome::Opened {
                     window: match target {

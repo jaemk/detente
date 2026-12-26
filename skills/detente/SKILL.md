@@ -183,7 +183,8 @@ they cannot talk to you. So:
    result, no longer pending) and act on it. `cancelled` with a `reason` means the user closed the
    window or quit the app: ask again only if you still need the answer.
 5. If the user answers in the chat instead, cancel what you asked with `cancel_question`,
-   `cancel_tour`, or `cancel_patch` and the id, so it leaves the window.
+   `cancel_tour`, or `cancel_patch` and the id, so it leaves the window. What they had begun to
+   write in a question's box comes back as `text` with the `cancelled` answer.
 
 The first pending result repeats this in its `next` field.
 

@@ -6,10 +6,11 @@ use detente_core::command::{
     Owner, Reaction, Severity, Step, Style, TourStatus, Triage, Verdict, check_each, first_said,
 };
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
-use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Entity, Window, div, prelude::*, px};
 
+use crate::chrome::{focused, written};
 use crate::ids::{self, Counted};
 use crate::workspace::Workspace;
 
@@ -34,6 +35,9 @@ pub struct Touring {
     /// The reaction each step's finding was last given, or started from: a step not changed
     /// since leaves its finding as the findings list has it.
     synced: Vec<Reaction>,
+    /// Whether the agent cancelled it while the user wrote a comment: it stays in the panel until
+    /// they leave it, as [`crate::questions::Asked::kept`] does.
+    kept: bool,
 }
 
 impl Workspace {
@@ -57,6 +61,20 @@ impl Workspace {
                 .placeholder("Comment on this step")
         });
         cx.observe(&comment, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(
+            &comment,
+            window,
+            move |this, comment, event: &InputEvent, window, cx| {
+                let left = matches!(event, InputEvent::Blur) && !focused(comment, window, cx);
+                if left && written(comment, cx).is_none() {
+                    this.leave_tour(id, window, cx);
+                }
+            },
+        )
+        .detach();
+        for tour in &mut self.tours {
+            tour.kept &= focused(&tour.comment, window, cx);
+        }
         let first = self.open_tour().is_none();
         self.tours.push(Touring {
             id,
@@ -69,6 +87,7 @@ impl Workspace {
             marks: Vec::new(),
             findings: Vec::new(),
             synced: Vec::new(),
+            kept: false,
         });
         if first {
             self.show_step(id, window, cx);
@@ -180,9 +199,9 @@ impl Workspace {
         Ok((tour.status, tour.current, reactions))
     }
 
-    /// The oldest tour not finished or cancelled.
+    /// The tour the panel shows: the oldest not finished or cancelled, or kept.
     pub fn open_tour(&self) -> Option<&Touring> {
-        self.tours.iter().find(|t| t.status == TourStatus::Pending)
+        (self.tours.iter()).find(|t| t.status == TourStatus::Pending || t.kept)
     }
 
     fn pending_tour(&mut self, id: u64) -> Result<&mut Touring, String> {
@@ -266,7 +285,7 @@ impl Workspace {
 
     /// Ends tour `id`, finished by the user when `done`, else cancelled if still under way.
     /// When it was the tour shown, the next one's step shows, and the focus moves on from its
-    /// comment box when that had it.
+    /// comment box when that had it. One cancelled while the user writes there is kept.
     pub(crate) fn close_tour(
         &mut self,
         id: u64,
@@ -279,18 +298,36 @@ impl Workspace {
             true => self.finish_tour(id, cx)?,
             false => self.cancel_tour(id, cx)?,
         }
-        if !shown {
+        let Some(tour) = self.tours.iter_mut().find(|t| t.id == id && shown) else {
             return Ok(());
+        };
+        let typing = focused(&tour.comment, window, cx);
+        tour.kept = typing && !done;
+        if !tour.kept {
+            self.go_on_from_tour(typing, window, cx);
         }
-        let typing = (self.tours.iter().find(|t| t.id == id))
-            .is_some_and(|t| t.comment.focus_handle(cx).is_focused(window));
+        Ok(())
+    }
+
+    /// Takes tour `id` out of the panel when it is kept there.
+    fn leave_tour(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tour) = self.tours.iter_mut().find(|t| t.id == id && t.kept) else {
+            return;
+        };
+        tour.kept = false;
+        let typing = focused(&tour.comment, window, cx);
+        self.go_on_from_tour(typing, window, cx);
+        cx.notify();
+    }
+
+    /// Shows the next tour's step, and moves the focus on when the box of the one gone had it.
+    fn go_on_from_tour(&mut self, typing: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(next) = self.open_tour().map(|t| t.id) {
             self.show_step(next, window, cx);
         }
         if typing {
             self.focus_shown(window, cx);
         }
-        Ok(())
     }
 
     fn end_tour(
@@ -516,6 +553,10 @@ impl Workspace {
                     }
                 }))
         };
+        let withdrawn = tour.kept.then(|| {
+            let leave = cx.listener(move |this, _, window, cx| this.leave_tour(id, window, cx));
+            crate::chrome::withdrawn("The agent ended this tour", &tour.comment, leave, cx)
+        });
         let context = Some(crate::WORKSPACE_CONTEXT);
         let done = finishes("done", "Done").primary();
         let end = finishes("end-tour", "End tour").ghost();
@@ -557,7 +598,7 @@ impl Workspace {
                                 .child(crate::markdown::text(("mark", i), &note))
                         })),
                 )
-                .child(
+                .child(withdrawn.unwrap_or_else(|| {
                     crate::chrome::section_foot(cx)
                         .child(h_flex().gap_2().child(agree).child(dismiss))
                         .child(Textarea::new(&tour.comment))
@@ -591,15 +632,9 @@ impl Workspace {
                                     done
                                 })
                                 .child(end),
-                        ),
-                )
+                        )
+                }))
                 .into_any_element(),
         )
     }
-}
-
-/// The text written in `comment`, trimmed, when there is any.
-fn written(comment: &Entity<TextareaState>, cx: &gpui::App) -> Option<String> {
-    let text = comment.read(cx).value().trim().to_owned();
-    (!text.is_empty()).then_some(text)
 }

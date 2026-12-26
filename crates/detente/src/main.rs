@@ -526,7 +526,7 @@ fn cancelled(check: &detente_core::command::Command, why: &str) -> Option<serde_
     let outcome = match *check {
         Cmd::GetAnswer { question } => Outcome::Answer {
             question,
-            answer: Answer::Cancelled,
+            answer: Answer::Cancelled { text: None },
         },
         Cmd::GetTour { tour } => Outcome::Tour {
             tour,

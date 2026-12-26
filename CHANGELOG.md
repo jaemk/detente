@@ -635,6 +635,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   were named after `--`. Pressed a second time it ran the tests of the first time too.
 - An agent's question with a text box no longer takes the focus while you type in a file or another box: the
   rest of what you typed went into the answer.
+- An agent's question asked right after you answered one gets the keys: what you typed went into the file
+  under the panel.
+- A question or a tour that the agent cancels while you write in its box stays until you close it, with what
+  you wrote. The rest of it went into the file under the panel. The agent gets the text written so far with
+  the `cancelled` answer of a question.
 - The panel said that an agent was waiting for messages, or was told of one, for up to 30 seconds after its
   `detente wait` was killed. An answer given then counted as read, and `get_messages` no longer listed it.
 - A patch that no longer applied said that the agent was told when none was waiting for it.

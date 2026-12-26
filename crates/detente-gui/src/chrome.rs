@@ -7,13 +7,14 @@ use std::path::{Path, PathBuf};
 use detente_core::github::{PullState, Reviews, StackPlace, with_emoji};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::native_menu::NativeMenu;
 use gpui::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, AvailableSpace, ClickEvent, HighlightStyle, Hsla, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement,
-    Styled, Window, div, px,
+    App, AvailableSpace, ClickEvent, Entity, Focusable, HighlightStyle, Hsla, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Pixels, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 /// Between the parts of a breadcrumb.
@@ -1102,6 +1103,36 @@ pub(crate) fn section_foot(cx: &App) -> gpui::Div {
     (v_flex().flex_none().gap_2().pt_2())
         .border_t_1()
         .border_color(cx.theme().border)
+}
+
+/// The foot of a section that the agent took back while the user wrote in its box, `text`: what
+/// they wrote stays there until they press Close.
+pub(crate) fn withdrawn(
+    said: &'static str,
+    text: &Entity<TextareaState>,
+    close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> gpui::Div {
+    let said = div().text_sm().text_color(cx.theme().warning).child(said);
+    let close = Button::new("close-withdrawn")
+        .label("Close")
+        .debug_selector(|| "close-withdrawn".into())
+        .on_click(close);
+    section_foot(cx)
+        .child(said)
+        .child(Textarea::new(text))
+        .child(h_flex().child(close))
+}
+
+/// The text written in `text`, trimmed, when there is any.
+pub(crate) fn written(text: &Entity<TextareaState>, cx: &App) -> Option<String> {
+    let text = text.read(cx).value().trim().to_owned();
+    (!text.is_empty()).then_some(text)
+}
+
+/// Whether `text` has the focus.
+pub(crate) fn focused(text: &Entity<TextareaState>, window: &Window, cx: &App) -> bool {
+    text.focus_handle(cx).is_focused(window)
 }
 
 /// "2 of 3" between buttons to the previous and next `what`, for a panel showing one of

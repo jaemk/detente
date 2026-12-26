@@ -464,8 +464,11 @@ pub enum Answer {
     },
     /// The user dismissed it without answering.
     Dismissed,
-    /// The asker cancelled it.
-    Cancelled,
+    /// The asker cancelled it, with the text the user had written by then.
+    Cancelled {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
 }
 
 /// A place to show: `path` of `repo` at `rev` (the work tree when `None`) scrolled to `lines`,

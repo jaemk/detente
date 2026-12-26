@@ -36,9 +36,15 @@ impl Workspace {
         }
     }
 
+    /// Notes that the box the user wrote in is gone: what they typed there was not for what has the
+    /// focus now.
+    pub(crate) fn left_box(&mut self) {
+        self.last_typed = None;
+    }
+
     /// Whether the user is writing: a text box or an editor has the focus, and they typed text
     /// within [`BUSY`].
-    fn writing(&self, window: &Window) -> bool {
+    pub(crate) fn writing(&self, window: &Window) -> bool {
         (self.last_typed).is_some_and(|at| at.elapsed() < BUSY) && crate::chrome::in_text(window)
     }
 

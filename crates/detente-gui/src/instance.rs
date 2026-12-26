@@ -1495,20 +1495,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .handle
                 .update(cx, |_, window, cx| {
                     workspace.update(cx, |ws, cx| {
-                        use gpui::Focusable;
-                        // Its text box goes: the focus moves on from it, as when answered.
-                        let typing = (ws.questions.iter().find(|q| q.id == question))
-                            .and_then(|q| q.text.as_ref())
-                            .is_some_and(|text| text.focus_handle(cx).is_focused(window));
-                        let answer = ws.cancel_question(question, cx);
-                        match typing {
-                            true => ws.focus_after_question(window, cx),
-                            // Held as other moves are: the user stays where they are.
-                            false => ws.moving(by_agent, window, cx, |ws, window, cx| {
-                                ws.close_option_views(window, cx)
-                            }),
-                        }
-                        answer
+                        ws.cancel_question(question, by_agent, window, cx)
                     })
                 })
                 .map_err(|e| e.to_string())??;
