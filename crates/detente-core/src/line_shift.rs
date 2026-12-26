@@ -1,6 +1,8 @@
 //! Where the lines of a text are after an edit, for the places kept in it (NAVIGA-3).
 
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::ops::Range;
+use std::sync::Arc;
 
 use similar::Algorithm;
 
@@ -82,19 +84,100 @@ impl LineShift {
 
     /// Where `lines` went, those deleted left out: the line now in their place when all were.
     pub fn lines(&self, lines: Lines) -> Lines {
-        let is = |line: usize| self.line(line - 1).ok().map(|line| line + 1);
-        let mut left = (lines.start.max(1)..=lines.end).filter_map(is);
-        let Some(start) = left.next() else {
+        self.left(lines).unwrap_or_else(|| {
             let line = self.nearest(lines.start.max(1) - 1) + 1;
-            return Lines {
+            Lines {
                 start: line,
                 end: line,
-            };
-        };
-        Lines {
+            }
+        })
+    }
+
+    /// Where those of `lines` that were not deleted went.
+    fn left(&self, lines: Lines) -> Option<Lines> {
+        let is = |line: usize| self.line(line - 1).ok().map(|line| line + 1);
+        let mut left = (lines.start.max(1)..=lines.end).filter_map(is);
+        let start = left.next()?;
+        Some(Lines {
             start,
             end: left.next_back().unwrap_or(start),
+        })
+    }
+}
+
+/// A text a file had, told from others by a hash of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Version {
+    hash: u64,
+    pub text: Arc<str>,
+}
+
+impl Version {
+    pub fn of(text: impl Into<Arc<str>>) -> Version {
+        let text = text.into();
+        let mut hasher = DefaultHasher::new();
+        text.hash(&mut hasher);
+        Version {
+            hash: hasher.finish(),
+            text,
         }
+    }
+
+    /// The edit that made `after` of it.
+    pub fn shift_to(&self, after: &Version) -> LineShift {
+        LineShift::between(&self.text, &after.text)
+    }
+}
+
+/// How many texts a [`Trail`] keeps the lines in.
+const KEPT: usize = 32;
+
+/// Where the lines of a finding or a highlight were in the texts their file had, for them to be
+/// there again when one is back: after a stash and its pop, or another branch and back.
+#[derive(Debug, Clone, Default)]
+pub struct Trail {
+    /// The lines in each text, by its hash.
+    been: Vec<(u64, Lines)>,
+    /// The text that had some of them last, and which they were, while none is left.
+    gone: Option<(Version, Lines)>,
+    /// Where they were last said to be.
+    at: Option<Lines>,
+}
+
+impl Trail {
+    /// Where `lines` of `was` are in `now`: where they were when the file had that text before, else
+    /// where `shift`, the edit that made `now` of a text, took them. When it took all of them, it is
+    /// the line in their place, and they are looked for in what comes next by the text that had them.
+    pub fn follow(
+        &mut self,
+        was: &Version,
+        lines: Lines,
+        now: &Version,
+        shift: impl FnOnce(&Version) -> LineShift,
+    ) -> Lines {
+        if self.at.is_some_and(|at| at != lines) {
+            // Moved by hand since.
+            *self = Trail::default();
+        }
+        let (had, lines) = self.gone.take().unwrap_or_else(|| (was.clone(), lines));
+        self.been.retain(|(hash, _)| *hash != had.hash);
+        self.been.push((had.hash, lines));
+        if self.been.len() > KEPT {
+            self.been.remove(0);
+        }
+        let been = self.been.iter().find(|(hash, _)| *hash == now.hash);
+        let to = match been {
+            Some((_, lines)) => *lines,
+            None => {
+                let shift = shift(&had);
+                shift.left(lines).unwrap_or_else(|| {
+                    self.gone = Some((had, lines));
+                    shift.lines(lines)
+                })
+            }
+        };
+        self.at = Some(to);
+        to
     }
 }
 
@@ -166,6 +249,43 @@ mod tests {
             "the line in their place"
         );
         assert_eq!(to("a\nb\nc\n", "a\n", 2, 3), "1");
+    }
+
+    #[test]
+    fn lines_are_back_where_they_were_with_their_text() {
+        let mut trail = Trail::default();
+        let mut was = Version::of("a\nb\nc\nd\n");
+        let mut at = Lines { start: 2, end: 3 };
+        let mut to = |text: &str| {
+            let now = Version::of(text);
+            at = trail.follow(&was, at, &now, |from| from.shift_to(&now));
+            was = now;
+            at.to_string()
+        };
+        // Stashed and popped.
+        assert_eq!(to("a\nd\n"), "2");
+        assert_eq!(to("a\nb\nc\nd\n"), "2-3");
+        // Popped onto other text, after a look at a file cut short.
+        assert_eq!(to(""), "1");
+        assert_eq!(to("x\na\nd\n"), "3");
+        assert_eq!(to("x\na\nb\nc\nd\n"), "3-4");
+        // Some of them gone for a while.
+        assert_eq!(to("a\nc\nd\n"), "2");
+        assert_eq!(to("x\na\nb\nc\nd\n"), "3-4");
+        assert_eq!(to("a\nc\nd\n"), "2");
+        assert_eq!(to("a\nc\nd\ne\n"), "2");
+
+        // Those chosen anew are followed from where they are.
+        let mut trail = Trail::default();
+        let (all, few) = (Version::of("a\nb\nc\nd\n"), Version::of("a\nd\n"));
+        let one = |line| Lines {
+            start: line,
+            end: line,
+        };
+        let gone = trail.follow(&all, one(3), &few, |from| from.shift_to(&few));
+        assert_eq!(gone, one(2));
+        let back = trail.follow(&few, one(1), &all, |from| from.shift_to(&all));
+        assert_eq!(back, one(1));
     }
 
     #[test]
