@@ -6743,7 +6743,7 @@ mod tests {
                 reviewer("cy", Some("approved"), Some("U_cy")),
                 reviewer("di", Some("commented"), Some("U_di")),
                 reviewer(
-                    "copilot-pull-request-reviewer",
+                    "Copilot",
                     Some("commented"),
                     Some("copilot-pull-request-reviewer[bot]")
                 ),

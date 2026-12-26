@@ -615,9 +615,17 @@ fn lower(value: &Value) -> Option<String> {
     value.as_str().map(str::to_lowercase)
 }
 
+/// What GitHub shows for account `login`: the app that reviews with Copilot has a shorter name.
+fn shown(login: &str) -> &str {
+    match COPILOT.strip_suffix("[bot]") == Some(login) {
+        true => "Copilot",
+        false => login,
+    }
+}
+
 /// A user as `login (Display Name)`, or the login alone when the name is missing or the same.
 pub(super) fn handle(user: &Value) -> Option<String> {
-    let login = user["login"].as_str()?;
+    let login = shown(user["login"].as_str()?);
     match user["name"].as_str().map(str::trim) {
         Some(name) if !name.is_empty() && name != login => Some(format!("{login} ({name})")),
         _ => Some(login.to_owned()),
@@ -664,7 +672,7 @@ pub(super) fn suggested(node: &Value) -> Vec<Person> {
         let reviewer = &suggested["reviewer"];
         Some(Person {
             id: requested_by(reviewer)?,
-            login: reviewer["login"].as_str()?.to_owned(),
+            login: shown(reviewer["login"].as_str()?).to_owned(),
         })
     });
     people.collect()

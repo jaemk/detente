@@ -1591,7 +1591,7 @@ impl DiffView {
             .small()
             .label("Comment")
             .loading(self.pending("post-comment"))
-            .disabled(sending)
+            .disabled(sending || self.comment_text(cx).trim().is_empty())
             .on_click(cx.listener(|this, _, window, cx| {
                 let result = this.post_comment(window, cx);
                 this.pressed("post-comment", result, cx);
@@ -1650,10 +1650,11 @@ impl DiffView {
                         .child(
                             h_flex()
                                 .flex_wrap()
+                                .justify_end()
                                 .gap_2()
                                 .items_center()
-                                .child(post)
                                 .children(ending)
+                                .child(post)
                                 .child(crate::chrome::send_hint(cx)),
                         ),
                 )
