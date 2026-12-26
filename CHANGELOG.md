@@ -692,6 +692,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - With a larger `size` under `[font]`, the names of the settings and of their sections, the rows of the file
   tree, and what a command of the palette does were cut or broken in the middle of a word. They grow with it.
 - Find Everywhere cut a line before its match in a narrow pane or with a large font.
+- The text of the focused pane was a little lower than that of the others, and moved as another was focused.
 - Back and Forward go past places in files that are gone since, naming the file. They stopped at the first.
 - Find Everywhere, Replace Everywhere, Go to Symbol, and definitions and references found by name look in
   files not in git yet, but for ignored ones. New files were left out until they were added.
