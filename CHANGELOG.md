@@ -324,6 +324,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Cancel on a pull or fetch ends all that git started for it. The fetch of a pull went on. Once a pull
+  merges or rebases what it fetched, it finishes.
 - The arrows beside a branch checked out from a fork's pull request push to the fork and pull from it, as
   after `gh pr checkout`. The up arrow made a branch `OWNER/BRANCH` in the base repository and said that it
   was pushed. It asks first for a branch an earlier version checked out, and says so where you may not push.

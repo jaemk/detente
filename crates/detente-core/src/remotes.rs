@@ -152,7 +152,10 @@ impl Repo {
         if let Some([remote, spec]) = &from {
             args.extend(["--no-tags", "--", remote, spec]);
         }
-        self.git_transfer(&args)
+        match command {
+            "pull" => self.git_pull(&args),
+            _ => self.git_transfer(&args),
+        }
     }
 
     /// Brings the branch up to its upstream (`git pull`), by a merge or a rebase as git is
@@ -745,6 +748,72 @@ mod tests {
         let said = format!("pulled 1 commit from origin/main into main, {STASH_CONFLICTS}");
         assert_eq!(ours.pull(), Ok(Started::StashConflicts(said)));
         assert_eq!(ours.unmerged().unwrap(), [Path::new("a")]);
+    }
+
+    /// What `work` comes to when it is cancelled once `begun` is there, and how long it took.
+    #[cfg(unix)]
+    fn cancelled<R>(begun: &Path, work: impl FnOnce() -> R) -> (R, std::time::Duration) {
+        let wait = crate::wait::Wait::default();
+        let started = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !begun.exists() && started.elapsed().as_secs() < 30 {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                wait.cancel();
+            });
+            (wait.during(work), started.elapsed())
+        })
+    }
+
+    #[cfg(unix)]
+    fn script(at: &Path, text: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(at, format!("#!/bin/sh\n{text}\n")).unwrap();
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cancelled_pull_ends_its_fetch_but_not_its_merge() {
+        let (dir, ours, theirs) = clones();
+        let d = ours.root();
+        let begun = dir.path().join("begun");
+        // A remote that never answers.
+        let ssh = dir.path().join("ssh");
+        let write = format!("echo $$ > '{0}.pid'; mv '{0}.pid' '{0}'", begun.display());
+        script(&ssh, &format!("{write}; exec sleep 60"));
+        git(d, &["config", "core.sshCommand", ssh.to_str().unwrap()]);
+        git(d, &["config", "url.git@none:o/n.insteadOf", "nowhere"]);
+        let url = git(d, &["config", "remote.origin.url"]);
+        git(d, &["config", "remote.origin.url", "nowhere"]);
+        let (pulled, took) = cancelled(&begun, || ours.pull());
+        assert_eq!(pulled, Err("could not pull: cancelled".into()));
+        assert!(took.as_secs() < 30);
+        let pid = std::fs::read_to_string(&begun).unwrap();
+        let pid = rustix::process::Pid::from_raw(pid.trim().parse().unwrap()).unwrap();
+        let gone = || rustix::process::test_kill_process(pid).is_err();
+        let ended = std::time::Instant::now();
+        while !gone() && ended.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(gone(), "ssh went on");
+
+        // Once it merges it goes through.
+        git(d, &["config", "remote.origin.url", &url]);
+        git(d, &["config", "pull.rebase", "false"]);
+        std::fs::remove_file(&begun).unwrap();
+        commit(&theirs, "b", "theirs\n");
+        git(&theirs, &["push", "-q"]);
+        commit(d, "c", "mine\n");
+        let hook = d.join(".git/hooks/pre-merge-commit");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        script(&hook, &format!("{write}; sleep 1"));
+        let (pulled, _) = cancelled(&begun, || ours.pull());
+        let said = "pulled 1 commit from origin/main into main";
+        assert_eq!(pulled, Ok(Started::Done(said.into())));
+        assert_eq!(git(d, &["status", "--porcelain"]), "");
+        assert!(!d.join(".git/detente/pull-steps").exists());
     }
 
     #[test]

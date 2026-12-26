@@ -84,7 +84,9 @@ force-with-lease. Progress shows while running.
 Built (`detente_core::remotes`, `crates/detente-gui/src/remotes.rs`): Fetch, Pull, Push, and Push
 with Force in the Git menu act on the branch of the repository the file tree lists, that of the view in
 front (also of conflicts and of an issue) or the last one's when it is of none. They run one at a time, off the UI thread,
-with git's progress and a Cancel in the activity indicator (WORKSP-15). What each did shows in
+with git's progress and a Cancel in the activity indicator (WORKSP-15), which ends what git started too (a
+pull's `git fetch`, `ssh`, a hook). A pull that merges or rebases what it fetched is left to finish then
+(`Repo::git_pull`). What each did shows in
 the notice bar, a failure until it is dismissed. In the file tree's header, the count of commits the branch is ahead of its
 upstream is a button that pushes, and the count behind one that pulls. An up arrow without a count
 is for a branch with no upstream, or whose upstream is gone (git shows that once a fetch prunes it),
