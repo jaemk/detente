@@ -1113,7 +1113,9 @@ directories a path needs and refusing one something is at, a change of case asid
 lists the files again with its cursor on what was made and the directories open that were; a new
 directory is listed while it is empty, though git knows no file in it, until the tree shows
 another repository. A new file or copy opens, code views of a file moved show it at its new path
-with their cursor kept, and those of one trashed close. A file with unsaved edits in a code view
+with their cursor kept, and those of one trashed close. What every view of the work tree keeps of the file
+goes along: the places to go back to, vim's marks and changes, and the results last listed
+(`code::follow_paths`). A file with unsaved edits in a code view
 is neither moved nor trashed. Nothing is staged, so a tracked file moved is listed as deleted
 where it was. The trash is `NSFileManager`'s on macOS, else that of the freedesktop.org Trash
 specification: the user's, or on another file system the one at its top directory

@@ -569,6 +569,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   files not in git yet, but for ignored ones. New files were left out until they were added.
 - Back and Forward show the text scrolled as it was. A definition, a reference, or a line found that is not
   in view lands a third down it, not near its bottom edge, and one in view is gone to without scrolling.
+- Back and Forward go to the lines you were on, wherever edits have moved them since, and so do vim's
+  `ctrl-o`, `''`, `g;`, and `gi`. `gv` and `'<,'>` take the lines last selected after an edit, too. They
+  kept to the old places in the text.
+- A file renamed or moved in the file tree is found by Back and Forward in every tab that showed it before,
+  and vim's marks and `u` go along. Only a tab that was showing it followed, and `u` had nothing to undo.
 - A language server that hangs, or is slow to read, does not hold up the window while a file is typed in,
   shown, or closed. One that does not shut down when asked is killed.
 - Definitions, references, and symbols found by searching for the name say so, and why: no language server, one

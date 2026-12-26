@@ -337,6 +337,19 @@ pub(crate) fn save_work_tree(root: &Path, window: &mut Window, cx: &mut App) -> 
     saved
 }
 
+/// Has what is kept of the files at or in `from` of the work tree at `root`, moved to `to`, go with
+/// them: the places the views of every window go back to, their marks and changes, and the
+/// results last listed.
+pub(crate) fn follow_paths(root: &Path, from: &Path, to: &Path, cx: &mut App) {
+    results::follow_paths(root, from, to, cx);
+    let views = (cx.try_global::<Views>()).map_or_else(Vec::new, |views| views.0.clone());
+    for view in views.iter().filter_map(WeakEntity::upgrade) {
+        if view.read(cx).rev.is_none() && view.read(cx).repo.root() == root {
+            view.update(cx, |view, cx| view.follow_paths(from, to, cx));
+        }
+    }
+}
+
 /// What the status says of a file deleted on disk.
 const DELETED: &str = "deleted on disk; saving writes it again";
 
@@ -811,6 +824,7 @@ impl CodeView {
             if !matches!(event, InputEvent::Change) {
                 return;
             }
+            this.follow_lines(cx);
             if this.texts_put > 0 {
                 this.texts_put -= 1;
                 return;
@@ -2689,6 +2703,7 @@ impl CodeView {
                     let wrap = crate::settings::settings(cx).wrap_lines && wraps(&shown);
                     let was = self.wrapped;
                     self.wrapped = wrap;
+                    self.follow_lines(cx);
                     self.vim_settle(cx);
                     self.indent_as(&to.path, &shown, cx);
                     self.editor.update(cx, |state, cx| {
@@ -2717,7 +2732,7 @@ impl CodeView {
                             self.leave_in_server(root, &was, cx);
                         }
                     }
-                    self.vim_shown(was, &to.path);
+                    self.vim_shown(was, &to.path, cx);
                     self.lsp_synced = false;
                     self.diagnostics_shown = None;
                     self.decorations.problems.set(Vec::new(), cx);

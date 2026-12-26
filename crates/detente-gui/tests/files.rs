@@ -257,6 +257,95 @@ fn a_renamed_file_is_followed_by_its_view(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn what_is_kept_of_a_renamed_file_goes_with_it(cx: &mut TestAppContext) {
+    let mut s = shown(cx, true);
+    let view = s.vcx.update(|_, cx| s.ws.read(cx).view(1).unwrap().clone());
+    let show = |s: &mut Shown, path: &str, line| {
+        let to = detente_core::navigate::Location {
+            path: path.into(),
+            line,
+            column: 0,
+        };
+        s.vcx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.navigate(to, window, cx);
+                let editor = gpui::Focusable::focus_handle(&view.editor, cx);
+                window.focus(&editor, cx);
+            })
+        });
+        s.vcx.run_until_parked();
+    };
+    let shows = |s: &mut Shown| {
+        s.vcx.run_until_parked();
+        s.vcx.update(|_, cx| {
+            let view = view.read(cx);
+            let editor = view.editor.read(cx);
+            let path = view.location.path.display().to_string();
+            (
+                path,
+                editor.cursor_position().line,
+                editor.value().to_string(),
+            )
+        })
+    };
+    let rename = |s: &mut Shown, from: &str, to: &str| {
+        s.on(from);
+        s.vcx.dispatch_action(detente_gui::RenameFile);
+        s.answer(to);
+        assert_eq!(s.notice(), format!("moved {from} to {to}"));
+    };
+    let (edited, original) = ("one\nwo\n".to_owned(), "one\ntwo\n".to_owned());
+
+    // One navigated away from: a mark in it, its last change, and the way back to it.
+    show(&mut s, "a.rs", 1);
+    s.vcx.simulate_keystrokes("m a m shift-a x secondary-s");
+    show(&mut s, "README.md", 0);
+    rename(&mut s, "a.rs", "src/b.rs");
+    show(&mut s, "README.md", 0);
+    s.vcx.simulate_keystrokes("ctrl-o ctrl-o");
+    assert_eq!(shows(&mut s), ("src/b.rs".into(), 1, edited.clone()));
+    s.vcx.simulate_keystrokes("g g ' a");
+    assert_eq!(shows(&mut s).1, 1);
+    s.vcx.simulate_keystrokes("u");
+    assert_eq!(shows(&mut s).2, original);
+    s.vcx.simulate_keystrokes("ctrl-r");
+    assert_eq!(shows(&mut s).2, edited);
+
+    // The one shown, with a directory.
+    rename(&mut s, "src", "lib");
+    show(&mut s, "lib/b.rs", 0);
+    s.vcx.simulate_keystrokes("u");
+    assert_eq!(shows(&mut s), ("lib/b.rs".into(), 1, original));
+    s.vcx.simulate_keystrokes("ctrl-r secondary-s");
+    show(&mut s, "README.md", 0);
+    s.vcx.simulate_keystrokes("' shift-a");
+    assert_eq!(shows(&mut s), ("lib/b.rs".into(), 1, edited));
+}
+
+#[gpui::test]
+fn the_places_last_listed_go_with_a_renamed_file(cx: &mut TestAppContext) {
+    let mut s = shown(cx, false);
+    let view = s.vcx.update(|_, cx| s.ws.read(cx).view(1).unwrap().clone());
+    s.vcx.simulate_keystrokes("secondary-shift-f");
+    s.vcx.simulate_input("two");
+    let pause = std::time::Duration::from_millis(300);
+    s.vcx.executor().advance_clock(pause);
+    s.vcx.run_until_parked();
+    view.update_in(s.vcx, |view, window, cx| {
+        assert_eq!((view.name_matches, view.choices.len()), (0, 1));
+        view.pick(0, window, cx);
+    });
+    s.on("a.rs");
+    s.vcx.dispatch_action(detente_gui::RenameFile);
+    s.answer("b.rs");
+    view.update_in(s.vcx, |view, window, cx| {
+        assert!(view.step_result(true, window, cx));
+        assert_eq!(view.status, "1 of 1 lines with two");
+        assert_eq!(view.location.path, Path::new("b.rs"));
+    });
+}
+
+#[gpui::test]
 fn a_file_is_duplicated_and_trashed_once_confirmed(cx: &mut TestAppContext) {
     let mut s = shown(cx, false);
     // Without the tree's keys, the shown file is meant.
