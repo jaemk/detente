@@ -87,7 +87,8 @@ counts as showing its view, and one on a tab there as showing that tab alone. Sh
 the views gone back from. Back and forward go past places whose file can not be read any more, which
 leave the history, and the status names the file (`CodeView::step_history`). A place in the history
 keeps how far the text was scrolled, by the cursor's row, or the first one in view when the cursor is
-not, so going back shows it as it was. The places kept in a file follow its lines when it is edited or
+not, so going back shows it as it was. A file chosen by its name, in the file tree or the finder, is shown
+where it was last (`CodeView::open_file`). The places kept in a file follow its lines when it is edited or
 read again (`CodeView::follow_lines`, `detente_core::line_shift`): those of the history, the results last
 listed (NAVIGA-2), and in vim mode the marks, the changes, where insert mode was left, and the last
 selection. Of a line deleted, the one in its place is gone to; a mark goes with it. Any other jump scrolls only when its line, or the last of the lines an

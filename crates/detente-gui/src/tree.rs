@@ -979,6 +979,18 @@ impl Workspace {
                                 this.show_text(repo, rev, at, text, pane, window, cx)
                                     .map(|_| ())
                             }
+                            // One that is open stays where it was left.
+                            None if pane.is_none()
+                                && this.show_open_file(
+                                    &repo,
+                                    rev.as_deref(),
+                                    &path,
+                                    window,
+                                    cx,
+                                ) =>
+                            {
+                                Ok(())
+                            }
                             None => this
                                 .open_text(repo, rev, path, text, None, pane, window, cx)
                                 .map(|_| ()),
