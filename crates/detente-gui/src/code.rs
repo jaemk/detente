@@ -1461,8 +1461,8 @@ impl CodeView {
     fn symbols_run(&mut self, query: String, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let (repo, rev) = (self.repo.clone(), self.rev.clone());
         let root = self.server_root(cx);
-        let clients = (root.as_deref().zip(crate::lsp::servers(cx)))
-            .map(|(root, servers)| servers.clients(root))
+        let readers = (root.as_deref().zip(crate::lsp::servers(cx)))
+            .map(|(root, servers)| servers.readers(root))
             .unwrap_or_default();
         let shown = crate::lsp::reading(root.as_deref(), &self.shown.borrow(), cx);
         let none = shown.err().unwrap_or(ByName::NoServer);
@@ -1478,11 +1478,8 @@ impl CodeView {
             let found = cx
                 .background_executor()
                 .spawn(async move {
-                    match crate::lsp::symbols(&clients, none, &asked, FIND_LIMIT) {
-                        Ok(found) => Ok((None, found)),
-                        Err(why) => (repo.symbols(rev.as_deref(), &asked, FIND_LIMIT))
-                            .map(|found| (Some(why), found)),
-                    }
+                    let rev = rev.as_deref();
+                    crate::lsp::symbols(&repo, rev, &readers, none, &asked, FIND_LIMIT)
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -1492,9 +1489,8 @@ impl CodeView {
                 this.searching = None;
                 let pick = std::mem::take(&mut this.pick_found);
                 match found {
-                    Ok((by_name, found)) => {
-                        let by = by_name.map_or(" from the language server", ByName::said);
-                        this.choices_title = format!("Symbols: {}{by}", found.len());
+                    Ok((found, said)) => {
+                        this.choices_title = format!("Symbols: {said}");
                         this.found_query = query.clone();
                         this.found_word = false;
                         this.list_symbols(found, cx);

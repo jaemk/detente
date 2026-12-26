@@ -152,7 +152,7 @@ fn folded(text: &str, query: &str) -> String {
 
 /// The declarations `found` for `query`, best first: exact names, then those starting with it, then
 /// those holding it, then the rest, shorter names first in each. Cut to `limit`.
-pub(crate) fn ranked(found: Vec<Declared>, query: &str, limit: usize) -> Vec<Declared> {
+pub fn ranked(found: Vec<Declared>, query: &str, limit: usize) -> Vec<Declared> {
     let rank = |declared: &Declared| {
         let name = folded(&declared.name, query);
         let last = folded(last_name(&declared.name), query);
@@ -538,6 +538,17 @@ impl Repo {
         query: &str,
         limit: usize,
     ) -> Result<Vec<Declared>, Error> {
+        self.symbols_within(rev, query, &Within::default(), limit)
+    }
+
+    /// [`Repo::symbols`] in the files of `within`.
+    pub fn symbols_within(
+        &self,
+        rev: Option<&str>,
+        query: &str,
+        within: &Within,
+        limit: usize,
+    ) -> Result<Vec<Declared>, Error> {
         let query = query.trim();
         if query.is_empty() || !query.chars().all(is_word) {
             return Ok(Vec::new());
@@ -549,7 +560,7 @@ impl Repo {
         args.extend(["-e", query]);
         // The declarations read from the lines found, by file, until the file is parsed.
         let mut files: Vec<(PathBuf, Vec<Symbol>)> = Vec::new();
-        self.grep_lines(rev, &args, &Within::default(), |path, line, text| {
+        self.grep_lines(rev, &args, within, |path, line, text| {
             if (files.last()).is_none_or(|(last, _)| last.as_os_str() != path) {
                 files.push((path.into(), Vec::new()));
             }
@@ -1015,6 +1026,13 @@ mod tests {
             "an uppercase letter matches case"
         );
         assert_eq!(repo.symbols(None, "a b", 10).unwrap(), vec![], "not a name");
+        let within = |typed| (repo.symbols_within(None, "spin", &Within::read(typed), 10)).unwrap();
+        assert!(
+            within("*.rs")
+                .iter()
+                .all(|d| d.at.path.extension().unwrap() == "rs")
+        );
+        assert!(!within("*.rs").is_empty() && within("*.none").is_empty());
 
         std::fs::write(d.join("app.py"), "def spin_more():\n    pass\n").unwrap();
         assert_eq!(

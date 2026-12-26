@@ -2,6 +2,7 @@ use std::sync::atomic::AtomicUsize;
 
 use super::fake::Received;
 use super::*;
+use crate::navigate;
 
 /// A client of a fake server: see [`fake::client`].
 fn fake(
@@ -302,8 +303,10 @@ fn servers_are_asked_for_symbols_at_once_and_exact_names_come_first() {
         server(&["start", "tar", "archive.Tar"]),
     ];
     let named = |limit| -> Vec<String> {
-        let found = workspace_symbols(&clients, "tar", limit, WAIT / 2).unwrap();
-        found.into_iter().map(|d| d.name).collect()
+        let answers = workspace_symbols(&clients, "tar", WAIT / 2).into_iter();
+        let found = answers.flat_map(Result::unwrap).collect();
+        let found = navigate::ranked(found, "tar", limit).into_iter();
+        found.map(|d| d.name).collect()
     };
     let all = [
         "tar",
@@ -317,15 +320,14 @@ fn servers_are_asked_for_symbols_at_once_and_exact_names_come_first() {
     assert_eq!(named(10), all);
     assert_eq!(named(2), all[..2], "cut");
 
-    assert!(workspace_symbols(&[], "tar", 10, WAIT).is_none());
     for client in &clients {
         client.notify("exit", Value::Null).unwrap();
         while !client.stopped() {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
-    let found = workspace_symbols(&clients, "tar", 10, WAIT);
-    assert!(found.is_none(), "none answered");
+    let found = workspace_symbols(&clients, "tar", WAIT);
+    assert!(found.iter().all(Result::is_err), "none answered");
 }
 
 #[test]
@@ -924,6 +926,15 @@ fn servers_start_once_from_the_settings_and_remember_failures() {
     assert!(Arc::ptr_eq(&ts, &js));
     assert_eq!(servers.clients(&root).len(), 2, "rust's and typescript's");
     assert!(servers.clients(Path::new("/elsewhere")).is_empty());
+    let read = |root: &Path| -> Vec<Vec<&str>> {
+        let readers = servers.readers(root).into_iter();
+        readers
+            .map(|reader| reader.languages.iter().map(|l| l.name).collect())
+            .collect()
+    };
+    let languages = [vec!["rust"], vec!["typescript", "javascript"]];
+    assert_eq!(read(&root), languages);
+    assert!(read(Path::new("/elsewhere")).is_empty());
 
     // Settings name other commands, or none.
     let mut settings = settings::Lsp::default();

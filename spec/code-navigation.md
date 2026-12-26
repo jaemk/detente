@@ -185,8 +185,10 @@ Secondary-t (`GoToSymbol`, and Go > Go to Symbol...) opens the picker on the rep
 declarations, starting with the selected text or the word at the cursor. In the work tree it
 asks the running language servers at the same time (`workspace/symbol`, `lsp::workspace_symbols`),
 keeping those in the work tree. rust-analyzer is told to answer with every kind of symbol (its own default
-leaves functions out when a type matches), under the user's own settings (`lsp::with_defaults`). With
-none running or none found, and in other revisions, it takes `Repo::symbols`: the files
+leaves functions out when a type matches), under the user's own settings (`lsp::with_defaults`). In the
+languages of a server that is starting, still indexing, or finds none, did not answer, or stopped, it takes
+`Repo::symbols` beside what the others found, and says so in the title; with none running or none found,
+and in other revisions, in every file. Those are the files
 `git grep` finds holding the text, and the declarations of NAVIGA-6's outline whose name holds it.
 Exact names come first, then those starting with it, then the rest, shorter names first; at most 500.
 Each is a row in that order: its kind and name, with its file and line at the right

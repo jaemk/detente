@@ -248,6 +248,76 @@ fn go_to_symbol_asks_the_server_then_searches_names(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn go_to_symbol_searches_names_in_languages_whose_server_is_not_ready(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    std::fs::write(dir.path().join("a.py"), "def helper():\n    pass\n").unwrap();
+    std::fs::write(dir.path().join("b.py"), "def helper_two():\n    pass\n").unwrap();
+    let knows = Arc::new(AtomicBool::new(true));
+    let known = knows.clone();
+    let start = move |command: &[String], root: &Path, _: &Value| {
+        let (dir, rust) = (root.to_owned(), command[0] == "rust-analyzer");
+        let known = known.clone();
+        let (client, _) = fake::client(root, "utf-16", move |method, _| {
+            let progress = |value: Value| {
+                let params = json!({"token": 1, "value": value});
+                json!({"method": "$/progress", "params": params})
+            };
+            let helper = |file: &str, column| {
+                let at = place(&dir.join(file), 0, column);
+                json!([{"name": "helper", "kind": 12, "location": at}])
+            };
+            Some(match method {
+                "workspace/symbol" if rust => helper("lib.rs", 7),
+                // Not yet the one in b.py.
+                "workspace/symbol" if known.load(Ordering::SeqCst) => helper("a.py", 4),
+                "a/index" => progress(json!({"kind": "begin", "title": "Indexing"})),
+                "a/indexed" => progress(json!({"kind": "end"})),
+                _ => Value::Null,
+            })
+        })?;
+        Ok(client)
+    };
+    let servers = Arc::new(Servers::with_starter(Lsp::default(), Box::new(start)));
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let python = servers.get(&root, Path::new("a.py")).unwrap().unwrap();
+    cx.dispatch_action(GoToSymbol);
+    let asked = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("end");
+        cx.simulate_input("s");
+        cx.simulate_keystrokes("backspace");
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| (v.choices_title.clone(), v.choices.clone()))
+    };
+    let (a, b, lib) = (at("a.py", 0, 4), at("b.py", 0, 4), at("lib.rs", 0, 7));
+
+    python.notify("a/index", Value::Null).unwrap();
+    wait_until("it is indexing", || python.indexing().is_some());
+    let (title, found) = asked(cx);
+    assert_eq!(
+        title,
+        "Symbols: 2 from the language server, 1 by name (python's is still indexing)"
+    );
+    assert_eq!(found, [a.clone(), lib.clone(), b.clone()], "each once");
+
+    python.notify("a/indexed", Value::Null).unwrap();
+    wait_until("it is done", || python.indexing().is_none());
+    let (title, found) = asked(cx);
+    assert_eq!(title, "Symbols: 2 from the language server");
+    assert_eq!(found, [a.clone(), lib.clone()]);
+
+    knows.store(false, Ordering::SeqCst);
+    let (title, found) = asked(cx);
+    assert_eq!(
+        title,
+        "Symbols: 1 from the language server, 2 by name (python's found none)"
+    );
+    assert_eq!(found, [a, lib, b]);
+}
+
 /// A protocol text edit replacing `line`'s characters `from` to `to` with `text`.
 fn text_edit(line: u32, from: u32, to: u32, text: &str) -> Value {
     json!({"range": {"start": {"line": line, "character": from},
