@@ -1855,6 +1855,11 @@ pub fn paste(
     }
 }
 
+/// The regular expression of `word` as a whole word, as written.
+pub fn whole_word(word: &str) -> String {
+    format!(r"\b{}\b", regex::escape(word))
+}
+
 /// What a search looks for: `pattern` as a regular expression (the `regex` crate's syntax,
 /// where `^` and `$` match at each line's start and end), or with `word`, the text as written
 /// as a whole word, as `*` and `#` search. Case counts. An empty pattern finds nothing; one
@@ -1864,7 +1869,7 @@ pub fn search_pattern(pattern: &str, word: bool) -> Result<Option<regex::Regex>,
         return Ok(None);
     }
     let pattern = match word {
-        true => format!(r"\b{}\b", regex::escape(pattern)),
+        true => whole_word(pattern),
         false => pattern.to_owned(),
     };
     // `$` matches before a `\r\n` too, and `.` does not match its `\r`.

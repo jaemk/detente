@@ -150,7 +150,7 @@ While the view itself has the focus (not its filter or a comment box): `j k` mov
 
 `PATH` is from the repository's root, or from the shown file's directory when only that has it.
 
-`d`, `m`, `t`, `sort`, `g`, and `v` take the lines before them as `s` does (`2,5sort`). `:` in a visual mode starts with `'<,'>`. Patterns use [`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), as searches do; an empty pattern is the last search's. In the replacement `&` is the match, `\1` to `\9` its groups, and `\n` a line break. Flags: `g` replaces every match in a line, `i` ignores case. Any punctuation works in place of `/` (`s#a/b#c#`). In normal mode `&` repeats the last `:s` on the cursor's line without its flags, and `g&` on every line with them.
+`d`, `m`, `t`, `sort`, `g`, and `v` take the lines before them as `s` does (`2,5sort`). `:` in a visual mode starts with `'<,'>`. Patterns use [`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), as searches do; an empty pattern is the last search's (after `*`, the whole word). In the replacement `&` is the match, `\1` to `\9` its groups, and `\n` a line break. Flags: `g` replaces every match in a line, `i` ignores case. Any punctuation works in place of `/` (`s#a/b#c#`). In normal mode `&` repeats the last `:s` on the cursor's line without its flags, and `g&` on every line with them.
 
 ## Rebinding
 

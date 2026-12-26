@@ -3306,7 +3306,11 @@ impl CodeView {
     /// is the last search then, for `n`, in the direction that went.
     fn vim_ex_pattern(&mut self, typed: &str) -> Option<String> {
         if typed.is_empty() {
-            return self.vim.search.as_ref().map(|last| last.pattern.clone());
+            let last = self.vim.search.as_ref()?;
+            return Some(match last.word {
+                true => vim::whole_word(&last.pattern),
+                false => last.pattern.clone(),
+            });
         }
         let forward = self.vim.search.as_ref().is_none_or(|last| last.forward);
         self.vim.search = Some(Search {

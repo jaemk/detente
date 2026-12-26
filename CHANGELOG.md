@@ -574,6 +574,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   kept to the old places in the text.
 - A file renamed or moved in the file tree is found by Back and Forward in every tab that showed it before,
   and vim's marks and `u` go along. Only a tab that was showing it followed, and `u` had nothing to undo.
+- After vim's `*` or `#`, `:%s//new/g` and `:g//d` take the word whole. They changed words that only have it
+  in them too, as did `&` and `g&`.
 - A language server that hangs, or is slow to read, does not hold up the window while a file is typed in,
   shown, or closed. One that does not shut down when asked is killed.
 - Definitions, references, and symbols found by searching for the name say so, and why: no language server, one

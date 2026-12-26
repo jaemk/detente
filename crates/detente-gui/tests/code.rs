@@ -4123,6 +4123,47 @@ fn vim_change_list_insert_again_and_repeated_substitutes(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn vim_an_empty_pattern_after_a_search_for_a_word_is_the_word_whole(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "foo a foobar\nfoo\nfoobar\nfoobar foo\n";
+    std::fs::write(dir.path().join("w.txt"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("w.txt", 0, 0));
+    vim(cx);
+    let run = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        text(&view, cx)
+    };
+    let ex = |command: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(":");
+        cx.simulate_input(command);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        text(&view, cx)
+    };
+    run("*", cx);
+    assert_eq!(cursor(&view, cx), (1, 0));
+    assert_eq!(ex("s//x/", cx), "foo a foobar\nx\nfoobar\nfoobar foo\n");
+    // `&` and `g&` repeat it so.
+    let once = "foo a foobar\nx\nfoobar\nfoobar x\n";
+    assert_eq!(run("j j &", cx), once);
+    assert_eq!(run("g &", cx), "x a foobar\nx\nfoobar\nfoobar x\n");
+    assert_eq!(run("u u u", cx), source);
+    run("g g 0 *", cx);
+    assert_eq!(
+        ex("%s//new/g", cx),
+        "new a foobar\nnew\nfoobar\nfoobar new\n"
+    );
+    assert_eq!(run("u", cx), source);
+    run("g g 0 *", cx);
+    assert_eq!(ex("g//d", cx), "foobar\n");
+    // `g*` looks for the text inside words too.
+    assert_eq!(run("u", cx), source);
+    run("g g 0 g *", cx);
+    assert_eq!(ex("%s//x/", cx), "x a foobar\nx\nxbar\nxbar foo\n");
+}
+
+#[gpui::test]
 fn vim_replace_mode_types_over_characters(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     std::fs::write(dir.path().join("r.txt"), "abcd\nxy\n").unwrap();

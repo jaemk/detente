@@ -929,7 +929,8 @@ is a regular expression (the `regex` crate's syntax, `^` and `$` at each line's 
 `vim::search_pattern`), and one that is not says why in the status line. Case counts; searches
 go around the file's ends and are jumps. After a search its matches are filled in the file,
 around the rows in view in a large one; they follow edits and the next search, and `:noh` hides
-them until then or `n` (`crates/detente-gui/tests/code.rs`). `:s`'s pattern is the last search.
+them until then or `n` (`crates/detente-gui/tests/code.rs`). `:s`'s pattern is the last search, and an
+empty one takes the last search's, after `*` and `#` the word as a whole one.
 While a search is typed (`CodeView::vim_search_typed`) its matches are filled, the one it would go
 to more, and the view scrolls to that one; the cursor stays, and leaving the box, or a search with
 no match, scrolls back. Beside the box is which match it is of how many (`vim::match_place`),
