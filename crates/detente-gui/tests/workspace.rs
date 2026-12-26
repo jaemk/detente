@@ -1404,6 +1404,90 @@ fn messages_to_the_agent_carry_the_selection_until_read(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn the_message_panel_says_whether_an_agent_waits_for_messages(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let at = Target::Window(1);
+    run_for(Some("a"), cx, Target::New, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let ws = w.workspace.clone();
+    let claimed = Request {
+        id: 1,
+        target: at,
+        session: Some("a".into()),
+        named: false,
+        command: Command::GetVisible,
+    };
+    cx.update(|cx| instance::execute_on(1, claimed, cx))
+        .unwrap();
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let reader =
+        |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.reader(cx)));
+    let write = |vcx: &mut VisualTestContext, text: &str| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.compose_message(window, cx)));
+        vcx.simulate_input(text);
+    };
+    let send = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.send_message(window, cx)))
+            .unwrap()
+    };
+    // As `detente wait message` asks, and again once a wait ends.
+    let wait = |vcx: &mut VisualTestContext| {
+        let request = Request {
+            id: 1,
+            target: at,
+            session: None,
+            named: false,
+            command: Command::Await {
+                check: Box::new(Command::CountMessages),
+                timeout_ms: 30_000,
+            },
+        };
+        let waiting =
+            vcx.update(|_, cx| cx.spawn(async move |cx| instance::run(None, request, cx).await));
+        vcx.run_until_parked();
+        waiting
+    };
+    let pass = |vcx: &mut VisualTestContext, seconds| {
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_secs(seconds));
+        vcx.run_until_parked();
+    };
+
+    assert_eq!(reader(vcx), None, "the panel says when the agent looks");
+    write(vcx, "why?");
+    assert!(
+        reader(vcx)
+            .unwrap()
+            .starts_with("The agent is not waiting for messages.")
+    );
+
+    // It waits, without a break between one wait and the next, until told of a message.
+    let waits = Some("An agent is waiting for what you send here.".to_owned());
+    let first = wait(vcx);
+    assert_eq!(reader(vcx), waits);
+    pass(vcx, 31);
+    assert!(first.is_ready());
+    let second = wait(vcx);
+    pass(vcx, 3);
+    assert_eq!(reader(vcx), waits);
+    send(vcx);
+    pass(vcx, 1);
+    assert!(second.is_ready());
+    let told = Some("The agent was told that you sent something.".to_owned());
+    assert_eq!(reader(vcx), told);
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.take_messages(cx)));
+    pass(vcx, 3);
+    write(vcx, "and this?");
+    assert!(
+        reader(vcx)
+            .unwrap()
+            .starts_with("The agent is not waiting for messages.")
+    );
+}
+
+#[gpui::test]
 fn messages_from_a_window_of_no_agent_go_to_the_only_one_connected(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
@@ -1475,7 +1559,10 @@ fn messages_from_a_window_of_no_agent_go_to_the_only_one_connected(cx: &mut Test
 
     // An agent with a window of its own hears of it, reads it, and takes no hold of the window.
     on(vcx, 1, Target::New, open(d, "b.rs", None, None)).unwrap();
-    assert_eq!(reader(vcx), "The agent of \"s1\" reads what you send here.");
+    assert_eq!(
+        reader(vcx),
+        "The agent of \"s1\" reads what you send here when it next looks."
+    );
     assert_eq!(count(vcx, 2), (2, 1));
     assert_eq!(notes(vcx, 1, Target::Window(2)), Ok(vec!["first".into()]));
     assert_eq!(count(vcx, 2), (2, 0));
