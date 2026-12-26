@@ -57,6 +57,11 @@ pub enum Step {
     Abort,
 }
 
+/// A step of the operation ran: the work tree may have other files, and another commit checked out.
+pub struct Stepped;
+
+impl gpui::EventEmitter<Stepped> for ConflictView {}
+
 /// The file list's edge, being dragged to resize it.
 #[derive(Clone)]
 struct DraggedList;
@@ -1052,7 +1057,7 @@ impl ConflictView {
         }
     }
 
-    /// The question under the toolbar: "Confirm: `what`" and Not yet.
+    /// The question under the toolbar, as the status asks it: "Confirm: `what`" and Not yet.
     fn question(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
         let (id, what, action) = self.asked()?;
         let border = cx.theme().border;
@@ -1063,6 +1068,7 @@ impl ConflictView {
                 .py_1()
                 .border_b_1()
                 .border_color(border)
+                .child(div().min_w_0().px_1().child(self.status.clone()))
                 .child(
                     Button::new(id)
                         .danger()
@@ -1324,6 +1330,7 @@ impl ConflictView {
             let (done, now) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.stepped(op, step, done, now);
+                cx.emit(Stepped);
                 cx.notify();
             });
         })
@@ -1815,8 +1822,10 @@ impl ConflictView {
                         .ghost()
                         .xsmall()
                         .label(label)
+                        .debug_selector(move || format!("{id}-{i}"))
                         .tooltip(tip)
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
                             let _ = this.keep_side(i, side);
                             cx.notify();
                         }))
@@ -1824,6 +1833,9 @@ impl ConflictView {
                 row(("other", i).into(), path, IconName::TriangleAlert)
                     .debug_selector(move || format!("conflict-other-{i}"))
                     .text_color(muted)
+                    .cursor_pointer()
+                    .hover(|d| d.bg(hover))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_other(i, cx)))
                     .child(keep(Keep::Ours))
                     .child(keep(Keep::Theirs))
                     .child(
@@ -2552,7 +2564,14 @@ impl Render for ConflictView {
             .children(self.editor_panel(false, cx))
             .children(self.peek_panel(cx))
             .child(div().px_2().py_1().border_t_1().border_color(border).child(
-                crate::chrome::Said::new("conflicts-status", self.status.clone()),
+                // A question is asked under the toolbar.
+                crate::chrome::Said::new(
+                    "conflicts-status",
+                    match self.asked() {
+                        Some(_) => self.summary(),
+                        None => self.status.clone(),
+                    },
+                ),
             ))
     }
 }
