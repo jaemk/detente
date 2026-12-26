@@ -5918,9 +5918,7 @@ impl Render for Workspace {
             }))
             .on_action(
                 cx.listener(|this, from: &crate::QuoteInNewIssue, window, cx| {
-                    if let Err(error) = this.quote_in_new_issue(from, window, cx) {
-                        this.tell(error, cx);
-                    }
+                    this.quote_in_new_issue(from, window, cx)
                 }),
             )
             .when(self.reads_issue(cx), |root| {

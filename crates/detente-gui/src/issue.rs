@@ -194,6 +194,7 @@ impl ShownIssue {
         let issue = self.issue.as_ref()?;
         Some(QuoteInNewIssue {
             root: self.root.clone(),
+            repository: self.repository.clone(),
             author: issue.author.clone(),
             url: issue.url.clone(),
             body: issue.body.clone(),
@@ -1252,7 +1253,7 @@ impl Workspace {
         (shown.issue.iter())
             .flat_map(|issue| &issue.comments)
             .find(|item| comments::LedTo::is(led_to, item))
-            .and_then(|item| comments::quoted(&shown.root, item))
+            .and_then(|item| comments::quoted(&shown.root, shown.repository.as_ref(), item))
             .or_else(|| shown.description())
     }
 
@@ -1998,7 +1999,7 @@ impl Workspace {
                 None => read.into_any_element(),
             };
             let description = card(author, Some("opened"), &issue.created_at, description);
-            let root = &shown.root;
+            let (root, repository) = (&shown.root, shown.repository.as_ref());
             let draw_comment = |i: usize, item: &TimelineItem| {
                 let Event::Comment {
                     id,
@@ -2041,7 +2042,7 @@ impl Workspace {
                 let card = comments::LedTo::mark(led_to, item, card, scroll, cx);
                 // The box a comment is edited in has the keys, also out of view.
                 let editing = open_comments.editing.is_some_and(|(at, _)| at == id);
-                let said = comments::quoted(root, item).filter(|_| !editing);
+                let said = comments::quoted(root, repository, item).filter(|_| !editing);
                 let card = comments::with_menu(card, said)
                     .debug_selector(move || format!("issue-comment-{i}"));
                 Some(match editing || comments::LedTo::is(led_to, item) {

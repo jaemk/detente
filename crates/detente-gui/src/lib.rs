@@ -878,6 +878,8 @@ pub struct CopyText {
 pub struct QuoteInNewIssue {
     /// The work tree the issue is written for.
     pub root: std::path::PathBuf,
+    /// The repository the comment is of, when that is known.
+    pub repository: Option<detente_core::github::Repository>,
     /// Who wrote the comment, their name after the login when they gave one; `None` for a
     /// deleted account.
     pub author: Option<String>,

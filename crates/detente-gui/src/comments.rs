@@ -2,8 +2,8 @@
 //! (REVIEW-4): its reactions, and buttons to react, edit, hide, and delete it.
 
 use detente_core::github::{
-    CommentKind, Event, HIDE_REASONS, Hiding, REACTIONS, Reaction, ReviewComment, TimelineItem,
-    reaction_emoji,
+    CommentKind, Event, HIDE_REASONS, Hiding, REACTIONS, Reaction, Repository, ReviewComment,
+    TimelineItem, reaction_emoji,
 };
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
@@ -296,12 +296,17 @@ pub(crate) fn fill(state: &Entity<TextareaState>, text: String, window: &mut Win
     });
 }
 
-/// The review or comment `item` as an issue for the work tree at `root` quotes it; `None` when it
-/// says nothing, or was not sent yet.
-pub(crate) fn quoted(root: &Path, item: &TimelineItem) -> Option<QuoteInNewIssue> {
+/// The review or comment `item` of `repository` as an issue for the work tree at `root` quotes it;
+/// `None` when it says nothing, or was not sent yet.
+pub(crate) fn quoted(
+    root: &Path,
+    repository: Option<&Repository>,
+    item: &TimelineItem,
+) -> Option<QuoteInNewIssue> {
     let ((_, url), body) = (item.said()?, item.body()?);
     (!url.is_empty()).then(|| QuoteInNewIssue {
         root: root.to_path_buf(),
+        repository: repository.cloned(),
         author: item.actor.clone(),
         url: url.to_owned(),
         body: body.to_owned(),

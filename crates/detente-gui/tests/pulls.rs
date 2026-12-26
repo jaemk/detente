@@ -6746,7 +6746,25 @@ fn a_comment_is_linked_to_and_quoted_in_a_new_issue(cx: &mut TestAppContext) {
     vcx.dispatch_action(detente_gui::NewIssueFromComment);
     vcx.run_until_parked();
     let both = format!("{quoted}\n> why?\n\n_Originally posted by @me in {asked}_\n");
-    assert_eq!(written(vcx), ("Twice".into(), both));
+    assert_eq!(written(vcx), ("Twice".into(), both.clone()));
+
+    // An issue is written for the repository a fork was made from: not one that quotes a comment
+    // of the fork.
+    git(d, &["remote", "add", "origin", "git@github.com:O/N.git"]);
+    git(d, &["remote", "add", "upstream", "git@github.com:up/n.git"]);
+    let quote = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| diff.read(cx).focus_handle(cx).focus(window, cx));
+        vcx.dispatch_action(detente_gui::NewIssueFromComment);
+        vcx.run_until_parked();
+    };
+    quote(vcx);
+    let notice = vcx.update(|_, cx| w.workspace.read(cx).notice.clone());
+    let why = "the comment is of o/n, and an issue written here is for up/n";
+    assert_eq!(notice.as_deref(), Some(why));
+    assert_eq!(written(vcx).1, both);
+    git(d, &["remote", "remove", "upstream"]);
+    quote(vcx);
+    assert_ne!(written(vcx).1, both);
 }
 
 #[gpui::test]
