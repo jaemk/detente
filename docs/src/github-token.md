@@ -2,13 +2,13 @@
 
 Pull request commands (`detente review`, `open_pr`, and the review actions) read and write GitHub with a token, on `github.com` and on the [GitHub Enterprise hosts](#github-enterprise) the settings list. An ssh remote may name a host by a `Host` alias from `~/.ssh/config`, e.g. `git@github-work:OWNER/NAME.git`.
 
-The simplest is to sign in through detente's GitHub App:
+When `gh` is signed in, there is nothing to do: its token is used. Without it, or to use a token that reaches only the repositories you choose, sign in through detente's GitHub App:
 
 ```sh
 detente auth login
 ```
 
-It opens github.com/login/device in the browser with a code to enter there, then keeps the token in the keychain (as [a stored token](#storing-a-personal-access-token) is), where it renews itself: GitHub's tokens of the app last 8 hours, and a refresh token gets the next. The app reads and writes only the repositories it is installed on, so install it on the ones to review: when it is installed nowhere, `login` opens its install page and waits until it is. On a [GitHub Enterprise host](#github-enterprise), `--client-id` names an app there that allows the device flow.
+It opens github.com/login/device in the browser with a code to enter there, then keeps the token in the keychain (as [a stored token](#storing-a-personal-access-token) is), where it renews itself: GitHub's tokens of the app last 8 hours, and a refresh token gets the next. The app reads and writes only the repositories it is installed on, so install it on the ones to review: when it is installed nowhere, `login` opens its install page and waits until it is. From then on it is used in place of `gh`'s; `detente auth logout` goes back. On a [GitHub Enterprise host](#github-enterprise), `--client-id` names an app there that allows the device flow.
 
 The `[github]` table of the [settings file](settings.md) picks where the token comes from:
 
@@ -72,7 +72,7 @@ Requests to GitHub use the proxy `HTTPS_PROXY` or `ALL_PROXY` names, except for 
 
 ```sh
 detente auth set-token     # hidden prompt, or read from standard input
-detente auth clear-token   # remove it from the keychain
+detente auth clear-token   # or logout: remove it from the keychain
 detente auth status        # where it comes from and whose it is; exits 1 when none or refused
 ```
 
@@ -80,7 +80,7 @@ detente auth status        # where it comes from and whose it is; exits 1 when n
 printf '%s\n' "$TOKEN" | detente auth set-token
 ```
 
-The token is kept in the platform's keychain: Keychain Services on macOS, the Credential Manager on Windows, and the Secret Service (GNOME Keyring, KWallet) on Linux. It is under the service `detente` and, as the user, the host's name.
+The token is kept in the platform's keychain: Keychain Services on macOS, and the Secret Service (GNOME Keyring, KWallet) on Linux. It is under the service `detente` and, as the user, the host's name.
 
 Under `auto`, a stored token is used before `gh auth token` and the environment. `set-token` says so when the setting names another source.
 

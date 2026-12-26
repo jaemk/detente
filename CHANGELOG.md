@@ -271,6 +271,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   closes the list. A review request can be taken back, with the x beside who was asked.
 - What a review says as a whole can be edited, reacted to, and hidden, as a comment can.
 - A pull request's checks list those that passed only when asked to, when there are more than 8.
+- `Detente.app` has an ad-hoc signature over the whole bundle, so macOS offers Open Anyway for its first
+  start.
 
 ### Fixed
 

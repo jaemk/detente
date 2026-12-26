@@ -237,7 +237,28 @@ pub fn bundle(binary: &Path, dir: &Path) -> Result<PathBuf> {
         write(&resources.join(name), text.as_bytes())?;
     }
     write_shell_files(&exe, &resources)?;
+    #[cfg(target_os = "macos")]
+    seal(&app)?;
     Ok(app)
+}
+
+/// Signs `app` as a whole, without a certificate: the linker signed the program alone, which
+/// macOS takes for a damaged app once it was downloaded.
+#[cfg(target_os = "macos")]
+fn seal(app: &Path) -> Result<()> {
+    let signed = std::process::Command::new("codesign")
+        .args(["--force", "--sign", "-"])
+        .arg(app)
+        .output()
+        .map_err(|e| context(app, e))?;
+    match signed.status.success() {
+        true => Ok(()),
+        false => Err(format!(
+            "codesign {}: {}",
+            app.display(),
+            String::from_utf8_lossy(&signed.stderr)
+        )),
+    }
 }
 
 /// The completion scripts the bundle carries, by shell, under `Resources/completions`, named as

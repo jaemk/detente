@@ -58,8 +58,9 @@ brew trust jaemk/detente
 brew install detente
 ```
 
-On macOS, `brew install --cask detente` installs `Detente.app` instead. With cargo (Rust 1.100 or
-later): `cargo install --locked detente`. See
+On macOS, `brew install --cask detente` installs `Detente.app` instead, whose first start macOS
+[asks you to allow](https://jaemk.github.io/detente/guide/install.html#homebrew). With cargo (Rust
+1.100 or later): `cargo install --locked detente`. See
 [Install](https://jaemk.github.io/detente/guide/install.html) for the rest.
 
 ## Usage
@@ -69,6 +70,7 @@ detente                     # open the GUI
 detente conflicts FILE...   # list the conflict hunks in files with git conflict markers
 detente resolve             # apply every obvious resolution to the unmerged files
 detente open src/lib.rs:40  # show a file in the running app, starting it if needed
+detente auth login          # sign in to GitHub; not needed when `gh` is signed in
 detente review 12           # show a GitHub pull request in the running app
 detente mcp                 # the MCP server agents drive the window with
 detente agent TOOL ARGS     # the same tools from the shell, for agents without MCP

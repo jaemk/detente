@@ -83,6 +83,18 @@ fn bundle_layout() {
     let text = fs::read_to_string(contents.join("Info.plist")).unwrap();
     assert!(text.starts_with("<?xml"), "{text}");
 
+    // Sealed, or macOS calls a downloaded one damaged.
+    #[cfg(target_os = "macos")]
+    {
+        let checked = std::process::Command::new("codesign")
+            .args(["--verify", "--strict"])
+            .arg(&app)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&checked.stderr);
+        assert!(checked.status.success(), "{said}");
+    }
+
     // A second run replaces the bundle.
     fs::write(contents.join("stale"), b"").unwrap();
     executable(&binary, &fake_detente("new"));
