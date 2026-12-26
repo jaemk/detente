@@ -929,6 +929,58 @@ fn a_file_read_again_leaves_the_reader_where_they_are(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn side_by_side_keeps_the_cursors_line_where_it_is(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let (dir, text) = long_repo();
+    let d = dir.path();
+    // Runs of changed lines, which take half the rows side by side.
+    let lines = text.lines().enumerate().map(|(at, line)| match at + 1 {
+        30..100 | 160..290 => format!("{}\n", line.to_uppercase()),
+        _ => format!("{line}\n"),
+    });
+    std::fs::write(d.join("long.txt"), lines.collect::<String>()).unwrap();
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let frames = |vcx: &mut VisualTestContext| {
+        for _ in 0..3 {
+            vcx.update(|window, cx| window.simulate_next_frame(cx));
+            vcx.run_until_parked();
+        }
+    };
+    let at = within(vcx, "rows-list");
+    let drawn = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let v = view.read(cx);
+            v.selected_rows().start
+        })
+    };
+    for (line, scrolled) in [(33, 0.), (33, -100.), (98, 90.), (163, 0.)] {
+        vcx.update(|window, cx| {
+            view.update(cx, |v, cx| v.scroll_to_line(line, window, cx).unwrap())
+        });
+        frames(vcx);
+        wheel(vcx, at, scrolled);
+        let row = drawn(vcx);
+        let top = |vcx: &mut VisualTestContext| {
+            ["row", "right"].into_iter().find_map(|name| {
+                let bounds = vcx.debug_bounds(format!("{name}-{row}").leak())?;
+                Some(bounds.top())
+            })
+        };
+        let before = top(vcx).expect("in view");
+        for _ in 0..2 {
+            vcx.simulate_keystrokes("alt-s");
+            assert_eq!(top(vcx), Some(before), "line {line} at once");
+            frames(vcx);
+            assert_eq!(top(vcx), Some(before), "line {line}");
+        }
+    }
+}
+
+#[gpui::test]
 fn a_comment_being_written_stays_as_the_file_changes(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let (dir, text) = long_repo();
@@ -2859,7 +2911,7 @@ fn the_gutter_selects_rows_and_comments_on_them(cx: &mut TestAppContext) {
     vcx.update(|window, cx| view.update(cx, |v, cx| v.close_draft(window, cx)));
 
     // Side by side, each side has its own numbers and buttons.
-    vcx.update(|_, cx| view.update(cx, |v, cx| v.toggle_split(cx)));
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.toggle_split(window, cx)));
     vcx.run_until_parked();
     let number = at(vcx, "left-1", 40.);
     vcx.simulate_click(number, none);
@@ -2931,7 +2983,7 @@ fn a_wrapped_line_goes_on_set_in_from_its_indent(cx: &mut TestAppContext) {
         );
         assert_eq!(caret(vcx, at(9., 1.)), Some(second + 1), "{name}");
         assert_eq!(caret(vcx, at(2., 1.)), Some(second), "{name}: beside it");
-        vcx.update(|_, cx| view.update(cx, |v, cx| v.toggle_split(cx)));
+        vcx.update(|window, cx| view.update(cx, |v, cx| v.toggle_split(window, cx)));
         vcx.run_until_parked();
     }
 }
@@ -3000,7 +3052,7 @@ fn a_right_click_is_for_the_selection_or_the_row_under_it(cx: &mut TestAppContex
     );
     assert_eq!(menu(vcx, "row-1", 125.), (1..2, removed));
 
-    vcx.update(|_, cx| view.update(cx, |v, cx| v.toggle_split(cx)));
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.toggle_split(window, cx)));
     vcx.run_until_parked();
     assert_eq!(menu(vcx, "right-2", 80.), (2..3, with));
     // Picked from the menu, the item opens the line in a code view.
@@ -3716,7 +3768,7 @@ fn moved_code_says_where_its_other_end_is_and_goes_there(cx: &mut TestAppContext
     assert_eq!(shown(vcx), was);
 
     // Side by side, and with every file in one scroll, both say so.
-    vcx.update(|_, cx| view.update(cx, |v, cx| v.toggle_split(cx)));
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.toggle_split(window, cx)));
     assert_eq!(shown(vcx).2, [(to, Item::Pair(Some(20), None))]);
     vcx.update(|_, cx| view.update(cx, |v, cx| v.toggle_all_files(cx)));
     vcx.run_until_parked();
