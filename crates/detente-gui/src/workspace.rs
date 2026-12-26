@@ -5,9 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use detente_core::command::{
-    self, Answer, Direction, Layout, Lines, Owner, Shows, Style, ViewInfo,
-};
+use detente_core::command::{self, Direction, Layout, Lines, Owner, Shows, Style, ViewInfo};
 use detente_core::git::Repo;
 use detente_core::github::{PullRequest, Repository, Viewed};
 use detente_core::job_log::JobLog;
@@ -484,6 +482,9 @@ pub struct Workspace {
     pub(crate) question_shown: Option<u64>,
     /// The pending proposal chosen to show over the oldest, while it is pending.
     pub(crate) proposal_shown: Option<u64>,
+    /// What the user wrote of patches the agent cancelled: each stays in the panel until they
+    /// close it.
+    pub(crate) patches_withdrawn: Vec<crate::proposals::Withdrawn>,
     /// The pull requests listed in the side panel (REVIEW-1), while they are.
     pub pull_list: Option<crate::pulls::PullList>,
     /// What is said in the bar over the panes (e.g. why a folder could not be opened).
@@ -684,6 +685,7 @@ impl Workspace {
             removing_message: None,
             question_shown: None,
             proposal_shown: None,
+            patches_withdrawn: Vec::new(),
             pull_list: None,
             notice: None,
             notice_more: None,
@@ -1306,8 +1308,8 @@ impl Workspace {
     }
 
     /// Whether something written for the agent has not reached it: a message being written,
-    /// one not read while a session is there to read it, an edit of a proposed patch, or a
-    /// typed answer.
+    /// one not read while a session is there to read it, an edit of a proposed patch, a typed
+    /// answer, or what was written of something the agent withdrew.
     fn has_unsent_to_agent(&self, cx: &gpui::App) -> bool {
         let typed = |text: &gpui::Entity<gpui::component::input::TextareaState>| {
             !text.read(cx).value().trim().is_empty()
@@ -1315,10 +1317,9 @@ impl Workspace {
         (self.session.is_some() && !self.messages.is_empty())
             || self.composing.as_ref().is_some_and(|c| typed(&c.note))
             || self.proposals.iter().any(|p| p.has_unsaved_edit(cx))
-            || self
-                .questions
-                .iter()
-                .any(|q| q.answer == Answer::Pending && q.text.as_ref().is_some_and(typed))
+            || self.patches_withdrawn.iter().any(|w| w.written(cx))
+            || self.tours.iter().any(|t| t.kept && typed(&t.comment))
+            || (self.questions.iter()).any(|q| q.listed() && q.text.as_ref().is_some_and(typed))
     }
 
     /// Writes what is typed in the settings tab `view`, or in any, which is about to close: the
@@ -2188,8 +2189,11 @@ impl Workspace {
         match tab {
             SideTab::Question | SideTab::Tour | SideTab::Findings => true,
             // It also holds the last accepted one, which waits for no one.
-            SideTab::Patch => (self.proposals.iter())
-                .any(|p| p.status == detente_core::command::ProposalStatus::Pending),
+            SideTab::Patch => {
+                let pending = detente_core::command::ProposalStatus::Pending;
+                !self.patches_withdrawn.is_empty()
+                    || self.proposals.iter().any(|p| p.status == pending)
+            }
             SideTab::Messages => self.composing.is_some(),
             _ => false,
         }

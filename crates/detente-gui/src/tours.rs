@@ -41,7 +41,7 @@ pub struct Touring {
     seen: Vec<bool>,
     /// Whether the agent cancelled it while the user wrote a comment: it stays in the panel until
     /// they leave it, as [`crate::questions::Asked::kept`] does.
-    kept: bool,
+    pub(crate) kept: bool,
 }
 
 impl Workspace {

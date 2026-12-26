@@ -34,7 +34,7 @@ pub struct Asked {
 
 impl Asked {
     /// Whether the panel has it.
-    fn listed(&self) -> bool {
+    pub(crate) fn listed(&self) -> bool {
         self.answer == Answer::Pending || self.kept
     }
 }

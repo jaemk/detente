@@ -56,6 +56,7 @@ impl Workspace {
             .filter_map(|asked| asked.text.as_ref()))
         .chain(self.tours.iter().map(|tour| &tour.comment))
         .chain(self.proposals.iter().filter_map(|p| p.editor.as_ref()))
+        .chain(self.patches_withdrawn.iter().map(|w| &w.text))
         .chain(&self.finding_comment)
         .chain(self.composing.as_ref().map(|composing| &composing.note));
         let reasons = self.proposals.iter().filter_map(|p| p.rejecting.as_ref());

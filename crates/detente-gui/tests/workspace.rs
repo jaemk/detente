@@ -2108,6 +2108,93 @@ diff --git a/b.rs b/b.rs
 }
 
 #[gpui::test]
+fn what_was_written_of_a_patch_stays_when_the_agent_cancels_it(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let open = Command::Open {
+        repo: d.to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, Target::Focused, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let propose = Command::ProposePatch {
+        repo: d.to_path_buf(),
+        patch: "--- a/a.rs\n+++ b/a.rs\n@@ -1,4 +1,4 @@\n one\n-two\n+TWO\n three\n four\n".into(),
+        title: None,
+    };
+    let cancel = |vcx: &mut VisualTestContext, proposal| {
+        run(vcx, Target::Focused, Command::CancelProposal { proposal }).unwrap();
+        vcx.run_until_parked();
+    };
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        vcx.run_until_parked();
+        let at = vcx.debug_bounds(selector).expect(selector).center();
+        vcx.simulate_click(at, gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let kept = |vcx: &mut VisualTestContext| {
+        vcx.debug_bounds("close-withdrawn").is_some().then(|| {
+            let copied = format!("{0}-a {0}-c", detente_gui::SECONDARY);
+            vcx.simulate_keystrokes(&copied);
+            vcx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+        })
+    };
+    let file = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let code = ws.read(cx).active_view().unwrap().code().unwrap().clone();
+            code.read(cx).editor.read(cx).value().to_string()
+        })
+    };
+
+    // The note of Reject.
+    run(vcx, Target::Focused, propose.clone()).unwrap();
+    click(vcx, "reject-patch");
+    vcx.simulate_input("not");
+    cancel(vcx, 1);
+    vcx.simulate_input(" like this");
+    assert_eq!(kept(vcx), Some(Some("not like this".into())));
+    click(vcx, "close-withdrawn");
+    assert_eq!(kept(vcx), None);
+    assert_eq!(file(vcx), "one\ntwo\nthree\nfour\n");
+
+    // An edit of it, with another patch waiting.
+    run(vcx, Target::Focused, propose.clone()).unwrap();
+    run(vcx, Target::Focused, propose.clone()).unwrap();
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.edit_proposal(2, true, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    vcx.simulate_input("mine");
+    cancel(vcx, 2);
+    let text = kept(vcx).unwrap().unwrap();
+    assert!(text.contains("mine"), "{text}");
+    assert!(vcx.debug_bounds("accept-patch").is_some());
+
+    // What was written of the other is beside it, and closing the window asks about both.
+    let lost = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).loss(cx).text);
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.edit_proposal(3, true, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    vcx.simulate_input("too");
+    cancel(vcx, 3);
+    assert!(kept(vcx).unwrap().unwrap().contains("too"));
+    click(vcx, "close-withdrawn");
+    assert!(lost(vcx) && vcx.debug_bounds("close-withdrawn").is_some());
+    click(vcx, "close-withdrawn");
+    assert!(!lost(vcx));
+
+    // Nothing written, and not there: nothing stays.
+    run(vcx, Target::Focused, propose.clone()).unwrap();
+    cancel(vcx, 4);
+    assert_eq!(kept(vcx), None);
+}
+
+#[gpui::test]
 fn a_patch_being_applied_refuses_another_decision(cx: &mut TestAppContext) {
     use detente_core::command::ProposalStatus;
     cx.update(detente_gui::init);

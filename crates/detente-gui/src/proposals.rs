@@ -15,6 +15,7 @@ use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
 
 use crate::activity::{Did, counted};
 use crate::chrome::{PathText, focused};
+use crate::comments::fill;
 use crate::ids::{self, Counted};
 use crate::workspace::Workspace;
 
@@ -177,6 +178,19 @@ impl Proposing {
     }
 }
 
+/// What the user wrote of a patch, an edit or a note, when the agent cancelled it.
+pub(crate) struct Withdrawn {
+    pub(crate) text: Entity<TextareaState>,
+    /// What the box held before they wrote there.
+    began: String,
+}
+
+impl Withdrawn {
+    pub(crate) fn written(&self, cx: &gpui::App) -> bool {
+        self.text.read(cx).value().trim() != self.began.trim()
+    }
+}
+
 /// The patch accepted last, which can be taken back (AGENT-7).
 pub struct Taken {
     /// Its proposal's id.
@@ -322,6 +336,9 @@ impl Workspace {
                 }
                 let (repo, title) = (p.repo.clone(), p.title.clone());
                 let replaces = p.replaces;
+                // The box kept of a cancelled one is still written in.
+                let own = (this.patches_withdrawn.iter().map(|w| w.text.clone()))
+                    .find(|text| focused(text, window, cx));
                 let shown = read.and_then(|patched| {
                     let patched = Patched {
                         replaces,
@@ -329,6 +346,9 @@ impl Workspace {
                     };
                     this.proposal_diff(&repo, title.as_deref(), patched, window, cx)
                 });
+                if let Some(text) = own {
+                    text.update(cx, |text, cx| text.focus(window, cx));
+                }
                 let failed = match this.proposing(id) {
                     Ok(p) => match shown {
                         Ok(view) => {
@@ -709,7 +729,7 @@ impl Workspace {
     }
 
     /// Records pending proposal `id` as decided, once an accepted one is applied, and closes its
-    /// diff view and editing box.
+    /// diff view and its box, which stays with what the user wrote when the agent cancelled it.
     fn settle(
         &mut self,
         id: u64,
@@ -718,6 +738,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<Outcome, String> {
         let p = self.proposing(id)?;
+        let edited = p.has_unsaved_edit(cx);
         p.status = status;
         p.error = None;
         let rejecting = p.rejecting.take();
@@ -742,12 +763,28 @@ impl Workspace {
         }
         let p = self.proposing(id)?;
         let settled = (p.replaces.is_none()).then(|| p.settled(p.outcome()));
-        let typing = p.editor.take().is_some_and(|e| focused(&e, window, cx))
-            || rejecting.is_some_and(|e| {
+        let editor = p.editor.take();
+        let typing = editor.as_ref().is_some_and(|e| focused(e, window, cx))
+            || rejecting.as_ref().is_some_and(|e| {
                 use gpui::Focusable;
                 e.focus_handle(cx).is_focused(window)
             });
         let view = p.view;
+        let note = rejecting.map(|note| note.read(cx).value().to_string());
+        let wrote = edited || note.as_ref().is_some_and(|note| !note.trim().is_empty());
+        let withdrawn = status == ProposalStatus::Cancelled && (typing || wrote);
+        let began = editor.as_ref().map(|_| p.patch.clone());
+        if withdrawn {
+            let text = editor.or_else(|| {
+                let text = cx.new(|cx| TextareaState::new(window, cx).rows(3));
+                fill(&text, note?, window, cx);
+                Some(text)
+            });
+            self.patches_withdrawn.extend(text.map(|text| Withdrawn {
+                text,
+                began: began.unwrap_or_default(),
+            }));
+        }
         if let Some(settled) = settled {
             let owner = match status {
                 ProposalStatus::Cancelled => Owner::Agent,
@@ -772,7 +809,11 @@ impl Workspace {
             // The box the user was typing in went: the focus moves on, held or not.
             let holding = std::mem::take(&mut self.holding);
             self.refocused |= holding;
-            self.focus_shown(window, cx);
+            let last = self.patches_withdrawn.last().filter(|_| withdrawn);
+            match last.map(|w| w.text.clone()) {
+                Some(text) => text.update(cx, |text, cx| text.focus(window, cx)),
+                None => self.focus_shown(window, cx),
+            }
             self.holding = holding;
         }
         self.leave_decided_patches(cx);
@@ -1012,12 +1053,31 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The patch section of the side panel: the patch accepted last, and the pending proposal
-    /// shown.
+    /// The patch section of the side panel: the patch accepted last, what was written of one the
+    /// agent cancelled, and the pending proposal shown.
     pub(crate) fn proposal_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let taken = self.taken_line(cx);
+        let withdrawn = self.patches_withdrawn.iter().map(|Withdrawn { text, .. }| {
+            let id = text.entity_id();
+            let close = cx.listener(move |this, _, window, cx| {
+                let at = |w: &Withdrawn| w.text.entity_id() == id;
+                let Some(at) = this.patches_withdrawn.iter().position(at) else {
+                    return;
+                };
+                let gone = this.patches_withdrawn.remove(at);
+                if focused(&gone.text, window, cx) {
+                    this.focus_shown(window, cx);
+                }
+                this.leave_decided_patches(cx);
+                cx.notify();
+            });
+            let said = "The agent withdrew the patch you wrote this for";
+            let foot = crate::chrome::withdrawn(said, text, close, cx).border_t_0();
+            div().id(("withdrawn", id)).px_3().child(foot)
+        });
+        let withdrawn: Vec<_> = withdrawn.collect();
         let pending = self.pending_panel(cx);
-        if taken.is_none() {
+        if taken.is_none() && withdrawn.is_empty() {
             return pending;
         }
         Some(
@@ -1025,6 +1085,7 @@ impl Workspace {
                 .flex_1()
                 .min_h_0()
                 .children(taken)
+                .children(withdrawn)
                 .children(pending)
                 .into_any_element(),
         )

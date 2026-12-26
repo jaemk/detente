@@ -268,7 +268,9 @@ another opens behind it. A patch of several files
 lists them with checkboxes, all ticked, and All and None over them; Accept applies the ticked ones
 (`git apply --include`), is disabled with none, and the result names them in `files` when not
 all. Reject opens a box for a note; Enter, or Reject again, rejects with what it holds, which
-may be nothing, and the result carries it as `note`. Checking,
+may be nothing, and the result carries it as `note`. A patch the agent cancels while the user is at
+that box, or at the one with their edit, or wrote there, leaves the text in the panel until they press
+Close, as a question does (AGENT-4; `Workspace::patch_withdrawn`). Checking,
 reading, and applying run off the UI thread (ARCH-5): the buttons wait meanwhile, and a command
 that would decide a patch being applied is refused. Accept is refused while a file it would change,
 or rename, has unsaved edits in any window, by name, as is Undo below. The

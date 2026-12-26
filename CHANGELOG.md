@@ -651,8 +651,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An agent's question asked right after you answered one gets the keys: what you typed went into the file
   under the panel.
 - A question or a tour that the agent cancels while you write in its box stays until you close it, with what
-  you wrote. The rest of it went into the file under the panel. The agent gets the text written so far with
-  the `cancelled` answer of a question.
+  you wrote, as does the note or the edit that you were writing for a patch. The rest of it went into the
+  file under the panel. The agent gets the text written so far with the `cancelled` answer of a question.
 - The panel said that an agent was waiting for messages, or was told of one, for up to 30 seconds after its
   `detente wait` was killed. An answer given then counted as read, and `get_messages` no longer listed it.
 - A patch that no longer applied said that the agent was told when none was waiting for it.
