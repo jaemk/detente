@@ -426,6 +426,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A work tree diff read again, as an agent changes files or files are staged, went back to the cursor's line
   and dropped what was selected and any comment box open on it. What is read stays where it is, and so do the
   selection, the cursor, and the box, on their lines. When the lines commented on changed, the header says so.
+- A comment, reply, or edit box of a diff that was scrolled out of view lost the keys, whose letters then ran
+  as commands: `e` resolved a thread. So did one whose tab was left and come back to.
 - What `detente` prints of a title, a path, or a branch's name has its control characters escaped, so that
   none of it drives the terminal. Ending what reads it (`detente config keys | head`) is no panic.
 

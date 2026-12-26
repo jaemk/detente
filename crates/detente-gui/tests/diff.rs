@@ -934,6 +934,38 @@ fn a_comment_being_written_stays_as_the_file_changes(cx: &mut TestAppContext) {
     assert_eq!(path(vcx), Path::new("other.txt"));
 }
 
+#[gpui::test]
+fn a_comment_box_scrolled_out_of_view_keeps_the_keys(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let (dir, _) = long_repo();
+    let d = dir.path();
+    std::fs::write(d.join("other.txt"), "changed\n").unwrap();
+    let (view, vcx) = all_files(d, cx);
+    for all in [true, false] {
+        if !all {
+            vcx.update(|_, cx| view.update(cx, |v, cx| v.toggle_all_files(cx)));
+        }
+        vcx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.unfold(0..v.diff.rows.len(), cx);
+                v.scroll_to_line(20, window, cx).unwrap();
+                v.open_draft(window, cx).unwrap();
+            })
+        });
+        vcx.run_until_parked();
+        vcx.simulate_input("why");
+        let at = within(vcx, "rows-list");
+        for _ in 0..4 {
+            wheel(vcx, at, -1000.);
+        }
+        assert_eq!(drawn_at(vcx, &view, "LINE 20"), None, "{all}");
+        vcx.simulate_input(" so");
+        let written = vcx.update(|_, cx| view.read(cx).draft_text(cx));
+        assert_eq!(written, "why so", "{all}");
+        // Closed, the keys are the diff's again.
+        vcx.update(|window, cx| view.update(cx, |v, cx| v.close_draft(window, cx)));
+        vcx.run_until_parked();
+    }
 }
 
 #[gpui::test]

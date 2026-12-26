@@ -129,7 +129,9 @@ it as it is drawn (`chrome::measured`), as it may be one pane of several. When n
 - the conflicts (CONFLI-2) have a narrower list of files.
 
 The keys go to the shown view when the element that had them is gone, or to what is around it
-(`take_lost_focus`), so that key bindings apply after a box typed in goes away.
+(`take_lost_focus`), so that key bindings apply after a box typed in goes away. A box of a view
+that had them when another view came in front gets them again with its view (`Workspace::note_keys`),
+but for a file's, whose text does.
 
 Tab keys act on the focused pane: the next and previous tab wrap, and a number past the pane's
 tabs shows its last. With vim mode on, `gt` and `gT` show the next and previous tab.

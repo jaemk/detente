@@ -119,6 +119,15 @@ pub struct Tab {
     pub view: View,
 }
 
+/// Where the keys were in a view.
+struct KeysIn {
+    /// The view's own.
+    own: gpui::FocusHandle,
+    /// The box of it that had them as they left it last, if one had.
+    last: Option<gpui::WeakFocusHandle>,
+    _left: gpui::Subscription,
+}
+
 /// What the button of a notice opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoticeMore {
@@ -424,6 +433,8 @@ pub struct Workspace {
     pub revisit: Vec<u64>,
     /// The view of the pane a click under way gave the focus, until the click is done.
     clicked_into: Option<u64>,
+    /// Where the keys were in the views shown, by the view's id.
+    keys_in: HashMap<u64, KeysIn>,
     /// The pane a dragged tab would split if dropped, and which way.
     split_drop: Option<(u64, Direction)>,
     /// Tabs closed, to open again, most recent last.
@@ -583,6 +594,7 @@ impl Workspace {
             visited: Vec::new(),
             revisit: Vec::new(),
             clicked_into: None,
+            keys_in: HashMap::new(),
             split_drop: None,
             closed: Vec::new(),
             used: Vec::new(),
@@ -3791,7 +3803,29 @@ impl Workspace {
         }
     }
 
-    /// [`Self::activate`] without remembering the view shown before.
+    /// Notes the box the keys are in each time they leave `view`, the one of id `id`, for when it
+    /// is shown again. A code view's are its find bar's and the like: its text gets the keys then.
+    fn note_keys(&mut self, id: u64, view: &View, window: &mut Window, cx: &mut Context<Self>) {
+        let own = view.focus_handle(cx);
+        let noted = self.keys_in.get(&id).is_some_and(|keys| keys.own == own);
+        if noted || view.code().is_some() {
+            return;
+        }
+        let left = cx.on_focus_out(&own, window, move |this, left, _, _| {
+            if let Some(keys) = this.keys_in.get_mut(&id) {
+                keys.last = Some(left.blurred).filter(|last| *last != keys.own);
+            }
+        });
+        let keys = KeysIn {
+            own,
+            last: None,
+            _left: left,
+        };
+        self.keys_in.insert(id, keys);
+    }
+
+    /// [`Self::activate`] without remembering the view shown before. The keys go to the box of
+    /// the view they were in when it was left, else to the view.
     fn show_tab(&mut self, pane: u64, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(p) = self.pane_mut(pane) else {
             return;
@@ -3801,9 +3835,11 @@ impl Workspace {
         }
         self.focused = pane;
         self.refresh_title(window, cx);
-        if let Some(view) = self.active_view().cloned() {
-            let focus = view.focus_handle(cx);
-            window.focus(&focus, cx);
+        if let Some((id, view)) = self.shown().zip(self.active_view().cloned()) {
+            self.note_keys(id, &view, window, cx);
+            let last = self.keys_in.get_mut(&id).and_then(|keys| keys.last.take());
+            let focus = last.and_then(|last| last.upgrade());
+            window.focus(&focus.unwrap_or_else(|| view.focus_handle(cx)), cx);
             // A view behind another was not polled: what changed meanwhile shows at once.
             match &view {
                 View::Code(v) if !v.read(cx).in_front.replace(true) => {
@@ -3963,6 +3999,7 @@ impl Workspace {
             self.keep_closed(pane, index, what);
         }
         self.opened_at.remove(&view);
+        self.keys_in.remove(&view);
         if emptied && matches!(self.root, Node::Split { .. }) {
             let root = std::mem::replace(&mut self.root, empty_pane(0));
             self.root = self.prune(root).unwrap_or_else(|| empty_pane(pane));

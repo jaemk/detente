@@ -518,6 +518,8 @@ pub struct DiffView {
     /// Why the last check of the work tree found nothing to show, so it is said once.
     unfollowed: Option<String>,
     lines: ListState,
+    /// The items the list drawn was told have an open box for text ([`DiffView::tell_boxes`]).
+    told: Vec<(usize, FocusHandle)>,
     highlighter: SyntaxHighlighter,
     focus: FocusHandle,
     list: UniformListScrollHandle,
@@ -1036,6 +1038,7 @@ impl DiffView {
             item_of_row: Vec::new(),
             file_items: 0,
             lines: ListState::new(0, ListAlignment::Top, px(400.)),
+            told: Vec::new(),
             highlighter: SyntaxHighlighter::new("text"),
             focus: cx.focus_handle(),
             list: UniformListScrollHandle::new(),
@@ -4307,6 +4310,7 @@ impl Render for DiffView {
         self.occurring = self.occurring_name();
         self.follow_top(window, cx);
         self.sync_all(cx);
+        self.tell_boxes(cx);
         let theme = cx.theme();
         let (bg, fg, border, muted, red, green) = (
             theme.background,

@@ -162,6 +162,7 @@ impl DiffView {
 
     /// Shows every file in one scroll, or only the shown one again, keeping the cursor's place.
     pub fn toggle_all_files(&mut self, cx: &mut Context<Self>) {
+        self.told.clear();
         match self.all.take() {
             None => {
                 self.all = Some(self.no_others());
@@ -214,8 +215,72 @@ impl DiffView {
         1 + self.items.len() + usize::from(self.card().is_some())
     }
 
+    /// The list items with an open box for text, under rows of any file listed, with what has
+    /// the keys while one types in it.
+    fn boxes(&self, cx: &App) -> Vec<(usize, FocusHandle)> {
+        // The first item of file `file`, and its items.
+        let listed = |file: usize| match &self.all {
+            _ if file == self.selected => Some((self.first_item()?, &self.items)),
+            None => None,
+            Some(all) => {
+                let kept = all.kept.get(&self.files.get(file)?.path)?;
+                Some((all.starts[all.place(file)?] + 1, &kept.items))
+            }
+        };
+        let mut boxes = Vec::new();
+        if self.drafting.is_some()
+            && let Some((first, items)) = listed(self.selected)
+            && let Some(at) = items.iter().position(|item| *item == Item::Draft)
+        {
+            boxes.push((first + at, self.draft.focus_handle(cx)));
+        }
+        let threads = self.pull.as_ref().map_or(&[][..], |pull| &pull.threads);
+        let edited = (self.pr.editing.as_ref())
+            .filter(|(_, panel)| !panel)
+            .and_then(|(id, _)| {
+                let has = |thread: &ReviewThread| thread.comments.iter().any(|c| c.id == *id);
+                Some((threads.iter().position(has)?, &self.pr.edit))
+            });
+        let replied = (self.pr.replying.filter(|_| !self.pr.reply_in_panel))
+            .map(|thread| (thread, &self.pr.reply));
+        for (thread, text) in edited.into_iter().chain(replied) {
+            let at = threads.get(thread).and_then(|on| {
+                let path = Path::new(&on.path);
+                let (first, items) = listed(self.files.iter().position(|f| f.path == path)?)?;
+                let at = items.iter().position(|item| match item {
+                    Item::Threads(threads) | Item::Outdated(threads) => threads.contains(&thread),
+                    _ => false,
+                })?;
+                Some(first + at)
+            });
+            boxes.extend(at.map(|at| (at, text.focus_handle(cx))));
+        }
+        boxes
+    }
+
+    /// Tells the list drawn which items have a box ([`Self::boxes`]): it goes on drawing one out
+    /// of view while the box has the keys, which else go nowhere.
+    pub(super) fn tell_boxes(&mut self, cx: &App) {
+        let boxes = self.boxes(cx);
+        if boxes == self.told {
+            return;
+        }
+        let top = self.lines.logical_scroll_top();
+        for (item, _) in std::mem::take(&mut self.told) {
+            if !boxes.iter().any(|(at, _)| *at == item) {
+                self.lines.splice(item..item + 1, 1);
+            }
+        }
+        for (item, focus) in &boxes {
+            (self.lines).splice_focusable(*item..item + 1, [Some(focus.clone())]);
+        }
+        self.lines.scroll_to(top);
+        self.told = boxes;
+    }
+
     /// Tells the list drawn that the shown file's items are new.
     pub(super) fn tell_list(&mut self) {
+        self.told.clear();
         if self.all.is_none() {
             self.lines.reset(self.items.len());
         } else {
@@ -226,6 +291,7 @@ impl DiffView {
     /// Tells the list that file `index` has `length` items, all but its header new. The place
     /// in the file at the top of the view stays about where it was.
     fn tell_length(&mut self, index: usize, length: usize) {
+        self.told.clear();
         let Some(all) = &mut self.all else {
             return;
         };
@@ -360,6 +426,7 @@ impl DiffView {
 
     /// Lists the files `order` names, with the place at the top of the view kept there.
     fn relist(&mut self, order: Vec<usize>) {
+        self.told.clear();
         let length = self.length();
         let top = self.lines.logical_scroll_top();
         let Some(all) = &mut self.all else {
