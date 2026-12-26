@@ -451,6 +451,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Rename Symbol and code actions put their edits in the wrong places of a file left with unsaved edits, and
   wrote over one with unsaved edits in another tab. The first gets them where they belong, and the second
   is named, with nothing changed. A code action is not made once the files changed after it was listed.
+- Rename Symbol and code actions right after files changed on disk, as an agent or a checkout does, put
+  their edits at the places from before. The language server hears of the changes first.
 - Characters typed with Option on macOS (`[`, `]`, `|`, `{`, and `}` on German, French, Spanish, and Nordic
   layouts, Polish letters) were taken as keys in files and in a diff's comment boxes, where a letter could
   also stage lines or mark a change read. A diff's `alt` keys work while no box in it has the focus.

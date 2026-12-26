@@ -104,6 +104,19 @@ fn report_changes(root: &Path, last: &mut Option<DiskState>, servers: &Servers) 
     *last = Some(now);
 }
 
+/// What tells the servers of the work tree at `root` what changed on disk since they last heard, to
+/// run before one is asked for edits or places: they are else told every few seconds. It blocks.
+pub(crate) fn tell_changes(root: &Path, cx: &mut App) -> impl FnOnce() + Send + use<> {
+    let (last, servers) = (watched(root, cx), servers(cx));
+    let root = root.to_owned();
+    move || {
+        if let Some(servers) = servers {
+            let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+            report_changes(&root, &mut last, &servers);
+        }
+    }
+}
+
 /// Checks each work tree with a server for changes on disk, off the UI thread. One already
 /// being checked is left to that check.
 pub fn check_disk(cx: &mut App) {
@@ -1037,14 +1050,8 @@ pub async fn answer(command: Command, cx: &mut AsyncApp) -> Result<Outcome, Stri
     let servers = cx
         .update(|cx| servers(cx))
         .ok_or("language servers are off")?;
-    // The server is told of files changed on disk before it is asked.
-    let last = cx.update(|cx| watched(&root, cx));
-    let (at, watching) = (root.clone(), servers.clone());
-    let checked = cx.background_executor().spawn(async move {
-        let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
-        report_changes(&at, &mut last, &watching);
-    });
-    checked.await;
+    let tell = cx.update(|cx| tell_changes(&root, cx));
+    cx.background_executor().spawn(async move { tell() }).await;
     let wait = cx.update(|cx| {
         cx.try_global::<IndexWait>()
             .map_or(AGENT_WAIT, |wait| wait.0)

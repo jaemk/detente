@@ -363,14 +363,15 @@ fn renames_and_code_actions_edit_the_text_and_the_work_tree(cx: &mut TestAppCont
 }
 
 /// The app's servers: fakes that rename `helper` to `assist` where `lib.rs` and `main.rs` have
-/// it, in the text of each that they were given, or for one not open the disk's. A code action
-/// does the same.
+/// it, in the text of each that they were given, or for one not open the disk's when they last heard
+/// of a change there. A code action does the same.
 fn renaming() -> Arc<Servers> {
     let start = |_: &[String], root: &Path, _: &Value| {
         let dir = root.to_owned();
-        let open: Mutex<HashMap<String, String>> = Mutex::default();
+        let texts: Mutex<[HashMap<String, String>; 2]> = Mutex::default();
         let (client, _) = fake::client(root, "utf-16", move |method, params| {
-            let mut open = open.lock().unwrap();
+            let mut texts = texts.lock().unwrap();
+            let [open, read] = &mut *texts;
             let document = &params["textDocument"];
             let uri = document["uri"].as_str().unwrap_or_default().to_owned();
             let given = |text: &Value| text.as_str().unwrap().to_owned();
@@ -384,12 +385,14 @@ fn renaming() -> Arc<Servers> {
                 "textDocument/didClose" => {
                     open.remove(&uri);
                 }
+                "workspace/didChangeWatchedFiles" => read.clear(),
                 _ => {}
             }
             let edits = ["lib.rs", "main.rs"].map(|file| {
                 let uri = file_uri(&dir.join(file));
                 let disk = || std::fs::read_to_string(dir.join(file)).unwrap();
-                let text = open.get(&uri).cloned().unwrap_or_else(disk);
+                let known = read.entry(uri.clone()).or_insert_with(disk);
+                let text = open.get(&uri).unwrap_or(known);
                 let edits: Vec<Value> = (text.lines().enumerate())
                     .filter_map(|(line, text)| Some((line as u32, text.find("helper")? as u32)))
                     .map(|(line, at)| text_edit(line, at, at + 6, "assist"))
@@ -472,6 +475,38 @@ fn a_rename_edits_the_unsaved_text_of_a_file_left(cx: &mut TestAppContext) {
     assert_eq!(disk(), "// added\npub fn assist() {}\n");
     assert!(!client.is_open(lib));
     assert!(client.is_open(Path::new("main.rs")));
+}
+
+#[gpui::test]
+fn edits_are_asked_for_once_the_server_heard_of_changes_on_disk(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let servers = renaming();
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let lib = root.join("lib.rs");
+    let disk = || std::fs::read_to_string(&lib).unwrap();
+    cx.update(|_, cx| detente_gui::lsp::check_disk(cx));
+    cx.run_until_parked();
+
+    // Changed just before, with nothing having looked since.
+    std::fs::write(&lib, "// added\npub fn helper() {}\n").unwrap();
+    rename_helper(&view, cx);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "renamed 2 places in 2 files")
+    });
+    assert_eq!(disk(), "// added\npub fn assist() {}\n");
+
+    std::fs::write(&lib, "// a\n// b\npub fn helper() {}\n").unwrap();
+    std::fs::write(root.join("main.rs"), "fn main() {\n    helper();\n}\n").unwrap();
+    view.update_in(cx, |v, window, cx| {
+        v.check_disk(window, cx);
+        v.code_actions_start(window, cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(disk(), "// a\n// b\npub fn assist() {}\n");
 }
 
 #[gpui::test]
