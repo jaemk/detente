@@ -60,6 +60,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   can have its groups, as `$1` or `${name}`.
 - A click on the revisions in the header of a work tree diff lists what else to compare it with, the last
   commit and the last review first.
+- Vim mode has `:wa`, `:qa`, `:qa!`, `:wqa`, and `:xa`, for every file of the window, and `:w!`, which saves
+  over a change made on disk.
 - Code blocks in comments, issues, and Markdown files have a button that copies them.
 - Assigned over the pull requests and issues searched lists those assigned to you.
 - Copy GitHub Link copies the link to the selected lines, and the file tree's right-click menu opens a file
@@ -361,6 +363,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Characters typed with Option on macOS (`[`, `]`, `|`, `{`, and `}` on German, French, Spanish, and Nordic
   layouts, Polish letters) were taken as keys in files and in a diff's comment boxes, where a letter could
   also stage lines or mark a change read. A diff's `alt` keys work while no box in it has the focus.
+- A file left with unsaved edits for another in its tab opens there again, with them. It opened in a new tab
+  with the text on disk. The tab is marked, and names the file on hover. Vim's `:q` and `:wq` show it in place
+  of saying that `:w` saves it, and `:q!` no longer drops its edits unsaid.
+- Undo was gone after going to another file in the tab and back, and after a file changed on disk. Vim's `u`
+  keeps each file's changes, `secondary-z` takes back the unsaved edits of a file come back to, and both take
+  back what was read from disk.
 
 ## [0.16.0] - 2026-12-24
 

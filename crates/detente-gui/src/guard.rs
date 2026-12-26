@@ -80,6 +80,19 @@ pub fn watch(
     });
 }
 
+/// Closes `window`, after asking as its close button does.
+pub(crate) fn close(window: &mut Window, cx: &mut App) {
+    let handle = window.window_handle();
+    let guard = (cx.try_global::<Guards>())
+        .and_then(|guards| guards.0.iter().find(|(watched, _)| *watched == handle))
+        .map(|(_, guard)| guard.clone());
+    let asked = guard.map(|guard| ((guard.loss)(cx), guard));
+    match asked.filter(|(loss, _)| loss.any()) {
+        Some((loss, guard)) => guard.ask(loss, window, cx, |window, _| window.remove_window()),
+        None => window.remove_window(),
+    }
+}
+
 /// Quits the app, after asking about each window with work to lose in turn.
 pub fn quit(cx: &mut App) {
     quit_then(cx, |cx| cx.quit());

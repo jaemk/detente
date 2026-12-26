@@ -213,6 +213,26 @@ impl View {
         }
     }
 
+    /// What the view's tab says under the mouse: its title, and the files navigated away from with
+    /// unsaved edits, which the label does not name.
+    pub fn tooltip(&self, cx: &gpui::App) -> String {
+        let title = self.title(cx);
+        let title = title.strip_prefix("detente: ").unwrap_or(&title);
+        match self {
+            // As its header has it.
+            View::Issue(_) => crate::chrome::plain_title(title),
+            View::Diff(v) if v.read(cx).pull.is_some() => crate::chrome::plain_title(title),
+            View::Code(v) => match v.read(cx).left_unsaved().as_slice() {
+                [] => title.to_owned(),
+                left => {
+                    let left: Vec<_> = left.iter().map(|path| path.display().to_string()).collect();
+                    format!("{title}\nUnsaved edits in {}", left.join(", "))
+                }
+            },
+            _ => title.to_owned(),
+        }
+    }
+
     /// Whether the view shows a work tree file deleted on disk.
     fn gone(&self, cx: &gpui::App) -> bool {
         self.code().is_some_and(|v| v.read(cx).gone())
@@ -1135,6 +1155,30 @@ impl Workspace {
     pub fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         let views: Vec<_> = self.tabs().filter_map(|t| t.view.code().cloned()).collect();
         self.save_views(&views, window, cx)
+    }
+
+    /// Saves the files with unsaved edits, or drops the edits, and closes the window, which asks
+    /// about what is left to lose.
+    fn all_files(&mut self, all: &crate::AllFiles, window: &mut Window, cx: &mut Context<Self>) {
+        let views: Vec<_> = self.tabs().filter_map(|t| t.view.code().cloned()).collect();
+        if all.write {
+            let unsaved = |view: &Entity<CodeView>| view.read(cx).unsaved_files(cx).len();
+            let count: usize = views.iter().map(unsaved).sum();
+            if self.save_views(&views, window, cx).is_err() {
+                return;
+            }
+            let saved = format!("saved {}", crate::activity::counted(count, "file"));
+            self.tell_done(saved, cx);
+        }
+        if all.quit && all.force {
+            for view in &views {
+                view.update(cx, |view, cx| view.drop_edits(window, cx));
+            }
+        }
+        if all.quit {
+            // Asking reads the workspace.
+            window.defer(cx, crate::guard::close);
+        }
     }
 
     fn save_views(
@@ -2282,12 +2326,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
-        let existing = self.find_tab(pane, cx, |view, cx| {
-            view.code().is_some_and(|v| {
-                let v = v.read(cx);
-                v.repo().root() == repo.root() && v.rev == rev && v.location.path == location.path
+        let find = |matches: &dyn Fn(&CodeView, &gpui::App) -> bool| {
+            self.find_tab(pane, cx, |view, cx| {
+                view.code().is_some_and(|v| {
+                    let v = v.read(cx);
+                    v.repo().root() == repo.root() && v.rev == rev && matches(v, cx)
+                })
             })
-        });
+        };
+        // The tab with unsaved edits of the file, also when it shows another now. While moves are
+        // held it stays on that one.
+        let edited = (!self.holding)
+            .then(|| find(&|v, cx| v.unsaved_in(&location.path, cx).is_some()))
+            .flatten();
+        let existing = edited.or_else(|| find(&|v, _| v.location.path == location.path));
         let (pane, index, id) = match existing {
             Some((pane, index, id, view)) => {
                 if self.holding {
@@ -4364,16 +4416,7 @@ impl Workspace {
                         .child(hint)
                 }))
                 .tooltip({
-                    let title = tab.view.title(cx);
-                    let title = title.strip_prefix("detente: ").unwrap_or(&title);
-                    let title = match &tab.view {
-                        // As its header has it.
-                        View::Issue(_) => crate::chrome::plain_title(title),
-                        View::Diff(v) if v.read(cx).pull.is_some() => {
-                            crate::chrome::plain_title(title)
-                        }
-                        _ => title.to_owned(),
-                    };
+                    let title = tab.view.tooltip(cx);
                     move |window, cx| {
                         gpui::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
                     }
@@ -4941,7 +4984,7 @@ fn label(view: &View, cx: &gpui::App) -> String {
                 .as_deref()
                 .map(|rev| format!(" @ {}", crate::short_rev(rev)))
                 .unwrap_or_default();
-            let modified = if view.modified(cx) { " *" } else { "" };
+            let modified = if view.has_unsaved(cx) { " *" } else { "" };
             format!("{}{rev}{modified}", name(&view.location.path))
         }
         View::Diff(view) => {
@@ -5313,6 +5356,9 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &ReopenTab, window, cx| this.reopen_closed(window, cx)),
             )
+            .on_action(cx.listener(|this, all: &crate::AllFiles, window, cx| {
+                this.all_files(all, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 let shown = this.panes().into_iter().find(|p| p.id == this.focused);
                 if let Some(view) = shown.and_then(|p| p.tabs.get(p.active)).map(|t| t.id) {

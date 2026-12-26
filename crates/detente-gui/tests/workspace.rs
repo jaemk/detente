@@ -11,9 +11,10 @@ use detente_core::command::{
     Columns, Command, Direction, Highlighted, Layout, Lines, Outcome, Owner, Pane, Request, Split,
     Style, Target, ViewInfo,
 };
+use detente_gui::code::CodeView;
 use detente_gui::instance::{self, Instance};
-use detente_gui::workspace::{Link, View};
-use gpui::{TestAppContext, VisualTestContext};
+use detente_gui::workspace::{Link, View, Workspace};
+use gpui::{Entity, TestAppContext, VisualTestContext};
 
 fn git(dir: &Path, args: &[&str]) {
     let ok = Std::new("git")
@@ -3980,6 +3981,157 @@ fn vim_quit_closes_the_tab(cx: &mut TestAppContext) {
     ex("wq", vcx);
     assert_eq!(tabs(vcx), 0);
     assert_eq!(std::fs::read_to_string(d.join("a.rs")).unwrap(), a[1..]);
+}
+
+/// A window on `a.rs` with vim's keys, its one tab, then left for `b.rs` with an `x` typed at the
+/// start of `a.rs`.
+fn left_unsaved<'a>(
+    d: &Path,
+    cx: &'a mut TestAppContext,
+) -> (
+    Entity<Workspace>,
+    Entity<CodeView>,
+    &'a mut VisualTestContext,
+) {
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    vcx.run_until_parked();
+    let code = vcx.update(|_, cx| w.workspace.read(cx).view(1).unwrap().clone());
+    vcx.simulate_keystrokes("i");
+    vcx.simulate_input("x");
+    vcx.simulate_keystrokes("escape");
+    code.update_in(vcx, |code, window, cx| {
+        let to = detente_core::navigate::Location {
+            path: "b.rs".into(),
+            line: 0,
+            column: 0,
+        };
+        code.navigate(to, window, cx);
+    });
+    vcx.run_until_parked();
+    (w.workspace, code, vcx)
+}
+
+/// Types the ex command `command`.
+fn ex(command: &str, vcx: &mut VisualTestContext) {
+    vcx.simulate_keystrokes(":");
+    vcx.simulate_input(command);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_file_left_with_unsaved_edits_opens_in_its_tab(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let (ws, code, vcx) = left_unsaved(d, cx);
+    let tab = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            let views: Vec<_> = ws
+                .tabs()
+                .map(|t| (t.view.label(cx), t.view.tooltip(cx)))
+                .collect();
+            views
+        })
+    };
+    let said = |label: &str, tooltip: &str| (label.to_owned(), tooltip.to_owned());
+    let left = "b.rs @ work tree\nUnsaved edits in a.rs";
+    assert_eq!(tab(vcx), [said("b.rs *", left)]);
+
+    // As a click in the file tree does.
+    vcx.dispatch_action(detente_gui::OpenFromTree {
+        path: "a.rs".into(),
+        beside: false,
+        down: false,
+        at: None,
+    });
+    vcx.run_until_parked();
+    assert_eq!(tab(vcx), [said("a.rs *", "a.rs @ work tree")]);
+    let text = code.read_with(vcx, |v, cx| v.editor.read(cx).text().to_string());
+    assert_eq!(text, "xone\ntwo\nthree\nfour\n");
+}
+
+#[gpui::test]
+fn vim_quits_a_tab_once_the_files_left_in_it_are_saved_or_dropped(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let a = std::fs::read_to_string(d.join("a.rs")).unwrap();
+    let (ws, code, vcx) = left_unsaved(d, cx);
+    let shown = |vcx: &mut VisualTestContext| {
+        code.read_with(vcx, |v, _| (v.location.path.clone(), v.status.clone()))
+    };
+    let why = "a.rs has unsaved edits: :w saves them, :q! drops them";
+    let asked = (PathBuf::from("a.rs"), why.to_owned());
+    for quit in ["q", "q!", "wq"] {
+        ex(quit, vcx);
+        assert_eq!(shown(vcx), asked, ":{quit}");
+        code.update_in(vcx, |code, window, cx| code.go_back(window, cx));
+        assert_eq!(shown(vcx).0, Path::new("b.rs"));
+    }
+    ex("q", vcx);
+    ex("q!", vcx);
+    assert_eq!(vcx.update(|_, cx| ws.read(cx).tabs().count()), 0);
+    assert_eq!(std::fs::read_to_string(d.join("a.rs")).unwrap(), a);
+}
+
+#[gpui::test]
+fn vim_saves_and_quits_every_file(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let read = |name: &str| std::fs::read_to_string(d.join(name)).unwrap();
+    let (ws, _, vcx) = left_unsaved(d, cx);
+    vcx.simulate_keystrokes("x");
+    let notice = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).notice.clone());
+    ex("wa", vcx);
+    assert_eq!(notice(vcx).as_deref(), Some("saved 2 files"));
+    assert_eq!(
+        (read("a.rs"), read("b.rs")),
+        ("xone\ntwo\nthree\nfour\n".into(), "\n".into())
+    );
+
+    // With unsaved edits the window asks as its close button does, and `!` drops them.
+    vcx.simulate_keystrokes("i y escape");
+    ex("qa", vcx);
+    assert!(vcx.has_pending_prompt());
+    vcx.simulate_prompt_answer("Cancel");
+    vcx.run_until_parked();
+    ex("qa!", vcx);
+    assert!(!vcx.has_pending_prompt());
+    assert_eq!(vcx.read(|cx| cx.windows().len()), 0);
+    assert_eq!(read("b.rs"), "\n");
+}
+
+#[gpui::test]
+fn vim_writes_over_a_change_on_disk_only_when_told_to(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let read = |name: &str| std::fs::read_to_string(d.join(name)).unwrap();
+    let (_, code, vcx) = left_unsaved(d, cx);
+    let status = |vcx: &mut VisualTestContext| code.read_with(vcx, |v, _| v.status.clone());
+    vcx.simulate_keystrokes("x");
+    std::fs::write(d.join("a.rs"), "theirs\n").unwrap();
+    std::fs::write(d.join("b.rs"), "theirs\n").unwrap();
+    ex("w!", vcx);
+    assert_eq!(status(vcx), "saved b.rs");
+    assert_eq!(
+        (read("a.rs"), read("b.rs")),
+        ("theirs\n".into(), "\n".into())
+    );
+
+    // Refused for one file, `:xa` keeps the window.
+    ex("xa", vcx);
+    assert_eq!(status(vcx), "could not save a.rs: changed on disk");
+    assert_eq!(vcx.read(|cx| cx.windows().len()), 1);
 }
 
 #[gpui::test]

@@ -849,7 +849,10 @@ in the `VimNormal` context.
 
 Text objects include `ip ap` (whole lines) and `it at` (`vim::Object::{Paragraph, Tag}`). `:`
 opens a box for an ex command (`vim::parse_ex`): a line number, `w` (save), `q` (close the tab,
-refused with unsaved edits), `q!` (drop them and close), `wq` and `x`, `noh`, `e` (read the
+refused with unsaved edits, and with those of a file navigated away from showing that one in its
+place), `q!` (drop them and close), `w!` and `wq!` (over a change on disk), `wq` and `x`, `wa`, `qa`,
+`qa!`, `wqa`, and `xa` (every file of the window, which `q` closes as its close button does:
+`Workspace::all_files`), `noh`, `e` (read the
 file from disk again; with unsaved edits only `e!`, which drops them), `e PATH` (open a file, as
 the file tree does), `sp` and `vs` (the file, or `PATH`, in a new pane below or to the right;
 `PATH` is from the repository's root, else from the shown file's directory, and the result editor

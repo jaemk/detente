@@ -445,7 +445,7 @@ impl CodeView {
     /// Replaces the shown text `before` with `after` as one edit, over the bytes between
     /// what they start and end with alike, keeping the cursor where it was among the edits
     /// `moves` (each the bytes it replaced and the length of its new text).
-    fn replace_changed(
+    pub(super) fn replace_changed(
         &mut self,
         before: &str,
         after: &str,
