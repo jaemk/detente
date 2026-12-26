@@ -810,6 +810,19 @@ impl Reviews {
 const CHECKS_STATE_FIELDS: &str =
     "commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
 
+/// The fields [`pushed_since_review`] reads of a pull request.
+const REVIEWED_FIELDS: &str = "headRefOid viewerLatestReview { state commit { oid } }";
+
+/// Whether commits were pushed to the pull request `node` since the viewer last sent a review of
+/// it.
+fn pushed_since_review(node: &Value) -> bool {
+    let review = &node["viewerLatestReview"];
+    // The commit of a review is null once it is gone.
+    let reviewed = review["commit"]["oid"].as_str();
+    let head = node["headRefOid"].as_str();
+    !review.is_null() && review["state"] != "PENDING" && head.is_some() && head != reviewed
+}
+
 /// What combined check state `state` ([`PullRequest::checks_state`]) says of the checks:
 /// `checks pass`, `checks fail`, or `checks running`.
 pub fn checks_text(state: &str) -> &'static str {
@@ -855,9 +868,10 @@ fn pull_item_fields(place: &str) -> String {
     )
 }
 
-/// The results of the `search` in `data`: those that matched no fragment come back empty.
-fn found(data: &Value) -> impl Iterator<Item = &Value> {
-    (data["search"]["nodes"].as_array())
+/// The results of `search`: those that matched no fragment, as issues do one on pull requests, come
+/// back empty.
+fn found(search: &Value) -> impl Iterator<Item = &Value> {
+    (search["nodes"].as_array())
         .into_iter()
         .flatten()
         .filter(|node| node.get("number").is_some())
@@ -886,6 +900,7 @@ fn read_item(node: &Value) -> Result<Item, String> {
         stack: StackPlace::read(node),
         conflicts: node["mergeable"] == "CONFLICTING",
         lines: node["additions"].as_u64().zip(node["deletions"].as_u64()),
+        pushed: pushed_since_review(node),
     })
 }
 
@@ -1025,6 +1040,10 @@ impl PullSummary {
 pub struct PullLists {
     /// Those that ask for the viewer's review.
     pub review_requested: Vec<PullSummary>,
+    /// Those the viewer reviewed that commits were pushed to since, without those that ask for
+    /// another review.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pushed: Vec<PullSummary>,
     /// The viewer's own.
     pub mine: Vec<PullSummary>,
     /// Those opened here lately (`crate::recent`), open or not, latest first.
@@ -1033,15 +1052,30 @@ pub struct PullLists {
 }
 
 impl PullLists {
+    /// The lists, in the order they are shown.
+    pub fn groups(&self) -> [&[PullSummary]; 4] {
+        [
+            &self.review_requested,
+            &self.pushed,
+            &self.mine,
+            &self.recent,
+        ]
+    }
+
     /// The lists as text: a heading for each, then a [`PullSummary::line`] for each pull
-    /// request, or `none`.
+    /// request, or `none`. Those pushed since the review are left out when there are none.
     pub fn text(&self) -> String {
+        let headings = [
+            "Review requested",
+            "Pushed since your review",
+            "Mine",
+            "Recently viewed",
+        ];
         let mut out = String::new();
-        for (heading, pulls) in [
-            ("Review requested", &self.review_requested),
-            ("Mine", &self.mine),
-            ("Recently viewed", &self.recent),
-        ] {
+        for (at, (heading, pulls)) in headings.into_iter().zip(self.groups()).enumerate() {
+            if at == 1 && pulls.is_empty() {
+                continue;
+            }
             if !out.is_empty() {
                 out.push('\n');
             }
@@ -1113,6 +1147,8 @@ pub enum Concern {
     /// It asks for their review.
     #[default]
     Review,
+    /// They reviewed it, and it asks for no other review of theirs.
+    Reviewed,
     /// They opened it.
     Opened,
     /// It is assigned to them.
@@ -1121,13 +1157,18 @@ pub enum Concern {
     Mentioned,
 }
 
+/// What a search finds of others' pull requests the viewer reviewed that ask for no other review
+/// of theirs.
+const REVIEWED: &str = "reviewed-by:@me -author:@me -review-requested:@me";
+
 impl Concern {
-    fn qualifier(self) -> &'static str {
+    fn qualifiers(self) -> &'static str {
         match self {
-            Concern::Review => "review-requested",
-            Concern::Opened => "author",
-            Concern::Assigned => "assignee",
-            Concern::Mentioned => "mentions",
+            Concern::Review => "review-requested:@me",
+            Concern::Reviewed => REVIEWED,
+            Concern::Opened => "author:@me",
+            Concern::Assigned => "assignee:@me",
+            Concern::Mentioned => "mentions:@me",
         }
     }
 
@@ -1135,12 +1176,24 @@ impl Concern {
     pub fn page(self, host: &str) -> String {
         let of = match self {
             Concern::Review => "/review-requested",
+            Concern::Reviewed => {
+                "?q=is%3Aopen+is%3Apr+reviewed-by%3A%40me+-author%3A%40me+-review-requested%3A%40me"
+            }
             Concern::Opened => "",
             Concern::Assigned => "/assigned",
             Concern::Mentioned => "/mentioned",
         };
         format!("https://{host}/pulls{of}")
     }
+}
+
+/// Pull requests of any repository, as one search found them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Across {
+    /// Each with its repository.
+    pub pulls: Vec<(Repository, Item)>,
+    /// How many there are in all.
+    pub total: u64,
 }
 
 /// A pull request or issue in a search result.
@@ -1177,6 +1230,10 @@ pub struct Item {
     pub conflicts: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines: Option<(u64, u64)>,
+    /// Whether commits were pushed to it since the viewer's review, where that was asked for
+    /// ([`Concern::Reviewed`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pushed: bool,
 }
 
 impl Item {
@@ -3485,13 +3542,16 @@ impl Client {
         Ok(nodes)
     }
 
-    /// The open pull requests of `repository` that ask for the viewer's review, and the
-    /// viewer's own, most recently updated first (up to 50 of each), those of a stack together.
+    /// The open pull requests of `repository` that ask for the viewer's review, those pushed to
+    /// since their review, and the viewer's own, most recently updated first (of up to 50 each),
+    /// those of a stack together.
     pub fn pulls(&mut self, repository: &Repository) -> Result<PullLists, String> {
         self.owns(repository)?;
         let query = format!(
-            "query($requested: String!, $mine: String!) {{ \
+            "query($requested: String!, $reviewed: String!, $mine: String!) {{ \
              requested: search(type: ISSUE, query: $requested, first: 50) {{ nodes {{ ...pull }} }} \
+             reviewed: search(type: ISSUE, query: $reviewed, first: 50) {{ nodes {{ ...pull \
+             ... on PullRequest {{ {REVIEWED_FIELDS} }} }} }} \
              mine: search(type: ISSUE, query: $mine, first: 50) {{ nodes {{ ...pull }} }} }} \
              fragment pull on PullRequest {{ {} }}",
             PullSummary::fields(self.place_fields())
@@ -3502,24 +3562,20 @@ impl Client {
             &query,
             json!({
                 "requested": search("review-requested:@me"),
+                "reviewed": search(REVIEWED),
                 "mine": search("author:@me"),
             }),
             UNLISTED,
         )?;
-        let list = |key: &str| -> Result<Vec<PullSummary>, String> {
-            data[key]["nodes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                // Search can return issues, which match no fragment and come back empty.
-                .filter(|node| node.get("number").is_some())
-                .map(PullSummary::read)
-                .collect::<Result<_, _>>()
-                .map(stack::by_stack)
+        let list = |nodes: &mut dyn Iterator<Item = &Value>| -> Result<Vec<PullSummary>, String> {
+            let pulls = nodes.map(PullSummary::read).collect::<Result<_, _>>();
+            pulls.map(stack::by_stack)
         };
+        let mut pushed = found(&data["reviewed"]).filter(|node| pushed_since_review(node));
         Ok(PullLists {
-            review_requested: list("requested")?,
-            mine: list("mine")?,
+            review_requested: list(&mut found(&data["requested"]))?,
+            pushed: list(&mut pushed)?,
+            mine: list(&mut found(&data["mine"]))?,
             recent: Vec::new(),
         })
     }
@@ -3633,7 +3689,7 @@ impl Client {
             json!({ "q": q, "limit": page.limit.clamp(1, 100), "after": page.after }),
             UNLISTED,
         )?;
-        let items = found(&data)
+        let items = found(&data["search"])
             .map(read_item)
             .collect::<Result<Vec<_>, String>>()?;
         let total = data["search"]["issueCount"]
@@ -3646,30 +3702,49 @@ impl Client {
         Ok(Items { items, total, next })
     }
 
-    /// The open pull requests of any repository that concern the viewer as `concern` says, each
-    /// with its repository, most recently updated first: up to `limit` (at most 100) of them,
-    /// and how many there are in all. Those of archived repositories are left out.
+    /// The open pull requests of any repository that concern the viewer as each of `concerns`
+    /// says, in one request, most recently updated first: up to `limit` (at most 100) of each.
+    /// Of those they reviewed the ones pushed to since come first. Those of archived repositories
+    /// are left out.
     pub fn concerning(
         &mut self,
-        concern: Concern,
+        concerns: &[Concern],
         limit: usize,
-    ) -> Result<(Vec<(Repository, Item)>, u64), String> {
+    ) -> Result<Vec<Across>, String> {
+        let mut variables = json!({ "limit": limit.clamp(1, 100) });
+        let (mut asked, mut searches) = (String::new(), String::new());
+        for (i, concern) in concerns.iter().enumerate() {
+            let of = concern.qualifiers();
+            variables[format!("q{i}")] =
+                format!("is:pr is:open {of} archived:false sort:updated-desc").into();
+            let reviewed = match concern {
+                Concern::Reviewed => format!("... on PullRequest {{ {REVIEWED_FIELDS} }}"),
+                _ => String::new(),
+            };
+            asked.push_str(&format!("$q{i}: String!, "));
+            searches.push_str(&format!(
+                "s{i}: search(type: ISSUE, query: $q{i}, first: $limit) {{ issueCount \
+                 nodes {{ ...pull {reviewed} }} }} "
+            ));
+        }
         let query = format!(
-            "query($q: String!, $limit: Int!) {{ \
-             search(type: ISSUE, query: $q, first: $limit) {{ issueCount nodes {{ \
-             ... on PullRequest {{ {} repository {{ name owner {{ login }} }} }} }} }} }}",
+            "query({asked}$limit: Int!) {{ {searches}}} \
+             fragment pull on PullRequest {{ {} repository {{ name owner {{ login }} }} }}",
             pull_item_fields(self.place_fields())
         );
-        let q = format!(
-            "is:pr is:open {}:@me archived:false sort:updated-desc",
-            concern.qualifier()
-        );
-        let data = self.graphql_skipping(
-            &query,
-            json!({ "q": q, "limit": limit.clamp(1, 100) }),
-            UNLISTED,
-        )?;
-        let requests = found(&data)
+        let data = self.graphql_skipping(&query, variables, UNLISTED)?;
+        (0..concerns.len())
+            .map(|i| {
+                let mut found = self.across(&data[format!("s{i}")])?;
+                found.pulls.sort_by_key(|(_, item)| !item.pushed);
+                Ok(found)
+            })
+            .collect()
+    }
+
+    /// The pull requests `search` found, each with its repository.
+    fn across(&self, search: &Value) -> Result<Across, String> {
+        let pulls = found(search)
             .map(|node| {
                 let repository = &node["repository"];
                 let named = |value: &Value| value.as_str().map(str::to_owned);
@@ -3682,10 +3757,8 @@ impl Client {
                 Ok((repository, read_item(node)?))
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let total = data["search"]["issueCount"]
-            .as_u64()
-            .unwrap_or(requests.len() as u64);
-        Ok((requests, total))
+        let total = search["issueCount"].as_u64().unwrap_or(pulls.len() as u64);
+        Ok(Across { pulls, total })
     }
 
     /// What opening an issue in `repository` needs: its node id, its templates, and what the
@@ -6536,8 +6609,23 @@ mod tests {
             "commit",
             "statusCheckRollup"
         ]);
+        // Of those reviewed: pushed to since, as it was reviewed, a review not sent, and one of a
+        // commit that is gone.
+        let reviewed = |n: u64, state: &str, commit: Value| {
+            let mut pull = pull(n, false);
+            pull["headRefOid"] = json!("h1");
+            pull["viewerLatestReview"] = json!({"state": state, "commit": commit});
+            pull
+        };
+        let reviewed = [
+            reviewed(7, "APPROVED", json!({"oid": "h0"})),
+            reviewed(8, "COMMENTED", json!({"oid": "h1"})),
+            reviewed(9, "PENDING", json!({"oid": "h0"})),
+            reviewed(10, "CHANGES_REQUESTED", json!(null)),
+        ];
         let pages = vec![json!({"data": {
             "requested": {"nodes": [pull(3, false), {}]},
+            "reviewed": {"nodes": reviewed},
             "mine": {"nodes": [unchecked]},
         }, "errors": [{"message": "Resource not accessible", "path": path}]})];
         let mut client = Client::new(transport(pages, sent.clone()));
@@ -6571,17 +6659,26 @@ mod tests {
         );
         assert_eq!(lists.mine.len(), 1);
         assert!(lists.mine[0].draft);
+        let pushed: Vec<u64> = lists.pushed.iter().map(|p| p.number).collect();
+        assert_eq!(pushed, [7, 10]);
         let sent = sent.lock().unwrap();
         assert_eq!(
             sent[0]["variables"],
             json!({
                 "requested": "repo:o/n is:pr is:open review-requested:@me sort:updated-desc",
+                "reviewed": "repo:o/n is:pr is:open reviewed-by:@me -author:@me \
+                             -review-requested:@me sort:updated-desc",
                 "mine": "repo:o/n is:pr is:open author:@me sort:updated-desc",
             })
         );
+        let shorter = PullLists {
+            pushed: lists.pushed[..1].to_vec(),
+            ..lists
+        };
         assert_eq!(
-            lists.text(),
+            shorter.text(),
             "Review requested:\n  #3 T3 (a) 2 approved, 1 requesting changes, checks fail\n\n\
+             Pushed since your review:\n  #7 T7 (a) 2 approved, 1 requesting changes, checks fail\n\n\
              Mine:\n  #5 T5 (a) 2 approved, 1 requesting changes, conflicts, draft\n\n\
              Recently viewed:\n  none\n"
         );
@@ -6621,7 +6718,14 @@ mod tests {
     #[test]
     fn review_requests_of_every_repository_are_searched() {
         let sent = Arc::new(Mutex::new(Vec::new()));
-        let page = json!({"data": {"search": {"issueCount": 9, "nodes": [
+        let reviewed = |number: u64, commit: &str| {
+            json!({"number": number, "title": "T", "url": "u", "state": "OPEN", "headRefOid": "h1",
+                "viewerLatestReview": {"state": "APPROVED", "commit": {"oid": commit}},
+                "repository": {"name": "tool", "owner": {"login": "them"}}})
+        };
+        let reviewed = [reviewed(1, "h1"), reviewed(2, "h0"), reviewed(3, "h0")];
+        let page = json!({"data": {"s1": {"issueCount": 3, "nodes": reviewed},
+            "s0": {"issueCount": 9, "nodes": [
             {"number": 7, "title": "Crash", "url": "u7", "state": "OPEN", "updatedAt": "t",
              "author": {"login": "ann"}, "labels": {"nodes": []},
              "comments": {"totalCount": 1},
@@ -6629,19 +6733,28 @@ mod tests {
             {},
         ]}}});
         let mut client = Client::new(transport(vec![page], sent.clone()));
-        let (requests, total) = client.concerning(Concern::Review, 30).unwrap();
-        assert_eq!(total, 9);
-        assert_eq!(requests.len(), 1);
-        let (repository, item) = &requests[0];
+        let concerns = [Concern::Review, Concern::Reviewed];
+        let read = client.concerning(&concerns, 30).unwrap();
+        assert_eq!((read[0].total, read[0].pulls.len()), (9, 1));
+        let (repository, item) = &read[0].pulls[0];
         assert_eq!(repository.to_string(), "them/tool");
-        assert_eq!((item.number, item.comments), (7, 1));
-        let sent = sent.lock().unwrap();
-        let q = sent[0]["variables"]["q"].as_str().unwrap();
+        assert_eq!((item.number, item.comments, item.pushed), (7, 1, false));
+        let reviewed = read[1].pulls.iter().map(|(_, i)| (i.number, i.pushed));
+        let reviewed: Vec<_> = reviewed.collect();
         assert_eq!(
-            q,
-            "is:pr is:open review-requested:@me archived:false sort:updated-desc"
+            reviewed,
+            [(2, true), (3, true), (1, false)],
+            "those pushed to first"
         );
-        assert_eq!(sent[0]["variables"]["limit"], 30);
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent.len(), 1, "both in one request");
+        let asked = json!({
+            "q0": "is:pr is:open review-requested:@me archived:false sort:updated-desc",
+            "q1": "is:pr is:open reviewed-by:@me -author:@me -review-requested:@me \
+                   archived:false sort:updated-desc",
+            "limit": 30,
+        });
+        assert_eq!(sent[0]["variables"], asked);
     }
 
     #[test]

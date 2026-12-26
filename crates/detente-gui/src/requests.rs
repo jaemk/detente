@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use detente_core::github::{Concern, GITHUB, Item, Repository};
+use detente_core::github::{Across, Concern, GITHUB};
 use gpui::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
 use gpui::{AnyElement, App, Global, div, prelude::*};
 
@@ -21,8 +21,8 @@ struct Requests {
     reading: bool,
     /// Counts the accounts they were read for: a read for another is dropped.
     account: u64,
-    /// The latest, each with its repository, and how many there are; `None` until they are read.
-    read: Option<(Vec<(Repository, Item)>, u64)>,
+    /// The latest; `None` until they are read.
+    read: Option<Across>,
 }
 
 impl Global for Requests {}
@@ -55,8 +55,10 @@ pub(crate) fn prepare(cx: &mut App) {
     (requests.asked, requests.reading) = (Some(Instant::now()), true);
     let account = requests.account;
     let connect = cx.default_global::<GitHub>().clone();
-    let reading =
-        cx.background_spawn(async move { connect.0(GITHUB)?.concerning(Concern::Review, SHOWN) });
+    let reading = cx.background_spawn(async move {
+        let read = connect.0(GITHUB)?.concerning(&[Concern::Review], SHOWN)?;
+        Ok::<_, String>(read.into_iter().next().unwrap_or_default())
+    });
     cx.spawn(async move |cx| {
         let read = reading.await;
         cx.update(|cx| {
@@ -81,8 +83,11 @@ pub(crate) fn section(cx: &App) -> Option<AnyElement> {
     let requests = cx.try_global::<Requests>()?;
     let theme = cx.theme();
     let (rows, count) = match &requests.read {
-        Some((items, _)) if items.is_empty() => return None,
-        Some((items, total)) => {
+        Some(read) if read.pulls.is_empty() => return None,
+        Some(Across {
+            pulls: items,
+            total,
+        }) => {
             let rows = items.iter().enumerate().map(|(at, (repository, item))| {
                 let url = item.url.clone();
                 crate::pulls::request_row(("welcome-request", at), repository, item, cx)

@@ -549,7 +549,8 @@ actions!(
         /// List the shown repository's pull requests, bring the list to the front, or close the one
         /// in front (REVIEW-1).
         ListPulls,
-        /// Open the next pull request that asks for your review (REVIEW-1).
+        /// Open the next pull request that asks for your review, then those pushed to since you
+        /// reviewed them (REVIEW-1).
         NextReview,
         /// Take the notification at the inbox's cursor out of it (REVIEW-1).
         FinishNotice,

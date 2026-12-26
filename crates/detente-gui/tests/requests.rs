@@ -35,7 +35,7 @@ fn answer(total: u64, requests: &[(u64, &str)]) -> Value {
                 "repository": {"name": name, "owner": {"login": "them"}}})
         })
         .collect();
-    json!({"data": {"search": {"issueCount": total, "nodes": nodes}}})
+    json!({"data": {"s0": {"issueCount": total, "nodes": nodes}}})
 }
 
 #[gpui::test]
@@ -68,7 +68,7 @@ fn the_welcome_page_lists_and_opens_review_requests(cx: &mut TestAppContext) {
             assert_eq!(host, "github.com");
             let (answers, record) = (answers.clone(), record.clone());
             Ok(Client::new(Box::new(
-                move |body: Value| match body["variables"]["q"].as_str() {
+                move |body: Value| match body["variables"]["q0"].as_str() {
                     Some(q) => {
                         record.lock().unwrap().push(q.to_owned());
                         answers.lock().unwrap().clone()

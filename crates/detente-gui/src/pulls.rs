@@ -28,6 +28,7 @@ use gpui::{
     div, prelude::*, px,
 };
 
+use crate::chrome::PathText;
 use crate::diff::GitHub;
 use crate::start::RecentFolders;
 use crate::workspace::Workspace;
@@ -239,6 +240,9 @@ pub struct ForYou {
     pub host: String,
     /// Each with its repository.
     pub requests: Vec<(Repository, Item)>,
+    /// While those that ask for a review are listed, those reviewed, and the other way around:
+    /// [`Workspace::next_review`] goes through both.
+    beside: Vec<(Repository, Item)>,
     /// How many there are in all; more than `requests` when GitHub has more.
     pub total: u64,
     pub loading: bool,
@@ -339,8 +343,7 @@ impl PullList {
     pub fn rows(&self) -> Vec<Listed> {
         let lists = &self.lists;
         match (self.tab, &self.search) {
-            (ListTab::Yours, _) => [&lists.review_requested, &lists.mine, &lists.recent]
-                .into_iter()
+            (ListTab::Yours, _) => (lists.groups().into_iter())
                 .flatten()
                 .map(|pull| Listed::Pull(pull.number))
                 .collect(),
@@ -372,8 +375,8 @@ impl PullList {
         let said = |number: u64, title: &str| format!("#{number} {title}");
         match *self.rows().get(self.cursor?)? {
             Listed::Pull(number) if self.tab == ListTab::Yours => {
-                let all = [&lists.review_requested, &lists.mine, &lists.recent];
-                let pull = all.into_iter().flatten().find(|p| p.number == number)?;
+                let mut all = lists.groups().into_iter().flatten();
+                let pull = all.find(|p| p.number == number)?;
                 Some(said(number, &pull.title))
             }
             Listed::Pull(number) | Listed::Issue(number) => {
@@ -429,12 +432,8 @@ impl PullList {
         let Some(repository) = &self.repository else {
             return;
         };
-        let lists = [
-            &self.lists.review_requested,
-            &self.lists.mine,
-            &self.lists.recent,
-        ];
-        let pulls = (lists.into_iter().flatten()).map(|p| (p.number, p.title.as_str()));
+        let pulls = self.lists.groups().into_iter().flatten();
+        let pulls = pulls.map(|p| (p.number, p.title.as_str()));
         let found = (self.search.iter())
             .flat_map(|search| &search.items)
             .map(|item| (item.number, item.title.as_str()));
@@ -449,12 +448,8 @@ impl PullList {
     /// Pull request `number` of `repository` as the lists have it, not read yet.
     fn unread(&self, repository: Repository, number: u64) -> PullRequest {
         let mut pull = PullRequest::unread(repository, number);
-        let lists = [
-            &self.lists.review_requested,
-            &self.lists.mine,
-            &self.lists.recent,
-        ];
-        if let Some(listed) = (lists.into_iter().flatten()).find(|p| p.number == number) {
+        let mut listed = self.lists.groups().into_iter().flatten();
+        if let Some(listed) = listed.find(|p| p.number == number) {
             pull.title = listed.title.clone();
             pull.author = listed.author.clone();
             pull.draft = listed.draft;
@@ -671,9 +666,15 @@ impl Workspace {
             Concern::Review => "Reading review requests...",
             _ => "Reading pull requests...",
         };
+        // The one shown, then what is kept beside it.
+        let concerns = match concern {
+            Concern::Review => vec![concern, Concern::Reviewed],
+            Concern::Reviewed => vec![concern, Concern::Review],
+            _ => vec![concern],
+        };
         let read = crate::busy::read_when(!quiet, reading, cx, async move {
             let host = github::repo_host(&root).unwrap_or_else(|_| github::GITHUB.into());
-            let read = connect.0(&host).and_then(|mut c| c.concerning(concern, ITEM_LIMIT));
+            let read = connect.0(&host).and_then(|mut c| c.concerning(&concerns, ITEM_LIMIT));
             Ok((host, read))
         });
         cx.spawn(async move |this, cx| {
@@ -696,13 +697,16 @@ impl Workspace {
                         Some((at, repository.clone(), item.number))
                     });
                 match read {
-                    Ok((requests, total)) => {
-                        for (repository, item) in &requests {
+                    Ok(read) => {
+                        for (repository, item) in read.iter().flat_map(|found| &found.pulls) {
                             let item = (item.number, item.title.as_str());
                             crate::complete::listed(repository, [item], cx);
                         }
-                        list.for_you.requests = requests;
-                        list.for_you.total = total;
+                        let mut read = read.into_iter();
+                        let shown = read.next().unwrap_or_default();
+                        list.for_you.requests = shown.pulls;
+                        list.for_you.total = shown.total;
+                        list.for_you.beside = read.next().unwrap_or_default().pulls;
                         list.for_you.error = None;
                     }
                     Err(error) if !quiet => list.for_you.error = Some(error),
@@ -1295,15 +1299,26 @@ impl Workspace {
         Ok(())
     }
 
-    /// Opens the pull request at `at` of the For You tab in the focused pane, from the listed
-    /// work tree, a folder shown lately, or a clone made of it, whichever has that pull
-    /// request's repository. With no such folder, says so and offers to clone it
-    /// ([`Self::clone_unfound`]) or to open its page.
+    /// Opens the pull request at `at` of the For You tab ([`Self::open_across`]).
     pub fn open_request(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let list = self.pull_list.as_ref();
+        if let Some((repository, item)) = list.and_then(|l| l.for_you.requests.get(at)).cloned() {
+            self.open_across(repository, item, window, cx);
+        }
+    }
+
+    /// Opens pull request `item` of `repository` in the focused pane, from the listed work tree, a
+    /// folder shown lately, or a clone made of it, whichever has that repository. With no such
+    /// folder, the For You tab says so and offers to clone it ([`Self::clone_unfound`]) or to open
+    /// its page.
+    fn open_across(
+        &mut self,
+        repository: Repository,
+        item: Item,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(list) = self.pull_list.as_mut() else {
-            return;
-        };
-        let Some((repository, item)) = list.for_you.requests.get(at).cloned() else {
             return;
         };
         list.error = None;
@@ -1699,9 +1714,7 @@ impl Workspace {
         let mut body = v_flex().gap_2();
         let searched = list.tab.searched();
         let yours = list.tab == ListTab::Yours;
-        let lists = &list.lists;
-        let empty =
-            lists.review_requested.is_empty() && lists.mine.is_empty() && lists.recent.is_empty();
+        let empty = list.lists.groups().iter().all(|pulls| pulls.is_empty());
         if yours && empty && list.error.is_none() {
             // Said once, in place of under each heading.
             body = body.child(
@@ -1734,30 +1747,24 @@ impl Workspace {
                     }),
             );
         }
-        let sections = if !yours || empty {
-            Vec::new()
-        } else {
-            vec![
-                (
-                    "Review requested",
-                    "requested",
-                    &list.lists.review_requested,
-                    "No open pull request asks for your review",
-                ),
-                (
-                    "Mine",
-                    "mine",
-                    &list.lists.mine,
-                    "You have no open pull request here",
-                ),
-                (
-                    "Recently viewed",
-                    "recent",
-                    &list.lists.recent,
-                    "Those you open are listed here",
-                ),
-            ]
-        };
+        // Each heading, its key, and what it says with none; without one it is left out then.
+        let headings = [
+            (
+                "Review requested",
+                "requested",
+                Some("No open pull request asks for your review"),
+            ),
+            ("Pushed since your review", "pushed", None),
+            ("Mine", "mine", Some("You have no open pull request here")),
+            (
+                "Recently viewed",
+                "recent",
+                Some("Those you open are listed here"),
+            ),
+        ];
+        let sections = (headings.into_iter().zip(list.lists.groups()))
+            .filter(|((_, _, none), pulls)| none.is_some() || !pulls.is_empty())
+            .filter(|_| yours && !empty);
         if let (true, Some(search)) = (searched, &list.search) {
             let issues = list.tab == ListTab::Issues;
             let states = h_flex().gap_1().children(
@@ -2026,6 +2033,7 @@ impl Workspace {
                 (true, false) if for_you.error.is_none() => {
                     let none = match for_you.concern {
                         Concern::Review => "No open pull request asks for your review",
+                        Concern::Reviewed => "You reviewed no other open pull request",
                         Concern::Opened => "You have no open pull request",
                         Concern::Assigned => "No open pull request is assigned to you",
                         Concern::Mentioned => "No open pull request mentions you",
@@ -2038,6 +2046,7 @@ impl Workspace {
             let inbox = list.inbox.shown;
             let choices = [
                 (Concern::Review, "concern-review", "To review"),
+                (Concern::Reviewed, "concern-reviewed", "Reviewed"),
                 (Concern::Opened, "concern-opened", "Created"),
                 (Concern::Assigned, "concern-assigned", "Assigned"),
                 (Concern::Mentioned, "concern-mentioned", "Mentioned"),
@@ -2088,7 +2097,7 @@ impl Workspace {
             body = body.child(self.draw_runs(list, cursor_at, reveal, cx));
         }
         let mut first = 0;
-        for (heading, key, pulls, none) in sections {
+        for ((heading, key, none), pulls) in sections {
             let layers: Vec<Layer> = (pulls.iter())
                 .map(|pull| Layer {
                     repository: None,
@@ -2186,7 +2195,7 @@ impl Workspace {
                         d.child(
                             (div().px_2().text_xs())
                                 .text_color(muted.opacity(0.7))
-                                .child(none),
+                                .children(none),
                         )
                     }),
             );
@@ -2361,7 +2370,8 @@ fn author(item: &Item) -> Option<String> {
 }
 
 /// What the second line of a searched pull request or issue shows, `name` first, then who it is
-/// `by`: its author, or for the viewer's own its branch.
+/// `by`: its author, or for the viewer's own its branch. The chip of one pushed to since the
+/// viewer's review takes the room of what matters less.
 fn item_details(
     mark: Option<AnyElement>,
     name: String,
@@ -2370,12 +2380,24 @@ fn item_details(
     below: Option<Below>,
     cx: &App,
 ) -> gpui::Div {
+    let number = item.number;
+    let (name, by, comments, lines) = match item.pushed {
+        true => (div().min_w_0().truncate_path().child(name), None, 0, None),
+        false => {
+            let name = div().flex_none().child(name);
+            (name, by, item.comments, item.lines)
+        }
+    };
     h_flex()
         .flex_1()
         .min_w_0()
         .gap_2()
         .children(mark)
-        .child(div().flex_none().child(name))
+        .child(name)
+        .when(item.pushed, |d| {
+            let chip = crate::chrome::chip("pushed since your review", cx.theme().primary);
+            d.child(chip.debug_selector(move || format!("pushed-{number}")))
+        })
         .child(
             h_flex()
                 .flex_1()
@@ -2394,11 +2416,11 @@ fn item_details(
         .children(below.and_then(stacked_text))
         .child(marks(
             item.conflicts,
-            item.comments,
+            comments,
             item.stack,
             item.reviews,
             item.checks_state.as_deref(),
-            item.lines,
+            lines,
             cx,
         ))
 }

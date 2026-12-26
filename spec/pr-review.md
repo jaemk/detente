@@ -32,8 +32,10 @@ review` or `open_pr`, open or not, latest first. The latest 50 are kept in
 `$XDG_STATE_HOME/detente/recent.json` (`~/.local/state` without it, or the file
 `DETENTE_RECENT` names) (`detente_core::recent`). In the window, secondary-alt-p lists the same
 three groups in the side panel for the repository of the focused pane's view (else the first
-view's), read off the UI thread, with refresh and close icon buttons, each group headed by its
-count, and each row its state icon and title over its number and author, and at the right how it
+view's), read off the UI thread, with refresh and close icon buttons, and after those that ask for
+review a fourth, shown when it has any: those the viewer reviewed and does not have to again, whose
+head is not the commit of their latest review (`PullLists::pushed`, in the same request). Each group is headed by its
+count, and each row has its state icon and title over its number and author, and at the right how it
 stands: a chip when it conflicts, its comment count, its place in a stack, how many approve (a
 green check in a circle) and ask for changes (a red cross in one) by each reviewer's latest review
 that does either (`detente_core::github::Reviews`), the combined state of its checks (a check, a
@@ -48,7 +50,7 @@ and closed ones too, read in one request after the lists (`Client::viewed`); one
 give stays as it was. A group that could not be read is left out, the error over them saying why.
 While the app is in front the groups are read again every 3 minutes without
 showing it, and soon after coming back to it (`Workspace::reread_lists`); a read that fails
-leaves them as they were, and the keys stay on the pull request they were at. When all three
+leaves them as they were, and the keys stay on the pull request they were at. When all the
 groups are empty, one line says so in place of the groups, with a button
 to All pull requests. The tabs are one
 segmented control (All pull requests is Pulls there in a narrow panel, `NARROW_TABS`) and the search box has a search icon. The row of the pull request shown in the
@@ -66,10 +68,13 @@ places say it is still being read, and no copy is kept. A failure shows in the h
 again in the diff's place; one of the threads and timeline leaves the diff. One read before, also before the app last quit, shows from its copy (ARCH-5)
 until it is read, its diff too when its commits are still in the repository. A For You tab lists
 the open pull requests of every repository that ask for the viewer's review, without those of
-archived repositories (`Client::concerning`, the 50 updated last, with how many there are), or with its Assigned and
+archived repositories (`Client::concerning`, the 50 updated last, with how many there are), or with its Reviewed
+those they reviewed that are not theirs and do not ask for their review now, the ones pushed to
+since that review first, with the chip "pushed since your review" (`Item::pushed`), or with its Assigned and
 Mentioned those assigned to the viewer or mentioning them, or with Created the viewer's own
 (NextReview then goes by the listed repository's requests),
-each row naming its repository. Its Inbox lists the viewer's unread notifications, the 50 updated
+each row naming its repository. To review and Reviewed are read in one request, whichever shows, as NextReview goes
+through both. Its Inbox lists the viewer's unread notifications, the 50 updated
 last (`Client::notices`, `crates/detente-gui/src/pulls/inbox.rs`): a click opens what one is about, at its latest comment unless a review is asked for,
 in the browser when the app has no tab for it, and marks it read on GitHub, and its Done button
 takes it out (back, with why, when GitHub refuses). GitHub gives them to a classic token only (the
@@ -93,7 +98,8 @@ box says is the whole filter. NextReview
 (`secondary-alt-n`) opens the pull request after the shown one, around the list's end, of those
 that ask for the viewer's review: For You's while that tab shows, else the listed repository's,
 which are listed first when they are not (`crates/detente-gui/src/pulls/queue.rs`). Those of a
-stack come the lowest first, and the one on what was just reviewed is next. A review
+stack come the lowest first, and the one on what was just reviewed is next. Those pushed to since the
+viewer's review follow them. A review
 submitted here, the user's or an agent's (`ReviewSent`), takes its pull request out of both, and
 its header then names the next with how many are left (`PullViewState::next_review`,
 `crates/detente-gui/tests/review_flow.rs`). Once the lists are
