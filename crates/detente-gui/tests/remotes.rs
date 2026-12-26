@@ -350,3 +350,25 @@ fn a_forced_push_asks_about_the_commits_of_others(cx: &mut TestAppContext) {
         "{said}"
     );
 }
+
+#[gpui::test]
+fn what_a_hook_says_at_length_is_shown_from_its_end(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (_dir, ours, _) = clones();
+    let hook = ours.join(".git/hooks/pre-push");
+    std::fs::write(&hook, "#!/bin/sh\nseq 1 200\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    commit(&ours, "two\n");
+    let (ws, vcx) = open(cx, &ours);
+    vcx.dispatch_action(detente_gui::PushBranch);
+    vcx.run_until_parked();
+    let said = notice(vcx, &ws);
+    assert!(said.starts_with("could not push: 1\n2\n") && said.contains("\n200\n"));
+    let shown = vcx.debug_bounds("notice").unwrap();
+    let text = vcx.debug_bounds("notice-text").unwrap();
+    assert!(shown.size.height <= gpui::px(160.), "{shown:?}");
+    assert!(text.top() < shown.top() && text.bottom() <= shown.bottom() + gpui::px(1.));
+    click(vcx, "copy-said");
+    let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied, Some(said));
+}

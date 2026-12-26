@@ -12,8 +12,8 @@ use gpui::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     App, AvailableSpace, ClickEvent, HighlightStyle, Hsla, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, px,
+    MouseButton, ParentElement, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement,
+    Styled, Window, div, px,
 };
 
 /// Between the parts of a breadcrumb.
@@ -89,6 +89,70 @@ impl gpui::RenderOnce for CopyButton {
                 })
                 .detach();
             })
+    }
+}
+
+/// The most of [`Said`] in view, and the most of its lines drawn.
+const SAID_HEIGHT: Pixels = px(160.);
+const SAID_LINES: usize = 1000;
+
+/// What git or a hook said, which can be long: it scrolls in the room of some lines, from its end,
+/// where the reason is, and has a button that copies it then.
+#[derive(IntoElement)]
+pub(crate) struct Said {
+    id: &'static str,
+    text: SharedString,
+}
+
+impl Said {
+    pub(crate) fn new(id: &'static str, text: impl Into<SharedString>) -> Self {
+        let text = text.into();
+        Self { id, text }
+    }
+}
+
+impl gpui::RenderOnce for Said {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Said { id, text } = self;
+        // The text it was scrolled to the end of.
+        let key = SharedString::from(format!("{id}-scroll"));
+        let new = |_: &mut Window, _: &mut gpui::Context<_>| {
+            (SharedString::default(), ScrollHandle::new())
+        };
+        let state = window.use_keyed_state(key, cx, new);
+        let scroll = state.read(cx).1.clone();
+        if state.read(cx).0 != text {
+            scroll.scroll_to_bottom();
+            state.update(cx, |state, _| state.0 = text.clone());
+        }
+        let lines = text.lines().count();
+        let shown = match lines.checked_sub(SAID_LINES).filter(|before| *before > 0) {
+            None => text.clone(),
+            Some(before) => {
+                let last: Vec<&str> = text.lines().skip(before).collect();
+                format!("... {before} lines before\n{}", last.join("\n")).into()
+            }
+        };
+        h_flex()
+            .items_start()
+            .w_full()
+            .gap_2()
+            .child(
+                div()
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .flex_1()
+                    .min_w_0()
+                    .max_h(SAID_HEIGHT)
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .child(
+                        div()
+                            .debug_selector(move || format!("{id}-text"))
+                            .child(shown),
+                    ),
+            )
+            .when(lines > 3, |d| d.child(CopyButton::new("copy-said", text)))
     }
 }
 

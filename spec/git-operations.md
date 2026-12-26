@@ -1,7 +1,9 @@
 # Git Operations
 
 Everyday git from the window, all through `git` (ARCH-2). Every operation shows the command's
-error output when it fails. All are built.
+error output when it fails, and what a hook printed: in the notice bar, over the commit message, over the
+commits of a rebase, or in the conflict view's status, each at most 160 px high, scrolled to its end, and
+with a button that copies it when it has more than 3 lines (`chrome::Said`). All are built.
 
 ## GITOPS-1 Status and staging
 

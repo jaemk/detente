@@ -1055,13 +1055,18 @@ fn git_command() -> Command {
     command
 }
 
-/// Runs `git args`, a `--quiet` `clone`, `fetch`, or `push`, in `dir`, dropping its output. As part of a
-/// [`Wait`] its progress is said there, and it is killed when that is cancelled.
+/// Runs `git args`, a `--quiet` `clone`, `fetch`, or `push`, in `dir`. Its error has what a hook
+/// printed too, on its output or not. As part of a [`Wait`] its progress is said there, and it is
+/// killed when that is cancelled.
 fn transfer(dir: &Path, args: &[&str]) -> Result<(), Error> {
-    let Some(wait) = Wait::current() else {
-        return run(dir, args).map(drop);
-    };
     let command = args.join(" ");
+    let Some(wait) = Wait::current() else {
+        let out = quiet(dir, args).map_err(|e| not_run(dir, &command, &e))?;
+        let message = said_in_all(&out.stdout, &String::from_utf8_lossy(&out.stderr));
+        return finish(command, out)
+            .map(drop)
+            .map_err(|e| Error { message, ..e });
+    };
     let failed = |message: String| Error {
         command: command.clone(),
         message,
@@ -1078,24 +1083,35 @@ fn transfer(dir: &Path, args: &[&str]) -> Result<(), Error> {
         .args(args)
         .current_dir(dir)
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| failed(e.to_string()))?;
-    // Read on its own thread: a git that is stuck says nothing, and has to be killed.
+    // Read on threads of their own: a git that is stuck says nothing, and has to be killed.
+    let printed = reader(child.stdout.take());
     let stderr = child.stderr.take();
     let said = wait.clone();
-    let reader = std::thread::spawn(move || match stderr {
+    let progress = std::thread::spawn(move || match stderr {
         Some(stderr) => read_progress(stderr, &said),
         None => String::new(),
     });
-    // The reader ends once what git started has, which is not waited for when it is killed.
+    // They end once what git started has, which is not waited for when it is killed.
     let status = ended(&mut child, &wait).map_err(&failed)?;
-    let message = reader.join().unwrap_or_default();
-    match status.success() {
-        true => Ok(()),
-        false => Err(failed(message.trim().to_owned())),
+    let (printed, message) = (printed.join(), progress.join());
+    if status.success() {
+        return Ok(());
     }
+    Err(failed(said_in_all(
+        &printed.unwrap_or_default(),
+        &message.unwrap_or_default(),
+    )))
+}
+
+/// What a command `printed` on its output, then its `errors`.
+fn said_in_all(printed: &[u8], errors: &str) -> String {
+    let printed = String::from_utf8_lossy(printed);
+    let all = format!("{}\n{}", printed.trim_end(), errors.trim());
+    all.trim().to_owned()
 }
 
 /// Clones the repository at `url` to `to`, whose parent is there, as a blobless partial clone.
@@ -1156,13 +1172,28 @@ fn read_progress(stderr: impl std::io::Read, wait: &Wait) -> String {
 /// keep the message git prepared instead.
 fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
     let command = args.join(" ");
-    let out = git_command()
+    let out = quiet(dir, args).map_err(|e| not_run(dir, &command, &e))?;
+    finish(command, out)
+}
+
+/// What `git args` in `dir` came to.
+fn quiet(dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
+    git_command()
         .args(args)
         .current_dir(dir)
         .stdin(std::process::Stdio::null())
         .output()
-        .map_err(|e| not_run(dir, &command, &e))?;
-    finish(command, out)
+}
+
+/// All of `from`, read on its own thread, so that git never waits for it to be.
+fn reader(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        if let Some(mut from) = from {
+            let _ = from.read_to_end(&mut out);
+        }
+        out
+    })
 }
 
 /// How `child` ended, or that it was killed as `wait` was cancelled.
@@ -1186,16 +1217,6 @@ fn run_long(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
     let Some(wait) = Wait::current() else {
         return run(dir, args);
     };
-    /// All of `from`, read on its own thread, so that git never waits for it to be.
-    fn reader(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
-        std::thread::spawn(move || {
-            let mut out = Vec::new();
-            if let Some(mut from) = from {
-                let _ = from.read_to_end(&mut out);
-            }
-            out
-        })
-    }
     let command = args.join(" ");
     let mut child = git_command()
         .args(args)

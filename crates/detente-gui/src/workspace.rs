@@ -997,7 +997,12 @@ impl Workspace {
                 .when(good, |d| {
                     d.child(Icon::from(IconName::CircleCheck).small().text_color(color))
                 })
-                .child(div().flex_1().min_w_0().child(notice))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(crate::chrome::Said::new("notice", notice)),
+                )
                 .children(sign_in)
                 .children(more.into_iter().map(|more| {
                     let (id, label) = match &more {

@@ -906,13 +906,9 @@ impl DiffView {
             }))
             .children(self.staging.error.clone().map(|error| {
                 div()
-                    .id("commit-error")
-                    .debug_selector(|| "commit-error".into())
-                    .max_h(px(160.))
-                    .overflow_y_scroll()
                     .text_xs()
                     .text_color(red)
-                    .child(error)
+                    .child(crate::chrome::Said::new("commit-error", error))
             }))
             .child(Textarea::new(&self.staging.message))
             .when(long > SUMMARY, |d| {

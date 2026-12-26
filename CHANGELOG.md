@@ -153,6 +153,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Checking out a pull request asks to stash the changes in the way first, as Switch Branch does.
+- What a hook or git says at length (a commit, push, or rebase refused) scrolls in the room of a few lines
+  and opens at its end, with a button that copies it. It took over the window, or showed only its start.
 - Push with Force names the commits of others that were fetched and would be replaced, and does it once
   asked. It was refused whatever was looked at. It says the commit the remote's branch was at.
 - Merge Branch... and Rebase onto Branch... list `origin/main` after a local `main` when it is at another
@@ -437,6 +439,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Amend started from a message with what git says of the last commit's signature in it, with git's
   `log.showSignature` on.
 - `get_review` left out the pending review's comments on removed lines, and all but the first reply in a thread.
+- A push that a `pre-push` hook refuses shows what the hook printed, also on its standard output. It gave no
+  reason.
 - Switch to a branch in the commit graph opens the folder it is checked out in, as Switch Branch does. It
   failed with git's refusal.
 - Applying a stash with an untracked file that is there again is refused, naming the file. Git applied the

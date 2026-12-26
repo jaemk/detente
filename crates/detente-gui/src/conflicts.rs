@@ -2222,14 +2222,9 @@ impl Render for ConflictView {
             )
             .children(self.editor_panel(false, cx))
             .children(self.peek_panel(cx))
-            .child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .border_t_1()
-                    .border_color(border)
-                    .child(self.status.clone()),
-            )
+            .child(div().px_2().py_1().border_t_1().border_color(border).child(
+                crate::chrome::Said::new("conflicts-status", self.status.clone()),
+            ))
     }
 }
 

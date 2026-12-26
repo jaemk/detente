@@ -566,16 +566,12 @@ impl GraphView {
             .child(rows);
         let error = planning.error.clone().map(|error| {
             div()
-                .id("rebase-error")
-                .debug_selector(|| "rebase-error".into())
                 .flex_none()
-                .max_h(px(160.))
-                .overflow_y_scroll()
                 .px_3()
                 .py_1()
                 .text_sm()
                 .text_color(danger)
-                .child(error)
+                .child(crate::chrome::Said::new("rebase-error", error))
         });
         Some(
             v_flex()

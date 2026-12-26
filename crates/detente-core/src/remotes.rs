@@ -58,14 +58,15 @@ pub(crate) fn commits(count: usize) -> String {
     }
 }
 
-/// What `error` says of git's, without the lines that are advice or name the remote's URL, and
-/// with what to do when git would have asked for a password.
+/// What `error` says of git's, without the lines that are advice, name the remote's URL, or say
+/// what git set out to do, and with what to do when git would have asked for a password.
 fn said(error: &Error) -> String {
     if error.message == CANCELLED {
         return CANCELLED.into();
     }
+    let noise = ["hint: ", "To ", "Updating "];
     let lines: Vec<&str> = (error.message.lines())
-        .filter(|line| !line.starts_with("hint: ") && *line != "hint:" && !line.starts_with("To "))
+        .filter(|line| *line != "hint:" && !noise.iter().any(|noise| line.starts_with(noise)))
         .collect();
     let message = lines.join("\n");
     let asked = ["terminal prompts disabled", "could not read Username"];
@@ -167,7 +168,6 @@ impl Repo {
         };
         let (before, under_way) = (self.head_id(), self.operation());
         if let Err(error) = self.fetching("pull") {
-            // What git says of conflicts is not on its standard error.
             if let Some(op) = self.operation() {
                 if self.conflicted(op, &error) {
                     return Ok(Started::Conflicts);
@@ -614,6 +614,25 @@ mod tests {
         let (at, _) = over(&ours);
         let said = pushed(&ours, Push::Over(at.clone()));
         assert!(said.ends_with(&format!("it was at {}", &at[..7])), "{said}");
+    }
+
+    #[test]
+    fn a_hook_that_refuses_a_push_is_heard() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (_dir, ours, _) = clones();
+        let hook = ours.root().join(".git/hooks/pre-push");
+        std::fs::write(
+            &hook,
+            "#!/bin/sh\necho 2 tests failed\necho so no >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        commit(ours.root(), "a", "two\n");
+        let push = || ours.push_branch(Push::Plain).unwrap_err();
+        for refused in [push(), crate::wait::Wait::default().during(push)] {
+            let said = "could not push: 2 tests failed\nso no\nerror: failed to push some refs";
+            assert!(refused.starts_with(said), "{refused}");
+        }
     }
 
     #[test]
