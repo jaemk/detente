@@ -2212,6 +2212,22 @@ impl Workspace {
         self.side_put_away = false;
     }
 
+    /// Goes from the patches, with none left to decide on, to a section that has something new for
+    /// the user, when there is one. The last accepted patch can be taken back in its section.
+    pub(crate) fn leave_decided_patches(&mut self, cx: &gpui::App) {
+        if self.side_front() != Some(SideTab::Patch) || self.side_waits(SideTab::Patch) {
+            return;
+        }
+        let states = self.finding_states(cx);
+        let next = self.side_present.iter().copied().find(|&tab| match tab {
+            SideTab::Findings => states.iter().any(|found| found.status == Triage::Open),
+            tab => self.side_waits(tab),
+        });
+        if next.is_some() {
+            self.side_tab = next;
+        }
+    }
+
     /// What the side panel shows, for a client to read.
     pub fn side(&self) -> Option<detente_core::command::Side> {
         let section = self.side_front()?;

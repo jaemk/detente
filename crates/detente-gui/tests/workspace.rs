@@ -6877,6 +6877,76 @@ fn the_file_tree_lists_files_made_and_removed_since(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_panel_goes_on_to_the_findings_once_the_last_patch_is_decided(cx: &mut TestAppContext) {
+    use detente_core::command::{Finding, Place, ProposalStatus, Severity, Triage};
+    use detente_gui::workspace::SideTab;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let finding = Finding {
+        severity: Severity::High,
+        title: "wrong".into(),
+        body: String::new(),
+        place: Place {
+            repo: d.to_path_buf(),
+            path: "b.rs".into(),
+            rev: None,
+            lines: None,
+            diff: false,
+            base: None,
+            pull: None,
+        },
+    };
+    let add = Command::AddFindings {
+        findings: vec![finding],
+    };
+    run(cx, Target::Focused, add).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let propose = |vcx: &mut VisualTestContext, new: &str| {
+        let patch =
+            format!("--- a/a.rs\n+++ b/a.rs\n@@ -1,4 +1,4 @@\n-one\n+{new}\n two\n three\n four\n");
+        let propose = Command::ProposePatch {
+            repo: d.to_path_buf(),
+            patch,
+            title: None,
+        };
+        run(vcx, Target::Focused, propose).unwrap();
+        vcx.run_until_parked();
+    };
+    let decide = |vcx: &mut VisualTestContext, id, status| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.decide(id, status, window, cx)))
+            .unwrap();
+        vcx.run_until_parked();
+    };
+    let front = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).side_front());
+    propose(vcx, "ONE");
+    propose(vcx, "Uno");
+    assert_eq!(front(vcx), Some(SideTab::Patch));
+    decide(vcx, 1, ProposalStatus::Rejected);
+    assert_eq!(front(vcx), Some(SideTab::Patch), "another patch waits");
+    decide(vcx, 2, ProposalStatus::Accepted);
+    assert_eq!(front(vcx), Some(SideTab::Findings));
+
+    // With the findings triaged it stays where the patch can be taken back.
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.triage(1, Triage::Dismissed, cx)))
+        .unwrap();
+    let again = std::fs::read_to_string(d.join("a.rs")).unwrap();
+    assert!(again.starts_with("Uno\n"), "{again}");
+    let back = "--- a/a.rs\n+++ b/a.rs\n@@ -1,4 +1,4 @@\n-Uno\n+one\n two\n three\n four\n";
+    let propose = Command::ProposePatch {
+        repo: d.to_path_buf(),
+        patch: back.into(),
+        title: None,
+    };
+    run(vcx, Target::Focused, propose).unwrap();
+    vcx.run_until_parked();
+    decide(vcx, 3, ProposalStatus::Accepted);
+    assert_eq!(front(vcx), Some(SideTab::Patch));
+}
+
+#[gpui::test]
 fn an_accepted_patch_can_be_taken_back(cx: &mut TestAppContext) {
     use detente_core::command::ProposalStatus;
     cx.update(detente_gui::init);

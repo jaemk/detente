@@ -718,6 +718,7 @@ impl Workspace {
             self.focus_shown(window, cx);
             self.holding = holding;
         }
+        self.leave_decided_patches(cx);
         cx.notify();
         self.proposal(id)
     }
