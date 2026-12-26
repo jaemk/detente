@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,7 @@ use detente_core::navigate::Location;
 use detente_core::results::{self, Results, Tally, Tone};
 use detente_core::runs::{self, End, Files, Place, Run};
 use detente_core::test_here::Test;
+use detente_core::test_here::outcomes::{Ended, Named, Outcomes};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::input::{Input, InputEvent, InputState};
@@ -35,6 +36,17 @@ const EVERY: Duration = Duration::from_millis(100);
 struct Typed(BTreeMap<PathBuf, String>);
 
 impl Global for Typed {}
+
+/// How the tests of each repository's work tree ended when last run.
+#[derive(Default)]
+struct Known(BTreeMap<PathBuf, Outcomes>);
+
+impl Global for Known {}
+
+/// Whether `test` of the work tree at `root` passed when it was last run, when that is known.
+pub(crate) fn passed(root: &Path, test: &Named, cx: &App) -> Option<bool> {
+    cx.try_global::<Known>()?.0.get(root)?.passed(test)
+}
 
 /// What is tested.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -495,8 +507,46 @@ impl TestRun {
         cx.notify();
     }
 
+    /// Marks the tests of the work tree that passed or failed, once the files are read again.
+    fn know_outcomes(&self, end: &End, cx: &Context<Self>) {
+        if self.of != Of::WorkTree || *end == End::Stopped {
+            return;
+        }
+        let tally = self.results.tally();
+        let place = |index| {
+            let at = self.place_of_failure(index)?;
+            let place = self.places.get(&at)?.first()?;
+            Some((place.path.clone(), place.line))
+        };
+        let ended = Ended {
+            one: match &self.which {
+                Which::One(test) => Some(test.clone()),
+                Which::All | Which::Failed(_) => None,
+            },
+            again: matches!(self.which, Which::Failed(_)),
+            passed: *end == End::Passed,
+            ran: self.results.any_passed(),
+            every: tally.passed > 0 && tally.skipped == 0,
+            failed: (0..self.results.failures().len()).map(place).collect(),
+        };
+        let root = self.repo.root().to_owned();
+        let of = root.clone();
+        let reading = cx.background_spawn(async move { ended.change(&root) });
+        cx.spawn(async move |_, cx| {
+            if let Some(change) = reading.await {
+                cx.update(|cx| {
+                    let known = &mut cx.default_global::<Known>().0;
+                    known.entry(of).or_default().take_in(change);
+                    cx.refresh_windows();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn ended(&mut self, end: End, cx: &mut Context<Self>) {
         self.took = self.started.elapsed();
+        self.know_outcomes(&end, cx);
         // Not when the user went to a line of it meanwhile.
         let goes = matches!(end, End::Failed(_)) && self.selected.is_none();
         if goes && !self.go_to_failure(0, cx) {
@@ -539,19 +589,25 @@ impl TestRun {
         cx.notify();
     }
 
-    /// Goes to why the failed test `index` did, the first place that the output names about it,
-    /// and says whether there is one.
-    pub fn go_to_failure(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+    /// The first line of the output that names a place about the failed test `index`.
+    fn place_of_failure(&self, index: usize) -> Option<usize> {
         let failures = self.results.failures();
-        let Some(from) = failures.get(index).map(|failure| failure.line) else {
-            return false;
-        };
+        let from = failures.get(index)?.line;
         let others = failures.iter().map(|failure| failure.line);
         let next = others.filter(|at| *at > from).min();
         let to = next.unwrap_or(self.lines.len());
         let end = (from + 1..to).find(|at| results::ends_failure(&self.lines[*at]));
         let named = self.places.range(from..end.unwrap_or(to)).next();
-        self.select(named.map_or(from, |(at, _)| *at), cx);
+        named.map(|(at, _)| *at)
+    }
+
+    /// Goes to why the failed test `index` did, the first place that the output names about it,
+    /// and says whether there is one.
+    pub fn go_to_failure(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        let Some(from) = self.results.failures().get(index).map(|f| f.line) else {
+            return false;
+        };
+        self.select(self.place_of_failure(index).unwrap_or(from), cx);
         true
     }
 

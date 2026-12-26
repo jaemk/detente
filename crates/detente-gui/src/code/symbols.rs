@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use detente_core::navigate::{Location, Symbol};
-use detente_core::test_here;
+use detente_core::test_here::outcomes::{self, Mark};
 use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon, IconName, Sizable as _, h_flex};
 use gpui::prelude::FluentBuilder as _;
@@ -31,7 +31,7 @@ const SETTLE: Duration = Duration::from_millis(300);
 pub(super) struct Symbols {
     list: Vec<Symbol>,
     /// The lines that start a test that can be run by itself, in a work tree file.
-    tests: Vec<usize>,
+    tests: Vec<Mark>,
     /// Which reading is the latest.
     epoch: u64,
 }
@@ -90,7 +90,7 @@ impl CodeView {
             let read = cx.background_spawn(async move {
                 let text = text.to_string();
                 let list = detente_core::declarations::outline(&path, &text);
-                let tests = root.map(|root| test_here::lines(&root, &path, &text, &list));
+                let tests = root.map(|root| outcomes::marks(&root, &path, &text, &list));
                 (list, tests.unwrap_or_default())
             });
             let (list, tests) = read.await;
@@ -106,8 +106,14 @@ impl CodeView {
     }
 
     /// The lines (0-based) marked as a test's, which run it when clicked.
-    pub fn tests_marked(&self) -> &[usize] {
-        &self.symbols.tests
+    pub fn tests_marked(&self) -> Vec<usize> {
+        self.symbols.tests.iter().map(|mark| mark.line).collect()
+    }
+
+    /// Whether the test marked at `line` passed when it was last run, when that is known.
+    pub fn test_passed(&self, line: usize, cx: &gpui::App) -> Option<bool> {
+        let mark = self.symbols.tests.iter().find(|mark| mark.line == line)?;
+        crate::test_run::passed(self.repo.root(), &mark.test, cx)
     }
 
     /// Where the mark of the test at `line` is drawn, when it is in view.
@@ -126,36 +132,49 @@ impl CodeView {
         inside.then(|| gpui::Bounds::new(point(view.left(), top), size))
     }
 
-    /// Paints a mark left of the line numbers where a test starts; clicking one runs it.
+    /// Paints a mark left of the line numbers where a test starts, a tick once it passed or a
+    /// cross once it failed; clicking one runs it.
     pub(super) fn paint_tests(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity();
         let theme = cx.theme();
-        let (quiet, over) = (theme.muted_foreground.opacity(0.7), theme.success);
+        let (quiet, good, bad) = (
+            theme.muted_foreground.opacity(0.7),
+            theme.success,
+            theme.danger,
+        );
         let tests = self.symbols.tests.clone();
         let of = view.clone();
         gpui::canvas(
             move |_, window, cx| {
-                let drawn = tests.into_iter().filter_map(|line| {
-                    let bounds = of.read(cx).test_bounds(line, cx)?;
-                    Some((line, bounds))
+                let of = of.read(cx);
+                let drawn = tests.into_iter().filter_map(|mark| {
+                    let bounds = of.test_bounds(mark.line, cx)?;
+                    let hit = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                    let passed = crate::test_run::passed(of.repo.root(), &mark.test, cx);
+                    Some((mark.line, bounds, hit, passed))
                 });
-                let drawn: Vec<_> = drawn.collect();
-                let hit = |bounds| window.insert_hitbox(bounds, HitboxBehavior::Normal);
-                let hits: Vec<_> = drawn.iter().map(|(_, bounds)| *bounds).map(hit).collect();
-                (drawn.into_iter().zip(hits)).collect::<Vec<_>>()
+                drawn.collect::<Vec<_>>()
             },
             move |_, drawn, window, _| {
-                for ((line, bounds), hit) in drawn {
-                    let (center, half) = (bounds.center(), px(4.));
-                    let left = center.x - px(3.);
-                    let mut path = PathBuilder::fill();
-                    path.move_to(point(left, center.y - half));
-                    path.line_to(point(left + px(7.), center.y));
-                    path.line_to(point(left, center.y + half));
-                    path.close();
-                    if let Ok(path) = path.build() {
-                        let color = if hit.is_hovered(window) { over } else { quiet };
-                        window.paint_path(path, color);
+                for (line, bounds, hit, passed) in drawn {
+                    let (center, over) = (bounds.center(), hit.is_hovered(window));
+                    let at = |x: f32, y: f32| point(center.x + px(x), center.y + px(y));
+                    let (lines, color): (&[&[(f32, f32)]], _) = match passed.filter(|_| !over) {
+                        None => (&[&[(-3., -4.), (4., 0.), (-3., 4.)]], quiet),
+                        Some(true) => (&[&[(-4., 0.), (-1., 3.), (4., -3.)]], good),
+                        Some(false) => (&[&[(-3., -3.), (3., 3.)], &[(-3., 3.), (3., -3.)]], bad),
+                    };
+                    let color = if over { good } else { color };
+                    for line in lines {
+                        let mut path = match passed.filter(|_| !over) {
+                            None => PathBuilder::fill(),
+                            Some(_) => PathBuilder::stroke(px(1.5)),
+                        };
+                        let points: Vec<_> = line.iter().map(|&(x, y)| at(x, y)).collect();
+                        path.add_polygon(&points, passed.is_none() || over);
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, color);
+                        }
                     }
                     window.set_cursor_style(CursorStyle::PointingHand, &hit);
                     let view = view.clone();

@@ -984,6 +984,14 @@ finds: no methods, so none of a testify suite's, nor `TestMain`, nor examples wi
 Elixir's and RSpec's go by their line. Tests of Node, Mocha, Java, and others cannot be run by
 themselves here.
 
+The mark of a test that passed when it was last run in the work tree is a tick, and of one that failed a
+cross, until the mouse is on it (`detente_core::test_here::outcomes`, `CodeView::test_passed`). They are
+told by where the output says a test failed, inside the test, and by what was run: one by itself; a group or
+file none of whose tests was skipped; those that failed before, run again. A test that goes unnamed in a run
+that passed has no other mark than before. When a failure cannot be placed in a test, the marks it could be
+of are taken back. They go by the test's name and line's text, so they stay with it as the file is edited,
+and are forgotten when detente quits.
+
 ## REVIEW-17 Tickets of other trackers
 
 A team that keeps its tickets elsewhere (Jira, Linear) names them in titles, branches, and commits.

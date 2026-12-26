@@ -365,6 +365,68 @@ fn the_test_at_the_cursor_or_clicked_is_run_by_itself(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_marks_beside_tests_say_how_they_ended(cx: &mut TestAppContext) {
+    let mut s = setup("./pytest", cx);
+    python(s.dir.path());
+    let program = "#!/bin/sh
+if [ -e broken ]; then
+    echo '=================== FAILURES ==================='
+    echo '___________________ test_two ___________________'
+    echo 'test_a.py:8: AssertionError'
+    echo '=========== short test summary info ============'
+    echo 'FAILED test_a.py::test_two - assert 0'
+    echo '========= 1 failed, 1 passed in 0.01s =========='
+    exit 1
+fi
+echo '============== 1 passed in 0.01s ==============='
+";
+    std::fs::write(s.dir.path().join("pytest"), program).unwrap();
+    std::fs::write(s.dir.path().join("broken"), "").unwrap();
+    let open = Command::Open {
+        repo: s.dir.path().to_path_buf(),
+        path: "test_a.py".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(s.vcx, open.clone());
+    let code = s.vcx.update(|_, cx| {
+        let code = s.workspace.read(cx).active_view().unwrap().code();
+        code.unwrap().clone()
+    });
+    s.vcx.run_until_parked();
+    let passed = |s: &mut Setup| {
+        s.vcx.run_until_parked();
+        (s.vcx).update(|_, cx| [3, 6].map(|line| code.read(cx).test_passed(line, cx)))
+    };
+    assert_eq!(passed(&mut s), [None, None]);
+
+    s.vcx.dispatch_action(RunTests);
+    let run_ = s.shown();
+    s.wait(&run_, ended);
+    assert_eq!(passed(&mut s), [None, Some(false)]);
+
+    // Those that failed again, then the other by itself.
+    std::fs::remove_file(s.dir.path().join("broken")).unwrap();
+    (s.vcx).update(|window, cx| run_.update(cx, |run, cx| run.start_failed(window, cx)));
+    s.wait(&run_, ended);
+    assert_eq!(passed(&mut s), [None, Some(true)]);
+    run(s.vcx, open.clone());
+    let mark = (s.vcx).update(|_, cx| code.read(cx).test_bounds(3, cx).unwrap());
+    s.vcx.simulate_click(mark.center(), Modifiers::default());
+    s.wait(&run_, ended);
+    assert_eq!(passed(&mut s), [Some(true), Some(true)]);
+
+    // They go with their tests when lines are typed over them.
+    run(s.vcx, open);
+    s.vcx.simulate_input("import x\n");
+    s.vcx.executor().advance_clock(Duration::from_secs(1));
+    s.vcx.run_until_parked();
+    let passed = (s.vcx).update(|_, cx| [4, 7].map(|line| code.read(cx).test_passed(line, cx)));
+    assert_eq!(passed, [Some(true), Some(true)]);
+}
+
+#[gpui::test]
 fn unsaved_edits_are_saved_before_the_tests_run(cx: &mut TestAppContext) {
     let mut s = setup("grep . a.rs", cx);
     let code = s.vcx.update(|_, cx| {
