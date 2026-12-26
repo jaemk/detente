@@ -250,7 +250,7 @@ mod tests {
         pull.head_repository = Some("them/n".into());
         match repo.check_out_pull("them/fix", pull).unwrap() {
             Switched::Done(said) => said,
-            Switched::WouldLose => panic!("not checked out"),
+            other => panic!("not checked out: {other:?}"),
         }
     }
 

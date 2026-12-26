@@ -482,10 +482,7 @@ impl Repo {
         let (stands, oid) = self.stands(branch, oid)?;
         let on = self.on_branch(&format!("refs/heads/{branch}"));
         if let Some(folder) = self.elsewhere(branch).filter(|_| !on) {
-            return Err(Error {
-                command: String::new(),
-                message: format!("{branch} is checked out in {}", folder.display()),
-            });
+            return Ok(Switched::InFolder(folder));
         }
         let done = match (&stands, on) {
             (Stands::Missing, _) => self.git(&["switch", "--create", branch, &oid]),
@@ -1682,7 +1679,7 @@ mod tests {
 
         let said = |oid: &str| match repo.check_out("fix", oid).unwrap() {
             Switched::Done(said) => said,
-            Switched::WouldLose => "would lose changes".into(),
+            other => format!("{other:?}"),
         };
         let (one, two) = (&first[..7], &second[..7]);
         assert_eq!(
@@ -1701,7 +1698,7 @@ mod tests {
         // One behind moves forward, unless that would lose changes, then neither moves.
         let forward = format!("forward 1 commit to {two}: it was at {one}");
         std::fs::write(d.join("a"), "mine\n").unwrap();
-        assert_eq!(said(&second), "would lose changes");
+        assert_eq!(said(&second), "WouldLose");
         assert_eq!(git(&["rev-parse", "fix"]), first);
         git(&["checkout", "-q", "a"]);
         std::fs::write(d.join("new"), "mine\n").unwrap();
@@ -1715,7 +1712,7 @@ mod tests {
                 git(&["reset", "-q", "--hard", &first]);
                 git(&["commit", "-q", "--allow-empty", "-m", "c"]);
                 std::fs::write(d.join("a"), "mine\n").unwrap();
-                assert_eq!(said(&second), "would lose changes");
+                assert_eq!(said(&second), "WouldLose");
                 assert_eq!(
                     (branch(), git(&["rev-parse", "fix"])),
                     (from.into(), first.clone())

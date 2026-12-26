@@ -112,7 +112,7 @@ list in the palette (WORKSP-12):
   another branch, a remote's, a tag, or `HEAD` is deleted at once, saying the commit it was at. For
   one with commits of its own it asks, saying how many.
 - A branch checked out in another folder (`git worktree`, as REVIEW-8 makes) is listed with it. Switching
-  to it shows that folder in a window. Deleting it asks, then removes the folder first
+  to it, here or in the commit graph, shows that folder in a window. Deleting it asks, then removes the folder first
   (`Repo::remove_folder`), which is kept, as is the branch, when it has changes that are not committed.
 
 In the commit graph (GITOPS-8), a commit's menu makes a tag there (`Repo::create_tag`, with no
@@ -131,8 +131,9 @@ Start each from a branch or commit. Interactive rebase edits the todo list in th
 reorder, pick, reword, squash, fixup, drop.
 
 Built (`Repo::start_operation` in `crates/detente-core/src/operation.rs`): MergeBranch and
-RebaseBranch (Git menu) list the branches that are not checked out, and a commit's menu in the
-graph (GITOPS-8) starts any of the four with it. Each runs off the UI thread. One that stops for
+RebaseBranch (Git menu) list the branches that are not checked out, a remote's that is at another commit
+than the local one of its name after that, and a commit's menu in the graph (GITOPS-8) starts any of the
+four with it. Each runs off the UI thread. One that stops for
 conflicts opens the conflict view (GITOPS-6). One that fails for another reason, e.g. a
 cherry-pick that changes nothing, is aborted, so nothing is left in progress, and none starts
 while another is. Of a merge commit, cherry-pick and revert take what it changed in the branch it

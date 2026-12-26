@@ -336,6 +336,24 @@ fn a_commits_menu_offers_what_applies_to_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_switch_to_a_branch_with_a_folder_shows_that(cx: &mut TestAppContext) {
+    let (dir, beside) = (repo(), tempfile::tempdir().unwrap());
+    let d = dir.path();
+    let folder = std::fs::canonicalize(beside.path()).unwrap().join("topic");
+    let add = ["worktree", "add", "-q", folder.to_str().unwrap(), "topic"];
+    git(d, &add);
+    let (ws, graph, vcx) = open(cx, d);
+    choose(vcx, &ws, &graph, "aside", "Switch to topic");
+    let roots = vcx.update(|_, cx| {
+        let windows = &cx.global::<Instance>().windows;
+        let roots = (windows.iter()).map(|w| w.workspace.read(cx).tree_repository(cx));
+        roots.collect::<Vec<_>>()
+    });
+    assert_eq!(roots[1..], [Some(folder)], "{}", notice(vcx, &ws));
+    assert_eq!(git(d, &["branch", "--show-current"]), "main");
+}
+
+#[gpui::test]
 fn a_branch_is_reset_and_tags_made_at_a_commit(cx: &mut TestAppContext) {
     let dir = repo();
     let d = dir.path();

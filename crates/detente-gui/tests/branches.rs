@@ -303,3 +303,31 @@ fn a_merge_offers_to_stash_the_changes_in_its_way(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read_to_string(d.join("a.rs")).unwrap(), "two\n");
     assert_eq!(git(d, &["status", "--porcelain"]), "A  new");
 }
+
+#[gpui::test]
+fn a_remote_s_branch_that_differs_is_offered_to_merge(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["config", "remote.origin.url", "."]);
+    let fetch = "+refs/heads/*:refs/remotes/origin/*";
+    git(d, &["config", "remote.origin.fetch", fetch]);
+    for (branch, at) in [("main", "main"), ("old", "main"), ("theirs", "old")] {
+        git(
+            d,
+            &["update-ref", &format!("refs/remotes/origin/{branch}"), at],
+        );
+    }
+    git(d, &["switch", "-q", "old"]);
+    let (ws, vcx) = open(cx, d);
+    list(vcx, detente_gui::MergeBranch);
+    let mut shown = listed(vcx, &ws);
+    assert_eq!(shown.remove(0), "origin/old");
+    shown.sort();
+    // `origin/main` is where `main` is.
+    assert_eq!(shown, ["main", "origin/theirs"]);
+    list(vcx, detente_gui::SwitchBranch);
+    assert!(!listed(vcx, &ws).contains(&"origin/old".to_owned()));
+    list(vcx, detente_gui::RebaseBranch);
+    choose(vcx, &ws, "origin/old");
+    assert!(notice(vcx, &ws).starts_with("rebased onto origin/old"));
+}

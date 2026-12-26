@@ -112,7 +112,7 @@ impl Repo {
         match self.stands(branch, oid) {
             Ok((Stands::Behind(by, _), _)) => match self.check_out(branch, oid) {
                 Ok(Switched::Done(said)) => format!(": {said}"),
-                Ok(Switched::WouldLose) => format!(
+                Ok(_) => format!(
                     ", {} behind the pull request: changes there are in the way",
                     commits(by)
                 ),
@@ -251,8 +251,8 @@ mod tests {
         let moved = format!("moved fix forward 1 commit to {two}: it was at {one}");
         assert_eq!(said, format!("{there}: {moved}"));
         assert_eq!(std::fs::read_to_string(folder.join("a")).unwrap(), "two\n");
-        let refused = repo.check_out("fix", "main").unwrap_err().to_string();
-        assert_eq!(refused, there);
+        let elsewhere = Ok(Switched::InFolder(folder));
+        assert_eq!(repo.check_out("fix", "main"), elsewhere);
     }
 
     #[test]

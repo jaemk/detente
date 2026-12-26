@@ -213,7 +213,7 @@ impl Workspace {
                 let names: Vec<String> = all.iter().map(|b| b.name.clone()).collect();
                 let entries = (all.into_iter())
                     .filter(|b| match pick {
-                        Pick::Switch => true,
+                        Pick::Switch => !b.twin,
                         Pick::Rename => b.remote.is_none(),
                         Pick::Delete => b.remote.is_none() && !b.current,
                         Pick::Merge | Pick::Rebase => !b.current,
@@ -354,14 +354,7 @@ impl Workspace {
             Choice::Switch(Branch {
                 folder: Some(folder),
                 ..
-            }) => cx
-                .spawn(async move |this, cx| {
-                    let shown = cx.update(|cx| crate::start::show_folder(folder, cx));
-                    if let Err(error) = shown.await {
-                        let _ = this.update(cx, |this, cx| this.tell_failed(error, cx));
-                    }
-                })
-                .detach(),
+            }) => self.show_in_window(folder, cx),
             Choice::Switch(ref branch) => {
                 let branch = branch.clone();
                 let label = format!("Switching to {}...", branch.name);
@@ -553,6 +546,17 @@ impl Workspace {
         }
     }
 
+    /// Shows `folder`, which has the branch to switch to, in a window.
+    fn show_in_window(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let shown = cx.update(|cx| crate::start::show_folder(folder, cx));
+            if let Err(error) = shown.await {
+                let _ = this.update(cx, |this, cx| this.tell_failed(error, cx));
+            }
+        })
+        .detach()
+    }
+
     /// Says that branch `name` is deleted, or asks about what stands in the way of it.
     fn deleted(
         &mut self,
@@ -693,6 +697,7 @@ impl Workspace {
                 self.read_marks_now(cx);
                 self.tell_done(said, cx)
             }
+            Switched::InFolder(folder) => self.show_in_window(folder, cx),
             Switched::WouldLose => {
                 let to = match &choice {
                     Choice::Switch(branch) => branch.name.clone(),

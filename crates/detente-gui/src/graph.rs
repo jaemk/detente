@@ -370,6 +370,7 @@ impl GraphView {
                 remote,
                 current: false,
                 folder: None,
+                twin: false,
                 subject: String::new(),
                 age: String::new(),
             };

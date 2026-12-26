@@ -796,6 +796,12 @@ impl DiffView {
                         this.say_done(what, cx);
                     }
                     Ok(Switched::WouldLose) => ask_to_stash(&branch, window, cx),
+                    Ok(Switched::InFolder(folder)) => {
+                        let folder = crate::start::home_relative(&folder);
+                        let said =
+                            format!("could not check out: {branch} is checked out in {folder}");
+                        this.pr.sync_error = Some(said)
+                    }
                     Err(error) => {
                         this.pr.sync_error = Some(format!("could not check out: {error}"))
                     }

@@ -1,6 +1,7 @@
 //! Listing, creating, switching, renaming, and deleting branches (GITOPS-4), and setting changes
 //! aside in stashes (GITOPS-7).
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::git::{Error, Repo};
@@ -16,6 +17,8 @@ pub struct Branch {
     pub current: bool,
     /// The other folder it is checked out in, if any ([`Repo::check_out_beside`]).
     pub folder: Option<PathBuf>,
+    /// Whether it is a remote's with a local one of its name, at another commit.
+    pub twin: bool,
     /// The subject of its last commit, and how long ago that was made (`2 days ago`).
     pub subject: String,
     pub age: String,
@@ -38,6 +41,8 @@ pub enum Switched {
     Done(String),
     /// It is not: changes in the work tree would be lost.
     WouldLose,
+    /// It is not: it is checked out in this folder.
+    InFolder(PathBuf),
 }
 
 /// What deleting a branch did.
@@ -88,18 +93,20 @@ fn plain(error: Error) -> String {
 
 impl Repo {
     /// The branches, the one checked out first and then by last commit, newest first. A
-    /// remote's branch is left out when there is a local one of its name.
+    /// remote's branch is after the local one of its name, and left out when it is at the same
+    /// commit.
     pub fn branch_list(&self) -> Result<Vec<Branch>, Error> {
         let out = self.git(&[
             "for-each-ref",
             "--sort=-committerdate",
             "--format=%(refname)%00%(HEAD)%00%(subject)%00%(committerdate:relative)%00%(symref)\
-             %00%(worktreepath)",
+             %00%(worktreepath)%00%(objectname)",
             "refs/heads",
             "refs/remotes",
         ])?;
         let remotes = self.remotes()?;
-        let mut branches: Vec<Branch> = (text(out).lines())
+        let branches = text(out);
+        let mut branches: Vec<(&str, Branch)> = (branches.lines())
             .filter_map(|line| {
                 let mut fields = line.split('\0');
                 let mut next = || fields.next();
@@ -115,25 +122,42 @@ impl Repo {
                         .filter_map(|r| Some((rest.strip_prefix(r)?.strip_prefix('/')?, Some(r))))
                         .min_by_key(|(name, _)| name.len())?,
                 };
-                Some(Branch {
+                let branch = Branch {
                     name: name.to_owned(),
                     remote: remote.cloned(),
                     current: head == "*",
                     folder: next()
                         .map(PathBuf::from)
                         .filter(|folder| head != "*" && folder.is_dir()),
+                    twin: false,
                     subject: subject.to_owned(),
                     age: age.to_owned(),
-                })
+                };
+                Some((next()?, branch))
             })
             .collect();
-        let local: std::collections::HashSet<String> = (branches.iter())
-            .filter(|b| b.remote.is_none())
-            .map(|b| b.name.clone())
+        let local: HashMap<String, &str> = (branches.iter())
+            .filter(|(_, b)| b.remote.is_none())
+            .map(|(at, b)| (b.name.clone(), *at))
             .collect();
-        branches.retain(|b| b.remote.is_none() || !local.contains(&b.name));
-        branches.sort_by_key(|b| !b.current);
-        Ok(branches)
+        let mut twins: HashMap<String, Vec<Branch>> = HashMap::new();
+        branches.retain_mut(|(at, branch)| {
+            let Some(here) = local.get(&branch.name).filter(|_| branch.remote.is_some()) else {
+                return true;
+            };
+            if here != at {
+                branch.twin = true;
+                let twins = twins.entry(branch.name.clone()).or_default();
+                twins.push(branch.clone());
+            }
+            false
+        });
+        branches.sort_by_key(|(_, b)| !b.current);
+        let listed = branches.into_iter().flat_map(|(_, branch)| {
+            let twins = twins.remove(&branch.name).unwrap_or_default();
+            std::iter::once(branch).chain(twins)
+        });
+        Ok(listed.collect())
     }
 
     /// Whether `name` can be a new branch's.
@@ -162,7 +186,10 @@ impl Repo {
                 Some(_) => format!("switched to {}, a new branch tracking {rev}", branch.name),
             })),
             Err(error) if error.message.contains("would be overwritten") => Ok(Switched::WouldLose),
-            Err(error) => Err(format!("could not switch to {rev}: {}", plain(error))),
+            Err(error) => match self.elsewhere(&branch.name) {
+                Some(folder) if branch.remote.is_none() => Ok(Switched::InFolder(folder)),
+                _ => Err(format!("could not switch to {rev}: {}", plain(error))),
+            },
         }
     }
 
@@ -541,6 +568,19 @@ mod tests {
         );
         assert_eq!(git(d, &["config", "branch.theirs.remote"]), "up");
         assert!(named(&repo, "theirs").current);
+
+        // A remote's that is elsewhere is after the local one.
+        commit(d, "two\n");
+        git(d, &["update-ref", "refs/remotes/up/x/main", "HEAD"]);
+        git(d, &["update-ref", "refs/remotes/up/main", "HEAD"]);
+        let all = repo.branch_list().unwrap();
+        let listed: Vec<_> = all.iter().map(|b| (b.rev(), b.twin)).collect();
+        let at = |rev: &str| listed.iter().position(|(r, _)| r == rev).unwrap();
+        assert_eq!(listed[0], ("theirs".into(), false));
+        assert_eq!(listed[1], ("up/theirs".into(), true));
+        assert_eq!(listed[at("main") + 1], ("up/main".into(), true));
+        assert_eq!(listed[at("main") + 2], ("up/x/main".into(), true));
+        assert_eq!(listed.len(), 7);
     }
 
     #[test]
