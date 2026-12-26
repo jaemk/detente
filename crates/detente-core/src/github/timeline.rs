@@ -485,13 +485,13 @@ pub(super) const OVERVIEW_FIELDS: &str = "
         pageInfo { hasNextPage endCursor }
         nodes { __typename
           ... on CheckRun { databaseId name conclusion status detailsUrl
-            checkSuite { workflowRun { databaseId event workflow { name } } } }
+            checkSuite { workflowRun { databaseId event workflow { id name } } } }
           ... on StatusContext { context state targetUrl } } } } } } }";
 
 /// The fields of a check, a node of a commit's `statusCheckRollup.contexts`.
 pub(super) const CHECK_FIELDS: &str = "__typename
           ... on CheckRun { databaseId name conclusion status detailsUrl
-            checkSuite { workflowRun { databaseId event workflow { name } } } }
+            checkSuite { workflowRun { databaseId event workflow { id name } } } }
           ... on StatusContext { context state targetUrl }";
 
 /// The events of being put in and taken out of a stack: their types, and their fields.
@@ -795,12 +795,13 @@ pub(super) fn latest_checks(contexts: &[Value]) -> Vec<Check> {
 }
 
 /// Those of `contexts` that no later run of the same workflow has again (see [`latest_checks`]).
+/// Another workflow with the same name replaces none.
 fn latest(contexts: &[Value]) -> Vec<&Value> {
     let run = |c: &Value| {
         let run = &c["checkSuite"]["workflowRun"];
         let of = (
             c["name"].as_str()?.to_owned(),
-            run["workflow"]["name"].as_str()?.to_owned(),
+            run["workflow"]["id"].as_str()?.to_owned(),
             run["event"].as_str()?.to_owned(),
         );
         Some((of, run["databaseId"].as_u64()?))

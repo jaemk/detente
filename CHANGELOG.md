@@ -642,6 +642,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   were named after `--`. Pressed a second time it ran the tests of the first time too.
 - An agent's question with a text box no longer takes the focus while you type in a file or another box: the
   rest of what you typed went into the answer.
+- A failed check of a pull request was left out when a later run of another workflow with the same name had a
+  check of that name.
+- When a comment has several suggestions, the button says that it commits the first.
 - "Ask the agent to fix" also sends your notes on findings that you marked "Not an issue".
 - The steps of a tour, their notes, and the places of a question's options stay on their lines while their files
   are edited, as findings do.
