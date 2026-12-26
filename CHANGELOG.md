@@ -328,6 +328,18 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   files there were.
 - When a commit reworded in an interactive rebase conflicted, Continue showed its old message, and what was typed
   there was replaced by the message chosen before the rebase. That one is shown, and what is typed is committed.
+- A file marked resolved in the conflict view and then changed there, by undoing or taking another side, left the
+  list as if it was added with git, and Continue committed the first resolution.
+- Every choice in the conflict view was dropped when a branch at one of the sides' commits was renamed, moved, or
+  deleted.
+- Undo in the conflict view after a whole file's result was edited no longer drops the text being typed
+  in a conflict of that file.
+- The conflict view's keys work in a file with no open conflict, on its first settled one, and say when
+  there is no conflict to act on or to go to. They did nothing.
+- An agent that settles conflicts, or marks files resolved, no longer moves the conflict view to them
+  while you work in its window: your next key acted on another conflict than the one you were at.
+- A result edited in the conflict view, or set by an agent, keeps the CRLF line breaks of the file, as do
+  the markers `detente resolve` leaves in one. The lines typed ended in LF.
 
 ## [0.16.0] - 2026-12-24
 

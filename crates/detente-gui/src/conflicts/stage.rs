@@ -7,21 +7,38 @@ use gpui::{AppContext, Context, Task};
 
 use super::ConflictView;
 
+/// What the view wrote to a file.
+#[derive(Clone)]
+pub(super) struct Written {
+    text: String,
+    /// The object staged for it.
+    object: Option<String>,
+}
+
+impl Written {
+    /// Whether it is what `object`, staged now, is of.
+    pub(super) fn is_staged(&self, object: Option<&String>) -> bool {
+        self.object.is_some() && self.object.as_ref() == object
+    }
+}
+
 /// A file to write and stage, resolved as it was when that was asked for.
 pub(super) struct Staging {
     /// Its index in the session.
     at: usize,
     file: FileResolution,
     /// What the view last wrote to it, which is not an edit by hand.
-    written: Option<String>,
+    written: Option<Written>,
     /// Whether to write over edits by hand.
     overwrite: bool,
+    /// Whether to show it when it is not staged.
+    show: bool,
 }
 
 /// What became of a file to stage.
 enum Staged {
-    /// Written as this text, and staged.
-    Written(String),
+    /// Written and staged.
+    Written(Written),
     /// Edited and added outside the view: left as it is.
     Added,
 }
@@ -43,7 +60,7 @@ impl Staging {
     fn run(&self, repo: &Repo) -> Result<Staged, Refusal> {
         let target = repo.root().join(&self.file.path);
         let ours = (self.written.as_ref()).is_some_and(|written| {
-            std::fs::read_to_string(&target).is_ok_and(|found| found == *written)
+            std::fs::read_to_string(&target).is_ok_and(|found| found == written.text)
         });
         if !self.overwrite && !ours && self.file.edited_by_hand(repo)? {
             return match repo.unmerged()?.contains(&self.file.path) {
@@ -51,10 +68,11 @@ impl Staging {
                 false => Ok(Staged::Added),
             };
         }
-        let result = self.file.result_for_work_tree(repo);
-        std::fs::write(&target, &result)?;
+        let text = self.file.result_for_work_tree(repo);
+        std::fs::write(&target, &text)?;
         repo.add(&self.file.path)?;
-        Ok(Staged::Written(result))
+        let object = repo.staged_object(&self.file.path);
+        Ok(Staged::Written(Written { text, object }))
     }
 }
 
@@ -135,13 +153,14 @@ impl ConflictView {
             file: file.clone(),
             written: self.written.get(&i).cloned(),
             overwrite,
+            show: false,
         })
     }
 
     /// The resolved files that are not staged, for continuing: `None` when that cannot go on,
     /// as a conflict is open or left to keep a side of, or a file is to be marked again. The
-    /// status says why.
-    pub(super) fn settled(&mut self) -> Option<Vec<Staging>> {
+    /// status says why, and with `show` that file is shown.
+    pub(super) fn settled(&mut self, show: bool) -> Option<Vec<Staging>> {
         if self.session.open_count() > 0 {
             self.status = format!("{}; resolve them before continuing", self.summary());
             return None;
@@ -160,9 +179,9 @@ impl ConflictView {
                 continue;
             }
             match self.staging(i, false, false) {
-                Ok(file) => files.push(file),
+                Ok(file) => files.push(Staging { show, ..file }),
                 Err(why) => {
-                    self.refuse(i, why);
+                    self.refuse(i, why, show);
                     return None;
                 }
             }
@@ -170,12 +189,17 @@ impl ConflictView {
         Some(files)
     }
 
-    /// Stages what continuing stages first. Refused with the status, which says why.
-    pub(crate) fn stage_resolved(&mut self, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+    /// Stages what continuing stages first. Refused with the status, which says why; the file
+    /// that stands in the way is shown, unless the view is to `stay` as it is.
+    pub(crate) fn stage_resolved(
+        &mut self,
+        stay: bool,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
         if self.busy {
             return Task::ready(Err("a step is still running".into()));
         }
-        match self.steppable(cx).and_then(|_| self.settled()) {
+        match self.steppable(cx).and_then(|_| self.settled(!stay)) {
             Some(files) => self.stage(files, cx),
             None => Task::ready(Err(self.status.clone())),
         }
@@ -232,8 +256,8 @@ impl ConflictView {
                 self.overwrite = None;
                 self.markers = None;
                 let status = match staged {
-                    Staged::Written(result) => {
-                        self.written.insert(i, result);
+                    Staged::Written(written) => {
+                        self.written.insert(i, written);
                         format!("{path} resolved and staged; {}", self.summary())
                     }
                     Staged::Added => format!("{path} was added with git; left as it is"),
@@ -254,16 +278,14 @@ impl ConflictView {
             }
             Err(Refusal::Failed(error)) => format!("{path}: {error}"),
         };
-        self.refuse(i, why.clone());
+        self.refuse(i, why.clone(), asked.show);
         Err(why)
     }
 
-    /// Shows file `i`, which was not staged, for marking it resolved again; the status says
-    /// `why`.
-    fn refuse(&mut self, i: usize, why: String) {
-        if self.file != i {
-            self.show(i);
-            self.cursor = None;
+    /// Says `why` file `i` was not staged, and with `show` shows it, to mark it resolved again.
+    fn refuse(&mut self, i: usize, why: String, show: bool) {
+        if show && self.file != i {
+            self.select_file(i);
         }
         self.status = why;
     }

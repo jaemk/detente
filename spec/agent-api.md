@@ -276,8 +276,8 @@ status line. `resolve_conflict` settles a conflict there as the toolbar or resul
 writing the file; it is refused for a file that is not unmerged, a conflict that is not there,
 one the wand cannot merge, and one whose result the user is editing. For a file that is not
 text it keeps `ours` or `theirs` for the file's one conflict, 0, and stages it (CONFLI-7),
-refusing any other take. The view reads the index again before each of these commands
-(CONFLI-1). Neither is listed in a window's activity list (`crates/detente-gui/tests/conflicts.rs`,
+refusing any other take. The view goes to what was settled, unless the user is at work in its
+window (WORKSP-7). It reads the index again before each of these commands (CONFLI-1). Neither is listed in a window's activity list (`crates/detente-gui/tests/conflicts.rs`,
 `crates/detente-core/src/mcp.rs`). `mark_resolved` marks a file resolved there as
 MarkResolved does (CONFLI-5), refused with the status when it cannot, and `step_operation`
 continues, skips, or aborts the operation as the toolbar does (GITOPS-6), skip and abort without

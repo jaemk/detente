@@ -157,7 +157,7 @@ With a pull request shown, "Add N chosen to the review" adds the ticked ones on 
 
 ## Following the agent
 
-The agent's moves take effect at once by default. With `follow_agent = false` in [Settings](settings.md), while you are using the window its opens and scrolls wait behind a bar; `alt-g` goes there. `raise = false` stops the agent bringing the window forward and marks it as wanting attention instead.
+The agent's moves take effect at once by default. With `follow_agent = false` in [Settings](settings.md), while you are using the window its opens and scrolls wait behind a bar; `alt-g` goes there. The conflict you are at stays the current one while you use the window, whatever the setting. `raise = false` stops the agent bringing the window forward and marks it as wanting attention instead.
 
 Tabs an agent opened have a dot before their label. The activity panel lists what it did, and `alt-]` and `alt-[` step through the entries. The side panel shows one section at a time (a question, a patch, a tour, findings, messages, the conversation, pull requests, or the activity), with tabs over it when there are several; a new question, patch, tour, or finding comes to the front, and a dot marks a waiting one behind another. Drag its left edge to resize it; Hide (or `secondary-alt-b`) folds it to a strip, with a dot while something waits for you. It starts folded while it holds only the activity, and opens by itself when the agent asks or adds something.
 

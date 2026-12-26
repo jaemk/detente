@@ -204,7 +204,10 @@ async fn stage_conflicts(
         Command::MarkResolved { path, .. } => {
             let path = within(repo, path)?;
             let view = cx.update(|cx| view_of(repo, cx))?;
-            let marking = cx.update(|cx| view.update(cx, |view, cx| view.mark_path(&path, cx)));
+            let marking = cx.update(|cx| {
+                let stay = busy_with(&view, cx);
+                view.update(cx, |view, cx| view.mark_path(&path, stay, cx))
+            });
             (marking, true)
         }
         Command::StepOperation {
@@ -212,7 +215,10 @@ async fn stage_conflicts(
             ..
         } => {
             let view = cx.update(|cx| view_of(repo, cx))?;
-            let staging = cx.update(|cx| view.update(cx, |view, cx| view.stage_resolved(cx)));
+            let staging = cx.update(|cx| {
+                let stay = busy_with(&view, cx);
+                view.update(cx, |view, cx| view.stage_resolved(stay, cx))
+            });
             (staging, false)
         }
         _ => return Ok(false),
@@ -226,6 +232,16 @@ fn view_of(repo: &Repo, cx: &App) -> Result<Entity<crate::conflicts::ConflictVie
         "no conflict view is open for {}",
         repo.root().display()
     ))
+}
+
+/// Whether the user is at work in the window of `view`: their next key is for the conflict they
+/// see, so an agent's command leaves it the current one, whether or not the window follows the
+/// agent (WORKSP-7).
+fn busy_with(view: &Entity<crate::conflicts::ConflictView>, cx: &App) -> bool {
+    workspaces(cx).iter().any(|ws| {
+        let ws = ws.read(cx);
+        ws.busy() && ws.tabs().any(|tab| tab.view.conflicts() == Some(view))
+    })
 }
 
 /// The open conflict view of the repository `read` found for a conflict command.
@@ -1012,8 +1028,9 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         } => {
             let (repo, view) = conflict_view(read, cx)?;
             let path = within(&repo, &path)?;
+            let stay = busy_with(&view, cx);
             view.update(cx, |view, cx| {
-                view.take(&path, conflict, take, text, cx)?;
+                view.take(&path, conflict, take, text, stay, cx)?;
                 Ok(view.conflicts_state())
             })
         }

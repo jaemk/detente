@@ -149,6 +149,8 @@ pub fn settled_by(region: &Region) -> Option<(&'static str, &'static str)> {
 
 /// Pixels of rows laid out beyond each edge of the viewport.
 const OVERDRAW: f32 = 400.0;
+/// What a key for the current conflict says where there is none.
+const NO_CONFLICT: &str = "no conflict in this file";
 /// A view narrower than this leaves its columns some of the files' room.
 const NARROW: f32 = 900.;
 
@@ -182,6 +184,8 @@ pub struct ConflictView {
     pub operation: Option<Operation>,
     /// What ours and theirs are: a branch, or a commit's short id and subject.
     pub sides: (Option<String>, Option<String>),
+    /// The commits they are.
+    commits: (Option<String>, Option<String>),
     /// Whether the next abort runs: the first one asks.
     confirming: Option<Step>,
     /// Whether closing the edited result editor was asked about once.
@@ -192,7 +196,7 @@ pub struct ConflictView {
     /// as it is (CONFLI-8).
     markers: Option<usize>,
     /// What the view last wrote to each file.
-    written: BTreeMap<usize, String>,
+    written: BTreeMap<usize, stage::Written>,
     /// Each file's columns highlighted as a whole, by file and side.
     columns: HashMap<(usize, Side), Column>,
     /// What ours and theirs changed from the base in each region, by file and region.
@@ -223,11 +227,11 @@ pub struct ResultEdit {
     pub whole: bool,
     pub editor: Entity<crate::code::CodeView>,
     /// The text edited when the editor opened, and the editor's text then: the same without
-    /// its final newline.
+    /// `ending`.
     original: String,
     shown: String,
-    /// Whether the text ended in a newline, which the editor does not show.
-    newline: bool,
+    /// The line break the text ends in, which the editor does not show; empty without one.
+    ending: &'static str,
 }
 
 impl ConflictView {
@@ -246,9 +250,11 @@ impl ConflictView {
         let count = session.files.get(file).map_or(0, |f| f.regions.len());
         let operation = repo.as_ref().and_then(Repo::operation);
         let sides = repo.as_ref().map(Repo::side_names).unwrap_or_default();
+        let commits = repo.as_ref().map(Repo::side_commits).unwrap_or_default();
         let mut view = ConflictView {
             operation,
             sides,
+            commits,
             confirming: None,
             confirm_cancel: false,
             overwrite: None,
@@ -364,15 +370,33 @@ impl ConflictView {
         }
     }
 
-    /// Makes `to` current, showing its file and scrolling its row into view.
+    /// Makes `to` current, showing its file and scrolling its row into view: without one, the
+    /// shown file's first open conflict, else its first settled one.
     fn go(&mut self, to: Option<Cursor>) {
         // Anything done in between drops a pending skip or abort question: it asks again.
         self.confirming = None;
+        let to = to.or_else(|| {
+            let file = self.session.files.get(self.file)?;
+            let region = file.open().next().or_else(|| file.conflicts().next())?;
+            Some(Cursor {
+                file: self.file,
+                region,
+            })
+        });
         if let Some(c) = to {
             self.show(c.file);
             self.reveal(c.region);
         }
         self.cursor = to;
+    }
+
+    /// Goes to `to`, or stays and says what is left when there is none to step to.
+    fn step_to(&mut self, to: Option<Cursor>) {
+        if to.is_some() {
+            return self.go(to);
+        }
+        self.confirming = None;
+        self.status = self.summary();
     }
 
     /// Scrolls row `ix` to the top, below one row of context, unless it is fully in view. Rows
@@ -391,18 +415,12 @@ impl ConflictView {
         }
     }
 
-    /// Shows `file`, at its first open conflict.
+    /// Shows `file`, at its first open conflict, else its first one.
     pub fn select_file(&mut self, file: usize) {
-        if file >= self.session.files.len() {
-            return;
+        if file < self.session.files.len() {
+            self.show(file);
+            self.go(None);
         }
-        self.show(file);
-        let to = self.session.files[file]
-            .open()
-            .next()
-            .map(|region| Cursor { file, region });
-        self.cursor = None;
-        self.go(to);
     }
 
     /// Makes conflict `region` of the shown file the current one.
@@ -422,24 +440,24 @@ impl ConflictView {
 
     pub fn next(&mut self) {
         let to = self.session.next_open(self.cursor);
-        self.go(to);
+        self.step_to(to);
     }
 
     pub fn previous(&mut self) {
         let to = self.session.previous_open(self.cursor);
-        self.go(to);
+        self.step_to(to);
     }
 
     /// Steps to the next conflict, settled ones too.
     pub fn next_any(&mut self) {
         let to = self.session.next_any(self.cursor);
-        self.go(to);
+        self.step_to(to);
     }
 
     /// Steps to the previous conflict, settled ones too.
     pub fn previous_any(&mut self) {
         let to = self.session.previous_any(self.cursor);
-        self.go(to);
+        self.step_to(to);
     }
 
     /// Gives the conflicts of the last choice, or of the magic wand's run, the states they had
@@ -448,8 +466,15 @@ impl ConflictView {
         if self.editing_whole(None) {
             return;
         }
+        self.confirming = None;
+        // The conflict being edited has no place in regions the file had before.
+        if let Some(Undo::Regions(file, _)) = self.undo.last()
+            && (self.editing.as_ref()).is_some_and(|open| open.at.file == *file)
+        {
+            self.status = "finish editing the result first".into();
+            return;
+        }
         let Some(step) = self.undo.pop() else {
-            self.confirming = None;
             self.status = "nothing to undo".into();
             return;
         };
@@ -467,8 +492,7 @@ impl ConflictView {
             Undo::Regions(file, regions) => {
                 self.set_regions(file, regions);
                 self.show(file);
-                let first = self.session.files[file].open().next();
-                self.go(first.map(|region| Cursor { file, region }));
+                self.go(None);
             }
         }
         self.status = self.summary();
@@ -538,35 +562,42 @@ impl ConflictView {
 
     /// Sets the current conflict's state; settling one moves to the next open conflict.
     pub fn set(&mut self, state: State) {
-        let Some(c) = self.cursor else { return };
+        let Some(c) = self.cursor else {
+            self.status = NO_CONFLICT.into();
+            return;
+        };
         if self.editing_whole(Some(c.file)) {
             return;
         }
         let settles = state != State::Open;
-        let Some(Region::Conflict { state: was, .. }) =
-            self.session.files[c.file].regions.get(c.region)
-        else {
+        if !self.settle(c, state) {
             return;
-        };
-        let was = was.clone();
-        let changes = was != state;
-        if !self.session.files[c.file].set(c.region, state) {
-            return;
-        }
-        if changes {
-            self.undo.push(Undo::States(vec![(c, was)]));
-        }
-        self.confirming = None;
-        self.overwrite = None;
-        self.markers = None;
-        self.staged.remove(&c.file);
-        if c.file == self.file {
-            self.rows.remeasure_items(c.region..c.region + 1);
         }
         if settles && let Some(next) = self.session.next_open(Some(c)) {
             self.go(Some(next));
         }
         self.status = self.summary();
+    }
+
+    /// Gives conflict `at` another state, which undo takes back. Returns whether there is one.
+    fn settle(&mut self, at: Cursor, state: State) -> bool {
+        let regions = &self.session.files[at.file].regions;
+        let Some(Region::Conflict { state: was, .. }) = regions.get(at.region) else {
+            return false;
+        };
+        if *was != state {
+            let was = was.clone();
+            self.undo.push(Undo::States(vec![(at, was)]));
+        }
+        self.session.files[at.file].set(at.region, state);
+        self.confirming = None;
+        self.overwrite = None;
+        self.markers = None;
+        self.staged.remove(&at.file);
+        if at.file == self.file {
+            self.rows.remeasure_items(at.region..at.region + 1);
+        }
+        true
     }
 
     /// Opens the result editor on the current conflict: its result when settled, else ours.
@@ -586,7 +617,10 @@ impl ConflictView {
         if self.busy {
             return;
         }
-        let Some(c) = self.cursor else { return };
+        let Some(c) = self.cursor else {
+            self.status = NO_CONFLICT.into();
+            return;
+        };
         let Some(file) = self.session.files.get(c.file) else {
             return;
         };
@@ -638,7 +672,15 @@ impl ConflictView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let shown = original.strip_suffix('\n').unwrap_or(&original).to_owned();
+        let ending = match newline {
+            true if original.ends_with("\r\n") => "\r\n",
+            true => "\n",
+            false => "",
+        };
+        let shown = original
+            .strip_suffix(ending)
+            .unwrap_or(&original)
+            .to_owned();
         let repo = self.repo.clone().unwrap_or_else(|| Repo::at("."));
         let path = self.session.files[at.file].path.clone();
         let editor = cx
@@ -652,7 +694,7 @@ impl ConflictView {
             editor,
             original,
             shown,
-            newline,
+            ending,
         });
         self.status = format!("editing the result: {}", self.edit_keys(cx));
     }
@@ -680,8 +722,8 @@ impl ConflictView {
         let mut text = open.editor.read(cx).editor.read(cx).value().to_string();
         if text == open.shown {
             text.clone_from(&open.original);
-        } else if !text.is_empty() && open.newline {
-            text.push('\n');
+        } else if !text.is_empty() {
+            text.push_str(open.ending);
         }
         self.show(open.at.file);
         if open.whole {
@@ -720,9 +762,7 @@ impl ConflictView {
             let first = self.session.files[file].open().next();
             let to = (first.map(|region| Cursor { file, region }))
                 .or_else(|| self.session.next_open(Some(last)));
-            if to.is_some() {
-                self.go(to);
-            }
+            self.go(to);
         }
         self.status = self.summary();
     }
@@ -900,7 +940,7 @@ impl ConflictView {
         match step {
             Step::Continue => {
                 self.confirming = None;
-                let Some(files) = self.settled() else {
+                let Some(files) = self.settled(true) else {
                     return;
                 };
                 if !files.is_empty() {
@@ -946,7 +986,7 @@ impl ConflictView {
             return;
         };
         self.confirming = None;
-        let Some(files) = self.settled() else {
+        let Some(files) = self.settled(true) else {
             return;
         };
         if !files.is_empty() {
@@ -1058,16 +1098,12 @@ impl ConflictView {
                 Step::Skip => repo.skip_operation(op),
                 Step::Abort => repo.abort_operation(op),
             };
-            let sides = repo.side_names();
-            (done, Session::load(&repo), repo.operation(), sides)
+            (done, watch::Reading::of(&repo, &[]))
         });
         cx.spawn(async move |this, cx| {
-            let (done, session, now, sides) = task.await;
+            let (done, now) = task.await;
             let _ = this.update(cx, |this, cx| {
-                // On to another commit: what stopped it are that one's conflicts.
-                let moved = this.sides.1 != sides.1;
-                this.sides = sides;
-                this.stepped(op, step, done, session, now, moved);
+                this.stepped(op, step, done, now);
                 cx.notify();
             });
         })
@@ -1079,13 +1115,16 @@ impl ConflictView {
         op: Operation,
         step: Step,
         done: Result<(), git::Error>,
-        session: Result<Session, git::Error>,
-        now: Option<Operation>,
-        moved: bool,
+        reading: watch::Reading,
     ) {
         self.busy = false;
+        // On to another commit: what stopped it are that one's conflicts.
+        let moved = self.commits.1 != reading.commits.1;
+        let now = reading.operation;
         self.operation = now;
-        let session = match session {
+        self.sides = reading.sides;
+        self.commits = reading.commits;
+        let session = match reading.session {
             Ok(session) => session,
             Err(error) => {
                 self.status = error.to_string();

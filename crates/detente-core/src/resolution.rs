@@ -106,16 +106,17 @@ fn uses_crlf(bytes: &[u8]) -> bool {
     crlf > 0 && crlf * 2 >= lf
 }
 
-/// `text` with every line ending as CRLF.
-fn crlf(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\n', "\r\n")
+/// `text` with `end` for each line break.
+fn with_line_breaks(text: &str, end: &str) -> String {
+    text.replace("\r\n", "\n").replace('\n', end)
 }
 
 /// `a` then `b`, with a line break between them when `a` lacks one.
 fn joined(a: &str, b: &str) -> String {
     let mut out = a.to_owned();
     if !out.is_empty() && !b.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
+        let crlf = [a, b].iter().any(|text| text.contains("\r\n"));
+        out.push_str(if crlf { "\r\n" } else { "\n" });
     }
     out.push_str(b);
     out
@@ -250,8 +251,36 @@ impl FileResolution {
         settled
     }
 
-    /// Sets conflict region `index`'s state; false when it is not a conflict.
+    /// The line break both sides end every line with; `None` when they mix them or have none.
+    fn line_break(&self) -> Option<&'static str> {
+        let (mut all, mut crlf) = (0, 0);
+        for side in (self.regions.iter()).flat_map(|r| [r.ours(), r.theirs()]) {
+            all += side.matches('\n').count();
+            crlf += side.matches("\r\n").count();
+        }
+        match crlf {
+            _ if all == 0 => None,
+            0 => Some("\n"),
+            _ if crlf == all => Some("\r\n"),
+            _ => None,
+        }
+    }
+
+    /// `text`, put into the result, with the file's line breaks when it has one kind.
+    fn put(&self, text: String) -> String {
+        match self.line_break() {
+            Some(end) => with_line_breaks(&text, end),
+            None => text,
+        }
+    }
+
+    /// Sets conflict region `index`'s state; false when it is not a conflict. Text typed as its
+    /// result takes the file's line breaks.
     pub fn set(&mut self, index: usize, new: State) -> bool {
+        let new = match new {
+            State::Chosen(Choice::Custom(text)) => State::Chosen(Choice::Custom(self.put(text))),
+            other => other,
+        };
         match self.regions.get_mut(index) {
             Some(Region::Conflict { state, .. }) => {
                 *state = new;
@@ -375,7 +404,7 @@ impl FileResolution {
             return result;
         }
         match std::fs::read(repo.root().join(&self.path)) {
-            Ok(found) if uses_crlf(&found) => crlf(&result),
+            Ok(found) if uses_crlf(&found) => with_line_breaks(&result, "\r\n"),
             _ => result,
         }
     }
@@ -423,8 +452,10 @@ impl FileResolution {
         self.pieces(true).concat()
     }
 
-    /// Each region's text in the result, an open conflict's with markers, `numbered` or not.
+    /// Each region's text in the result, an open conflict's with markers, `numbered` or not,
+    /// that have the file's line breaks.
     fn pieces(&self, numbered: bool) -> Vec<String> {
+        let line_break = self.line_break();
         // Whether the text before a region ends its line, as a marker starts one.
         let mut ended = true;
         let mut number = 0;
@@ -441,7 +472,11 @@ impl FileResolution {
                         let marked =
                             Merge { chunks }.text_with_markers(&label("ours"), &label("theirs"));
                         let start = if ended { "" } else { "\n" };
-                        format!("{start}{marked}")
+                        let piece = format!("{start}{marked}");
+                        match line_break {
+                            Some(end) => with_line_breaks(&piece, end),
+                            None => piece,
+                        }
                     }
                     (_, result) => result.unwrap_or_default(),
                 };
@@ -465,6 +500,7 @@ impl FileResolution {
     /// line (from 0) of one that is left and why. Text added between two regions is the first's,
     /// unless that is an open conflict.
     pub fn edited(&self, text: &str) -> Result<FileResolution, (usize, String)> {
+        let text = &self.put(text.to_owned());
         let pieces = self.pieces(true);
         let open: HashSet<usize> = self.open().collect();
         // Where each region starts, in lines.
@@ -720,6 +756,7 @@ mod tests {
         };
         assert_eq!(Choice::OursThenTheirs.apply(&c), "o\nt");
         assert_eq!(joined("", "t"), "t");
+        assert_eq!(joined("o\r\np", "t"), "o\r\np\r\nt");
     }
 
     #[test]
@@ -882,6 +919,33 @@ mod tests {
         )
         .unwrap();
         assert_eq!(mixed.result_for_work_tree(&repo), "a\r\nk\n");
+    }
+
+    #[test]
+    fn text_put_in_a_result_takes_the_files_line_breaks() {
+        let file = |end: &str| {
+            let text = |b: &str| format!("a\n{b}\nc\n").replace('\n', end);
+            FileResolution::new("f".into(), &text("b"), &text("x"), &text("y"))
+        };
+        let typed = |text: &str| State::Chosen(Choice::Custom(text.into()));
+
+        let mut crlf = file("\r\n");
+        let marked = "a\n<<<<<<< ours\nx\n||||||| base\nb\n=======\ny\n>>>>>>> theirs\nc\n";
+        assert_eq!(crlf.result(), marked.replace('\n', "\r\n"));
+        assert_eq!(crlf.edited(&crlf.editable()), Ok(crlf.clone()));
+        let edited = crlf.edited("a\r\np\nq\r\nc\r\nd\n").unwrap();
+        assert_eq!(edited.result(), "a\r\np\r\nq\r\nc\r\nd\r\n");
+        assert!(crlf.set(1, typed("p\nq\r\n")));
+        assert_eq!(crlf.result(), "a\r\np\r\nq\r\nc\r\n");
+
+        let mut lf = file("\n");
+        assert!(lf.set(1, typed("p\r\nq\n")));
+        assert_eq!(lf.result(), "a\np\nq\nc\n");
+
+        // With both kinds in the file, what is typed is left as it is.
+        let mut mixed = FileResolution::new("f".into(), "a\r\nb\n", "a\r\nx\n", "a\r\ny\n");
+        assert!(mixed.set(1, typed("p\r\nq\n")));
+        assert_eq!(mixed.result(), "a\r\np\r\nq\n");
     }
 
     /// Two conflicts with a change of theirs before them, and text around each.

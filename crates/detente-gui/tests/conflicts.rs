@@ -395,6 +395,46 @@ fn selecting_files_and_regions(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_file_with_nothing_open_is_at_its_first_conflict(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    cx.simulate_keystrokes("alt-left alt-left");
+    view.update(cx, |v, _| {
+        v.select_file(0);
+        assert_eq!((v.file, v.cursor), (0, at(0, 0)));
+    });
+    cx.simulate_keystrokes("alt-right");
+    view.read_with(cx, |v, _| {
+        assert_eq!(state(v, 0, 0), State::Chosen(Choice::Theirs));
+        assert_eq!(v.cursor, at(1, 0), "on to the next open one");
+    });
+
+    // With nothing left to step to, the cursor stays and the status says so.
+    cx.simulate_keystrokes("alt-left alt-left");
+    for keys in ["f7", "shift-f7"] {
+        view.update(cx, |v, _| v.status.clear());
+        cx.simulate_keystrokes(keys);
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.cursor, at(1, 2));
+            assert_eq!(v.status, "no conflicts left");
+        });
+    }
+}
+
+#[gpui::test]
+fn keys_say_that_a_file_has_no_conflict(cx: &mut TestAppContext) {
+    let session = Session {
+        files: vec![FileResolution::new("one".into(), "a\n", "b\n", "a\n")],
+        other: Vec::new(),
+    };
+    let (view, cx) = open(cx, session, None);
+    for keys in ["alt-left", "enter"] {
+        view.update(cx, |v, _| v.status.clear());
+        cx.simulate_keystrokes(keys);
+        view.read_with(cx, |v, _| assert_eq!(v.status, "no conflict in this file"));
+    }
+}
+
+#[gpui::test]
 fn sides_are_taken_from_the_conflict_s_row(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, session(), None);
     let chosen = |cx: &mut VisualTestContext, region: usize| {
@@ -685,10 +725,10 @@ fn choices_wait_for_the_whole_result_s_edit(cx: &mut TestAppContext) {
         v.status.clear();
         v.mark_resolved(cx);
         assert_eq!(v.status, refused);
-        let taken = v.take(Path::new("one"), 1, Some(Take::Ours), None, cx);
+        let taken = v.take(Path::new("one"), 1, Some(Take::Ours), None, false, cx);
         assert!(taken.is_err_and(|e| e.contains("the user is editing")));
         // The other file's conflicts are not in the editor.
-        let taken = v.take(Path::new("two"), 0, Some(Take::Ours), None, cx);
+        let taken = v.take(Path::new("two"), 0, Some(Take::Ours), None, false, cx);
         assert_eq!(taken, Ok(()));
     });
 
@@ -707,6 +747,33 @@ fn choices_wait_for_the_whole_result_s_edit(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| {
         assert!(v.editing.is_none(), "nothing was typed");
         assert_eq!(state(v, 0, 0), State::Open);
+    });
+}
+
+#[gpui::test]
+fn undoing_the_whole_result_s_edit_waits_for_the_one_open(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    cx.dispatch_action(EditWholeResult);
+    let text = edited_text(&view, cx);
+    let second = text.find("<<<<<<< ours, conflict 2").expect("the second");
+    retype(&view, &format!("mine\nkeep\n{}", &text[second..]), cx);
+    cx.simulate_keystrokes("alt-enter");
+    view.read_with(cx, |v, _| assert_eq!(v.cursor, at(0, 2)));
+
+    cx.simulate_keystrokes("enter");
+    retype(&view, "typed", cx);
+    view.update(cx, |v, _| {
+        v.undo();
+        assert_eq!(v.status, "finish editing the result first");
+    });
+    cx.simulate_keystrokes("alt-enter");
+    view.update(cx, |v, _| {
+        assert_eq!(v.session.files[0].result(), "mine\nkeep\ntyped\n");
+        v.undo();
+        assert_eq!(state(v, 0, 2), State::Open);
+        v.undo();
+        assert_eq!(state(v, 0, 0), State::Open);
+        assert_eq!(v.session.files[0], session().files[0]);
     });
 }
 
@@ -741,6 +808,42 @@ fn an_unchanged_edit_keeps_blank_lines(cx: &mut TestAppContext) {
             State::Chosen(Choice::Custom("b\n\n".into()))
         );
     });
+}
+
+#[gpui::test]
+fn an_edit_keeps_a_crlf_file_s_line_breaks(cx: &mut TestAppContext) {
+    let text = |a: &str, b: &str| format!("{a}\r\nkeep\r\n{b}\r\n");
+    let file = FileResolution::new(
+        "one".into(),
+        &text("1", "2"),
+        &text("x", "y"),
+        &text("z", "w"),
+    );
+    let session = Session {
+        files: vec![file],
+        other: Vec::new(),
+    };
+    let (view, cx) = open(cx, session, None);
+    let result =
+        |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.session.files[0].result());
+    cx.dispatch_action(EditResult);
+    assert_eq!(
+        edited_text(&view, cx),
+        "x",
+        "without a part of its line break"
+    );
+    retype(&view, "p\nq", cx);
+    cx.simulate_keystrokes("alt-enter");
+    view.update(cx, |v, cx| {
+        let taken = v.take(Path::new("one"), 1, None, Some("r\ns".into()), false, cx);
+        assert_eq!(taken, Ok(()));
+    });
+    assert_eq!(result(cx), "p\r\nq\r\nkeep\r\nr\r\ns\r\n");
+
+    cx.dispatch_action(EditWholeResult);
+    retype(&view, "p\r\nkept\ns", cx);
+    cx.simulate_keystrokes("alt-enter");
+    assert_eq!(result(cx), "p\r\nkept\r\ns\r\n");
 }
 
 #[gpui::test]
@@ -1951,6 +2054,74 @@ fn files_added_with_git_leave_the_list(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_file_reopened_after_it_was_marked_stays(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    let choose = |cx: &mut VisualTestContext, file, choice| {
+        view.update(cx, |v, _| {
+            v.select_file(file);
+            v.select_region(0);
+            v.set(choice);
+        })
+    };
+    choose(cx, 0, State::Chosen(Choice::Ours));
+    view.update(cx, |v, cx| {
+        v.select_file(0);
+        v.mark_resolved(cx);
+    });
+    cx.run_until_parked();
+    choose(cx, 0, State::Open);
+    tick(cx);
+    assert_eq!(paths(&view, cx), ["f", "g"]);
+    view.read_with(cx, |v, _| assert_eq!(v.session.open_count(), 2));
+
+    choose(cx, 0, State::Chosen(Choice::Theirs));
+    choose(cx, 1, State::Chosen(Choice::Ours));
+    go_on(cx);
+    assert_eq!(status(&view, cx), "merge finished");
+    assert_eq!(git(d, &["show", "HEAD:f"]), "topic\n");
+
+    // One that is added again with git leaves the list.
+    git(d, &["reset", "-q", "--hard", "HEAD~"]);
+    git(d, &["merge", "-q", "topic"]);
+    tick(cx);
+    choose(cx, 0, State::Chosen(Choice::Ours));
+    view.update(cx, |v, cx| {
+        v.select_file(0);
+        v.mark_resolved(cx);
+    });
+    cx.run_until_parked();
+    choose(cx, 0, State::Open);
+    std::fs::write(d.join("f"), "both\n").unwrap();
+    git(d, &["add", "f"]);
+    tick(cx);
+    assert_eq!(paths(&view, cx), ["g"]);
+}
+
+#[gpui::test]
+fn choices_are_kept_when_a_branch_is_renamed(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.dispatch_action(AcceptOurs);
+
+    git(d, &["branch", "-m", "topic", "feature"]);
+    std::fs::write(d.join("g"), "both\n").unwrap();
+    git(d, &["add", "g"]);
+    tick(cx);
+    assert_eq!(paths(&view, cx), ["f"]);
+    view.read_with(cx, |v, _| {
+        assert_eq!(state(v, 0, 0), State::Chosen(Choice::Ours));
+        assert_eq!(v.sides, (Some("main".into()), Some("feature".into())));
+    });
+}
+
+#[gpui::test]
 fn files_whose_versions_change_are_read_again(cx: &mut TestAppContext) {
     let dir = two_conflicting_commits();
     let d = dir.path();
@@ -2638,6 +2809,57 @@ fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
         Err("the user is editing the result of conflict 1 of file".into())
     );
     run(vcx, resolve("file", 0, Some(Take::Theirs), None)).unwrap();
+}
+
+#[gpui::test]
+fn agents_leave_the_conflict_a_busy_user_is_at(cx: &mut TestAppContext) {
+    use detente_core::command::{Command as Cmd, OperationStep};
+
+    cx.update(detente_gui::init);
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+    let resolve = |take| Cmd::ResolveConflict {
+        repo: d.to_path_buf(),
+        path: "g".into(),
+        conflict: 0,
+        take: Some(take),
+        text: None,
+    };
+    let mark = || Cmd::MarkResolved {
+        repo: d.to_path_buf(),
+        path: "g".into(),
+    };
+    let go_on = Cmd::StepOperation {
+        repo: d.to_path_buf(),
+        step: OperationStep::Continue,
+    };
+    run(cx, resolve(Take::Open)).unwrap();
+    let root = Repo::discover(d).unwrap().root().to_path_buf();
+    let view = cx.update(|cx| conflicts::view_of(&root, cx)).unwrap();
+    let shown = |cx: &mut TestAppContext| view.read_with(cx, |v, _| (v.file, v.cursor));
+    assert_eq!(shown(cx), (1, at(1, 0)), "nobody is at work there");
+
+    let workspace = cx.update(|cx| cx.global::<Instance>().windows[0].workspace.clone());
+    view.update(cx, |v, _| v.select_file(0));
+    let run_busy = |cx: &mut TestAppContext, command: Cmd| {
+        workspace.update(cx, |ws, _| ws.touched());
+        let answer = run(cx, command);
+        assert_eq!(shown(cx), (0, at(0, 0)));
+        answer
+    };
+    run_busy(cx, mark()).unwrap_err();
+    run_busy(cx, resolve(Take::Ours)).unwrap();
+    run_busy(cx, resolve(Take::Open)).unwrap();
+    run_busy(cx, resolve(Take::Theirs)).unwrap();
+
+    // Nor does continuing show the file that stands in its way.
+    std::fs::write(d.join("g"), "by hand\n").unwrap();
+    view.update(cx, |v, _| v.set(State::Chosen(Choice::Ours)));
+    let refused = run_busy(cx, go_on).unwrap_err();
+    assert!(refused.starts_with("g was edited by hand"), "{refused}");
+    run_busy(cx, mark()).unwrap();
+    assert_eq!(std::fs::read_to_string(d.join("g")).unwrap(), "topic\n");
 }
 
 #[gpui::test]

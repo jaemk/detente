@@ -280,6 +280,12 @@ that is not held drops it. The outcome of a held command has `held: true`
 question's text box does not take the focus, and the tour's first step waits behind the bar
 (`crates/detente-gui/tests/tours.rs`).
 
+In a conflict tab the user's next key settles the current conflict, so while the user is at work in
+its window an agent's `resolve_conflict`, `mark_resolved`, and `step_operation` leave the conflict
+shown and current as it is, whatever the setting
+(`crates/detente-gui/tests/conflicts.rs`, `agents_leave_the_conflict_a_busy_user_is_at`). Conflicts
+of the next commit a step stops on replace those shown.
+
 A window that is not active sends a desktop notification for an agent's `ask`, `tour`, or
 `propose_patch` in it (`notify.agent`), titled "detente: the agent asks" with the first line of
 the question, the tour's first note, or the patch's title, and when the checks of the pull request

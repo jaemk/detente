@@ -11,8 +11,10 @@ non-text conflict, CONFLI-7) and names the operation in progress with Continue a
 actions (GITOPS-6). The list is read again after Continue, Skip, and Abort, and when the index
 changes on disk (checked each second, and before an agent command for the view): a file no
 longer unmerged that the view did not stage was added with git and leaves the list; a file whose
-versions changed is read again and loses its choices; other files keep theirs; new ones are added
-at the end. When the operation, or the commit it stopped on, changed, the files are replaced and
+versions changed is read again and loses its choices; other files keep theirs, also when a branch
+at a side's commit is renamed or moved, which only names the side anew; new ones are added
+at the end. One the view staged stays, also when a conflict of it was opened again, until something
+else is staged for it. When the operation, or a side's commit, changed, the files are replaced and
 the status says the operation ended or moved on outside the view. A file whose result is being
 edited is left until the edit ends (`crates/detente-gui/tests/conflicts.rs`).
 
@@ -61,8 +63,10 @@ theirs changed, same on both sides), the magic wand, or the choice taken or edit
 
 Next/previous conflict moves through the open conflicts across all files, wrapping around. For
 the current conflict: accept ours, accept theirs, accept both (ours first or theirs first),
-accept base, or edit the result directly. A settled conflict (including one the magic wand
-settled) can be reopened. NextAnyConflict and PreviousAnyConflict step through every conflict,
+accept base, or edit the result directly. A file shown is at its first open conflict, else at
+its first settled one, so that the keys have one to act on; with nothing left to step to, the
+status says so (test `a_file_with_nothing_open_is_at_its_first_conflict`). A settled conflict
+(including one the magic wand settled) can be reopened. NextAnyConflict and PreviousAnyConflict step through every conflict,
 settled ones too. UndoChoice gives the conflicts of the last choice the states they had before
 it, the magic wand's run counting as one choice, and goes to the first of them; it keeps the
 choices made since the files were last read, and there is no redo.
@@ -111,7 +115,10 @@ and `ctrl-i` (GoForward) (`crates/detente-gui/tests/conflicts.rs`).
 EditResult opens a code editor (gpui-component `EditorState`, highlighted by the file's
 extension) below the rows on the current conflict's result, or ours when it is open. ApplyEdit
 resolves the conflict with the edited text (`Choice::Custom`, ending in a line break) and moves
-on; escape closes the editor without a change.
+on; escape closes the editor without a change. Text put in a result, here, for the whole file, or by
+an agent, takes the file's line breaks, CRLF or LF, as do the markers of open conflicts; in a file
+that has both it stays as it is (`FileResolution::set`, test
+`text_put_in_a_result_takes_the_files_line_breaks`).
 
 EditWholeResult (also the toolbar's file button) opens the same editor in the rows' place on the
 file's whole result, at the current conflict. Open conflicts are in it with their markers,
@@ -119,7 +126,8 @@ numbered (`FileResolution::editable`). ApplyEdit gives each region the text it h
 (`FileResolution::edited`): a conflict whose text changed is settled with it, one whose markers
 are untouched stays open, and other changed text is a `Region::Edited`, labelled "edited", its
 sides as they were. With only part of a conflict's markers left, nothing is applied and the
-editor stays, at that line. The edit is undone in one step. While it is open, the file's
+editor stays, at that line. The edit is undone in one step, which waits for a result of the file
+being edited (test `undoing_the_whole_result_s_edit_waits_for_the_one_open`). While it is open, the file's
 conflicts are not settled another way and the file is not marked resolved, by the user or an
 agent (test `the_whole_result_is_edited`).
 
@@ -127,7 +135,7 @@ agent (test `the_whole_result_is_edited`).
 
 A file whose result has no conflicts left is saved and staged (`git add`; MarkResolved, test
 `mark_resolved_writes_and_stages`). The user's mark then goes to the next open conflict, when
-there is one; an agent's mark does not move the view. Git runs off the UI thread, here and before
+there is one; an agent's mark shows the file, unless the user is at work in the window (WORKSP-7). Git runs off the UI thread, here and before
 Continue (`crates/detente-gui/src/conflicts/stage.rs`): the status says what is being staged, no
 step starts until it is done, and a file whose conflicts change meanwhile is still to be marked
 (test `files_are_staged_off_the_ui_thread`). Saving a result that still contains a conflict marker

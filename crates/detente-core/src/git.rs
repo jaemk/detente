@@ -595,6 +595,13 @@ impl Repo {
             .collect())
     }
 
+    /// The object staged for `path`, `None` when nothing is or it is unmerged.
+    pub fn staged_object(&self, path: &Path) -> Option<String> {
+        let entries = self.entries(&path.to_string_lossy()).ok()?;
+        let staged = entries.into_iter().find(|(_, _, stage)| *stage == 0);
+        staged.map(|(_, object, _)| object)
+    }
+
     /// The base, ours, and theirs versions of an unmerged file. Fails for a file one side
     /// deleted, that is not UTF-8 text, or that is a symbolic link or submodule in any version.
     pub fn stages(&self, path: &Path) -> Result<Stages, Error> {

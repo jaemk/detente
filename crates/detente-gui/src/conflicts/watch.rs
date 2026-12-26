@@ -1,9 +1,11 @@
 //! Reading the unmerged files again when the index changes on disk (CONFLI-1): a file added
 //! with git, a step taken or an operation ended outside the view.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use detente_core::git::{self, Repo};
 use detente_core::operation::Operation;
 use detente_core::resolution::{Cursor, Session};
 use gpui::{AppContext, Context, Task};
@@ -19,6 +21,31 @@ pub(super) type Stamp = Option<(u64, SystemTime)>;
 fn stamp(path: &Path) -> Stamp {
     let meta = std::fs::metadata(path).ok()?;
     Some((meta.len(), meta.modified().ok()?))
+}
+
+/// What the view shows of the repository.
+pub(super) struct Reading {
+    pub session: Result<Session, git::Error>,
+    pub operation: Option<Operation>,
+    /// The names of the sides, and their commits.
+    pub sides: (Option<String>, Option<String>),
+    pub commits: (Option<String>, Option<String>),
+    /// The objects staged for the files the view wrote, by path.
+    staged: HashMap<PathBuf, String>,
+}
+
+impl Reading {
+    /// Reads `repo`, and what is staged for the files `written`. Blocks.
+    pub fn of(repo: &Repo, written: &[PathBuf]) -> Reading {
+        let staged = |path: &PathBuf| Some((path.clone(), repo.staged_object(path)?));
+        Reading {
+            session: Session::load(repo),
+            operation: repo.operation(),
+            sides: repo.side_names(),
+            commits: repo.side_commits(),
+            staged: written.iter().filter_map(staged).collect(),
+        }
+    }
 }
 
 impl ConflictView {
@@ -56,42 +83,50 @@ impl ConflictView {
         }
         self.index_stamp = now;
         let repo = self.repo.clone()?;
-        let reading = cx.background_spawn(async move {
-            let session = Session::load(&repo);
-            (session, repo.operation(), repo.side_names())
-        });
+        let written: Vec<PathBuf> = (self.written.keys())
+            .filter_map(|&i| Some(self.session.files.get(i)?.path.clone()))
+            .collect();
+        let reading = cx.background_spawn(async move { Reading::of(&repo, &written) });
         Some(cx.spawn(async move |this, cx| {
-            let (session, operation, sides) = reading.await;
+            let reading = reading.await;
             let _ = this.update(cx, |this, cx| {
-                match session {
-                    Ok(session) => this.reread(session, operation, sides),
-                    Err(error) => this.status = error.to_string(),
-                }
+                this.reread(reading);
                 cx.notify();
             });
         }))
     }
 
-    /// Takes in the unmerged files read again. When the operation or the commit it stopped on
+    /// Takes in the unmerged files read again. When the operation or a side's commit
     /// changed, they replace those shown. Otherwise each file keeps how its conflicts were
-    /// settled unless its versions changed; one no longer unmerged, and not staged by the view,
-    /// was added with git and leaves the list; new ones are added at the end. A file whose
-    /// result is being edited is left for a later check.
-    fn reread(
-        &mut self,
-        session: Session,
-        operation: Option<Operation>,
-        sides: (Option<String>, Option<String>),
-    ) {
+    /// settled unless its versions changed; one no longer unmerged was added with git and leaves
+    /// the list, unless the view staged it, and what it staged still is; new ones are added at
+    /// the end. A file whose result is being edited is left for a later check.
+    fn reread(&mut self, reading: Reading) {
         // Checked again once what started meanwhile is done.
         if self.busy {
             self.index_stamp = None;
             return;
         }
-        if operation != self.operation || sides != self.sides {
+        let Reading {
+            session,
+            operation,
+            sides,
+            commits,
+            staged,
+        } = reading;
+        let session = match session {
+            Ok(session) => session,
+            Err(error) => {
+                self.status = error.to_string();
+                return;
+            }
+        };
+        // A branch made or moved at a side's commit only names it anew.
+        self.sides = sides;
+        if operation != self.operation || commits != self.commits {
             let was = self.operation;
             self.operation = operation;
-            self.sides = sides;
+            self.commits = commits;
             self.replace(session);
             self.status = match (was, operation) {
                 (Some(op), None) => format!("the {op} ended outside the view"),
@@ -111,7 +146,14 @@ impl ConflictView {
                 continue;
             }
             match fresh {
-                None if !self.staged.contains(&i) => gone.push(i),
+                None => {
+                    // A conflict of it may have been opened again since.
+                    let ours = (self.written.get(&i))
+                        .is_some_and(|written| written.is_staged(staged.get(&file.path)));
+                    if !ours && !self.staged.contains(&i) {
+                        gone.push(i);
+                    }
+                }
                 Some(fresh) if differs => {
                     *file = fresh.clone();
                     changed.push(i);
