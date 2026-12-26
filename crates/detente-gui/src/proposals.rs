@@ -110,13 +110,16 @@ impl Patched {
 }
 
 impl Proposing {
-    /// What went wrong, for the user: the agent is told what git said.
-    fn said(&self) -> Option<String> {
+    /// What went wrong, for the user: the agent is told what git said, once it asks.
+    pub fn said(&self) -> Option<String> {
         let error = self.error.clone()?;
         let stale = "it does not apply to its files as they are now";
         Some(match (self.unapplied, self.replaces.is_some()) {
             (false, _) => error,
             (true, true) => stale.into(),
+            (true, false) if self.failed => {
+                format!("{stale}. The agent reads that when it next asks about the patch")
+            }
             (true, false) => format!("{stale}: the agent was told, and can propose it again"),
         })
     }
@@ -337,9 +340,16 @@ impl Workspace {
 
     /// [`Self::proposal`] for the agent, which it tells once that accepting it failed: what
     /// waits for the user then ends, though the proposal is still pending.
-    pub(crate) fn told_proposal(&mut self, id: u64) -> Result<Outcome, String> {
+    pub(crate) fn told_proposal(
+        &mut self,
+        id: u64,
+        cx: &mut Context<Self>,
+    ) -> Result<Outcome, String> {
         let p = self.proposing(id)?;
         let failed = std::mem::take(&mut p.failed) && p.status == ProposalStatus::Pending;
+        if failed {
+            cx.notify();
+        }
         let mut outcome = self.proposal(id)?;
         if let (true, Outcome::Proposal { status, .. }) = (failed, &mut outcome) {
             *status = ProposalStatus::Failed;

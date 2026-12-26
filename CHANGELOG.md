@@ -635,6 +635,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   were named after `--`. Pressed a second time it ran the tests of the first time too.
 - An agent's question with a text box no longer takes the focus while you type in a file or another box: the
   rest of what you typed went into the answer.
+- The panel said that an agent was waiting for messages, or was told of one, for up to 30 seconds after its
+  `detente wait` was killed. An answer given then counted as read, and `get_messages` no longer listed it.
+- A patch that no longer applied said that the agent was told when none was waiting for it.
 - Marking the work tree reviewed is listed as yours in the activity panel, not as the agent's.
 - Rename Symbol and code actions put their edits in the wrong places of a file left with unsaved edits, and
   wrote over one with unsaved edits in another tab. The first gets them where they belong, and the second

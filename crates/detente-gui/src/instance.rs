@@ -1,7 +1,7 @@
 //! The app instance (ARCH-6): executes [`Command`]s against workspace windows, and serves them
 //! on the user's socket.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -39,6 +39,8 @@ pub struct Instance {
     warning: Option<String>,
     /// The named sessions a window is being opened for, while the [`Turn`] is held.
     opening: HashMap<String, std::rc::Weak<()>>,
+    /// The connections whose other end is gone while a wait of theirs is still held.
+    gone: HashSet<u64>,
 }
 
 impl Global for Instance {}
@@ -253,7 +255,8 @@ async fn take_turn(request: &mut Request, cx: &mut AsyncApp) -> Option<Turn> {
 const AWAIT_EVERY: Duration = Duration::from_millis(50);
 
 /// Runs `check` every [`AWAIT_EVERY`] until its outcome is no longer pending or `timeout_ms`
-/// passes ([`Command::Await`]), answering with the outcome as it then stands.
+/// passes ([`Command::Await`]), answering with the outcome as it then stands. It ends unanswered
+/// once the other end of `connection` is gone: nobody is told then.
 async fn settle(
     connection: Option<u64>,
     check: Request,
@@ -268,10 +271,16 @@ async fn settle(
     }
     let clock = cx.background_executor().clone();
     let deadline = clock.now() + Duration::from_millis(timeout_ms);
-    let listening = (check.command == Command::CountMessages)
+    let mut listening = (check.command == Command::CountMessages)
         .then(|| cx.update(|cx| listen(&check, cx)))
         .flatten();
     loop {
+        if connection.is_some_and(|connection| cx.update(|cx| is_gone(connection, cx))) {
+            if let Some(listening) = &mut listening {
+                listening.gone = true;
+            }
+            return Err("the connection closed".into());
+        }
         // Where the user is by now is not the awaited command's to change.
         let outcome = Box::pin(run_once(connection, check.clone(), false, cx)).await?;
         let left = deadline.saturating_duration_since(clock.now());
@@ -289,9 +298,10 @@ async fn settle(
 const LISTENS_ON: Duration = Duration::from_secs(2);
 
 /// An agent's wait for messages, which the windows whose messages it is told of show while it is
-/// kept, and [`LISTENS_ON`] longer.
+/// kept, and [`LISTENS_ON`] longer unless the agent is `gone`.
 struct Listening {
     held: Option<std::rc::Rc<()>>,
+    gone: bool,
     windows: Vec<gpui::WeakEntity<Workspace>>,
     cx: AsyncApp,
 }
@@ -308,9 +318,12 @@ impl Listening {
 impl Drop for Listening {
     fn drop(&mut self) {
         let (held, windows) = (self.held.take(), std::mem::take(&mut self.windows));
+        let gone = self.gone;
         self.cx
             .spawn(async move |cx| {
-                cx.background_executor().timer(LISTENS_ON).await;
+                if !gone {
+                    cx.background_executor().timer(LISTENS_ON).await;
+                }
                 drop(held);
                 for window in windows {
                     let _ = window.update(cx, |_, cx| cx.notify());
@@ -330,6 +343,7 @@ fn listen(check: &Request, cx: &mut App) -> Option<Listening> {
     }
     Some(Listening {
         held: Some(held),
+        gone: false,
         windows: windows.iter().map(|w| w.workspace.downgrade()).collect(),
         cx: cx.to_async(),
     })
@@ -582,9 +596,19 @@ fn execute_read_on(
     result
 }
 
+/// Ends the wait held for `connection`, whose other end is gone.
+pub fn connection_gone(connection: u64, cx: &mut App) {
+    cx.default_global::<Instance>().gone.insert(connection);
+}
+
+fn is_gone(connection: u64, cx: &App) -> bool {
+    (cx.try_global::<Instance>()).is_some_and(|instance| instance.gone.contains(&connection))
+}
+
 /// Marks the windows of the agent session that sent on `connection` disconnected, now that
 /// the connection closed.
 pub fn connection_closed(connection: u64, cx: &mut App) {
+    cx.default_global::<Instance>().gone.remove(&connection);
     let windows = cx
         .try_global::<Instance>()
         .map(|i| i.windows.clone())
@@ -1561,7 +1585,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         }
         Command::GetProposal { proposal } => {
             let target = window(request.target, false, cx)?;
-            let outcome = (target.workspace).update(cx, |ws, _| ws.told_proposal(proposal))?;
+            let outcome = (target.workspace).update(cx, |ws, cx| ws.told_proposal(proposal, cx))?;
             told(&target, AskedKind::Patch, proposal, cx);
             Ok(outcome)
         }
@@ -2191,8 +2215,14 @@ enum Message {
         Box<Request>,
         std::sync::mpsc::Sender<Result<Outcome, String>>,
     ),
+    /// The other end of a connection went while a wait of its is held.
+    Gone(u64),
     Closed(u64),
 }
+
+/// How often a thread that holds a wait looks whether its other end is still there.
+#[cfg(unix)]
+const LOOKS_EVERY: Duration = Duration::from_millis(250);
 
 /// Whether other connections' requests run while `command` does: it waits for the user, a
 /// language server, or GitHub. A connection sends its next request once it has its answer.
@@ -2228,6 +2258,7 @@ async fn answer_requests(
             Message::Request(connection, request, reply) => {
                 let _ = reply.send(run(connection, *request, cx).await);
             }
+            Message::Gone(connection) => cx.update(|cx| connection_gone(connection, cx)),
             Message::Closed(connection) => cx.update(|cx| connection_closed(connection, cx)),
         }
     }
@@ -2237,7 +2268,7 @@ async fn answer_requests(
 /// thread.
 #[cfg(unix)]
 pub fn serve(server: detente_core::ipc::Server, cx: &mut App) {
-    use std::sync::mpsc;
+    use std::sync::mpsc::{self, RecvTimeoutError};
 
     let (send, receive) = async_channel::unbounded::<Message>();
     cx.spawn(async move |cx| {
@@ -2249,13 +2280,24 @@ pub fn serve(server: detente_core::ipc::Server, cx: &mut App) {
     std::thread::spawn(move || {
         let close = send.clone();
         let served = server.serve_connections(
-            move |connection, request| {
+            move |connection, request, peer| {
                 let (reply, result) = mpsc::channel();
+                let held = matches!(request.command, Command::Await { .. });
+                let exiting = || "the app is exiting".to_string();
                 send.send_blocking(Message::Request(connection, Box::new(request), reply))
-                    .map_err(|_| "the app is exiting".to_string())?;
-                result
-                    .recv()
-                    .unwrap_or_else(|_| Err("the app is exiting".into()))
+                    .map_err(|_| exiting())?;
+                while held && !peer.gone() {
+                    match result.recv_timeout(LOOKS_EVERY) {
+                        Ok(answer) => return answer,
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => return Err(exiting()),
+                    }
+                }
+                if held {
+                    let _ = send.send_blocking(Message::Gone(connection));
+                }
+                // The wait ends before its connection counts as closed.
+                result.recv().unwrap_or_else(|_| Err(exiting()))
             },
             move |connection| {
                 let _ = close.send_blocking(Message::Closed(connection));

@@ -245,7 +245,8 @@ stepping to the others and their diffs when several are pending: its title, how 
 changes, and Accept, Reject, and Show; Accept applies it, and if that fails it stays pending with
 the error, which `get_proposal` tells the agent once as `failed`, ending a wait for the decision
 (as does an Accept refused for unsaved edits, below);
-after that the status is `pending` again, as the user can accept it once more. While no pane shows its diff, Accept is disabled and Show is the button to press. Once
+after that the status is `pending` again, as the user can accept it once more. The panel says that the
+agent was told only once it was (`Proposing::said`). While no pane shows its diff, Accept is disabled and Show is the button to press. Once
 it is decided, the next one's diff takes its place, and one proposed while the user writes about
 another opens behind it. A patch of several files
 lists them with checkboxes, all ticked, and All and None over them; Accept applies the ticked ones
@@ -394,7 +395,8 @@ line and place: Edit puts one back in the message box, and Remove, then "Confirm
 it (`crates/detente-gui/tests/workspace.rs`). An agent hears of messages as they are sent by running
 `detente wait message` (CLI-8) in the background, as the server's instructions and the skill say:
 it awaits the command `count_messages`, which reads nothing. The panel says that an agent is waiting
-while such a wait is under way (and for 2 seconds after one, `instance::Listening`), that it was told once
+while such a wait is under way (and for 2 seconds after one, `instance::Listening`, but not after one
+that was killed), that it was told once
 one ended for a message, and else that the agent is not waiting (`Workspace::reader`,
 `crates/detente-gui/tests/workspace.rs`). The server lists the resource `detente://selection` and reads
 it as `get_selection`'s outcome in JSON, from the same window (`crates/detente-core/src/mcp.rs`).

@@ -1625,7 +1625,7 @@ fn the_message_panel_says_whether_an_agent_waits_for_messages(cx: &mut TestAppCo
             },
         };
         let waiting =
-            vcx.update(|_, cx| cx.spawn(async move |cx| instance::run(None, request, cx).await));
+            vcx.update(|_, cx| cx.spawn(async move |cx| instance::run(Some(7), request, cx).await));
         vcx.run_until_parked();
         waiting
     };
@@ -1660,10 +1660,74 @@ fn the_message_panel_says_whether_an_agent_waits_for_messages(cx: &mut TestAppCo
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.take_messages(cx)));
     pass(vcx, 3);
     write(vcx, "and this?");
-    assert!(
-        reader(vcx)
-            .unwrap()
-            .starts_with("The agent is not waiting for messages.")
+    let not_waiting = "The agent is not waiting for messages.";
+    assert!(reader(vcx).unwrap().starts_with(not_waiting));
+
+    // One that is killed waits no longer, and is told of nothing.
+    let killed = wait(vcx);
+    assert_eq!(reader(vcx), waits);
+    vcx.update(|_, cx| instance::connection_gone(7, cx));
+    pass(vcx, 1);
+    assert!(killed.is_ready());
+    assert!(reader(vcx).unwrap().starts_with(not_waiting));
+    send(vcx);
+    pass(vcx, 1);
+    assert!(reader(vcx).unwrap().starts_with(not_waiting));
+}
+
+#[gpui::test]
+fn an_answer_nobody_waits_for_any_more_stays_to_be_read(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let ask = || Command::Ask {
+        question: detente_core::command::Question {
+            text: "?".into(),
+            options: Vec::new(),
+            multiple: false,
+            free_text: true,
+        },
+    };
+    let w = {
+        run(cx, Target::New, ask()).unwrap();
+        cx.update(|cx| cx.global::<Instance>().windows[0].clone())
+    };
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let wait = |vcx: &mut VisualTestContext, question| {
+        let request = Request {
+            id: 1,
+            target: Target::Window(1),
+            session: None,
+            named: false,
+            command: Command::Await {
+                check: Box::new(Command::GetAnswer { question }),
+                timeout_ms: 30_000,
+            },
+        };
+        let running =
+            vcx.update(|_, cx| cx.spawn(async move |cx| instance::run(Some(7), request, cx).await));
+        vcx.run_until_parked();
+        running
+    };
+    let dismiss = |vcx: &mut VisualTestContext, id| {
+        vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.dismiss(id, cx)))
+            .unwrap();
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        vcx.run_until_parked();
+        let asked = vcx.update(|_, cx| ws.read(cx).asked());
+        asked.iter().map(|item| item.id).collect::<Vec<_>>()
+    };
+
+    let waiting = wait(vcx, 1);
+    assert_eq!(dismiss(vcx, 1), [0u64; 0], "it was told");
+    assert!(waiting.is_ready());
+    run(vcx, Target::Window(1), ask()).unwrap();
+    let killed = wait(vcx, 2);
+    vcx.update(|_, cx| instance::connection_gone(7, cx));
+    assert_eq!(dismiss(vcx, 2), [2]);
+    assert_eq!(
+        vcx.foreground_executor().block_test(killed),
+        Err("the connection closed".into())
     );
 }
 
@@ -1882,8 +1946,12 @@ diff --git a/a.rs b/a.rs
     // agent waiting for the decision is told once.
     run(vcx, Target::Focused, propose(&back)).unwrap();
     std::fs::write(d.join("a.rs"), "changed\n").unwrap();
+    let said =
+        |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).proposals[2].said().unwrap());
     for _ in 0..2 {
         decide(vcx, 3, ProposalStatus::Accepted);
+        let unread = "The agent reads that when it next asks about the patch";
+        assert!(said(vcx).ends_with(unread), "{}", said(vcx));
         let wait = Command::Await {
             check: Box::new(Command::GetProposal { proposal: 3 }),
             timeout_ms: 60_000,
@@ -1894,6 +1962,7 @@ diff --git a/a.rs b/a.rs
             panic!("{told:?}");
         };
         assert_eq!(told, ProposalStatus::Failed);
+        assert!(said(vcx).contains("the agent was told"), "{}", said(vcx));
         let (pending, error) = status(vcx, 3);
         assert_eq!(pending, ProposalStatus::Pending, "they can try again");
         assert!(error.unwrap().starts_with("git apply"));

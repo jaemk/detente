@@ -222,6 +222,44 @@ fn an_app_that_quits_cancels_what_was_asked_in_it() {
 }
 
 #[test]
+fn an_app_sees_that_a_wait_was_killed() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let Ok(Bound::Server(server)) = ipc::bind(&socket) else {
+        panic!("bind {}", socket.display());
+    };
+    let (held, holds) = mpsc::channel();
+    let held = Mutex::new(held);
+    std::thread::spawn(move || {
+        server.serve_connections(
+            move |_, _, peer| {
+                let held = held.lock().unwrap();
+                held.send(peer.gone()).unwrap();
+                while !peer.gone() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                held.send(true).unwrap();
+                Err("nobody waits".into())
+            },
+            |_| {},
+        )
+    });
+    let mut waiting = std::process::Command::new(assert_cmd::cargo::cargo_bin("detente"))
+        .args(["wait", "message", "--window", "5"])
+        .env(ipc::SOCKET_ENV, &socket)
+        .spawn()
+        .unwrap();
+    let timeout = Duration::from_secs(20);
+    assert_eq!(holds.recv_timeout(timeout), Ok(false));
+    waiting.kill().unwrap();
+    waiting.wait().unwrap();
+    assert_eq!(holds.recv_timeout(timeout), Ok(true));
+}
+
+#[test]
 fn does_not_start_an_app() {
     let sockets = tempfile::tempdir().unwrap();
     let socket = sockets.path().join("detente.sock");
