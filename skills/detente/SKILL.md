@@ -110,8 +110,8 @@ Keep the `view` id: later calls name it.
 - `commit`: `{"message": "handle the empty list"}` commits what is staged and lists the commit in
   the window. Commit when you would with git: when the user asked for it.
 
-A result with `"held": true` means the user was using the window, so it did not move; it shows a
-bar the user can follow. Do not repeat the call.
+A result with `"held": true` means the user was writing in the window or using it, so it did not
+move; it shows a bar the user can follow. Do not repeat the call.
 
 ## Read what the user sees
 

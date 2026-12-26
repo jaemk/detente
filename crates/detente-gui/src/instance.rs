@@ -611,6 +611,7 @@ fn mark_reviewed(repo: &Path) -> Result<Outcome, String> {
 
 /// [`execute`], with what the command reads from git read already.
 fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, String> {
+    let by_agent = request.session.is_some();
     // A command whose places were checked runs as checked.
     let (command, read) = match read {
         Read::Checked(command) => (*command, Read::Nothing),
@@ -660,7 +661,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .update(cx, |_, window, cx| {
                     bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| {
-                        ws.moving(window, cx, |ws, window, cx| {
+                        ws.moving(by_agent, window, cx, |ws, window, cx| {
                             let opened = ws.open_text(
                                 repo,
                                 rev,
@@ -696,7 +697,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .update(cx, |_, window, cx| {
                     bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| {
-                        ws.moving(window, cx, |ws, window, cx| {
+                        ws.moving(by_agent, window, cx, |ws, window, cx| {
                             let did = Did::Diffed {
                                 base: base.clone(),
                                 rev: rev.clone(),
@@ -737,7 +738,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .update(cx, |_, window, cx| {
                     bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| {
-                        ws.moving(window, cx, |ws, window, cx| {
+                        ws.moving(by_agent, window, cx, |ws, window, cx| {
                             let did = Did::OpenedPull {
                                 number: pull.number,
                                 title: pull.title.clone(),
@@ -767,7 +768,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .update(cx, |_, window, cx| {
                     bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| {
-                        ws.moving(window, cx, |ws, window, cx| {
+                        ws.moving(by_agent, window, cx, |ws, window, cx| {
                             let view = ws.open_found(*found, &link, None, window, cx)?;
                             let title = link.title();
                             ws.record(view, None, Did::Followed { title }, cx);
@@ -901,7 +902,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .update(cx, |_, window, cx| {
                     bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| {
-                        ws.moving(window, cx, |ws, window, cx| {
+                        ws.moving(by_agent, window, cx, |ws, window, cx| {
                             ws.draft_pull(repo, drafted, window, cx)
                         })
                     })
@@ -922,7 +923,9 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .handle
                 .update(cx, |_, window, cx| {
                     workspace.update(cx, |ws, cx| {
-                        ws.moving(window, cx, |ws, window, cx| ws.set_layout(new, window, cx))
+                        ws.moving(by_agent, window, cx, |ws, window, cx| {
+                            ws.set_layout(new, window, cx)
+                        })
                     })
                 })
                 .map_err(|e| e.to_string())??;
@@ -938,7 +941,9 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                     let in_front = window.is_window_active();
                     bring_forward(window, cx);
                     let asked = workspace.update(cx, |ws, cx| {
-                        ws.moving(window, cx, |ws, window, cx| ws.ask(question, window, cx))
+                        ws.moving(by_agent, window, cx, |ws, window, cx| {
+                            ws.ask(question, window, cx)
+                        })
                     });
                     asked.map(|asked| (asked, in_front))
                 })
@@ -963,7 +968,9 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                     let in_front = window.is_window_active();
                     bring_forward(window, cx);
                     let started = workspace.update(cx, |ws, cx| {
-                        ws.moving(window, cx, |ws, window, cx| ws.tour(steps, window, cx))
+                        ws.moving(by_agent, window, cx, |ws, window, cx| {
+                            ws.tour(steps, window, cx)
+                        })
                     });
                     started.map(|tour| (tour, in_front))
                 })
@@ -980,7 +987,9 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .update(cx, |_, window, cx| {
                     bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| {
-                        ws.moving(window, cx, |ws, window, cx| ws.tour_findings(window, cx))
+                        ws.moving(by_agent, window, cx, |ws, window, cx| {
+                            ws.tour_findings(window, cx)
+                        })
                     })
                 })
                 .map_err(|e| e.to_string())??;
@@ -1113,7 +1122,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .update(cx, |_, window, cx| {
                     workspace.update(cx, |ws, cx| {
                         // The next tour's step is a move, held as `tour`'s first is.
-                        ws.moving(window, cx, |ws, window, cx| {
+                        ws.moving(by_agent, window, cx, |ws, window, cx| {
                             ws.close_tour(tour, false, window, cx)
                         })
                     })
@@ -1214,7 +1223,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                         match typing {
                             true => ws.focus_after_question(window, cx),
                             // Held as other moves are: the user stays where they are.
-                            false => ws.moving(window, cx, |ws, window, cx| {
+                            false => ws.moving(by_agent, window, cx, |ws, window, cx| {
                                 ws.close_option_views(window, cx)
                             }),
                         }
@@ -1240,7 +1249,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .handle
                 .update(cx, |_, window, cx| {
                     workspace.update(cx, |ws, cx| {
-                        ws.moving(window, cx, |ws, window, cx| {
+                        ws.moving(by_agent, window, cx, |ws, window, cx| {
                             ws.focus_view(view, pane, window, cx)
                         })
                     })
@@ -1255,7 +1264,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .handle
                 .update(cx, |_, window, cx| {
                     workspace.update(cx, |ws, cx| {
-                        ws.moving(window, cx, |ws, window, cx| {
+                        ws.moving(by_agent, window, cx, |ws, window, cx| {
                             ws.scroll(view, lines, path, window, cx)
                         })
                     })
@@ -1276,7 +1285,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                     let in_front = window.is_window_active();
                     bring_forward(window, cx);
                     let proposed = workspace.update(cx, |ws, cx| {
-                        ws.moving(window, cx, |ws, window, cx| {
+                        ws.moving(by_agent, window, cx, |ws, window, cx| {
                             ws.propose(repo, patch, title, *patched, window, cx)
                         })
                     });
@@ -1302,7 +1311,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .handle
                 .update(cx, |_, window, cx| {
                     workspace.update(cx, |ws, cx| {
-                        ws.moving(window, cx, |ws, window, cx| {
+                        ws.moving(by_agent, window, cx, |ws, window, cx| {
                             ws.decide(proposal, ProposalStatus::Cancelled, window, cx)
                         })
                     })
@@ -1339,7 +1348,9 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .handle
                 .update(cx, |_, window, cx| {
                     workspace.update(cx, |ws, cx| {
-                        ws.moving(window, cx, |ws, window, cx| ws.close(view, window, cx))
+                        ws.moving(by_agent, window, cx, |ws, window, cx| {
+                            ws.close(view, window, cx)
+                        })
                     })
                 })
                 .map_err(|e| e.to_string())??;

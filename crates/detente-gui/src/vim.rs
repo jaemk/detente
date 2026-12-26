@@ -85,6 +85,16 @@ const PLAIN_NORMAL: &str = "VimNormal && !VimVisual && !VimOperator";
 /// Normal mode or a visual one, with no operator waiting.
 const NO_OPERATOR: &str = "VimNormal && !VimOperator";
 
+/// Whether letters are vim's commands where the focus is, not text.
+pub(crate) fn commands(window: &Window) -> bool {
+    let is = |context: &gpui::KeyContext| {
+        [NORMAL_CONTEXT, VISUAL_CONTEXT]
+            .iter()
+            .any(|vim| context.contains(vim))
+    };
+    window.context_stack().iter().any(is)
+}
+
 actions!(
     vim,
     [

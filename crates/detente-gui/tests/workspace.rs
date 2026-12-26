@@ -55,10 +55,20 @@ fn open(repo: &Path, path: impl Into<PathBuf>, rev: Option<&str>, lines: Option<
 }
 
 fn run(cx: &mut TestAppContext, target: Target, command: Command) -> Result<Outcome, String> {
+    run_for(None, cx, target, command)
+}
+
+/// Runs `command` as [`run`] does, sent by agent session `session` when given.
+fn run_for(
+    session: Option<&str>,
+    cx: &mut TestAppContext,
+    target: Target,
+    command: Command,
+) -> Result<Outcome, String> {
     let request = Request {
         id: 1,
         target,
-        session: None,
+        session: session.map(Into::into),
         named: false,
         command,
     };
@@ -3496,6 +3506,67 @@ fn agent_moves_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppCon
         vcx.update(|_, cx| workspace.read(cx).panes().iter().map(|p| p.id).collect());
     assert_eq!(panes, [focused]);
     assert!(vcx.update(|_, cx| workspace.read(cx).shown()).is_some());
+}
+
+#[gpui::test]
+fn an_agent_s_moves_leave_the_keys_where_the_user_writes(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    let shown = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).shown());
+    let held = |outcome| match outcome {
+        Ok(Outcome::Opened { held, view, .. }) => (view, held),
+        other => panic!("{other:?}"),
+    };
+
+    // A file being typed in stays in front, though the window follows the agent.
+    vcx.simulate_input("// ");
+    let opened = run_for(
+        Some("a"),
+        vcx,
+        Target::Window(1),
+        open(d, "b.rs", None, None),
+    );
+    assert_eq!(held(opened), (2, true));
+    assert_eq!(shown(vcx), Some(1));
+    vcx.simulate_input("x");
+    let text = |vcx: &mut VisualTestContext, view| {
+        vcx.update(|_, cx| {
+            let code = ws.read(cx).view(view).unwrap().read(cx);
+            code.editor.read(cx).text().to_string()
+        })
+    };
+    assert!(text(vcx, 1).starts_with("// xone"), "{}", text(vcx, 1));
+
+    // What is written in the side panel does not hide what the agent shows, and goes on.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.compose_message(window, cx)));
+    vcx.simulate_input("is ");
+    let opened = run_for(
+        Some("a"),
+        vcx,
+        Target::Window(1),
+        open(d, "b.rs", None, None),
+    );
+    assert_eq!(held(opened), (2, false));
+    assert_eq!(shown(vcx), Some(2));
+    vcx.simulate_input("it?");
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.send_message(window, cx)))
+        .unwrap();
+    let sent = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.take_messages(cx)));
+    assert_eq!(sent[0].note, "is it?");
+    assert_eq!(text(vcx, 2), "b\n");
+
+    // What the user asks for themself, as in a shell, shows also right after writing.
+    vcx.simulate_input("y");
+    assert_eq!(text(vcx, 2), "yb\n");
+    let opened = run(vcx, Target::Focused, open(d, "a.rs", None, None));
+    assert_eq!(held(opened), (1, false));
+    assert_eq!(shown(vcx), Some(1));
 }
 
 #[gpui::test]

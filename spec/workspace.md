@@ -302,6 +302,14 @@ question's text box does not take the focus, and the tour's first step waits beh
 box or an editor has the focus, and a key or button was pressed within those 5 seconds
 (`crates/detente-gui/tests/questions.rs`).
 
+What the user writes is not interrupted, whatever the setting. Moves of an agent's session are held as
+well while the user writes in a view: an editor or a box in one has the focus, and a key wrote a character there within
+those 5 seconds (vim's commands do not count). While they write in a box of the side panel (an answer, a comment, a message),
+views move and the box keeps the focus (`Workspace::keep_box`), as it does when a key of the user's
+shows the place of an option or of a tour's step. A key that sends what is in another box answers no
+question (`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/questions.rs`,
+`crates/detente-gui/tests/tours.rs`).
+
 In a conflict tab the user's next key settles the current conflict, so while the user is at work in
 its window an agent's `resolve_conflict`, `mark_resolved`, and `step_operation` leave the conflict
 shown and current as it is, whatever the setting
