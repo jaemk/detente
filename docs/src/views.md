@@ -110,7 +110,7 @@ A pull merges or rebases as git is configured (`pull.rebase`), and opens the [co
 
 ### Branches and stashes
 
-`secondary-alt-s`, or a click on the branch in the file tree's header, lists the branches to switch to, by last commit. Typing a name no branch has offers to make it. Changes in the work tree come along; when some would be overwritten, detente asks to stash them first. The Git menu also makes, renames, and deletes branches. Deleting one with commits no other branch has asks first.
+`secondary-alt-s`, or a click on the branch in the file tree's header, lists the branches to switch to, by last commit. Typing a name no branch has offers to make it. Changes in the work tree come along; when some would be overwritten, detente asks to stash them first. The Git menu also makes, renames, and deletes branches. Deleting one with commits no other branch has asks first. A branch that is checked out in another folder (a `git worktree`, as a pull request's In a new folder makes) is listed with that folder: switching to it opens a window there, and deleting it removes the folder too, once asked.
 
 Git > Stash Changes... sets the work tree's changes aside, untracked files too. Git > Stashes... lists what was stashed: choose one to see what it changes, apply it, or drop it.
 

@@ -754,6 +754,51 @@ impl DiffView {
         Ok(())
     }
 
+    /// Checks the pull request's branch out in a folder of its own beside the repository's
+    /// (`Repo::check_out_beside`), off the UI thread, and shows that in a window.
+    pub fn check_out_beside(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let pull = self.pull.as_ref().ok_or("not a pull request")?;
+        let (branch, head) = (checkout_branch(pull), pull.head_oid.clone());
+        let doing = self.begin(format!("Checking out {branch} in a new folder..."), cx)?;
+        let repo = self.repo.clone();
+        let done =
+            crate::busy::transfer(
+                doing,
+                cx,
+                async move { repo.check_out_beside(&branch, &head) },
+            );
+        cx.spawn(async move |this, cx| {
+            let done = done.await;
+            let folder = this.update(cx, |this, cx| {
+                this.pr.acting = None;
+                cx.notify();
+                match done {
+                    Ok((folder, said)) => {
+                        this.pr.actions_open = false;
+                        this.say_done(said, cx);
+                        Some(folder)
+                    }
+                    Err(error) => {
+                        this.pr.sync_error = Some(format!("could not check out: {error}"));
+                        None
+                    }
+                }
+            });
+            let Ok(Some(folder)) = folder else {
+                return;
+            };
+            let shown = cx.update(|cx| crate::start::show_folder(folder, cx));
+            if let Err(error) = shown.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.pr.sync_error = Some(format!("could not open the folder: {error}"));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        Ok(())
+    }
+
     /// Requests the review of the reviewer with user node id `user` again, as the user. Once
     /// GitHub has it, they show as requested; when GitHub refuses, the error is shown.
     pub fn request_review(&mut self, user: &str, cx: &mut Context<Self>) -> Result<(), String> {
@@ -1250,6 +1295,20 @@ impl DiffView {
                 let result = this.check_out_pull(cx);
                 this.report(result, cx);
             }));
+        let beside = Button::new("check-out-beside")
+            .debug_selector(|| "check-out-beside".into())
+            .ghost()
+            .small()
+            .icon(IconName::Folder)
+            .label("In a new folder")
+            .tooltip(
+                "Check the branch out in a folder beside this one and open that in a window. \
+                 Your work tree stays as it is",
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                let result = this.check_out_beside(cx);
+                this.report(result, cx);
+            }));
         let on = self.pr.server.wanted();
         let server = Button::new("pull-server")
             .ghost()
@@ -1347,6 +1406,7 @@ impl DiffView {
         let changing: Vec<_> = changing.into_iter().flatten().collect();
         let working = vec![
             checkout.into_any_element(),
+            beside.into_any_element(),
             server.into_any_element(),
             tests.into_any_element(),
         ];

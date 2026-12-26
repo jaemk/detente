@@ -1,6 +1,8 @@
 //! Listing, creating, switching, renaming, and deleting branches (GITOPS-4), and setting changes
 //! aside in stashes (GITOPS-7).
 
+use std::path::PathBuf;
+
 use crate::git::{Error, Repo};
 
 /// A branch, as [`Repo::branch_list`] lists it.
@@ -12,6 +14,8 @@ pub struct Branch {
     pub remote: Option<String>,
     /// Whether it is the one checked out.
     pub current: bool,
+    /// The other folder it is checked out in, if any ([`Repo::check_out_beside`]).
+    pub folder: Option<PathBuf>,
     /// The subject of its last commit, and how long ago that was made (`2 days ago`).
     pub subject: String,
     pub age: String,
@@ -43,6 +47,8 @@ pub enum Deleted {
     Done(String),
     /// It is not: this many of its commits are on no other branch.
     Unmerged(usize),
+    /// It is not: it is checked out in this folder, which [`Repo::remove_folder`] removes.
+    InFolder(PathBuf),
 }
 
 /// What moving a branch to another commit leaves behind ([`Repo::left_by`]).
@@ -87,7 +93,8 @@ impl Repo {
         let out = self.git(&[
             "for-each-ref",
             "--sort=-committerdate",
-            "--format=%(refname)%00%(HEAD)%00%(subject)%00%(committerdate:relative)%00%(symref)",
+            "--format=%(refname)%00%(HEAD)%00%(subject)%00%(committerdate:relative)%00%(symref)\
+             %00%(worktreepath)",
             "refs/heads",
             "refs/remotes",
         ])?;
@@ -112,6 +119,9 @@ impl Repo {
                     name: name.to_owned(),
                     remote: remote.cloned(),
                     current: head == "*",
+                    folder: next()
+                        .map(PathBuf::from)
+                        .filter(|folder| head != "*" && folder.is_dir()),
                     subject: subject.to_owned(),
                     age: age.to_owned(),
                 })
@@ -202,9 +212,12 @@ impl Repo {
     }
 
     /// Deletes local branch `name`. One with commits no other branch has, a remote's included,
-    /// is deleted only with `force`.
+    /// is deleted only with `force`, and one with a folder of its own only once that is gone.
     pub fn delete_branch(&self, name: &str, force: bool) -> Result<Deleted, String> {
         let failed = |e: Error| format!("could not delete {name}: {}", plain(e));
+        if let Some(folder) = self.folder_of(name) {
+            return Ok(Deleted::InFolder(folder));
+        }
         let full = format!("refs/heads/{name}");
         let at = text(
             self.git(&[

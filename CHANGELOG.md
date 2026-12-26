@@ -122,6 +122,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   opens a terminal at the repository. Both are in the file tree's right-click menu too.
 - Tickets of another tracker (`PROJ-12`) are links in comments, commit messages, files, and diffs, and a pull
   request lists those its title and branch name, once the setting `[tickets]` has their page.
+- A pull request can be checked out in a folder of its own beside the repository (Actions > In a new
+  folder, a `git worktree`), which opens in a window. Switch Branch goes to the folder of a branch that has
+  one, and deleting such a branch removes the folder, once asked.
 
 ### Changed
 

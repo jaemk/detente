@@ -4907,6 +4907,10 @@ impl Render for DiffView {
                     let result = this.check_out_pull(cx);
                     this.report(result, cx);
                 }))
+                .on_action(cx.listener(|this, _: &crate::CheckOutPullBeside, _, cx| {
+                    let result = this.check_out_beside(cx);
+                    this.report(result, cx);
+                }))
                 .on_action(
                     cx.listener(|this, _: &crate::TogglePullServer, window, cx| {
                         let result = this.toggle_pull_server(window, cx);
