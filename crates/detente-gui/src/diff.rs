@@ -2831,14 +2831,15 @@ impl DiffView {
                         .nth(c as usize)
                         .map_or(text.len(), |(i, _)| i)
                 };
-                let start = byte(d.range.start.character);
+                let length = text.chars().count() as u32;
                 let end = match d.range.end.line as usize == line {
-                    true => byte(d.range.end.character),
-                    false => text.len(),
+                    true => d.range.end.character,
+                    false => length,
                 };
+                let columns = crate::lsp::underlined(d.range.start.character..end, length);
                 Some(RowProblem {
                     row,
-                    columns: start..end.max(start),
+                    columns: byte(columns.start)..byte(columns.end),
                     severity: d.severity,
                     message: d.message,
                     source: d.source,

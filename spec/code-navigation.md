@@ -208,7 +208,9 @@ Hovering an identifier shows its type and docs from the language server.
 Built for the files a server reads (NAVIGA-8): the editor's hover popover, filled from the server's
 `textDocument/hover`, for the identifier under the mouse, or at the cursor with
 secondary-k secondary-i (`ShowHover`, Go > Show Hover; `K` in vim's normal mode) (`detente_gui::lsp::Hovers`, `crates/detente-gui/tests/lsp.rs`). Other
-revisions show none.
+revisions show none. The editor draws the box behind code in text as high as the font's capitals: with a
+font that does not say how high those are (DejaVu Sans Mono) that is a bar through the code, so
+there its backticks are left as they are (`lsp::boxes_code`).
 
 A diff shows the same in a panel of its own, with the problems there over it
 (`DiffView::hover_panel`): once the mouse rests 300 ms on an identifier or a problem, or at the
@@ -274,9 +276,11 @@ and shows what the server last published for the file (`textDocument/publishDiag
 `detente_core::lsp::Client::diagnostics`) as the editor's squiggles, colored by severity. An
 edit clears them until the server publishes again. Those of the same range are one: as severe as
 the most severe, with the messages of the others below its own (`lsp::joined`; rust-analyzer
-publishes a compiler's help as hints where its error is). The line above the status bar names the
-diagnostic under the mouse, else the most severe at the cursor (its severity, message, and source),
-and the status bar counts the file's errors and warnings, which a click lists. Each error and
+publishes a compiler's help as hints where its error is). One of an empty range underlines the
+character after it, or at the end of a line the one before. The mouse on one shows its message in a box
+of the editor's, which gives way to the list of code actions. The line above the status bar names the
+most severe at the cursor (its severity, message, and source), scrolls when that is long, and keeps the
+cursor's line in view, and the status bar counts the file's errors and warnings, which a click lists. Each error and
 warning is marked beside the scrollbar, in a lane of its own
 (`crates/detente-gui/src/code/problems.rs`, `crates/detente-gui/tests/lsp.rs`). Saving a work tree file tells its server
 (`textDocument/didSave`), which some check the work tree on (rust-analyzer runs `cargo check`).
