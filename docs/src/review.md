@@ -101,7 +101,7 @@ Click the `+` beside a line number, or select lines and press `c`. Comment on fi
 
 A suggestion shows as the lines it replaces and its own. Commit suggestion, under one on new lines, commits it to the pull request's branch. To commit several as one, click Add to batch on each and then Commit in the header. The commit credits who suggested them.
 
-Text you did not send is kept, also when detente quits.
+Text you did not send is kept until the tab closes, which asks first, and is back after a crash.
 
 ## Threads
 

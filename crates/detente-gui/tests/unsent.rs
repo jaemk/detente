@@ -168,6 +168,12 @@ fn state() -> (tempfile::TempDir, PathBuf, PathBuf) {
     (dir, file, log)
 }
 
+fn click(vcx: &mut VisualTestContext, name: &'static str) {
+    let at = (vcx.debug_bounds(name)).unwrap_or_else(|| panic!("no {name}"));
+    vcx.simulate_click(at.center(), gpui::Modifiers::default());
+    vcx.run_until_parked();
+}
+
 fn notice(vcx: &mut VisualTestContext, ws: &Entity<Workspace>) -> Option<String> {
     vcx.update(|_, cx| ws.read(cx).notice.clone())
 }
@@ -550,6 +556,81 @@ fn the_tab_of_a_deleted_file_is_back_with_the_edits_a_crash_left(cx: &mut TestAp
         (ws.tabs().count(), code.gone())
     });
     assert_eq!(tabs, (1, true), "without the other one");
+}
+
+#[gpui::test]
+fn edits_left_of_files_are_opened_or_discarded_from_the_notice(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    let (_state, file, log) = state();
+    let (dir, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    repository(dir.path());
+    repository(other.path());
+    let of = |dir: &Path, path: &str| {
+        let repo = detente_core::git::Repo::discover(dir).unwrap();
+        Unsent::file(repo.root(), path.as_ref(), "was\n", "is\n").unwrap()
+    };
+    let left = [of(dir.path(), "gone.rs"), of(other.path(), "a.rs")];
+    unsent::save(&file, &left).unwrap();
+    let (_next, next, next_log) = state();
+    unsent::save(&next, &left).unwrap();
+
+    let (ws, vcx) = start(first, dir.path(), &file, &log);
+    click(vcx, "notice-kept");
+    assert_eq!(notice(vcx, &ws), None);
+    let mut texts = vcx.update(|_, cx| {
+        let tabs = ws.read(cx).tabs();
+        let codes = tabs.filter_map(|tab| tab.view.code());
+        let text = |code: &Entity<detente_gui::code::CodeView>| {
+            let code = code.read(cx);
+            (code.editor.read(cx).text().to_string(), code.modified(cx))
+        };
+        codes.map(text).collect::<Vec<_>>()
+    });
+    texts.sort();
+    let is = ("is\n".to_owned(), true);
+    assert_eq!(texts, [is.clone(), is, ("one\n2\n".into(), false)]);
+    assert_eq!(edits(vcx, &file).len(), 2, "kept until they are saved");
+
+    let (ws, vcx) = start(second, dir.path(), &next, &next_log);
+    click(vcx, "notice-drop-kept");
+    let (title, detail) = vcx.pending_prompt().unwrap();
+    assert_eq!(title, "Discard the edits kept?");
+    assert!(detail.starts_with("Those of gone.rs of "), "{detail}");
+    vcx.simulate_prompt_answer("Cancel");
+    assert_eq!(edits(vcx, &next).len(), 2);
+    click(vcx, "notice-drop-kept");
+    vcx.simulate_prompt_answer("Discard");
+    assert_eq!(edits(vcx, &next), []);
+    assert_eq!(notice(vcx, &ws), None);
+}
+
+#[gpui::test]
+fn what_is_not_saved_stays_kept_when_the_app_ends_without_asking(
+    first: &mut TestAppContext,
+    second: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    repository(dir.path());
+    let (_state, file, log) = state();
+    let (ws, vcx) = start(first, dir.path(), &file, &log);
+    edit(vcx, &ws, "a.rs", "a, edited\n");
+    assert_eq!(edits(vcx, &file).len(), 1);
+    // As when the user logs out. Not by `vcx`, which this drops.
+    first.quit();
+    assert_eq!(unsent::load(&file).len(), 1);
+
+    let (_state, file, log) = state();
+    let (ws, vcx) = start(second, dir.path(), &file, &log);
+    edit(vcx, &ws, "a.rs", "a, edited\n");
+    assert_eq!(edits(vcx, &file).len(), 1);
+    vcx.update(|_, cx| detente_gui::guard::quit(cx));
+    vcx.run_until_parked();
+    vcx.simulate_prompt_answer("Discard");
+    vcx.run_until_parked();
+    second.quit();
+    assert_eq!(unsent::load(&file), [], "the user was asked");
 }
 
 /// GitHub, with a connection to it that can be cut.

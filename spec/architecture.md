@@ -197,13 +197,14 @@ messages the agent has not read, with the one being written. So are the texts of
 edits (NAVIGA-9), looked at once a second, each with the text it was read as; a file over 1 MiB is
 not kept. A window closed or an app quit
 asks before it loses them (WORKSP-1) and leaves none, so the file has something at a start only
-after a crash, a kill, or a power cut. Each text is then put back when the place it was written
+after a crash, a kill, a power cut, or an end that did not ask, as when the user logs out. Each text is then put back when the place it was written
 in is opened, which a pull request says; those for the agent are put back in the first window on
 their repository (`detente_core::unsent`, `crates/detente-gui/src/unsent.rs`; tests:
 `crates/detente-gui/tests/unsent.rs`). A file opened, or shown again with its window's tabs, has its
 edits back as unsaved ones, which the status bar says, and that the file changed on disk since when it is
 no longer what they were made to: saving then asks as after any such change (`CodeView::take_back`).
-Edits a file has by now are dropped. Edits of comments already on GitHub, of a merge's message, and of the
+Edits a file has by now are dropped. While there are some, the notice of the first window has Open Files, which
+opens each, also one deleted or of another repository, and Discard Edits..., which asks first. Edits of comments already on GitHub, of a merge's message, and of the
 results of conflicts are not kept. What was sent but did not reach GitHub is kept apart, in
 `outbox.json` (REVIEW-13).
 
