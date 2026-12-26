@@ -49,6 +49,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A click on a severity's count over the findings chooses every finding of it, or none.
 - The result of a tour says which steps you saw (`seen`), names the `finding` of each in a tour of findings, and
   has status `ended`, rather than `done`, when you ended it before the last step.
+- Activity lists what became of an agent's questions, tours, and patches, with your answers and whether the
+  agent has read them, and the findings added, sent, fixed, and removed. A click leads to the code or the
+  finding.
 - An agent marks a finding as fixed (`update_finding` with `"status": "fixed"` and a `note`). It stays in the
   list, struck through, and you can tick it again.
 - A patch of several files has All and None over its files.

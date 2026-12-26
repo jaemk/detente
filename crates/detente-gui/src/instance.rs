@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use detente_core::command::{
-    AskedKind, Command, Finding, FindingState, Lines, OperationStep, Outcome, Place,
+    AskedKind, Command, Finding, FindingState, Lines, OperationStep, Outcome, Owner, Place,
     ProposalStatus, Request, Step, Style, Target, check_each,
 };
 use detente_core::git::Repo;
@@ -1469,7 +1469,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             let target = window(request.target, false, cx)?;
             target
                 .workspace
-                .update(cx, |ws, cx| ws.remove_findings(&ids, cx))?;
+                .update(cx, |ws, cx| ws.remove_findings(&ids, Owner::Agent, cx))?;
             let ws = target.workspace.read(cx);
             Ok(Outcome::Findings {
                 window: ws.id,
@@ -1484,13 +1484,12 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         } => {
             let target = window(request.target, false, cx)?;
             target.workspace.update(cx, |ws, cx| {
-                let did = crate::activity::Did::Committed {
+                let did = Did::Committed {
                     base,
                     commit,
                     subject,
                 };
-                let owner = detente_core::command::Owner::Agent;
-                ws.record_commit(repo, did, owner, cx);
+                ws.record_commit(repo, did, Owner::Agent, cx);
                 Ok(Outcome::Recorded { window: ws.id })
             })
         }
@@ -1921,7 +1920,7 @@ fn marked(
 
 /// Notes that the agent was given the result of `kind` `id`, unless it has none yet.
 fn told(target: &WorkspaceWindow, kind: AskedKind, id: u64, cx: &mut App) {
-    (target.workspace).update(cx, |ws, _| ws.told_result(kind, id));
+    (target.workspace).update(cx, |ws, cx| ws.told_result(kind, id, cx));
 }
 
 fn tour_outcome(target: &WorkspaceWindow, tour: u64, cx: &mut App) -> Result<Outcome, String> {

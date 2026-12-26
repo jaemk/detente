@@ -377,7 +377,8 @@ WORKSP-12) overrides this, and is read when the app starts.
 ## WORKSP-10 Activity
 
 A collapsible side panel lists what the agent did in the window, newest last: each open,
-highlight, and annotation, with its file, lines, style, and the time. Selecting an entry goes to
+highlight, and annotation, with its file, lines, style, and the time, and what became of what it asked,
+proposed, or found, so that both can look up what was decided. Selecting an entry goes to
 its view and lines. Next and previous buttons (and key bindings, default `]a` and `[a` in vim
 mode, alt-`]` and alt-`[` otherwise; WORKSP-12) step through the entries in order, so the user
 can walk through several highlights the agent made. Selecting or stepping to an entry whose
@@ -397,7 +398,15 @@ latest 1,000 entries (`ACTIVITY_LIMIT`), and is drawn again every
 "you": a highlight made with ToggleHighlight, marking the work tree reviewed, and, in a pull request once GitHub has taken them, a comment
 (on lines, in the pending review, or in the conversation), a reply, resolving or unresolving a
 thread, marking a file viewed or unviewed, and submitting or discarding the pending review
-(`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/pulls.rs`). An entry on a
+(`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/pulls.rs`). A question (AGENT-4), a
+tour (AGENT-5), or a patch (AGENT-7) is listed once it is settled (`Did::Settled`): the answer or
+"dismissed"; "done" or the step it was ended at; "accepted" with how many of its files when not all, or
+"rejected" with the note, and "undone" when it is taken back; or "withdrawn", as the agent's. Until the agent has
+read the result the row says "not read yet". An entry leads to the place of the option chosen (else
+of the first option with one), the step the tour ended at, or the patch's first file. Findings (AGENT-6)
+are listed as they are added, sent to the agent, fixed, or removed (`Did::Findings`), and lead to the
+first of them still in the list
+(`crates/detente-gui/tests/questions.rs`, `crates/detente-gui/tests/findings.rs`). An entry on a
 review thread goes to the thread, or to its file once the thread is gone, and one on a viewed
 mark goes to the file (`DiffView::go_to_place`). Over the entries,
 the shown repository's kept highlights (WORKSP-4) are listed by file name and lines, each with its

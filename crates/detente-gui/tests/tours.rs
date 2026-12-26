@@ -439,6 +439,8 @@ fn a_tour_lists_its_steps_and_is_ended_early(cx: &mut TestAppContext) {
             vec![seen(), dismissed, Reaction::default()]
         )
     );
+    let listed = vcx.update(|_, cx| ws.read(cx).activity.last().unwrap().summary());
+    assert_eq!(listed, "tour about b.rs: ended at step 2 of 3");
 }
 
 #[gpui::test]

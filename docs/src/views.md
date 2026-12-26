@@ -230,7 +230,7 @@ A highlight marks lines or characters, with a style (focus, info, warning, error
 - **Yours**: `alt-h` highlights the selected lines, or takes that off, and `alt-shift-h` adds a note (`cmd-ctrl-h` and `cmd-ctrl-shift-h` on macOS). They have a dot beside the line number and last between runs. They follow your edits, and are found again by their first line after another program changes the file. Go > Go to Highlight... lists the repository's.
 - **An agent's**: its number is beside the line number. See [Working with an agent](agents.md).
 
-Activity in the side panel lists your highlights, to go to, note, or remove, and under them what you and the agent did: highlights, comments, viewed files, reviews. `alt-]` and `alt-[` (`cmd-alt-]` and `cmd-alt-[` on macOS) step through it. An entry whose tab you closed opens it again.
+Activity in the side panel lists your highlights, to go to, note, or remove, and under them what you and the agent did: highlights, comments, viewed files, reviews, and what became of its questions, tours, patches, and findings, with "not read yet" on a result the agent has not read. `alt-]` and `alt-[` (`cmd-alt-]` and `cmd-alt-[` on macOS) step through it. An entry whose tab you closed opens it again.
 
 ## Review snapshots
 

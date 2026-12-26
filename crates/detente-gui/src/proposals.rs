@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use detente_core::command::{Message, Outcome, ProposalStatus};
+use detente_core::command::{AskedKind, Message, Outcome, Owner, Place, ProposalStatus};
 use detente_core::git::Repo;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
@@ -13,6 +13,7 @@ use gpui::component::input::{Input, InputEvent, InputState, Textarea, TextareaSt
 use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
 
+use crate::activity::{Did, counted};
 use crate::chrome::{PathText, focused};
 use crate::ids::{self, Counted};
 use crate::workspace::Workspace;
@@ -110,6 +111,50 @@ impl Patched {
 }
 
 impl Proposing {
+    /// Its title, else the files it changes.
+    pub(crate) fn name(&self) -> String {
+        self.title.clone().unwrap_or_else(|| {
+            let files = self.paths.iter().map(|path| path.display().to_string());
+            files.collect::<Vec<_>>().join(", ")
+        })
+    }
+
+    /// What the user, or the agent, decided about it.
+    fn outcome(&self) -> String {
+        match (self.status, &self.files, &self.note) {
+            (ProposalStatus::Accepted, Some(files), _) => {
+                let of = counted(self.paths.len(), "file");
+                format!("accepted {} of {of}", files.len())
+            }
+            (ProposalStatus::Accepted, None, _) => "accepted".into(),
+            (ProposalStatus::Rejected, _, Some(note)) => format!("rejected: {note}"),
+            (ProposalStatus::Rejected, _, None) => "rejected".into(),
+            _ => "withdrawn".into(),
+        }
+    }
+
+    /// The entry of the activity list for it, settled as `said`, which leads to the first of its
+    /// files.
+    fn settled(&self, said: String) -> Did {
+        let files = self.files.as_ref().unwrap_or(&self.paths);
+        let place = files.first().map(|path| Place {
+            repo: self.repo.root().to_path_buf(),
+            path: path.clone(),
+            rev: None,
+            lines: None,
+            diff: false,
+            base: None,
+            pull: None,
+        });
+        Did::Settled {
+            kind: AskedKind::Patch,
+            id: self.id,
+            title: self.name(),
+            said,
+            place,
+        }
+    }
+
     /// What went wrong, for the user: the agent is told what git said, once it asks.
     pub fn said(&self) -> Option<String> {
         let error = self.error.clone()?;
@@ -696,12 +741,20 @@ impl Workspace {
             });
         }
         let p = self.proposing(id)?;
+        let settled = (p.replaces.is_none()).then(|| p.settled(p.outcome()));
         let typing = p.editor.take().is_some_and(|e| focused(&e, window, cx))
             || rejecting.is_some_and(|e| {
                 use gpui::Focusable;
                 e.focus_handle(cx).is_focused(window)
             });
         let view = p.view;
+        if let Some(settled) = settled {
+            let owner = match status {
+                ProposalStatus::Cancelled => Owner::Agent,
+                _ => Owner::User,
+            };
+            self.record_apart(settled, owner, cx);
+        }
         let in_front = self.shown() == Some(view);
         if self.tabs().any(|t| t.id == view)
             && let Err(error) = self.close(view, window, cx)
@@ -780,6 +833,12 @@ impl Workspace {
                                 ),
                                 selection: None,
                             });
+                            let said = (file.as_ref()).map_or("undone".into(), |file| {
+                                format!("undone in {}", file.display())
+                            });
+                            if let Ok(did) = this.proposing(id).map(|p| p.settled(said)) {
+                                this.record_apart(did, Owner::User, cx);
+                            }
                         }
                     }
                     Err(error) => {

@@ -1976,6 +1976,11 @@ diff --git a/a.rs b/a.rs
     .unwrap();
     assert_eq!(status(vcx, 3).0, ProposalStatus::Cancelled);
     assert_eq!(a(), "changed\n");
+    let last = vcx.update(|_, cx| ws.read(cx).activity.last().unwrap().clone());
+    assert_eq!(
+        (last.owner, last.summary().as_str()),
+        (Owner::Agent, "patch Shout: withdrawn")
+    );
 }
 
 #[gpui::test]
@@ -2084,6 +2089,22 @@ diff --git a/b.rs b/b.rs
     click(vcx, "reject-patch");
     click(vcx, "reject-patch");
     assert_eq!(get(vcx, 3), (ProposalStatus::Rejected, None, None));
+
+    // The activity has what became of each, after `b.rs` was taken back too.
+    let listed: Vec<String> = vcx.update(|_, cx| {
+        let entries = ws.read(cx).activity.iter();
+        entries.map(|entry| entry.summary()).collect()
+    });
+    let said = listed.iter().map(|said| said.split_once(": ").unwrap().1);
+    assert_eq!(
+        said.collect::<Vec<_>>(),
+        [
+            "accepted 1 of 2 files",
+            "undone",
+            "rejected: not like this",
+            "rejected"
+        ]
+    );
 }
 
 #[gpui::test]

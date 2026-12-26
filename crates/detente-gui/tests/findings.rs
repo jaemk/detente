@@ -447,6 +447,7 @@ fn findings_are_chosen_and_sent_to_the_agent_to_fix(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_fixed_finding_stays_in_the_list(cx: &mut TestAppContext) {
+    use detente_gui::workspace::SideTab;
     cx.update(detente_gui::init);
     let dir = repo();
     let d = dir.path();
@@ -511,6 +512,37 @@ fn a_fixed_finding_stays_in_the_list(cx: &mut TestAppContext) {
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.triage(1, Triage::Accepted, cx)))
         .unwrap();
     assert_eq!(state(vcx)[0], (Triage::Accepted, None, false));
+
+    // The activity has what was done with them, and leads to those left.
+    run(vcx, Command::RemoveFindings { ids: vec![2, 3] }).unwrap();
+    let listed = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        let entries = ws.activity.iter();
+        entries
+            .map(|e| (e.summary(), ws.activity_live(e, cx)))
+            .collect::<Vec<_>>()
+    });
+    let sent = "finding about b.rs: sent to the agent";
+    let expected = [
+        ("3 findings: added", true),
+        (sent, true),
+        (sent, true),
+        ("finding about b.rs: fixed", true),
+        ("2 findings: removed", false),
+    ];
+    assert_eq!(listed, expected.map(|(said, live)| (said.into(), live)));
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.show_side_tab(SideTab::Activity, cx);
+            ws.show_activity(0, window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    let (front, selected) = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        (ws.side_front(), ws.selected_finding)
+    });
+    assert_eq!((front, selected), (Some(SideTab::Findings), Some(1)));
 }
 
 #[gpui::test]

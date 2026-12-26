@@ -3,13 +3,15 @@
 //! the list of its steps, and buttons to move between them or end it. Each step shows its file or diff in the window.
 
 use detente_core::command::{
-    Owner, Reaction, Severity, Step, Style, TourStatus, Triage, Verdict, check_each, first_said,
+    AskedKind, Owner, Reaction, Severity, Step, Style, TourStatus, Triage, Verdict, check_each,
+    first_said,
 };
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Window, div, prelude::*, px};
 
+use crate::activity::{Did, counted};
 use crate::chrome::{focused, written};
 use crate::ids::{self, Counted};
 use crate::workspace::Workspace;
@@ -356,6 +358,27 @@ impl Workspace {
         let at = tour.current;
         tour.reactions[at].comment = written(&tour.comment, cx);
         tour.status = status;
+        let (said, owner) = match status {
+            TourStatus::Cancelled => ("withdrawn".into(), Owner::Agent),
+            TourStatus::Ended => {
+                let said = format!("ended at step {} of {}", at + 1, tour.steps.len());
+                (said, Owner::User)
+            }
+            _ => ("done".into(), Owner::User),
+        };
+        let first = &tour.steps[0];
+        let title = match tour.findings.len() {
+            0 => first_said(&first.note).unwrap_or_else(|| first.place.describe()),
+            findings => counted(findings, "finding"),
+        };
+        let settled = Did::Settled {
+            kind: AskedKind::Tour,
+            id,
+            title,
+            said,
+            place: Some(tour.steps[at].place.clone()),
+        };
+        self.record_apart(settled, owner, cx);
         self.sync_finding(id, at, cx);
         self.clear_step_marks(id, cx);
         cx.notify();

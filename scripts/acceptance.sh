@@ -495,7 +495,7 @@ scenario_question() {
   check "the await answers once the question is cancelled" "$(<"$out/await.json")" '.status == "cancelled"'
   # The keys are in its box: what the user is about to type is not to go to a file.
   shot withdrawn "side panel: the question without its options, 'The agent withdrew this question', an empty text box, Close"
-  click 1200 267
+  click 1178 294
   reaches "the question is gone" '.side.section != "question"'
   shot cancelled "the question panel is gone"
 }

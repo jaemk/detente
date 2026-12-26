@@ -5,7 +5,7 @@ use std::process::Command as Std;
 use std::time::Duration;
 
 use detente_core::command::{
-    Anchor, Answer, Choice, Command, Lines, Outcome, PatchAnchor, Request, Target, ViewInfo,
+    Anchor, Answer, Choice, Command, Lines, Outcome, Owner, PatchAnchor, Request, Target, ViewInfo,
 };
 use detente_core::settings::Settings;
 use detente_gui::instance::{Instance, WorkspaceWindow};
@@ -438,6 +438,45 @@ fn options_stay_on_their_lines_as_their_files_are_edited(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn an_answer_is_listed_with_its_place_and_until_read_that_it_was_not(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let anchor = Anchor {
+        repo: dir.path().to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: Some(Lines { start: 2, end: 2 }),
+        diff: false,
+        base: None,
+        pull: None,
+    };
+    let options = vec![choice("a", None), choice("b", Some(anchor))];
+    run(cx, ask(options, false, true)).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    vcx.simulate_input("because");
+    vcx.simulate_keystrokes(&format!("{CHOOSE}-1"));
+    vcx.simulate_keystrokes(&format!("{}-enter", detente_gui::SECONDARY));
+    vcx.run_until_parked();
+    // The activity alone is hidden to its strip.
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.toggle_side_panel(cx)));
+    vcx.run_until_parked();
+    let summary = vcx.update(|_, cx| ws.read(cx).activity[0].summary());
+    assert_eq!(summary, "question Which?: a, because");
+
+    assert!(vcx.debug_bounds("activity-unread-0").is_some());
+    answer(vcx, 1).unwrap();
+    assert_eq!(vcx.debug_bounds("activity-unread-0"), None);
+
+    click(vcx, "activity-0");
+    let views = vcx.update(|_, cx| ws.read(cx).views(cx));
+    let shown: Vec<_> = views.iter().map(|v| v.path.clone()).collect();
+    assert_eq!(shown, [Path::new("a.rs")]);
+}
+
+#[gpui::test]
 fn options_can_show_patches(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
@@ -565,6 +604,17 @@ fn questions_of_several_options_dismissed_and_cancelled(cx: &mut TestAppContext)
     let again = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.dismiss(3, cx)));
     assert_eq!(again, Err("question 3 is closed".into()));
     assert!(vcx.update(|_, cx| ws.read(cx).open_question().is_none()));
+    // The activity has what became of each.
+    let listed: Vec<(Owner, String)> = vcx.update(|_, cx| {
+        let entries = ws.read(cx).activity.iter();
+        entries.map(|e| (e.owner, e.summary())).collect()
+    });
+    let expected = [
+        (Owner::User, "question Which?: b, c"),
+        (Owner::Agent, "question Which?: withdrawn"),
+        (Owner::User, "question Which?: dismissed"),
+    ];
+    assert_eq!(listed, expected.map(|(owner, said)| (owner, said.into())));
 }
 
 #[gpui::test]

@@ -1,7 +1,7 @@
 //! Questions an agent asks in a workspace window (AGENT-4): a side panel showing the oldest
 //! open question, its options, and a text box when it takes a text answer.
 
-use detente_core::command::{Answer, Choice, Question, check_each};
+use detente_core::command::{Answer, AskedKind, Choice, Owner, Question, check_each, first_said};
 use detente_core::git::Repo;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
@@ -10,6 +10,7 @@ use gpui::component::radio::Radio;
 use gpui::component::{ActiveTheme, Disableable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
 
+use crate::activity::Did;
 use crate::chrome::{PathText, focused, written};
 use crate::ids::{self, Counted};
 use crate::workspace::Workspace;
@@ -391,15 +392,15 @@ impl Workspace {
         if let Ok(asked) = self.pending(id) {
             let text = asked.text.as_ref().and_then(|text| written(text, cx));
             let at = |text: &Entity<TextareaState>| focused(text, window, cx);
-            asked.kept = text.is_some() || asked.text.as_ref().is_some_and(at);
-            asked.answer = Answer::Cancelled { text };
-            if asked.kept && shown {
+            let kept = text.is_some() || asked.text.as_ref().is_some_and(at);
+            asked.kept = kept;
+            self.settle_question(id, Answer::Cancelled { text }, Owner::Agent, cx)?;
+            if kept && shown {
                 self.question_shown = Some(id);
             }
             self.moving(by_agent, window, cx, |this, window, cx| {
                 this.keep_box(false, window, cx, Self::close_option_views)
             });
-            cx.notify();
         }
         self.answer(id)
     }
@@ -471,20 +472,54 @@ impl Workspace {
             .iter()
             .map(|&i| asked.question.options[i].label.clone())
             .collect();
-        asked.answer = Answer::Answered {
+        let answer = Answer::Answered {
             chosen,
             labels,
             text,
         };
-        cx.notify();
-        self.answer(id)
+        self.settle_question(id, answer, Owner::User, cx)
+    }
+
+    /// Closes question `id` with `answer`, which the activity list has then.
+    fn settle_question(
+        &mut self,
+        id: u64,
+        answer: Answer,
+        owner: Owner,
+        cx: &mut Context<Self>,
+    ) -> Result<Answer, String> {
+        let asked = self.pending(id)?;
+        let said = match &answer {
+            Answer::Answered { labels, text, .. } => {
+                let text = text.as_deref().and_then(|text| text.lines().next());
+                let said: Vec<&str> = labels.iter().map(String::as_str).chain(text).collect();
+                said.join(", ")
+            }
+            Answer::Cancelled { .. } => "withdrawn".into(),
+            _ => "dismissed".into(),
+        };
+        // The place of the option chosen, else that of the first with one.
+        let options = &asked.question.options;
+        let chosen = asked.chosen.iter().min().map(|&i| &options[i]);
+        let place = chosen
+            .into_iter()
+            .chain(options)
+            .find_map(|option| option.anchor.clone());
+        let settled = Did::Settled {
+            kind: AskedKind::Question,
+            id,
+            title: first_said(&asked.question.text).unwrap_or_default(),
+            said,
+            place,
+        };
+        asked.answer = answer.clone();
+        self.record_apart(settled, owner, cx);
+        Ok(answer)
     }
 
     /// Closes question `id` without an answer.
     pub fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) -> Result<Answer, String> {
-        self.pending(id)?.answer = Answer::Dismissed;
-        cx.notify();
-        self.answer(id)
+        self.settle_question(id, Answer::Dismissed, Owner::User, cx)
     }
 
     /// The panel showing the open question shown, if any.

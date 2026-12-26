@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use detente_core::command::{
-    Finding, FindingState, Lines, ReviewComment, Severity, Triage, Verdict, check_each,
+    Finding, FindingState, Lines, Owner, ReviewComment, Severity, Triage, Verdict, check_each,
 };
 use detente_core::diff::Changed;
 use detente_core::github::{NewThread, ReviewThread, Side};
@@ -17,6 +17,7 @@ use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::component::{Disableable, Sizable, StyledExt};
 use gpui::{AnyElement, App, ClickEvent, Context, Entity, Task, Window, div, prelude::*};
 
+use crate::activity::{Did, counted};
 use crate::chrome::{PathText, written};
 use crate::diff::DiffView;
 use crate::ids::{self, Counted};
@@ -289,7 +290,7 @@ impl Workspace {
         };
         let found = (self.tabs()).find(|tab| tab.view.diff().is_some_and(of_pull));
         if let Some(view) = found.map(|tab| tab.id) {
-            let did = crate::activity::Did::Reviewed { number, comments };
+            let did = Did::Reviewed { number, comments };
             self.record(view, None, did, cx);
         }
     }
@@ -331,7 +332,7 @@ impl Workspace {
                 && let Some(view) = view
             {
                 let _ = this.update(cx, |this, cx| {
-                    let did = crate::activity::Did::Submitted { number, event };
+                    let did = Did::Submitted { number, event };
                     this.record(view, None, did, cx);
                 });
             }
@@ -401,7 +402,7 @@ impl Workspace {
         let tab = self.tabs().find(|tab| tab.view.diff() == Some(&diff));
         if let Some(view) = tab.map(|tab| tab.id) {
             let lines = comment.lines;
-            let did = crate::activity::Did::Removed { number, lines };
+            let did = Did::Removed { number, lines };
             self.record(view, Some(comment.path), did, cx);
         }
         Ok(())
@@ -593,7 +594,7 @@ impl Workspace {
             added.push(id);
         }
         self.watch_lines(cx);
-        cx.notify();
+        self.record_findings(added.clone(), "added", Owner::Agent, cx);
         let states = self.finding_states(cx);
         Ok(states
             .into_iter()
@@ -633,18 +634,39 @@ impl Workspace {
         }
     }
 
-    /// Removes the findings `ids`, all of them or, when one is not there, none.
-    pub fn remove_findings(&mut self, ids: &[u64], cx: &mut Context<Self>) -> Result<(), String> {
+    /// Removes the findings `ids` for `owner`, all of them or, when one is not there, none.
+    pub fn remove_findings(
+        &mut self,
+        ids: &[u64],
+        owner: Owner,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         for &id in ids {
             self.found(id)?;
         }
         if self.selected_finding.is_some_and(|id| ids.contains(&id)) {
             self.selected_finding = None;
         }
+        self.record_findings(ids.to_vec(), "removed", owner, cx);
         self.findings.retain(|f| !ids.contains(&f.id));
         self.removing_findings = None;
         cx.notify();
         Ok(())
+    }
+
+    /// Lists that `ids`, findings of the list, were `said` in the activity list.
+    fn record_findings(
+        &mut self,
+        ids: Vec<u64>,
+        said: &'static str,
+        owner: Owner,
+        cx: &mut Context<Self>,
+    ) {
+        let what = match &ids[..] {
+            [id] => (self.found(*id)).map_or_else(|_| String::new(), |f| f.finding.title.clone()),
+            _ => counted(ids.len(), "finding"),
+        };
+        self.record_apart(Did::Findings { ids, what, said }, owner, cx);
     }
 
     fn found(&mut self, id: u64) -> Result<&mut Found, String> {
@@ -695,7 +717,7 @@ impl Workspace {
         found.status = Triage::Fixed;
         found.note = note;
         found.sent = true;
-        cx.notify();
+        self.record_findings(vec![id], "fixed", Owner::Agent, cx);
         self.finding_state(id, cx)
     }
 
@@ -869,7 +891,8 @@ impl Workspace {
                 found.sent = true;
             }
         }
-        cx.notify();
+        let ids: Vec<u64> = chosen.iter().map(|state| state.id).collect();
+        self.record_findings(ids, "sent to the agent", Owner::User, cx);
         Ok(chosen.len())
     }
 
@@ -928,7 +951,7 @@ impl Workspace {
                     .label(confirm)
                     .debug_selector(|| "confirm-remove-finding".into())
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Err(error) = this.remove_findings(&ids, cx) {
+                        if let Err(error) = this.remove_findings(&ids, Owner::User, cx) {
                             this.tell(error, cx);
                         }
                     })),
