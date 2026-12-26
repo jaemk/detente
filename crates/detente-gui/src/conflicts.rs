@@ -397,6 +397,7 @@ impl ConflictView {
     /// The view's tab label: how many conflicts are left, and its repository's name.
     pub fn label(&self) -> String {
         let left = match self.session.left() {
+            0 => "no conflicts".to_owned(),
             1 => "1 conflict".to_owned(),
             n => format!("{n} conflicts"),
         };
@@ -635,7 +636,8 @@ impl ConflictView {
                     Ok(_) => {
                         self.status =
                             format!("{} changed since: undo that first", kept.path.display());
-                        self.undo.push(Undo::Kept(kept));
+                        // Behind what else there is to undo.
+                        self.undo.insert(0, Undo::Kept(kept));
                         return;
                     }
                     Err(error) => Some(error),
@@ -753,7 +755,12 @@ impl ConflictView {
             let was = was.clone();
             self.undo.push(Undo::States(vec![(at, was)]));
         }
-        self.session.files[at.file].set(at.region, state);
+        let file = &mut self.session.files[at.file];
+        file.set(at.region, state);
+        let number = file.conflicts().position(|region| region == at.region);
+        if let Some(number) = number {
+            self.by_agent.remove(&(file.path.clone(), number));
+        }
         self.confirming = None;
         self.nothing_left = false;
         self.overwrite = None;
@@ -1013,6 +1020,13 @@ impl ConflictView {
         )
     }
 
+    /// Asks `question` before what `asked` says is done, in place of another not answered.
+    fn ask(&mut self, asked: Asked, question: String) {
+        self.not_yet();
+        self.confirming = Some(asked);
+        self.status = question;
+    }
+
     /// Drops a question asked and not answered: skipping, aborting, taking a stash
     /// out, or writing the shown file.
     pub fn not_yet(&mut self) {
@@ -1185,11 +1199,11 @@ impl ConflictView {
             }
             // Both drop the resolutions: they run when asked twice in a row.
             Step::Skip | Step::Abort if self.confirming != Some(Asked::Step(step)) => {
-                self.confirming = Some(Asked::Step(step));
-                self.status = match step {
+                let question = match step {
                     Step::Skip => "skip this commit? its resolutions are lost".into(),
                     _ => format!("abort the {op}? resolutions are lost"),
                 };
+                self.ask(Asked::Step(step), question);
                 return;
             }
             Step::Skip | Step::Abort => {}
@@ -1318,6 +1332,10 @@ impl ConflictView {
         self.busy = true;
         self.status = format!("{op}: running...");
         let task = cx.background_spawn(async move {
+            let was = match step {
+                Step::Abort => None,
+                Step::Continue | Step::Skip => repo.began_at(op),
+            };
             let done = match step {
                 Step::Continue => match message {
                     Some(message) => repo.continue_with(op, &message),
@@ -1326,12 +1344,12 @@ impl ConflictView {
                 Step::Skip => repo.skip_operation(op),
                 Step::Abort => repo.abort_operation(op),
             };
-            (done, watch::Reading::of(&repo, &[]))
+            (done, was, watch::Reading::of(&repo, &[]))
         });
         cx.spawn(async move |this, cx| {
-            let (done, now) = task.await;
+            let (done, was, now) = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.stepped(op, step, done, now);
+                this.stepped(op, step, done, was, now);
                 cx.emit(Stepped);
                 cx.notify();
             });
@@ -1339,11 +1357,13 @@ impl ConflictView {
         .detach();
     }
 
+    /// Shows how `step` of `op` went. `was` is the commit the branch was at when it began.
     fn stepped(
         &mut self,
         op: Operation,
         step: Step,
         done: Result<(), git::Error>,
+        was: Option<String>,
         reading: watch::Reading,
     ) {
         self.busy = false;
@@ -1353,9 +1373,11 @@ impl ConflictView {
         let Some(conflicts) = self.take_in(reading) else {
             return;
         };
-        let ended = match step {
-            Step::Abort => "aborted",
-            _ => "finished",
+        let was = was.as_deref().map(|oid| oid.get(..8).unwrap_or(oid));
+        let ended = match (step, was) {
+            (Step::Abort, _) => "aborted".into(),
+            (_, None) => "finished".into(),
+            (_, Some(was)) => format!("finished, was at {was}"),
         };
         self.status = match (done, now) {
             (Err(error), Some(_)) if conflicts && moved || error.resolved_as_before() => {
@@ -1377,6 +1399,9 @@ impl ConflictView {
                     Step::Continue => "finished",
                 };
                 self.ended_with(op, how);
+                if let (Some(said), Some(was)) = (&mut self.ended, was) {
+                    said.push_str(&format!(" The branch was at {was}."));
+                }
                 format!("{op} {ended}")
             }
         };
@@ -1436,6 +1461,7 @@ impl ConflictView {
         self.message = None;
         self.nothing_left = false;
         self.ended = None;
+        self.by_agent.clear();
         self.undo.clear();
         let cursor = self.session.next_open(None);
         self.file = usize::MAX;

@@ -251,7 +251,8 @@ result editor is open, asks before discarding it (as NAVIGA-9 does for edits). T
 settled conflicts by file (`Loss::conflicts`, "3 settled conflicts in price.rs are not written."); they
 are kept nowhere else, so the next time the files are opened all their conflicts are open. The command runs off the UI thread, then the view reads the unmerged files again: a
 rebase or sequence that stops on a later commit shows its conflicts, otherwise the status says
-the operation finished or was aborted, and shows any conflicts of the changes git had stashed for it.
+the operation finished, with the commit the branch was at before a merge or a rebase (`Repo::began_at`), or was
+aborted, and shows any conflicts of the changes git had stashed for it.
 
 A work tree diff marks its files that conflict in place of their stage box, and says over the commit
 message how many there are, with Resolve. Either, or the operation's name beside the branch in the file
