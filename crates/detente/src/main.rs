@@ -322,7 +322,7 @@ enum Auth {
         host: String,
     },
     /// Remove the token from the system keychain.
-    #[command(alias = "logout")]
+    #[command(visible_alias = "logout")]
     ClearToken {
         /// The host whose token to remove.
         #[arg(long, default_value = "github.com")]
@@ -362,8 +362,8 @@ enum Config {
     /// Check the settings file: exits 1 with what is wrong in it, a key it does not know
     /// included. The app says which key bindings cannot be made.
     Check,
-    /// Print the default key bindings on this platform (context, keys, action), then the
-    /// settings file's `[keys]`.
+    /// Print the default key bindings on this platform (context, keys, action), the actions
+    /// without any, then the settings file's `[keys]`.
     Keys,
     /// Print the path of the app's socket: `DETENTE_SOCKET`, else the setting
     /// `socket`, else the default place. Exits 2 when it can't be made.
@@ -669,7 +669,7 @@ fn resolve(files: &[PathBuf], dry_run: bool, force: bool, side: Option<KeepSide>
     for (path, error) in &session.other {
         let reason = &error.message;
         eprintln!(
-            "error: {}: {reason}; keep a side with `detente resolve --keep ours|theirs`",
+            "error: {}: {reason}; keep a side with `detente resolve --keep ours|theirs FILE`",
             path.display()
         );
         failed = true;
@@ -1201,7 +1201,10 @@ fn config(action: Config) -> ExitCode {
                 ExitCode::SUCCESS
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                eprintln!("no settings file at {}", path.display());
+                eprintln!(
+                    "no settings file at {}, so the defaults: `detente config edit` writes one",
+                    path.display()
+                );
                 ExitCode::from(1)
             }
             Err(e) => {

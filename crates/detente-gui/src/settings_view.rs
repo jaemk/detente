@@ -312,7 +312,8 @@ impl SettingsView {
                 Flag::ReadAhead,
                 "settings-read-ahead",
                 "Read ahead",
-                "Read pull requests that ask for your review before you open them.",
+                "Read pull requests that ask for your review, and your own you opened before, \
+                 before you open them.",
                 cx,
             ),
             flag(
@@ -522,7 +523,7 @@ fn tab_width(settings: &Settings, cx: &Context<SettingsView>) -> Row {
         let chosen = settings.tab_width == width;
         (Choice::TabWidth(width), id, label, chosen)
     });
-    let about = "The columns between the tab stops of code.";
+    let about = "The columns between the tab stops of code. The file takes any from 1 to 16.";
     let mut row = options(named("Tab width", "tab_width", about), widths, cx);
     // The default is not the first of them.
     row.changed = settings.tab_width != Settings::default().tab_width;

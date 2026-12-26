@@ -127,6 +127,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   one, and deleting such a branch removes the folder, once asked.
 - An agent can propose a patch as edits, a text of a file and what it becomes, in place of a diff.
 - Findings an agent adds to a window that is not in front are notified about, as its questions are.
+- `detente config keys` and the key bindings page list the actions without a default key, and
+  `detente auth logout` is in the help.
 
 ### Changed
 
@@ -279,6 +281,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   your shell, so it finds `gh`, language servers, and your editor there too.
 - Without a display (`WAYLAND_DISPLAY` or `DISPLAY`) `detente` and `detente open` say so and exit 2, and
   an agent's tools answer with it. They answered as if a window had opened.
+- A repository whose remote is on a host that may be GitHub Enterprise says how to list it in the
+  settings. What `detente resolve` says to keep a side with names the file, without which it is
+  refused.
 - Links the system hands over, and Open Settings File, say in the window in front why they failed, and
   the app writes its warnings to its standard error (`serve.log` when a command started it).
 - Showing one commit of a pull request, or the changes since a review, does not hold up the window, a

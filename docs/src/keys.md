@@ -2,7 +2,7 @@
 
 <!-- Written by `DETENTE_BLESS=1 cargo test -p detente-gui --test keys`; edit `key_bindings_for` in crates/detente-gui/src/lib.rs and vim's in vim.rs instead. -->
 
-Every default binding, by the key context it applies in. `secondary` is Cmd on macOS and Ctrl elsewhere; `A / B` is A on macOS and B elsewhere. The [command palette](views.md#command-palette) shows the keys in effect, and [settings](settings.md#key-bindings) change them.
+Every default binding, by the key context it applies in. `secondary` is Cmd on macOS and Ctrl elsewhere; `A / B` is A on macOS and B elsewhere. The [command palette](views.md#command-palette) shows the keys in effect, and [settings](settings.md#key-bindings) change them. The actions [without keys](#without-keys) are last.
 
 ## `global`
 
@@ -701,3 +701,80 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | Keys | Action | Does |
 |------|--------|------|
 | `c` | `vim::Comment` | Comment out the lines over the motion typed next, or the selection's, or comment them back in (`gc`). |
+
+## Without keys
+
+These are in the menus or the command palette, and can be given keys.
+
+| Action | Does |
+|--------|------|
+| `AbortOperation` | Abort the operation in progress; the first press asks. |
+| `ApproveAndMerge` | Ask to approve the pull request and merge it, now or once its checks pass. |
+| `BlameBefore` | Show the shown file as it was before the commit that last changed the cursor's line, with blame on. |
+| `CancelEdit` | Close the result editor without changing the conflict; asks first when it was edited. |
+| `ChangesSinceReviewed` | Show what changed in the shown repository's work tree since it was last marked reviewed. |
+| `CheckForUpdates` | Look for a newer release of detente, and install it. |
+| `CheckOutPull` | Check out the shown pull request's branch. |
+| `CheckOutPullBeside` | Check out the shown pull request's branch in a folder of its own, and show that. |
+| `ChooseCodeFont` | Choose the code's font from those installed, and keep it in the settings file. |
+| `ChooseCodeFontSize` | Choose the code's text size, and keep it in the settings file. |
+| `ChooseSyntaxColors` | Choose the syntax colors of the theme shown, and keep them in the settings file. |
+| `ChooseTheme` | Choose the light or dark theme, or the system's, and keep it in the settings file. |
+| `ChooseWindowFont` | Choose the window's font from those installed, and keep it in the settings file. |
+| `ChooseWindowFontSize` | Choose the window's text size, and keep it in the settings file. |
+| `CompareWith` | Choose a branch or recent commit and show what changed in the work tree since its merge base with `HEAD`. |
+| `ContinueOperation` | Stage every resolved file and continue the operation in progress. |
+| `CopyGitHubLink` | Copy the link that `OpenInGitHub` opens. |
+| `DeleteBranch` | List the shown repository's branches to delete one. |
+| `DiscardEdit` | Close the result editor and drop its edits. |
+| `DiscardFile` | Ask to put the shown file of a work tree diff back as `HEAD` has it. |
+| `DismissQuestion` | Dismiss the agent's open question without answering. |
+| `DuplicateFile` | Ask where to copy the file at the file tree's cursor, or the shown one. |
+| `FetchBranch` | Fetch from the remote of the shown repository's branch. |
+| `FileHistory` | List the commits that changed the shown file, following renames; choosing one shows what it changed in the file. |
+| `ForcePush` | Ask to push the shown repository's branch in place of what its upstream has. |
+| `GoToHighlight` | List the shown repository's lines highlighted by the user, to go to one. |
+| `GoToTypeDefinition` | List where the type of the identifier at the cursor is defined. |
+| `InteractiveRebase` | List the commits the branch's upstream does not have, to reorder, reword, join, or drop. |
+| `ListStashes` | List what was stashed, to look at, apply, or drop. |
+| `MarkGeneratedViewed` | Mark every generated, vendored, and lock file of the diff viewed. |
+| `MarkListedViewed` | Mark every file the file list shows, those its filter matches, viewed. |
+| `MergeBranch` | List branches to merge one into the one checked out. |
+| `MergePull` | Show the buttons that merge or close the shown pull request. |
+| `NewBranch` | Ask for the name of a branch to make from what is checked out. |
+| `NewIssue` | Open an issue of the repository the side panel lists, with a form there. |
+| `NewPull` | Open a pull request from the branch checked out in the repository the side panel lists, with a form there. |
+| `NextImageMode` | Compare the two versions of an image the next way: side by side, by swiping between them, or one blended over the other. |
+| `OpenDocs` | Open the documentation in the browser. |
+| `OpenKeyBindings` | Open the documentation's list of every default key binding in the browser. |
+| `OpenLineInCode` | Show the line a diff's cursor is on in a code view, at its revision. |
+| `OpenSettings` | Open the settings file in the system's editor, first writing one with every option commented out when there is none. |
+| `PullAbove` | Open the pull request opened into this one's branch. |
+| `PullBelow` | Open the pull request whose branch this one is opened into. |
+| `PullBranch` | Bring the shown repository's branch up to its upstream, merging or rebasing as git is configured. |
+| `PullCommits` | List a pull request's commits, to show what one of them changes. |
+| `PullOfLine` | Open the pull request that the commit which last changed the cursor's line came from. |
+| `PushBranch` | Push the shown repository's branch to its upstream, or to a new branch of its name. |
+| `RebaseBranch` | List branches to rebase the one checked out onto one. |
+| `RenameBranch` | List the shown repository's branches to rename one. |
+| `ReportIssue` | Open the issue tracker in the browser. |
+| `ResolveOutdatedThreads` | Resolve every unresolved thread on lines a pull request has changed since. |
+| `RestartLanguageServer` | End the shown file's language server and start another. |
+| `RevealInTree` | Show the focused view's file in the file tree, opening the directories above it. |
+| `RunFailedTests` | Run again only the tests that failed in the run shown. |
+| `RunTests` | Run the tests of the pull request in front, else of the shown repository's work tree, in a tab. |
+| `ShowCallers` | List the callers of the function at the cursor. |
+| `ShowChanges` | Show what changed in the shown repository's work tree since `HEAD`. |
+| `ShowConversation` | Show a pull request's conversation in the side panel. |
+| `ShowGitHubSettings` | Show the GitHub account, where the token is from, and the hosts in the settings tab. |
+| `ShowHistory` | List the commits of the checked out branch, newest first; choosing one shows what it changed. |
+| `ShowThreads` | Show a pull request's threads in the side panel. |
+| `SignIn` | Sign in to GitHub with a code typed on its site, and install the GitHub App. |
+| `SignOut` | Remove GitHub's token from the keychain, after asking. |
+| `SkipOperation` | Skip the commit the operation in progress stopped on. |
+| `StartAgent` | Start the agent of the settings (`claude`) in a terminal at the shown repository, with this window as its own. |
+| `StashChanges` | Ask for a message and set the work tree's changes aside. |
+| `SuggestChange` | Suggest other text for the lines the new comment box is on. |
+| `ToggleBlame` | Show beside the shown file's lines the date and author of the commit each last changed in, or stop showing them; clicking one shows that commit. |
+| `TogglePullServer` | Start a language server on the shown pull request's code, checked out beside the work tree, or stop it. |
+| `vim::CommentLines` | Comment out the cursor's line and the count's after it, or back in (`gcc`). |
