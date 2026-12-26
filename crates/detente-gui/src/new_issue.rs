@@ -15,6 +15,7 @@ use crate::QuoteInNewIssue;
 use crate::diff::GitHub;
 use crate::new_pull::differs;
 use crate::picker::{self, Choice, Choose, Chosen, Pick, Picking, Toggle};
+use crate::sign_in;
 use crate::templates::Start;
 use crate::workspace::Workspace;
 
@@ -133,14 +134,13 @@ impl Workspace {
         }
         self.start_new_issue(window, cx)?;
         let form = self.new_issues.get(root).ok_or("no issue is written")?;
-        form.body.clone().update(cx, |state, cx| {
-            let by = author
-                .as_ref()
-                .map_or(String::new(), |by| format!(" by @{by}"));
-            let quoted = crate::comments::quoting(&state.value(), body);
-            let text = format!("{quoted}_Originally posted{by} in {url}_\n");
-            state.set_value(text, window, cx);
-        });
+        let written = form.body.clone();
+        let by = author
+            .as_ref()
+            .map_or(String::new(), |by| format!(" by @{by}"));
+        let quoted = crate::comments::quoting(&written.read(cx).value(), body);
+        let text = format!("{quoted}_Originally posted{by} in {url}_\n");
+        crate::comments::fill(&written, text, window, cx);
         Ok(())
     }
 
@@ -456,7 +456,7 @@ impl Workspace {
     /// The form, drawn in the list panel.
     pub(crate) fn new_issue_panel(&self, root: &Path, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (muted, danger) = (theme.muted_foreground, theme.danger);
+        let muted = theme.muted_foreground;
         let Some(form) = self.new_issues.get(root) else {
             return div().into_any_element();
         };
@@ -575,7 +575,8 @@ impl Workspace {
                     .child(crate::chrome::send_hint(cx)),
             )
             .children(
-                (form.error.clone()).map(|error| div().text_xs().text_color(danger).child(error)),
+                (form.error.as_deref())
+                    .map(|error| sign_in::error_line("new-issue-sign-in", error, None, cx)),
             )
             .into_any_element()
     }

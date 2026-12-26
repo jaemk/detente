@@ -4898,6 +4898,13 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
     assert_eq!(quote(vcx, "a\n\nb\n"), "> a\n>\n> b\n\n");
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text("Yes", window, cx)));
     assert_eq!(quote(vcx, "c"), "Yes\n\n> c\n\n");
+    // What is typed then goes after the quote.
+    vcx.run_until_parked();
+    vcx.simulate_input("ok");
+    assert_eq!(
+        vcx.update(|_, cx| diff.read(cx).comment_text(cx)),
+        "Yes\n\n> c\n\nok"
+    );
 
     let post = |vcx: &mut VisualTestContext, text: &str| {
         vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text(text, window, cx)));

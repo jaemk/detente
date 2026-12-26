@@ -18,11 +18,13 @@ use gpui::{
 };
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::QuoteInNewIssue;
 use crate::comments::{self, Act, Comments, Found, Open, Said, flip};
 use crate::diff::GitHub;
 use crate::picker::{self, Changes, Choice, PeopleChange, Pick, Picking};
+use crate::sign_in;
 use crate::workspace::{View, Workspace};
 
 /// An issue shown in the list panel, or in a tab.
@@ -41,6 +43,8 @@ pub struct ShownIssue {
     pub issue: Option<Issue>,
     /// Whether it is being read.
     pub loading: bool,
+    /// When it was last read, or could not be.
+    read_at: Option<Instant>,
     /// Whether a comment is being posted.
     pub posting: bool,
     /// Why it could not be read, or a comment not posted.
@@ -84,9 +88,22 @@ pub struct ShownIssue {
     wanted: Option<String>,
     /// The comment a link led to.
     led_to: Option<comments::LedTo>,
-    /// Where its tab is scrolled to.
-    scroll: ScrollHandle,
+    /// Where it is scrolled to.
+    pub(crate) scroll: ScrollHandle,
 }
+
+/// What an issue shows.
+pub(crate) struct IssuePage {
+    /// What it says, to scroll through.
+    pub(crate) page: AnyElement,
+    /// Who it is assigned to, its labels, and its details, in a tab with room for them beside it.
+    aside: Option<AnyElement>,
+    /// The box to comment in, which stays in view under it.
+    pub(crate) foot: Option<AnyElement>,
+}
+
+/// How old what was read of an issue is when it is read again as it is come back to.
+const READ_AGAIN: Duration = Duration::from_secs(60);
 
 /// Why a change to an issue is not sent.
 const CHANGING: &str = "a change to the issue is being sent";
@@ -232,6 +249,11 @@ impl ShownIssue {
         }
     }
 
+    /// Whether something about it is being sent.
+    fn sending(&self) -> bool {
+        self.changing || self.posting || self.saving
+    }
+
     /// Whether a comment is written in its box.
     fn writes_comment(&self, cx: &App) -> bool {
         !self.reply.read(cx).value().trim().is_empty()
@@ -277,6 +299,11 @@ impl IssueTab {
     pub(crate) fn number(&self) -> u64 {
         self.number
     }
+
+    /// What its issue is kept by.
+    fn key(&self) -> (PathBuf, u64) {
+        (self.root.clone(), self.number)
+    }
 }
 
 /// The widest an issue is drawn in its tab.
@@ -294,25 +321,31 @@ impl Render for IssueTab {
             let wide = size.width >= WITH_ASIDE;
             let read = workspace.update(cx, |workspace, cx| {
                 let shown = workspace.issue_tabs.get(&key)?;
-                let (page, aside) = workspace.issue_panel(shown, wide, cx);
-                Some((page, aside, shown.scroll.clone()))
+                Some((workspace.issue_panel(shown, wide, cx), shown.scroll.clone()))
             });
-            let Some((page, aside, scroll)) = read.ok().flatten() else {
+            let Some((shown, scroll)) = read.ok().flatten() else {
                 return div().into_any_element();
             };
+            let IssuePage { page, aside, foot } = shown;
+            let page = div()
+                .id("issue-tab")
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_y_scroll()
+                .track_scroll(&scroll)
+                .child(div().max_w(TEXT).p_3().child(page));
             h_flex()
                 .size_full()
                 .items_start()
                 .child(
-                    div()
-                        .id("issue-tab")
+                    v_flex()
                         .h_full()
                         .flex_1()
                         .min_w_0()
                         .when(aside.is_some(), |d| d.max_w(TEXT))
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll)
-                        .child(div().max_w(TEXT).p_3().child(page)),
+                        .child(page)
+                        .children(foot.map(|foot| div().max_w(TEXT).child(foot))),
                 )
                 .children(aside.map(|aside| {
                     // It stays in view as the comments scroll.
@@ -496,6 +529,7 @@ impl Workspace {
             tab: None,
             issue: None,
             loading: false,
+            read_at: None,
             posting: false,
             error: None,
             reply,
@@ -672,6 +706,58 @@ impl Workspace {
         }
     }
 
+    /// The issue in front, which the window's own actions are about: that of the shown tab, or the
+    /// list panel's, whichever the user was in last.
+    fn issue_in_front(&self, cx: &App) -> Option<&ShownIssue> {
+        let listed = self.pull_list.as_ref().and_then(|list| list.issue.as_ref());
+        let tab = match self.active_view() {
+            Some(View::Issue(tab)) => self.issue_tabs.get(&tab.read(cx).key()),
+            _ => None,
+        };
+        match self.issue_at {
+            Some(_) => tab.or(listed),
+            None => listed.or(tab),
+        }
+    }
+
+    /// Has what is done next be about the issue of `tab`, now shown, and reads it again when that
+    /// was a while ago.
+    pub(crate) fn come_to_issue(&mut self, tab: &Entity<IssueTab>, cx: &mut Context<Self>) {
+        let key = tab.read(cx).key();
+        self.issue_at = Some(key.clone());
+        self.refresh_issue(&key, cx);
+    }
+
+    /// Reads the issues in view again, once the window is come back to.
+    pub(crate) fn refresh_issues(&mut self, cx: &mut Context<Self>) {
+        let listed = self.pull_list.as_ref().and_then(|list| list.issue.as_ref());
+        let mut keys: Vec<(PathBuf, u64)> = (listed.iter())
+            .map(|shown| (shown.root.clone(), shown.number))
+            .collect();
+        for pane in self.panes() {
+            if let Some(View::Issue(tab)) = pane.tabs.get(pane.active).map(|tab| &tab.view) {
+                keys.push(tab.read(cx).key());
+            }
+        }
+        for key in keys {
+            self.refresh_issue(&key, cx);
+        }
+    }
+
+    /// Reads issue `key` again when it was read a while ago. Not while something is sent: the
+    /// answer to that is newer.
+    fn refresh_issue(&mut self, key: &(PathBuf, u64), cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let old = |at: Instant| now.duration_since(at) >= READ_AGAIN;
+        let Some(shown) = self.shown_issue(&key.0, key.1) else {
+            return;
+        };
+        if shown.read_at.is_some_and(old) && !shown.loading && !shown.sending() {
+            let quiet = shown.issue.is_some();
+            self.read_issue_of(&key.0, key.1, quiet, cx);
+        }
+    }
+
     /// The issue being acted on: the one of the tab the user is in, else the list panel's.
     fn acted_issue(&self) -> Option<&ShownIssue> {
         (self.issue_at.as_ref())
@@ -714,18 +800,26 @@ impl Workspace {
 
     /// Reads issue `number` of the work tree at `root` again, while it is shown.
     pub(crate) fn read_issue_at(&mut self, root: &Path, number: u64, cx: &mut Context<Self>) {
+        self.read_issue_of(root, number, false, cx);
+    }
+
+    /// As [`Self::read_issue_at`]. A `quiet` read shows nothing of itself but what is new, and one
+    /// that fails leaves the issue as it was.
+    fn read_issue_of(&mut self, root: &Path, number: u64, quiet: bool, cx: &mut Context<Self>) {
         let root = root.to_path_buf();
         let Some(shown) = self.shown_issue(&root, number) else {
             return;
         };
         shown.loading = true;
-        shown.error = None;
+        if !quiet {
+            shown.error = None;
+        }
         shown.read_id = crate::pulls::next_read();
         let read_id = shown.read_id;
         let connect = cx.default_global::<GitHub>().clone();
         let at = root.clone();
         let reading = format!("Reading issue #{number} from GitHub...");
-        let read = crate::busy::read(reading, cx, async move {
+        let read = crate::busy::read_when(!quiet, reading, cx, async move {
             let repo = Repo::discover(&at).map_err(|e| e.to_string())?;
             let (_, repository) = repo.github()?;
             let mut client = connect.0(&repository.host)?;
@@ -743,7 +837,10 @@ impl Workspace {
                     return;
                 };
                 shown.loading = false;
+                shown.read_at = Some(cx.background_executor().now());
                 match read {
+                    // It may be from before what is sent, which is read again after.
+                    _ if quiet && shown.sending() => {}
                     Ok((issue, repository)) => {
                         // The issue's row in the search results shows it as now read.
                         if let Some(row) = this.issue_row(&root, number) {
@@ -784,6 +881,7 @@ impl Workspace {
                             this.read_about_issue(&root, number, repository, cx);
                         }
                     }
+                    Err(error) if quiet => log::info!("reading issue #{number} again: {error}"),
                     Err(error) => shown.error = Some(error),
                 }
                 cx.notify();
@@ -883,6 +981,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // What the boxes save is theirs, whichever issue was last clicked in.
+        let at = (self.acted_issue().filter(|shown| shown.tab.is_some()))
+            .map(|shown| (shown.root.clone(), shown.number));
         let Some(shown) = self.acted_issue_mut() else {
             return;
         };
@@ -910,14 +1011,17 @@ impl Workspace {
                 }
             )
         };
+        let of_title = at.clone();
         cx.subscribe_in(&title_box, window, move |this, _, event, _, cx| {
             if sent(event) {
+                this.issue_at = of_title.clone();
                 this.save_issue_texts(cx);
             }
         })
         .detach();
         cx.subscribe_in(&body_box, window, move |this, _, event, _, cx| {
             if sent(event) {
+                this.issue_at = at.clone();
                 this.save_issue_texts(cx);
             }
         })
@@ -1136,14 +1240,14 @@ impl Workspace {
     }
 
     /// Whether an issue is shown whose comments can be linked to and quoted.
-    pub(crate) fn reads_issue(&self) -> bool {
-        self.acted_issue()
+    pub(crate) fn reads_issue(&self, cx: &App) -> bool {
+        self.issue_in_front(cx)
             .is_some_and(|shown| shown.issue.is_some())
     }
 
     /// The comment of the shown issue that a link led to, else its description.
-    pub(crate) fn issue_comment(&self) -> Option<QuoteInNewIssue> {
-        let shown = self.acted_issue()?;
+    pub(crate) fn issue_comment(&self, cx: &App) -> Option<QuoteInNewIssue> {
+        let shown = self.issue_in_front(cx)?;
         let led_to = shown.led_to.as_ref();
         (shown.issue.iter())
             .flat_map(|issue| &issue.comments)
@@ -1157,11 +1261,10 @@ impl Workspace {
         let Some(shown) = self.acted_issue() else {
             return;
         };
-        shown.reply.update(cx, |state, cx| {
-            let text = comments::quoting(&state.value(), body);
-            state.set_value(text, window, cx);
-            state.focus(window, cx);
-        });
+        let reply = shown.reply.clone();
+        let text = comments::quoting(&reply.read(cx).value(), body);
+        comments::fill(&reply, text, window, cx);
+        reply.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
     }
 
@@ -1323,8 +1426,10 @@ impl Workspace {
                         if let Some(comments) = comments {
                             this.set_row_comments(&root, number, comments);
                         }
-                        if matches!(ended, Some(Ok(()))) {
-                            this.read_issue_at(&root, number, cx);
+                        match ended {
+                            Some(Ok(())) => this.read_issue_at(&root, number, cx),
+                            // Others may have answered since it was read.
+                            _ => this.refresh_issue(&(root, number), cx),
                         }
                     }
                     Err(error) => shown.error = Some(format!("not posted: {error}")),
@@ -1666,14 +1771,14 @@ impl Workspace {
             .filter(|shown| shown.root == root && shown.number == number)
     }
 
-    /// The shown issue, in the list panel or its tab, and when `wide` what goes beside it: who it
-    /// is assigned to, its labels, and its details, which else are over what it says.
+    /// The shown issue, in the list panel or its tab. When `wide`, who it is assigned to, its
+    /// labels, and its details go beside it, else over what it says.
     pub(crate) fn issue_panel(
         &self,
         shown: &ShownIssue,
         wide: bool,
         cx: &mut Context<Self>,
-    ) -> (AnyElement, Option<AnyElement>) {
+    ) -> IssuePage {
         let theme = cx.theme();
         let (muted, danger, tint, border, fg) = (
             theme.muted_foreground,
@@ -1740,12 +1845,13 @@ impl Workspace {
         };
         // What the boxes and buttons under the click act on.
         let at = (shown.tab.is_some()).then(|| (shown.root.clone(), shown.number));
-        let here = at.clone();
+        let (here, under) = (at.clone(), at.clone());
         let mut body = v_flex()
             .gap_2()
             .capture_any_mouse_down(cx.listener(move |this, _, _, _| this.issue_at = at.clone()))
             .children(header);
-        let mut aside = None;
+        let (mut aside, mut foot) = (None, None);
+        let error = shown.error.as_deref();
         if let Some(issue) = &shown.issue {
             let open = issue.state == "open";
             let state = match issue.state_reason.as_deref() {
@@ -2008,23 +2114,46 @@ impl Workspace {
                     (shown.comment_error.as_ref())
                         .filter(|(at, _)| *at == issue.id)
                         .map(|(_, error)| div().text_xs().text_color(danger).child(error.clone())),
-                )
-                .child(comments::markdown_box(
-                    "issue-reply",
-                    &shown.reply,
-                    &*issue.url,
-                ))
-                .child(self.issue_actions(shown, issue, open, cx));
-        } else if shown.loading {
-            body = body.child(crate::busy::placeholder("issue-reading", 3));
+                );
+            let error = error.map(|error| {
+                div()
+                    .debug_selector(|| "issue-error".into())
+                    .child(sign_in::error_line("issue-sign-in", error, None, cx))
+            });
+            foot = Some(
+                v_flex()
+                    .debug_selector(|| "issue-foot".into())
+                    .flex_none()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .border_t_1()
+                    .border_color(border)
+                    .capture_any_mouse_down(
+                        cx.listener(move |this, _, _, _| this.issue_at = under.clone()),
+                    )
+                    .children(error)
+                    .child(comments::markdown_box(
+                        "issue-reply",
+                        &shown.reply,
+                        &*issue.url,
+                    ))
+                    .child(self.issue_actions(shown, issue, open, cx))
+                    .into_any_element(),
+            );
+        } else {
+            let reading = shown
+                .loading
+                .then(|| crate::busy::placeholder("issue-reading", 3));
+            body = body
+                .children(error.map(|error| sign_in::error_line("issue-sign-in", error, None, cx)))
+                .children(reading);
         }
-        let body = body.children(
-            shown
-                .error
-                .clone()
-                .map(|error| div().text_xs().text_color(danger).child(error)),
-        );
-        (body.into_any_element(), aside)
+        IssuePage {
+            page: body.into_any_element(),
+            aside,
+            foot,
+        }
     }
 }
 

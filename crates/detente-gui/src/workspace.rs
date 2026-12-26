@@ -3971,6 +3971,7 @@ impl Workspace {
                 View::Diff(v) if !v.read(cx).in_front.replace(true) => {
                     v.update(cx, |v, cx| v.check_work_tree(window, cx));
                 }
+                View::Issue(tab) => self.come_to_issue(tab, cx),
                 _ => {}
             }
         }
@@ -5896,16 +5897,16 @@ impl Render for Workspace {
                     }
                 }),
             )
-            .when(self.reads_issue(), |root| {
+            .when(self.reads_issue(cx), |root| {
                 root.on_action(cx.listener(|this, _: &crate::CopyCommentLink, _, cx| {
-                    if let Some(comment) = this.issue_comment() {
+                    if let Some(comment) = this.issue_comment(cx) {
                         let copied = crate::comments::copy_link(&comment, cx);
                         this.tell_done(copied, cx);
                     }
                 }))
                 .on_action(cx.listener(
                     |this, _: &crate::NewIssueFromComment, window, cx| {
-                        if let Some(comment) = this.issue_comment() {
+                        if let Some(comment) = this.issue_comment(cx) {
                             window.dispatch_action(Box::new(comment), cx);
                         }
                     },
