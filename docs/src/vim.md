@@ -20,8 +20,11 @@ Counts work (`3w`, `12G`, `d2aw`), also for an insert (`3ix`, `2o`): on escape i
 | `f F t T` + character | the next or previous one in the line, or up to it (or the count's) |
 | `; ,` | repeat the last `f F t T`, the same way or the other |
 | `0 ^ $` | line start, first non-blank, line end |
+| `+ - _` | the first non-blank of the next line, the previous one, or the cursor's (`3_`: two lines down) |
+| `\|` | the line's first character, or the count's (`12\|`) |
 | `gg G` | first line, last line (or the count's) |
 | `{ }` | previous and next empty line |
+| `( )` | the start of the sentence or the one before, and of the next |
 | `%` | matching bracket |
 | `H M L` | the first, middle, or last line in view (`3H`: the third) |
 | `gd`, `ctrl-]` | go to definition |
@@ -36,6 +39,7 @@ A motion (`j` too), search, or jump that lands inside a closed fold opens it, un
 | `/ ? n N` | search forward, backward, repeat, repeat the other way (or the count's match) |
 | `* #` | search for the word at the cursor, forward and backward |
 | `g* g#` | the same, also matching inside other words |
+| `gn gN` | select the search's match at or after the cursor, or at or before it (after an operator, work on it: `cgn`, then `.` for the next) |
 
 `/` and `?` take a regular expression ([`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), with `^` and `$` at each line's start and end), e.g. `/fn \w+\(`; case counts. The matches are filled as you type, with their number, and escape goes back to where the view was. They stay filled until `:noh`.
 
@@ -51,7 +55,7 @@ A motion (`j` too), search, or jump that lands inside a closed fold opens it, un
 | `] q`, `[ q` | next and previous of the places last listed (references, search results) |
 | `] a`, `[ a` | next and previous agent activity |
 
-`gg`, `G`, `{ }`, `%`, searches, and marks are jumps, which `ctrl-o` goes back to.
+`gg`, `G`, `{ }`, `( )`, `%`, searches, and marks are jumps, which `ctrl-o` goes back to.
 
 ### Scroll and fold
 
@@ -118,7 +122,7 @@ Block visual mode (`ctrl-v`) selects the same columns on each line between the c
 | `gc` | comment the lines out, or back in when all are (`gcc` the cursor's line) |
 | `=` | indent the lines from the line above and their brackets (`==` the cursor's line) |
 
-An operator works on what the motion, search, mark, or text object typed after it covers (`dt)`, `d/end` then enter, `` y`a ``, `d'a`, `dL`), and doubled (`dd`, `yy`, `>>`, `guu` or `gugu`) on the cursor's line. Indenting uses the file's level: a tab, or its least indentation, else 4 spaces.
+An operator works on what the motion, search, mark, or text object typed after it covers (`dt)`, `d/end` then enter, `` y`a ``, `d'a`, `dL`), and doubled (`dd`, `yy`, `>>`, `guu` or `gugu`) on the cursor's line. Any other key ends it, and does nothing itself; so do keys that begin a command and do not end one (`gx`). Indenting uses the file's level: a tab, or its least indentation, else 4 spaces.
 
 `gc` knows comments by file extension (`//`, `#`, `--`, `;`, `%`, `"`, and `/* */` or `<!-- -->` around the line for CSS, HTML, XML, and Markdown); other files say so in the status line. `=` does not know a language's rules: each line gets the indentation of the line above it, a level more after an opening bracket and a level less before a closing one.
 
@@ -127,8 +131,9 @@ An operator works on what the motion, search, mark, or text object typed after i
 | Keys | Covers |
 |------|--------|
 | `iw`, `aw` | the word (or punctuation, or blanks); `aw` with the blanks after it, or on a blank the word after those |
+| `iW`, `aW` | the same of a run of non-blank characters (`a.b` is one) |
 | `i" a"`, `i' a'`, `` i` a` `` | the string around the cursor in its line, else the next; `a` with its quotes |
-| `i( a(` (`ib ab`), `i{ a{` (`iB aB`), `i[ a[`, `i< a<` | inside the brackets around the cursor, or with them; a count goes further out |
+| `i( a(` (`ib ab`), `i{ a{` (`iB aB`), `i[ a[`, `i< a<` | inside the brackets around the cursor, or with them; a count goes further out. With none around it, the next ones after it, in its line or below |
 | `ip`, `ap` | the paragraph's whole lines (or the blank lines'); `ap` with the blank lines after it |
 | `it`, `at` | inside the XML or HTML element around the cursor, or with its tags; a count goes further out |
 
@@ -136,7 +141,7 @@ An operator works on what the motion, search, mark, or text object typed after i
 
 On a work tree file, `d` deletes and `c` changes (deletes, then enters insert mode) what the motion typed after it covers:
 
-- `j k gg G` cover whole lines.
+- `j k gg G + - _` cover whole lines.
 - `e $ %` cover the character they end on. The other motions stop before it.
 - `w` stops at the end of its line, and `cw` on a word is `ce`.
 - `dd` and `cc` cover the cursor's line (`cc` keeps its line break). `D` and `C` cover the rest of the line.
@@ -152,7 +157,7 @@ What they remove is copied to the clipboard and kept in the unnamed register.
 
 ## Insert mode
 
-Insert mode edits work tree files. Other revisions stay read-only. Escape returns to normal mode with the cursor on the last character typed. `ctrl-w` deletes the word before the cursor, `ctrl-u` the line before it, and `ctrl-h` a character. `ctrl-r` and a register types what it holds (`ctrl-r a`, `ctrl-r "`). `ctrl-o` runs one normal mode command (`ctrl-o 0`, `ctrl-o dw`), then returns to insert mode; the status line shows `(INSERT)` until it does.
+Insert mode edits work tree files. Other revisions stay read-only. Escape returns to normal mode with the cursor on the last character typed. `ctrl-w` deletes the word before the cursor, `ctrl-u` the line before it, and `ctrl-h` a character. `ctrl-t` indents the line by a level and `ctrl-d` takes one away. `ctrl-r` and a register types what it holds (`ctrl-r a`, `ctrl-r "`). `ctrl-o` runs one normal mode command (`ctrl-o 0`, `ctrl-o dw`), then returns to insert mode; the status line shows `(INSERT)` until it does.
 
 ## Macros
 
