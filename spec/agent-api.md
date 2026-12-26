@@ -239,17 +239,18 @@ replaces an earlier one the user has not typed in (`crates/detente-gui/tests/new
 
 The command `add_review_comments` and the MCP tool of the same name add comments to the
 pending review of a pull request the window shows (by number, else the one in front), each on
-lines of the new version of a file it changes, or on the whole file without them, starting a
-review when there is none. Nothing is
+lines of a file it changes (of the new version, or with `side` `left` of the old one), or on the
+whole file without them, starting a review when there is none. Nothing is
 published until the review is submitted, by the user (REVIEW-6) or with `submit_review`. The result counts the comments being
 sent and those the review already had; the view reports those GitHub refuses. It is refused
 when the pull request is not shown, a path is not one of its files, or a body is empty
 (`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/mcp.rs`). It and
 `review_findings` (AGENT-6) add an entry to the activity list, `review #N: K comments`, which
 goes to the pull request's view. `get_review` (command and MCP tool) reads the pending review
-back: whether something is still being sent, its comments on lines of the new version and on
-whole files, and the
-error when GitHub refused the last change. `mark_reviewed` (command and MCP tool) records a
+back: whether something is still being sent, its comments, replies too, each with its id and
+side, and the error when GitHub refused the last change. `remove_review_comment` (command and
+MCP tool) takes one of them out by its id, and adds `remove from review #N PATH:LINE` to the
+activity list. `mark_reviewed` (command and MCP tool) records a
 review snapshot of a repository's work tree, and `open_diff` with base `reviewed` shows what
 changed since (WORKSP-9). `submit_review` (command and MCP tool) submits the pending review as
 a comment, approval, or request for changes, starting one when there is none, with `body`

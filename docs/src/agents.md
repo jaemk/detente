@@ -105,7 +105,7 @@ Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
 | `add_findings`, `update_finding`, `list_findings`, `tour_findings`, `review_findings` | A list of findings you triage. |
 | `propose_patch`, `await_patch`, `cancel_patch` | Show a unified diff without applying it. |
 | `draft_pull_request` | Fill the New Pull Request form from the branch checked out. You edit it and open the pull request. |
-| `add_review_comments`, `get_review`, `submit_review` | Comments on a pull request's pending review. |
+| `add_review_comments`, `get_review`, `remove_review_comment`, `submit_review` | Comments of a pull request's pending review, on new lines or removed ones. |
 | `get_threads`, `reply_to_thread`, `resolve_thread` | Read a pull request's review threads, reply in the pending review, and resolve them. |
 | `get_conflicts`, `resolve_conflict`, `mark_resolved`, `step_operation` | Read a repository's merge conflicts in its conflict tab, settle them there for the user to review, mark files resolved, and continue, skip, or abort the operation. |
 | `mark_reviewed` | Record a review snapshot of the work tree. |

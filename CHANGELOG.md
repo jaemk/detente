@@ -103,6 +103,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Split Right and Split Down show the file of a pane's only tab in both panes. They said to open another tab.
 - Desktop notifications tell of comments that mention you, and of comments and reviews with only comments on
   your pull requests. They have the first line of what was written, and a click goes to it.
+- Agents can comment on lines a pull request removed (`side` of `add_review_comments`) and take a comment out
+  of the pending review (`remove_review_comment`).
 
 ### Changed
 
@@ -319,6 +321,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   branch pushes it, and its tooltip says that the upstream is gone, as does `get_status` to agents.
 - Amend started from a message with what git says of the last commit's signature in it, with git's
   `log.showSignature` on.
+- `get_review` left out the pending review's comments on removed lines, and all but the first reply in a thread.
 
 ## [0.16.0] - 2026-12-24
 

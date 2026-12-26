@@ -945,6 +945,13 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .map_err(|e| e.to_string())??;
             target.workspace.read(cx).review_state(pull, cx)
         }
+        Command::RemoveReviewComment { pull, comment } => {
+            let target = window(request.target, false, cx)?;
+            target
+                .workspace
+                .update(cx, |ws, cx| ws.remove_review_comment(pull, &comment, cx))?;
+            target.workspace.read(cx).review_state(pull, cx)
+        }
         Command::GetReview { pull } => {
             let target = window(request.target, false, cx)?;
             target.workspace.read(cx).review_state(pull, cx)

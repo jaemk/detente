@@ -199,7 +199,10 @@ The pending result repeats this in its `next` field.
   findings", naming the ticked ones and the user's notes. Fix those, not the others.
 - With a pull request open (`open_pr`), `review_findings` adds the accepted findings to its
   pending GitHub review, and `add_review_comments` adds comments of your own; one without
-  `start_line` is on the whole file. `get_review` reads the pending review back.
+  `start_line` is on the whole file, and one with `"side": "left"` on lines of the old version, such
+  as removed ones. `get_review` reads the pending review back. `remove_review_comment`:
+  `{"comment": "PRRC_..."}` takes one out by its id. The user's own comments are there too: leave
+  those.
 - `get_threads` reads the pull request's review threads with their comments.
 - `reply_to_thread`: `{"thread": "PRRT_...", "body": "..."}` adds a reply to the pending review.
 - `resolve_thread` resolves a thread on GitHub at once (`"resolved": false` unresolves it). Do it

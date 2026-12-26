@@ -1,8 +1,10 @@
 //! Findings an agent adds to a workspace window (AGENT-6): a side panel listing them by
 //! severity, where selecting one shows its code, its Markdown body, and the user's triage.
 
-use detente_core::command::{Finding, FindingState, Severity, Triage};
-use detente_core::github::{NewThread, Side};
+use std::path::PathBuf;
+
+use detente_core::command::{Finding, FindingState, Lines, ReviewComment, Severity, Triage};
+use detente_core::github::{NewThread, ReviewThread, Side};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
@@ -56,6 +58,27 @@ fn review_body(state: &FindingState) -> String {
         }
     }
     body
+}
+
+/// The comments of the pending review among `threads`, replies too.
+fn pending_comments(threads: &[ReviewThread]) -> Vec<ReviewComment> {
+    let of = |thread: &ReviewThread| {
+        let lines = thread.line.or(thread.original_line).map(|end| Lines {
+            start: thread.start_on_side().unwrap_or(end) as usize,
+            end: end as usize,
+        });
+        let (path, side) = (PathBuf::from(&thread.path), thread.side);
+        let pending = thread.comments.iter().filter(|comment| comment.pending);
+        let comments = pending.map(|comment| ReviewComment {
+            id: Some(comment.id.clone()),
+            path: path.clone(),
+            side,
+            lines,
+            body: comment.body.clone(),
+        });
+        comments.collect::<Vec<_>>()
+    };
+    threads.iter().flat_map(of).collect()
 }
 
 impl Workspace {
@@ -229,8 +252,7 @@ impl Workspace {
 
     /// Where the pending review of pull request `pull` stands (as for
     /// [`Self::add_review_comments`]), as an [`Outcome::Review`]: whether something is being
-    /// sent, the review's comments on lines of the new version, and why the last change sent
-    /// failed.
+    /// sent, the review's comments, and why the last change sent failed.
     ///
     /// [`Outcome::Review`]: detente_core::command::Outcome::Review
     pub fn review_state(
@@ -241,46 +263,52 @@ impl Workspace {
         let diff = self.review_view(pull, cx)?;
         let view = diff.read(cx);
         let shown = view.pull.as_ref().ok_or("no pull request is shown")?;
-        let comments = shown
-            .threads
-            .iter()
-            .filter(|thread| thread.side == Side::Right)
-            .filter_map(|thread| {
-                let comment = thread.comments.iter().find(|c| c.pending)?;
-                let lines = match thread.line.or(thread.original_line) {
-                    Some(end) => {
-                        let start = thread.start_on_side().unwrap_or(end) as usize;
-                        let end = end as usize;
-                        Some(detente_core::command::Lines { start, end })
-                    }
-                    None if thread.file => None,
-                    None => return None,
-                };
-                Some(detente_core::command::ReviewComment {
-                    path: thread.path.clone().into(),
-                    lines,
-                    body: comment.body.clone(),
-                })
-            })
-            .collect();
         Ok(detente_core::command::Outcome::Review {
             window: self.id,
             pull: shown.number,
-            sending: view.sending,
-            comments,
+            sending: view.sending || view.writing(),
+            comments: pending_comments(&shown.threads),
             error: view.pr.sync_error.clone(),
         })
     }
 
+    /// Removes comment `id` (its node id) from the pending review of pull request `pull`, which
+    /// the window shows (the one [`Self::pull_view`] picks when `None`), and adds that to the
+    /// activity list (AGENT-8). When GitHub refuses, the comment stays and the view reports why.
+    pub fn remove_review_comment(
+        &mut self,
+        pull: Option<u64>,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let diff = self.review_view(pull, cx)?;
+        let view = diff.read(cx);
+        let shown = view.pull.as_ref().ok_or("no pull request is shown")?;
+        let number = shown.number;
+        let comment = (pending_comments(&shown.threads).into_iter())
+            .find(|comment| comment.id.as_deref() == Some(id))
+            .ok_or_else(|| {
+                format!("the pending review of pull request #{number} has no comment {id}")
+            })?;
+        diff.update(cx, |diff, cx| diff.delete_comment(id, cx))?;
+        let tab = self.tabs().find(|tab| tab.view.diff() == Some(&diff));
+        if let Some(view) = tab.map(|tab| tab.id) {
+            let lines = comment.lines;
+            let did = crate::activity::Did::Removed { number, lines };
+            self.record(view, Some(comment.path), did, cx);
+        }
+        Ok(())
+    }
+
     /// Adds `comments` to the pending review of pull request `pull`, which the window shows
-    /// (the one [`Self::pull_view`] picks when `None`), each on its lines in the new version of
-    /// a file the pull request changes, starting a review when there is none, to be submitted later
+    /// (the one [`Self::pull_view`] picks when `None`), each on its lines of a file the pull
+    /// request changes, starting a review when there is none, to be submitted later
     /// (AGENT-8). Returns the pull request's number, how many are being sent, and how many
     /// comments the review already had. The view reports those GitHub refuses.
     pub fn add_review_comments(
         &mut self,
         pull: Option<u64>,
-        comments: Vec<detente_core::command::ReviewComment>,
+        comments: Vec<ReviewComment>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(u64, usize, usize), String> {
@@ -316,7 +344,7 @@ impl Workspace {
                 }
                 new.push(NewThread {
                     path,
-                    side: Side::Right,
+                    side: comment.side,
                     line: lines.map(|l| l.end as u64),
                     start_line: lines.filter(|l| l.start < l.end).map(|l| l.start as u64),
                     body: comment.body,
