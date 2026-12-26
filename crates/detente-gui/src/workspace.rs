@@ -429,6 +429,7 @@ pub struct Workspace {
     /// Tabs closed, to open again, most recent last.
     pub closed: Vec<crate::reopen::Closed>,
     /// What was shown, most recent last.
+    pub(crate) used: Vec<crate::used::Used>,
     /// The tab being opened again, once git has read it.
     pub(crate) reopening: Option<gpui::Task<()>>,
     /// Messages the user sent the agent (AGENT-9), oldest first, until it reads them.
@@ -582,6 +583,7 @@ impl Workspace {
             clicked_into: None,
             split_drop: None,
             closed: Vec::new(),
+            used: Vec::new(),
             reopening: None,
             messages: Vec::new(),
             composing: None,
@@ -1173,7 +1175,10 @@ impl Workspace {
             let Ok(count) = self.save_views(&views, false, window, cx) else {
                 return;
             };
-            let saved = format!("saved {}", crate::activity::counted(count, "file"));
+            let saved = match count {
+                0 => "no file has unsaved edits".to_owned(),
+                _ => format!("saved {}", crate::activity::counted(count, "file")),
+            };
             self.tell_done(saved, cx);
         }
         if all.quit && all.force {
@@ -5111,6 +5116,7 @@ impl Render for Workspace {
         // Views title the window with their own title as they change; the session's label
         // goes back in front.
         self.refresh_title(window, cx);
+        self.note_used(cx);
         self.keep_tabs(cx);
         self.keep_unsent(window, cx);
         if self.panes().iter().any(|pane| pane.tabs.is_empty()) {
@@ -5433,6 +5439,22 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &ReopenTab, window, cx| this.reopen_closed(window, cx)),
             )
+            .on_action(
+                cx.listener(|this, _: &crate::GoToRecent, window, cx| this.list_used(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, chosen: &crate::used::ShowUsed, window, cx| {
+                    this.show_used(&chosen.0, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &crate::SaveAll, window, cx| {
+                let all = crate::AllFiles {
+                    write: true,
+                    quit: false,
+                    force: false,
+                };
+                this.all_files(&all, window, cx)
+            }))
             .on_action(cx.listener(|this, all: &crate::AllFiles, window, cx| {
                 this.all_files(all, window, cx)
             }))

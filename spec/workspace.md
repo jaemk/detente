@@ -14,7 +14,7 @@ of tabs of code views, each with an id unique within its window, from any reposi
 (`crates/detente-gui/tests/workspace.rs`), titled with their agent session's label (AGENT-1).
 The app's menus (`detente_gui::menus`) are detente, File, Edit, View, Go, Review, Pull Request,
 Agent, Git, Conflicts, Window, and Help: detente holds Settings and Quit; File holds New Window
-(secondary-shift-n anywhere), which opens an empty workspace window, Save, and Close Tab; Edit the
+(secondary-shift-n anywhere), which opens an empty workspace window, Save, Save All, and Close Tab; Edit the
 editor's undo, clipboard, and find; View the panels, how what is shown is drawn, and Appearance (the
 theme and fonts); Go navigation; Review the lists of pull requests, issues, and runs, the work
 tree's changes, and what is marked viewed; Pull Request what is done to the one shown; Agent the
@@ -84,6 +84,7 @@ in the `Workspace` key context:
 |--------|------|
 | CloseTab | secondary-w |
 | ReopenTab | secondary-shift-t |
+| GoToRecent | secondary-e |
 | NextTab / PreviousTab | ctrl-tab, cmd-} or ctrl-pagedown / ctrl-shift-tab, cmd-{ or ctrl-pageup |
 | ShowTab1 ... ShowTab8 / ShowLastTab | secondary-1 ... secondary-8 / secondary-9 |
 | SplitRight | secondary-\ |
@@ -93,7 +94,17 @@ in the `Workspace` key context:
 
 The last 20 closed tabs can be opened again, the latest first, each in its pane and place when
 the pane is still there: a file at its revision and line, a diff, or a pull request. Conflict
-views and diffs of patches are not kept. The strip of tabs scrolls to the shown tab when another
+views and diffs of patches are not kept.
+
+`GoToRecent` (Go > Go to Recent...) lists in the palette's place the last 50 files, diffs, pull
+requests, issues, and runs the window showed (`used::Used`), the latest first, without the one
+shown, then the tabs not looked at yet, each with its path or title, and the repository's name when
+it is not the shown one's. Typing narrows them by either. The key again chooses the next, and enter
+goes to its tab, or opens it in the focused pane, a file at the line it was left at
+(`Workspace::list_used`, `Workspace::show_used`). What only a tab holds, as a conflict view, is
+listed while its tab is open.
+
+The strip of tabs scrolls to the shown tab when another
 is shown. A pull request's tab menu copies its link, number, and branch, and for one on github.com its
 link in the web app (the setting `web.url`, `https://detente.kominick.com` unless
 changed; empty for none).

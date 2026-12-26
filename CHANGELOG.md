@@ -112,6 +112,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In vim mode `''` and ` `` ` go back to where the last jump was made from, searches take a count
   (`3/foo`, `d2/foo`), and escape leaves a line with nothing but the indentation it began with empty.
 - Vim's ex commands `:d`, `:m`, `:t`, `:sort`, and `:g/pattern/d` with `:v/pattern/d`, on a range of lines.
+- Go > Go to Recent... (`ctrl-e`, `cmd-e` on macOS) lists the files, diffs, pull requests, issues, and runs a
+  window showed, the latest first, to go to one. The key again chooses the next.
+- File > Save All (`ctrl-k s`, `cmd-k s` on macOS) saves every file with unsaved edits.
 
 ### Changed
 
