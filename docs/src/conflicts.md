@@ -1,6 +1,6 @@
 # Merge conflicts
 
-For the unmerged files of a merge, rebase, cherry-pick, revert, or `git am`.
+For the unmerged files of a merge, rebase, cherry-pick, revert, or `git am`. detente reads them from git itself, so there is nothing to set as a `git mergetool`: when git stops at a conflict, run `detente` in the repository.
 
 ## From the command line
 

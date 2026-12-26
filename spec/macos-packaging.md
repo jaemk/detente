@@ -17,6 +17,10 @@ inside it, and a missing `PATH` leaves it in place):
 | `Contents/Resources/detente.icns` | MACOSP-3 |
 | `Contents/Resources/LICENSE-MIT`, `LICENSE-APACHE` | the licenses |
 
+On macOS the bundle is signed as a whole without a certificate (`codesign --sign -`). With the
+linker's signature of the program alone, macOS calls a downloaded bundle damaged and offers no way to
+open it.
+
 The bundle runs the same `detente` binary as the CLI; with no arguments it opens the window
 (CLI-1).
 
@@ -66,8 +70,8 @@ The `app` job of `.github/workflows/release.yml` runs on a macOS runner: it buil
 (MACOSP-1), zips the bundle with `ditto` as `Detente-vX.Y.Z.zip` with a build provenance
 attestation, and prints the cask (MACOSP-4) for the zip's `vX.Y.Z` release URL. The `release`
 job attaches the zip and cask to the GitHub release, and the `publish` job commits the cask to
-`Casks/detente.rb` on `main` unless it is already current. The bundle is not signed or
-notarized, so Gatekeeper asks before the first launch.
+`Casks/detente.rb` on `main` unless it is already current. The bundle is not
+notarized, so Gatekeeper refuses the first launch until it is allowed in System Settings.
 
 ## MACOSP-6 Unverified on macOS
 

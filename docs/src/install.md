@@ -32,6 +32,14 @@ brew trust jaemk/detente
 brew install --cask detente
 ```
 
+The app is not notarized by Apple, so macOS refuses its first start. Allow it with Open Anyway in System Settings > Privacy & Security, or:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Detente.app
+```
+
+Notifications and `detente://` [links](views.md#links) need the app on macOS: a plain binary has neither.
+
 Both install the man pages (`man detente`) and the bash, zsh, and fish completions.
 
 ## cargo
@@ -54,7 +62,7 @@ Binaries for macOS and Linux (arm64 and x86_64) and a universal `Detente.app` ar
 
 ## Linux libraries
 
-The Linux binaries need glibc 2.39 or later (e.g. Ubuntu 24.04, Debian 13), a Vulkan driver, and the X11 keyboard libraries. On Debian and Ubuntu:
+The Linux binaries need glibc 2.39 or later (e.g. Ubuntu 24.04, Debian 13; on an older system, install with [cargo](#cargo)), a Vulkan driver, and the X11 keyboard libraries. On Debian and Ubuntu:
 
 ```sh
 sudo apt install libxcb1 libxkbcommon0 libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers
@@ -91,6 +99,18 @@ detente completions zsh > ~/.zfunc/_detente      # with ~/.zfunc on fpath
 detente completions fish > ~/.config/fish/completions/detente.fish
 detente man --dir ~/.local/share/man/man1
 ```
+
+## Files and uninstalling
+
+| What | Where |
+|------|-------|
+| [Settings](settings.md) | `~/.config/detente/config.toml` |
+| Recent pull requests and folders, tabs, layout, highlights, text not sent, the crash log | `~/.local/state/detente/` |
+| Files of revisions for language servers, repositories without a clone | `~/.cache/detente/`, on macOS `~/Library/Caches/detente/` |
+| GitHub tokens | the system keychain, under `detente` |
+| Commits of pull requests shown | the repository's own git objects, named under `refs/detente/` |
+
+`XDG_CONFIG_HOME`, `XDG_STATE_HOME`, and `XDG_CACHE_HOME` move the first three. To uninstall, run `detente auth logout` and on Linux `detente install-desktop --remove`, remove the program as it was installed (`rm ~/.local/bin/detente`, `brew uninstall detente`, or `cargo uninstall detente`), then delete the directories.
 
 ## Check it works
 
