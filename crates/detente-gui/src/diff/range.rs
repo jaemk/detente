@@ -15,6 +15,27 @@ pub struct Limiting {
     _reading: Task<()>,
 }
 
+/// Part of a pull request's changes, or all of them.
+enum Range {
+    All,
+    /// From one commit to another.
+    Of(String, String),
+    /// Those from an earlier head to a later one, and since when that is, in words.
+    Since(String, String, &'static str),
+}
+
+/// What the diff is limited to, when that is the changes since an earlier head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SinceShown {
+    pub earlier: String,
+    /// Since when that is, in words.
+    when: &'static str,
+    /// How many files are left out, as only the base branch changed them.
+    pub left_out: usize,
+    /// How many files show the base branch's changes too ([`detente_core::since::Since::mixed`]).
+    pub mixed: usize,
+}
+
 /// Whether `commit`'s message says more than its subject.
 pub(super) fn has_body(commit: &Commit) -> bool {
     commit.message.trim().contains('\n')
@@ -88,7 +109,19 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        self.pull.as_ref().ok_or("not a pull request")?;
+        let range = range.map_or(Range::All, |(base, rev)| Range::Of(base, rev));
+        self.show_range(range, then, window, cx)
+    }
+
+    /// Limits the diff to `range`, and does `then` once it shows ([`Self::limit`]).
+    fn show_range(
+        &mut self,
+        range: Range,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let pull = self.pull.as_ref().ok_or("not a pull request")?;
         if self.pr.opening.is_some() {
             return Err("the pull request's commits are not here yet".into());
         }
@@ -97,10 +130,14 @@ impl DiffView {
             .full_range
             .clone()
             .unwrap_or((self.base.clone(), self.rev.clone()));
-        let (base, rev) = match range {
-            Some((base, rev)) => (base, Some(rev)),
-            None => full.clone(),
+        let (fork, head) = full.clone();
+        let (base, rev, when) = match range {
+            Range::All => (fork.clone(), head.clone(), None),
+            Range::Of(base, rev) => (base, Some(rev), None),
+            Range::Since(earlier, later, when) => (earlier, Some(later), Some(when)),
         };
+        // A head pushed over may have left the base branch at another commit.
+        let base_tip = (rev != head).then(|| pull.base_oid.clone());
         let full = ((base.clone(), rev.clone()) != full).then_some(full);
         // One commit has its message over the diff, and may have changed nothing.
         let one = (rev.clone().filter(|_| full.is_some()))
@@ -110,20 +147,42 @@ impl DiffView {
         let (from, to) = (base.clone(), rev.clone());
         let reading = crate::busy::read("Reading the changes...", cx, async move {
             let (to, scope) = (to.as_deref(), scope.as_deref());
+            if let (Some(when), Some(to)) = (when, to) {
+                let base = base_tip.and_then(|tip| repo.merge_base(&tip, to).ok());
+                // Merged, all of it is on the base branch.
+                let base = base.filter(|base| base != to);
+                let since = repo.since(&from, &base.unwrap_or(fork), to);
+                let since = since.map_err(|e| e.to_string())?;
+                if since.changed.is_empty() {
+                    return Err(match since.left_out {
+                        0 => format!("nothing changed {when}"),
+                        _ => format!("only the base branch changed {when}"),
+                    });
+                }
+                let shown = showing.compute(&repo, &since.changed, &since.from, Some(to));
+                let since_shown = SinceShown {
+                    earlier: from,
+                    when,
+                    left_out: since.left_out,
+                    mixed: since.mixed.len(),
+                };
+                let read = (since.changed, None, shown, showing.path);
+                return Ok((read, since.from, Some(since_shown)));
+            }
             let files = match &one {
                 Some(_) => repo.changed(&from, to, scope).map_err(|e| e.to_string())?,
                 None => changed(&repo, &from, to, scope)?,
             };
             let commit = one.and_then(|rev| repo.commit(&rev));
             let shown = showing.compute(&repo, &files, &from, to);
-            Ok((files, commit, shown, showing.path))
+            Ok(((files, commit, shown, showing.path), from, None))
         });
-        let range = (base.clone(), rev.clone());
+        let range = (base, rev.clone());
         let task = cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.pr.limiting = None;
-                let (files, commit, shown, path) = match read {
+                let ((files, commit, shown, path), base, since) = match read {
                     Ok(read) => read,
                     Err(error) => return this.report(Err(error), cx),
                 };
@@ -135,6 +194,7 @@ impl DiffView {
                 let hidden = this.commit.as_ref().is_some_and(has_body) && !this.message_shown;
                 this.message_shown = !hidden && commit.as_ref().is_some_and(has_body);
                 (this.base, this.rev, this.commit) = (base, rev, commit);
+                this.pr.since = since;
                 this.close_draft_kept(cx);
                 let now = this.path().to_path_buf();
                 match shown {
@@ -244,8 +304,24 @@ impl DiffView {
     }
 
     /// What the diff is limited to, in words: `commit 2 of 5: 1234567 its subject`, `commits 2-3
-    /// of 5`, or the two revisions when it is not some of the pull request's commits.
+    /// of 5`, `since your review: 1234567..89abcde` and what of that is left out, or the two
+    /// revisions when it is not some of the pull request's commits.
     pub fn limited_to(&self) -> String {
+        if let (Some(since), Some(pull)) = (&self.pr.since, &self.pull) {
+            let files = |count| crate::activity::counted(count, "file");
+            let base = &pull.base_ref;
+            let left_out = (since.left_out > 0)
+                .then(|| format!(", without {} only {base} changed", files(since.left_out)));
+            let mixed = (since.mixed > 0)
+                .then(|| format!(", {} with changes of {base} too", files(since.mixed)));
+            return format!(
+                "{}: {}{}{}",
+                since.when,
+                self.revs(),
+                left_out.unwrap_or_default(),
+                mixed.unwrap_or_default()
+            );
+        }
         let (commits, shown) = (self.commits(), self.limited_commits());
         let all = commits.len();
         let first = commits
@@ -294,8 +370,9 @@ impl DiffView {
         Ok(())
     }
 
-    /// Limits the diff to the changes since the commit the viewer last reviewed, to the head
-    /// (across force-pushes, comparing the two heads).
+    /// Limits the diff to the changes since the commit the viewer last reviewed, to the head,
+    /// also when that was pushed over. What only the base branch changed is left out
+    /// ([`detente_core::git::Repo::since`]).
     pub fn since_review(
         &mut self,
         window: &mut Window,
@@ -312,11 +389,12 @@ impl DiffView {
         if let Some(why) = self.unready(&[reviewed.as_str()]) {
             return Err(why.into());
         }
-        let head = pull.head_oid.clone();
-        self.limit(Some((reviewed, head)), window, cx)
+        let range = Range::Since(reviewed, pull.head_oid.clone(), "since your review");
+        self.show_range(range, |_, _, _| {}, window, cx)
     }
 
-    /// Limits the diff to the changes since the user last had the pull request open.
+    /// Limits the diff to the changes since the user last had the pull request open, as
+    /// [`Self::since_review`] does.
     pub fn since_left(
         &mut self,
         window: &mut Window,
@@ -324,7 +402,22 @@ impl DiffView {
     ) -> Result<(), String> {
         let since = (self.pr.since_left.clone()).ok_or("nothing changed since you were here")?;
         let pull = self.pull.as_ref().ok_or("not a pull request")?;
-        let head = pull.head_oid.clone();
-        self.limit(Some((since.from, head)), window, cx)
+        let range = Range::Since(since.from, pull.head_oid.clone(), "since you were here");
+        self.show_range(range, |_, _, _| {}, window, cx)
+    }
+
+    /// Limits the diff to what a force-push changed, from the head `before` it to the one
+    /// `after`, as [`Self::since_review`] does.
+    pub(super) fn in_force_push(
+        &mut self,
+        (before, after): (String, String),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if let Some(why) = self.unready(&[before.as_str(), after.as_str()]) {
+            return Err(why.into());
+        }
+        let range = Range::Since(before, after, "in the force-push");
+        self.show_range(range, |_, _, _| {}, window, cx)
     }
 }

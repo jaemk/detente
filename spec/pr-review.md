@@ -607,7 +607,8 @@ reply. All of it counts as unsent when the tab or window closes
 ## REVIEW-7 Incremental review
 
 Diffs can be limited to one commit, a commit range, or the changes since my last review
-(across force-pushes, by comparing the reviewed head to the current head).
+(across force-pushes, by comparing the reviewed head to the current head), without what only the
+base branch changed.
 
 Built: the commit the viewer's latest submitted review was on is read with the pull request
 (`PullRequest::reviewed_oid`). The header says how many commits it has (`PullRequest::commits`),
@@ -617,12 +618,20 @@ diff to the one chosen (`Workspace::list_pull_commits`). Clicking a commit in th
 timeline does the same, and shift-clicking another extends that to the commits between. While one
 commit is shown its whole message is over the diff, until a click on the revisions hides it. The
 header's Since my review (when the reviewed commit is not the head) limits it to the reviewed commit
-through the head. Where the user was, the file, the cursor's line, and the head, is kept as a pull
+through the head, and says how many files that is (`PullViewState::since_review`), or that there
+are none. A merge of the base branch or a rebase onto it brings changes that were not made in the
+pull request: they are left out, as the head is compared with what the reviewed commit makes merged
+with the commit the branch left its base at now (`Repo::since`, a commit of detente's own that no
+branch leads to, made without touching a file). A file that conflicts in that merge is compared
+with the reviewed commit's, so the base's changes to it show too. The header says how many files
+are left out and how many of those there are ("since your review: 1234567..89abcde, without 12
+files only main changed"). Before git 2.38 everything that differs shows. A click on a force-push in
+the timeline shows what it changed the same way. Where the user was, the file, the cursor's line, and the head, is kept as a pull
 request's tab closes or the app quits (`detente_core::saved::Left`, `pulls/OWNER/NAME/N.at` beside
 its copy): opened again, also by a command, it shows that file at that line, or its first file when
 that one is no longer changed (`DiffView::note_left`). When its head is another by then, "N files
-changed since you were here" limits the diff to the changes between the two heads; when the one left
-was the reviewed one, Since my review gives the count instead (`PullViewState::since_left`).
+changed since you were here" limits the diff to the changes between the two heads, as Since my
+review does; when the one left was the reviewed one, only that shows (`PullViewState::since_left`).
 NextCommit and PreviousCommit (f4, shift-f4, arrows beside what is shown, or a click on the
 revisions over the diff) limit it to one commit after the other (`DiffView::step_commit`), pressed
 again before one shows on from that one. The changes are read off the UI thread, what is shown

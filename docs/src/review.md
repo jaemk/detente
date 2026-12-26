@@ -119,7 +119,7 @@ A link to a run opens it too ([links](views.md#links)). Approving needs the toke
 
 ## Incremental review
 
-The header says how many commits a pull request has: click it (or Pull Request > Commits...) to list them, and choose one to show only what it changes, with its message over the diff. A click on a commit in the timeline does the same, and a shift-click on another takes the range. `f4` and `shift-f4`, or the arrows beside the commit shown, go to the next and the previous one; a click on the revisions over the diff starts at the first. Since my review limits the diff to what changed after the commit you last reviewed, across force-pushes. All changes goes back.
+The header says how many commits a pull request has: click it (or Pull Request > Commits...) to list them, and choose one to show only what it changes, with its message over the diff. A click on a commit in the timeline does the same, and a shift-click on another takes the range. `f4` and `shift-f4`, or the arrows beside the commit shown, go to the next and the previous one; a click on the revisions over the diff starts at the first. Since my review limits the diff to what changed after the commit you last reviewed, across force-pushes, and says how many files that is. What a merge of the base branch or a rebase onto it brought is left out, except in files where it conflicts with what you reviewed (this needs git 2.38 or newer). All changes goes back.
 
 While the diff ends at the newest commit, its threads show and you can comment on its new lines and its files. Comments on removed lines, and on earlier commits, are made in all changes.
 

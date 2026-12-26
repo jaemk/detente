@@ -86,6 +86,7 @@ pub use images::{ImageCompare, ImageMode, ImageSide, Images};
 pub(crate) use opening::keep_copy;
 pub use opening::{Opening, PullCopies, SinceLeft};
 pub use pull::PullViewState;
+pub use range::SinceShown;
 pub use review::new_thread;
 pub use stack::{ListStack, OpenStacked, ShowStacked};
 pub use staging::{Discard, StagingState};
@@ -2925,9 +2926,12 @@ impl DiffView {
         if self.since_reviewed {
             return "last review..work tree".into();
         }
+        // One of detente's own is not said: the head it stands for is.
+        let since = self.pr.since.as_ref();
+        let base = since.map_or(&self.base, |since| &since.earlier);
         format!(
             "{}..{}",
-            crate::short_rev(&self.base),
+            crate::short_rev(base),
             self.rev
                 .as_deref()
                 .map_or("work tree".into(), crate::short_rev)

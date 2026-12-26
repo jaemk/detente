@@ -68,6 +68,9 @@ pub struct PullViewState {
     pub(super) left_head: Option<String>,
     /// What changed since, when something did.
     pub since_left: Option<SinceLeft>,
+    /// How many files changed since the viewer's review, once counted; none when it is of the
+    /// head.
+    pub since_review: Option<usize>,
     /// The open pull requests it is stacked with, once read.
     pub stack: detente_core::github::Stack,
     /// The Actions runs of its head that wait for a person, once read (REVIEW-14).
@@ -128,6 +131,8 @@ pub struct PullViewState {
     pub unviewed_only: bool,
     /// The pull request's full range, while the diff is limited to part of it (REVIEW-7).
     pub full_range: Option<(String, Option<String>)>,
+    /// Since when the changes shown are, when they are those since an earlier head.
+    pub since: Option<super::range::SinceShown>,
     /// The part of it being read, to be shown.
     pub limiting: Option<super::range::Limiting>,
     /// The first commit of the commits the diff is limited to, when it is.
@@ -243,6 +248,7 @@ impl PullViewState {
             left: None,
             left_head: None,
             since_left: None,
+            since_review: None,
             stack: Default::default(),
             waiting_runs: Vec::new(),
             about: None,
@@ -283,6 +289,7 @@ impl PullViewState {
             led_to: None,
             unviewed_only: false,
             full_range: None,
+            since: None,
             limiting: None,
             range_start: None,
             editing: None,
@@ -394,7 +401,7 @@ impl DiffView {
         self.take_merge_state(state, window, cx);
         self.show_waiting(cx);
         self.pr.checks_told = false;
-        (self.pr.full_range, self.pr.limiting) = (None, None);
+        (self.pr.full_range, self.pr.limiting, self.pr.since) = (None, None, None);
         self.pr.range_start = None;
         self.commit = None;
         self.take_read_marks(cx);
@@ -757,6 +764,7 @@ impl DiffView {
             let _ = this.update(cx, |this, cx| {
                 if this.pr.earlier == Earlier::Fetching(head.clone()) {
                     this.pr.earlier = Earlier::Here { head, missing };
+                    this.count_since(cx);
                     cx.notify();
                 }
             });
@@ -886,7 +894,7 @@ impl DiffView {
         if let Some(pull) = &self.pull {
             keep_copy(pull, &self.base, cx);
         }
-        self.count_since_left(cx);
+        self.count_since(cx);
         self.read_stack(cx);
         self.read_waiting_runs(cx);
         self.read_about(cx);
@@ -1947,19 +1955,34 @@ impl DiffView {
             let since = self.pr.since_left.as_ref();
             // Left at the head reviewed: one button says both.
             let left = since.filter(|since| Some(&since.from) != reviewed);
-            let files = since
-                .filter(|_| left.is_none())
-                .map(|since| format!(" ({})", crate::activity::counted(since.files, "file")));
+            let base = &pull.base_ref;
             let review = reviewed.map(|reviewed| {
                 let unready = self.unready(&[reviewed.as_str()]);
+                let none = self.pr.since_review == Some(0);
+                let label = match self.pr.since_review {
+                    Some(0) => "No changes since my review".to_owned(),
+                    Some(files) => {
+                        let files = crate::activity::counted(files, "file");
+                        format!("Since my review ({files})")
+                    }
+                    None => "Since my review".to_owned(),
+                };
+                let about = match (unready, none) {
+                    (Some(why), _) => why.to_owned(),
+                    (None, true) => {
+                        format!("The commits since change no file, except for what {base} changed")
+                    }
+                    (None, false) => format!(
+                        "Changes since the commit you last reviewed, without those of {base}"
+                    ),
+                };
                 Button::new("since-review")
+                    .debug_selector(|| "since-review".into())
                     .ghost()
                     .xsmall()
-                    .label(format!("Since my review{}", files.unwrap_or_default()))
-                    .disabled(unready.is_some())
-                    .tooltip(
-                        unready.unwrap_or("Changes from the commit you last reviewed to the head"),
-                    )
+                    .label(label)
+                    .disabled(unready.is_some() || none)
+                    .tooltip(about)
                     .on_click(cx.listener(|this, _, window, cx| {
                         let result = this.since_review(window, cx);
                         this.report(result, cx);
@@ -1972,7 +1995,9 @@ impl DiffView {
                     .ghost()
                     .xsmall()
                     .label(format!("{files} changed since you were here"))
-                    .tooltip("Changes from the head you last had open to this one")
+                    .tooltip(format!(
+                        "Changes since you last had it open, without those of {base}"
+                    ))
                     .on_click(cx.listener(|this, _, window, cx| {
                         let result = this.since_left(window, cx);
                         this.report(result, cx);

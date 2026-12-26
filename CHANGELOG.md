@@ -250,6 +250,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A repository opened again has its panes as wide as they were and the directories open that were in its file
   tree, which going to another repository and back keeps too.
 - The tab of a pull request, a commit, an issue, or a run shows more of its title while there is room for it.
+- Since my review, the changes since you were here, and those of a force-push leave out what only the base
+  branch changed, as a merge of it or a rebase onto it brings. Since my review says how many files that is,
+  or that there are none.
 
 ### Fixed
 
