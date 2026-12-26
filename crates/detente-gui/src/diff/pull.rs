@@ -427,6 +427,7 @@ impl DiffView {
             pull.merge_state = shown.merge_state;
         }
         self.pull = Some(pull);
+        self.find_owners(cx);
         self.take_merge_state(state, window, cx);
         self.show_waiting(cx);
         self.pr.checks_told = false;

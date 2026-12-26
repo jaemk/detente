@@ -1649,6 +1649,7 @@ impl DiffView {
             self.notice.take_if(|notice| *notice == gone);
         }
         if files == self.files && stamp == self.shown_stamp {
+            self.follow_owners(cx);
             return;
         }
         self.status = Some("the work tree changed; reloaded".into());

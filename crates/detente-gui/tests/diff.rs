@@ -3229,8 +3229,23 @@ fn files_are_listed_by_their_code_owners(cx: &mut TestAppContext) {
 
     // A file that changes later has its owner too.
     std::fs::write(d.join("web/c.ts"), "c\n").unwrap();
-    vcx.update(|window, cx| view.update(cx, |d, cx| d.check_work_tree(window, cx)));
-    vcx.run_until_parked();
+    let check = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| view.update(cx, |d, cx| d.check_work_tree(window, cx)));
+        vcx.run_until_parked();
+    };
+    check(vcx);
+    assert_eq!(listed(vcx, "@web"), ["web/a.ts", "web/c.ts"]);
+
+    // The owners are those at another commit once one is made, or another branch checked out,
+    // which leaves the changes as they are.
+    git(d, &["commit", "-qm", "bob", "CODEOWNERS"]);
+    check(vcx);
+    let all = ["web/a.ts", "web/b.ts", "web/c.ts"];
+    assert_eq!(listed(vcx, "@bob"), all);
+    git(d, &["checkout", "-q", "-b", "before", "HEAD~1"]);
+    check(vcx);
+    assert_eq!(listed(vcx, ""), all);
+    assert_eq!(listed(vcx, "@bob"), [] as [&str; 0]);
     assert_eq!(listed(vcx, "@web"), ["web/a.ts", "web/c.ts"]);
 }
 
