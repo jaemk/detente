@@ -186,7 +186,11 @@ fn files_and_lines_are_staged_and_committed(cx: &mut TestAppContext) {
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_amend(false, window, cx)));
     vcx.run_until_parked();
     assert_eq!(text(vcx), "");
+    assert!(vcx.debug_bounds("amends-pushed").is_none());
+    git(d, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_amend(true, window, cx)));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("amends-pushed").is_some());
     write(vcx, &diff, "change all of it");
     assert!(unsent(vcx));
     click(vcx, "commit");

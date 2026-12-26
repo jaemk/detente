@@ -1,7 +1,9 @@
 # Git Operations
 
 Everyday git from the window, all through `git` (ARCH-2). Every operation shows the command's
-error output when it fails. All are built.
+error output when it fails, and what a hook printed: in the notice bar, over the commit message, over the
+commits of a rebase, or in the conflict view's status, each at most 160 px high, scrolled to its end, and
+with a button that copies it when it has more than 3 lines (`chrome::Said`). All are built.
 
 ## GITOPS-1 Status and staging
 
@@ -51,7 +53,8 @@ Commit the index with a message; amend; sign-off and signing follow git config.
 
 Built: a box under the list of a work tree diff's changed files holds the message (WriteCommit,
 alt-m, goes to it; secondary-enter in it commits, escape goes back to the diff), with Amend and Sign off, and a button that says how many files it commits
-and, when it cannot, why. Amend gives the last commit's message to edit when none is written. The
+and, when it cannot, why. Amend gives the last commit's message to edit when none is written, and says when
+a remote's branch has that commit. The
 commit runs `git commit --file=-` off the UI thread, so hooks and signing run as configured; what
 git or a hook says when it fails shows over the message, which is kept. A first line over 72
 characters is counted. A message not committed counts as unsent when the tab is closed, but not the
@@ -76,6 +79,9 @@ upstream is a button that pushes, and the count behind one that pulls. An up arr
 is for a branch with no upstream, or whose upstream is gone (git shows that once a fetch prunes it),
 which the push makes again.
 
+- When every commit the branch is behind by was once its own, by its reflog, and it is ahead too
+  (`Head::replaced`), it was amended, rebased, or reset since: one button is in the place of both, which is
+  Push with Force. A branch that was only moved back can be pulled.
 - A pull is `git pull`, so it merges or rebases as configured. A branch with commits its upstream
   does not have, with neither configured, is left as it is, saying how to choose. One that
   conflicts opens the conflict view (GITOPS-6), also when only the changes git stashed for it do
@@ -89,8 +95,10 @@ which the push makes again.
   elsewhere (`gh pr checkout`), how far it is from the fork's is not known until it is fetched or pushed:
   the up arrow has no count. A branch made at a pull request's head with nothing set, as detente did
   before, is asked about before it becomes a new branch of the remote (`Pushed::OfPull`).
-- Push with Force asks first, naming the branch and the repository, and uses `--force-with-lease --force-if-includes`: it is refused
-  when the remote has commits not seen here.
+- Push with Force asks first, naming the branch and the repository, and replaces only what was last seen
+  here (`--force-with-lease=NAME:COMMIT`): it is refused when the remote has more. When it has commits the
+  branch never had, by its reflog (`Pushed::Replaces`), it says how many, names the first 5, and offers
+  Replace. The notice says the commit the remote's branch was at.
 - git never prompts. Missing credentials fail with what to run.
 
 Tests: `remotes.rs` in the core and `crates/detente-gui/tests/remotes.rs`.

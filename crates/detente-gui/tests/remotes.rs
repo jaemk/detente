@@ -151,7 +151,8 @@ fn a_forced_push_is_asked_about(cx: &mut TestAppContext) {
     vcx.dispatch_action(detente_gui::PushBranch);
     vcx.run_until_parked();
     let refused = notice(vcx, &ws);
-    assert!(refused.contains("Push with Force"), "{refused}");
+    let why = "had before it was amended, rebased, or reset. Replace them with Push with Force";
+    assert!(refused.ends_with(why), "{refused}");
     // What failed stays to be read.
     vcx.executor().advance_clock(Duration::from_secs(60));
     vcx.run_until_parked();
@@ -166,11 +167,15 @@ fn a_forced_push_is_asked_about(cx: &mut TestAppContext) {
     vcx.simulate_prompt_answer("Cancel");
     vcx.run_until_parked();
     assert_eq!(there(), "one");
-    vcx.dispatch_action(detente_gui::ForcePush);
-    vcx.run_until_parked();
+    // It is offered in the place of a pull.
+    for name in ["tree-pull", "tree-push"] {
+        assert!(vcx.debug_bounds(name).is_none(), "{name}");
+    }
+    click(vcx, "tree-force-push");
     vcx.simulate_prompt_answer("Push with Force");
     vcx.run_until_parked();
     assert_eq!(there(), "better");
+    assert!(vcx.debug_bounds("tree-force-push").is_none());
 }
 
 #[gpui::test]
@@ -311,4 +316,64 @@ fn a_pull_offers_to_stash_the_changes_in_its_way(cx: &mut TestAppContext) {
     let said = "pulled 1 commit from origin/main into main, but your uncommitted changes conflict";
     assert!(notice(vcx, &ws).starts_with(said));
     assert!(git(&ours, &["stash", "list"]).ends_with("On main: before the pull"));
+}
+
+#[gpui::test]
+fn a_forced_push_asks_about_the_commits_of_others(cx: &mut TestAppContext) {
+    let (_dir, ours, theirs) = clones();
+    for text in ["1\n", "2\n", "3\n", "4\n", "5\n", "6\n"] {
+        commit(&theirs, text);
+    }
+    git(&theirs, &["push", "-q"]);
+    let theirs = git(&theirs, &["rev-parse", "HEAD"]);
+    commit(&ours, "ours\n");
+    git(&ours, &["fetch", "-q"]);
+    let (ws, vcx) = open(cx, &ours);
+    let there = || git(&ours, &["log", "-1", "--format=%s", "origin/main"]);
+    let force = |vcx: &mut VisualTestContext| {
+        vcx.dispatch_action(detente_gui::ForcePush);
+        vcx.run_until_parked();
+        vcx.simulate_prompt_answer("Push with Force");
+        vcx.run_until_parked();
+        vcx.pending_prompt().expect("another question")
+    };
+    let (title, detail) = force(vcx);
+    assert_eq!(title, "Replace 6 commits of origin/main?");
+    let lines: Vec<_> = detail.lines().collect();
+    assert!(lines[1].ends_with(" 6") && lines.len() == 7, "{detail}");
+    assert_eq!(lines[6], "and 1 more");
+    vcx.simulate_prompt_answer("Cancel");
+    vcx.run_until_parked();
+    assert_eq!(there(), "6");
+    force(vcx);
+    vcx.simulate_prompt_answer("Replace");
+    vcx.run_until_parked();
+    assert_eq!(there(), "ours");
+    let said = notice(vcx, &ws);
+    assert!(
+        said.ends_with(&format!("it was at {}", &theirs[..7])),
+        "{said}"
+    );
+}
+
+#[gpui::test]
+fn what_a_hook_says_at_length_is_shown_from_its_end(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (_dir, ours, _) = clones();
+    let hook = ours.join(".git/hooks/pre-push");
+    std::fs::write(&hook, "#!/bin/sh\nseq 1 200\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    commit(&ours, "two\n");
+    let (ws, vcx) = open(cx, &ours);
+    vcx.dispatch_action(detente_gui::PushBranch);
+    vcx.run_until_parked();
+    let said = notice(vcx, &ws);
+    assert!(said.starts_with("could not push: 1\n2\n") && said.contains("\n200\n"));
+    let shown = vcx.debug_bounds("notice").unwrap();
+    let text = vcx.debug_bounds("notice-text").unwrap();
+    assert!(shown.size.height <= gpui::px(160.), "{shown:?}");
+    assert!(text.top() < shown.top() && text.bottom() <= shown.bottom() + gpui::px(1.));
+    click(vcx, "copy-said");
+    let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied, Some(said));
 }

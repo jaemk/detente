@@ -9,6 +9,7 @@ use detente_core::history::is_empty_tree;
 use detente_core::staging::{ChangedLines, ChangedPath, Staged, staged_of};
 use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{Escape, Textarea};
+use gpui::component::tooltip::Tooltip;
 
 use super::*;
 
@@ -59,8 +60,9 @@ pub struct StagingState {
     prepared: Option<String>,
     /// Whether the commit replaces the last one.
     pub amend: bool,
-    /// The message of the commit to amend, once read.
+    /// The message of the commit to amend, once read, and whether it is pushed.
     amended: Option<String>,
+    pub amends_pushed: bool,
     pub signoff: bool,
     /// Whether the index or the work tree is being changed, or a commit made.
     pub working: bool,
@@ -106,6 +108,7 @@ impl StagingState {
             prepared: None,
             amend: false,
             amended: None,
+            amends_pushed: false,
             signoff: false,
             working: false,
             turn: 0,
@@ -567,12 +570,17 @@ impl DiffView {
     pub fn set_amend(&mut self, amend: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.staging.amend = amend;
         self.staging.amended = None;
+        self.staging.amends_pushed = false;
         cx.notify();
         let repo = self.repo.clone();
-        let reading = cx.background_spawn(async move { repo.last_message() });
+        let reading = cx.background_spawn(async move {
+            (repo.last_message().unwrap_or_default(), repo.is_pushed())
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let last = reading.await.unwrap_or_default();
+            let (last, pushed) = reading.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                this.staging.amends_pushed = this.staging.amend && pushed;
+                cx.notify();
                 let written = this.staging.message.read(cx).value().to_string();
                 this.staging.amended = this.staging.amend.then(|| last.clone());
                 let text = match this.staging.amend {
@@ -906,13 +914,9 @@ impl DiffView {
             }))
             .children(self.staging.error.clone().map(|error| {
                 div()
-                    .id("commit-error")
-                    .debug_selector(|| "commit-error".into())
-                    .max_h(px(160.))
-                    .overflow_y_scroll()
                     .text_xs()
                     .text_color(red)
-                    .child(error)
+                    .child(crate::chrome::Said::new("commit-error", error))
             }))
             .child(Textarea::new(&self.staging.message))
             .when(long > SUMMARY, |d| {
@@ -944,6 +948,19 @@ impl DiffView {
                                 this.set_amend(*on, window, cx)
                             })),
                     )
+                    .when(self.staging.amend && self.staging.amends_pushed, |d| {
+                        d.child(
+                            div()
+                                .id("amends-pushed")
+                                .debug_selector(|| "amends-pushed".into())
+                                .text_color(warning)
+                                .child("already pushed")
+                                .tooltip(|window, cx| {
+                                    let tip = "The branch has to be pushed with force then";
+                                    Tooltip::new(tip).build(window, cx)
+                                }),
+                        )
+                    })
                     .child(
                         Checkbox::new("signoff")
                             .label("Sign off")

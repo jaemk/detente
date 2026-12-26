@@ -39,6 +39,7 @@ gpui::assets::icon_assets!(
         Milestone,
         Cloud,
         ArrowUp,
+        ArrowUpFromLine,
         ArrowDown,
         ArrowDownUp,
         Tag,

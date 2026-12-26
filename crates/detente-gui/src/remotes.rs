@@ -50,6 +50,9 @@ impl Sync {
     }
 }
 
+/// How many of the commits a push would replace are named.
+const TITLES: usize = 5;
+
 /// `1 commit`, `2 commits`.
 pub(crate) fn commits(count: usize) -> String {
     match count {
@@ -60,7 +63,8 @@ pub(crate) fn commits(count: usize) -> String {
 
 impl Workspace {
     /// The buttons at the right of the file tree's header: push what the branch is ahead of its
-    /// upstream by, or the branch when it is on no remote, and pull what it is behind by.
+    /// upstream by, or the branch when it is on no remote, and pull what it is behind by. In their
+    /// place, push with force when that is only what the branch had before.
     pub(crate) fn sync_buttons(&self, cx: &mut Context<Self>) -> Vec<Button> {
         let (Some(repo), Some(checkout)) = (self.tree_repo(), &self.tree.checkout) else {
             return Vec::new();
@@ -81,12 +85,24 @@ impl Workspace {
                     .tooltip(tip)
                     .disabled(self.syncing)
                     .debug_selector(move || id.into())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.sync_of(repo.clone(), what.clone(), window, cx)
+                    .on_click(cx.listener(move |this, _, window, cx| match &what {
+                        Sync::Push(Push::Force) => this.ask_force_of(repo.clone(), window, cx),
+                        what => this.sync_of(repo.clone(), what.clone(), window, cx),
                     })),
             )
         };
         let up = IconName::ArrowUp;
+        if head.replaced {
+            let branch = checkout.label();
+            let tip = format!(
+                "Push with Force...: {upstream} has {} {branch} had before it was amended, rebased, \
+                 or reset",
+                commits(head.behind)
+            );
+            let (icon, force) = (IconName::ArrowUpFromLine, Sync::Push(Push::Force));
+            button("tree-force-push", head.ahead, icon, tip, force);
+            return buttons;
+        }
         if head.ahead > 0 {
             let tip = format!("Push {}: ahead of {upstream}", commits(head.ahead));
             button("tree-push", head.ahead, up, tip, Sync::Push(Push::Plain));
@@ -167,6 +183,24 @@ impl Workspace {
                 let ask = (title, detail, "Push as New Branch");
                 ask_sync(ask, Sync::Push(Push::New), repo, window, cx)
             }
+            Pushed::Replaces {
+                branch,
+                to,
+                at,
+                commits: gone,
+            } => {
+                let count = commits(gone.len());
+                let title = format!("Replace {count} of {to}?");
+                let mut detail = format!("{branch} never had what is lost to others then:");
+                for commit in gone.iter().take(TITLES) {
+                    detail += &format!("\n{} {}", commit.name, commit.subject);
+                }
+                if let Some(more) = gone.len().checked_sub(TITLES).filter(|more| *more > 0) {
+                    detail += &format!("\nand {more} more");
+                }
+                let what = Sync::Push(Push::Over(at));
+                ask_sync((title, detail, "Replace"), what, repo, window, cx)
+            }
         }
     }
 
@@ -174,9 +208,13 @@ impl Workspace {
     pub fn ask_force_push(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Another may be shown by the time it is answered.
         if let Some(repo) = self.git_repo(cx) {
-            let label = "Reading the branch...";
-            self.with_repo(repo, label, window, cx, Repo::head, ask_force);
+            self.ask_force_of(repo, window, cx);
         }
+    }
+
+    fn ask_force_of(&mut self, repo: Repo, window: &mut Window, cx: &mut Context<Self>) {
+        let label = "Reading the branch...";
+        self.with_repo(repo, label, window, cx, Repo::head, ask_force);
     }
 }
 
@@ -193,7 +231,8 @@ fn ask_force(
     let name = crate::conflicts::repo_name(&repo);
     let detail = format!(
         "It replaces the remote's branch with {branch} of {name}. Commits there that yours does \
-         not have are lost to others. It is refused when there are some you have not fetched."
+         not have are lost to others. It is refused when there are some you have not fetched, and \
+         asks about others' that you have."
     );
     let title = format!("Push {branch} with force?");
     let ask = (title, detail, "Push with Force");
