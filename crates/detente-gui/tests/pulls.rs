@@ -14,7 +14,7 @@ use detente_core::github::{
 };
 use detente_core::resolution::{Choice, State};
 use detente_core::settings::Settings;
-use detente_gui::diff::{GitHub, Item, PeopleChange, PullAction, new_thread};
+use detente_gui::diff::{GitHub, Item, PeopleChange, PullAction, ThreadsOf, new_thread};
 use detente_gui::instance::{Instance, WorkspaceWindow};
 use detente_gui::picker;
 use gpui::{
@@ -6764,8 +6764,15 @@ fn threads_that_wait_for_the_user_are_listed_and_stepped_through(cx: &mut TestAp
     click(vcx, "conversation-waiting");
     assert_eq!(listed(vcx), [0]);
     vcx.update(|window, cx| diff.read(cx).focus_handle(cx).focus(window, cx));
-    // Only b.rs has one: F6 stays there.
+    // Only b.rs has one: F6 stays there, until they are no longer listed.
     assert_eq!([step(vcx), step(vcx)], ["b.rs", "b.rs"]);
+    let show = |vcx: &mut VisualTestContext, open: bool| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(open, window, cx)))
+    };
+    show(vcx, false);
+    assert_eq!([step(vcx), step(vcx), step(vcx)], ["a.rs", "a.rs", "b.rs"]);
+    show(vcx, true);
+    vcx.run_until_parked();
     click(vcx, "conversation-open");
     assert_eq!(listed(vcx), [0, 1, 2]);
     assert_eq!([step(vcx), step(vcx)], ["a.rs", "a.rs"]);
@@ -6775,21 +6782,51 @@ fn threads_that_wait_for_the_user_are_listed_and_stepped_through(cx: &mut TestAp
         vcx.update(|window, cx| diff.read(cx).focus_handle(cx).focus(window, cx));
         vcx.dispatch_action(detente_gui::ToggleWaitingThreads);
     };
-    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(false, window, cx)));
+    show(vcx, false);
     toggle(vcx);
     assert_eq!(listed(vcx), [0]);
     assert!(vcx.debug_bounds("threads").is_some());
-    // Answered, none waits any more, and it says so.
-    let notice = vcx.update(|window, cx| {
-        diff.update(cx, |d, cx| {
-            let threads = &mut d.pull.as_mut().unwrap().threads;
-            threads[0].comments[1].author = Some("me".into());
-            d.step_comment(1, window, cx);
-            d.notice.clone()
+    // Answered, none waits any more: F6 goes through the unresolved ones.
+    let change = |vcx: &mut VisualTestContext, what: &dyn Fn(&mut Vec<ReviewThread>)| {
+        vcx.update(|_, cx| {
+            diff.update(cx, |d, cx| {
+                what(&mut d.pull.as_mut().unwrap().threads);
+                cx.notify();
+            })
         })
+    };
+    change(vcx, &|threads| {
+        threads[0].comments[1].author = Some("me".into())
     });
-    assert_eq!(notice.as_deref(), Some("no comment waits for you"));
     assert_eq!(listed(vcx), [0; 0]);
+    assert_eq!([step(vcx), step(vcx)], ["b.rs", "a.rs"]);
     toggle(vcx);
     assert_eq!(listed(vcx), [0, 1, 2, 3]);
+
+    // One with a reply or an edit typed in the list stays there, whatever is listed.
+    let reply = |vcx: &mut VisualTestContext, to: Option<usize>| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_panel_reply(to, window, cx)))
+            .unwrap();
+        vcx.run_until_parked();
+    };
+    reply(vcx, Some(1));
+    vcx.simulate_input("fixed");
+    click(vcx, "threads-open");
+    change(vcx, &|threads| threads[1].resolved = true);
+    assert_eq!(listed(vcx), [0, 1, 2]);
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.list_threads_of(ThreadsOf::Waiting, cx)));
+    assert_eq!(listed(vcx), [1]);
+    vcx.simulate_input(" it");
+    let written = vcx.update(|_, cx| diff.read(cx).reply_text(cx));
+    assert_eq!(written, "fixed it");
+    reply(vcx, None);
+    assert_eq!(listed(vcx), [0; 0]);
+    let edit = |vcx: &mut VisualTestContext, id: Option<&str>| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.edit_comment(id, true, window, cx)))
+            .unwrap();
+    };
+    edit(vcx, Some("C_done"));
+    assert_eq!(listed(vcx), [3]);
+    edit(vcx, None);
+    assert_eq!(listed(vcx), [0; 0]);
 }

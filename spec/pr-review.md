@@ -558,7 +558,8 @@ open, outdated, or resolved, pending when it has a pending comment, and its comm
 are the choices All, Open, and Waiting for you, each with how many there are (`ThreadsOf`). A thread
 waits for the user while it is unresolved, they wrote in it or opened the pull request, and its last
 comment is someone else's; their own answers not sent or in the pending review count
-(`PullRequest::waits_for_viewer`). The choice is offered only when a thread waits.
+(`PullRequest::waits_for_viewer`). The choice is offered only when a thread waits. One whose reply box
+or edited comment is open in the list stays listed (`DiffView::lists`).
 ToggleWaitingThreads (in the Pull Request menu and the palette) turns it on and off, showing the
 Threads panel when neither panel is (`threads_that_wait_for_the_user_are_listed_and_stepped_through`).
 More than 5 resolved ones not open there
@@ -595,7 +596,7 @@ thread and the file when collapsed, and gives the diff the focus
 (`crates/detente-gui/tests/pulls.rs`). NextComment and PreviousComment (f6, shift-f6, or the
 arrows by the header's Threads button) go to the unresolved threads in the panel's order, across
 files and around its ends, from the one last gone to or from the cursor once it moved, and only to
-those that wait for the user while they are listed (`DiffView::step_comment`). The timeline is REVIEW-2's. ReplyToThread (`r`) and ResolveThread
+those that wait for the user while only they are listed and there is one (`DiffView::step_comment`). The timeline is REVIEW-2's. ReplyToThread (`r`) and ResolveThread
 (`shift-r`, which unresolves a resolved one) act on the thread at the cursor: the first of those
 on its line, else the one last gone to while the cursor is where that left it. Their keys apply in
 the diff only while no box in it has the focus (`DIFF_ROWS_CONTEXT`). ResolveOutdatedThreads, or
