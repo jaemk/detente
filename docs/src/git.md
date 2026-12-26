@@ -34,7 +34,7 @@ The file tree's header counts the commits the branch is ahead of its upstream an
 
 ## Branches and stashes
 
-`secondary-alt-s`, or a click on the branch in the file tree's header, lists the branches to switch to, by last commit. A name no branch has makes one. Uncommitted changes come along, and when some would be overwritten detente asks to stash them first.
+`secondary-alt-s`, or a click on the branch in the file tree's header, lists the branches to switch to, by last commit. A name no branch has makes one, with dashes for its spaces. Uncommitted changes come along, and when some would be overwritten detente asks to stash them first.
 
 The Git menu also makes, renames, deletes, and merges branches, and rebases onto one. Deleting a branch with commits no other branch has asks first, with how many are lost.
 

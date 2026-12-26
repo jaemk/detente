@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use detente_core::branches::{Applied, Branch, Deleted, Left, Stash, Switched};
+use detente_core::branches::{self, Applied, Branch, Deleted, Left, Stash, Switched};
 use detente_core::git::Repo;
 use detente_core::operation::{Operation, Started};
 use gpui::{App, Context, PromptLevel, SharedString, Window};
@@ -69,6 +69,34 @@ fn entry(repo: &Repo, choice: Choice, title: impl Into<String>, doc: impl Into<S
         title,
         Some(doc.into()).filter(|d| !d.is_empty()),
     )
+}
+
+/// `text` as a name, with a dash for each run of spaces: git takes none.
+fn dashed(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join("-")
+}
+
+/// Makes an entry with `make` of a new name typed, to be beside those named `names`, or says why
+/// it cannot be one. A name that ends in `/` or `.` has the rest of it still to come.
+fn named(names: Vec<String>, make: impl Fn(&str) -> Entry + 'static) -> Typed {
+    Box::new(move |text| {
+        let name = dashed(text);
+        if name.ends_with(['/', '.']) {
+            return None;
+        }
+        let allowed =
+            branches::refuse_name(&name).and_then(|()| branches::refuse_taken(&names, &name));
+        Some(match allowed {
+            Ok(()) => make(&name),
+            Err(why) => Entry::refused(why),
+        })
+    })
+}
+
+/// The names of the local ones of `all`, which a new one's cannot be.
+fn local_names(all: &[Branch]) -> Vec<String> {
+    let local = all.iter().filter(|b| b.remote.is_none());
+    local.map(|b| b.name.clone()).collect()
 }
 
 /// What is said while changes are set aside.
@@ -213,7 +241,10 @@ impl Workspace {
             "no branches match",
             move || from.branch_list().map_err(|e| e.to_string()),
             move |all| {
-                let names: Vec<String> = all.iter().map(|b| b.name.clone()).collect();
+                let listed: Vec<String> = (all.iter())
+                    .flat_map(|b| [b.name.clone(), b.rev()])
+                    .collect();
+                let names = local_names(&all);
                 let entries = (all.into_iter())
                     .filter(|b| match pick {
                         Pick::Switch => !b.twin,
@@ -233,16 +264,18 @@ impl Workspace {
                         entry(&repo, choice, rev, doc)
                     })
                     .collect();
-                let make = move |name: &str| {
-                    let new = !names.iter().any(|n| n == name);
-                    new.then(|| {
-                        let create = Choice::Create(name.into(), None);
-                        let title = format!("New branch {name}");
-                        entry(&repo, create, title, "from what is checked out")
-                    })
+                let make = named(names, move |name| {
+                    let create = Choice::Create(name.into(), None);
+                    let title = format!("New branch {name}");
+                    entry(&repo, create, title, "from what is checked out")
+                });
+                // One listed is switched to.
+                let new = move |text: &str| {
+                    let new = !listed.contains(&dashed(text));
+                    new.then(|| make(text)).flatten()
                 };
-                let make: Option<Typed> = (pick == Pick::Switch).then(|| Box::new(make) as _);
-                Ok((entries, make))
+                let new: Option<Typed> = (pick == Pick::Switch).then(|| Box::new(new) as _);
+                Ok((entries, new))
             },
             window,
             cx,
@@ -272,23 +305,21 @@ impl Workspace {
             None => "from what is checked out".to_owned(),
             Some(from) => format!("at {}", from.get(..8).unwrap_or(from)),
         };
-        let make = move |name: &str| {
-            let create = Choice::Create(name.into(), from.clone());
-            Some(entry(
-                &repo,
-                create,
-                format!("New branch {name}"),
-                at.clone(),
-            ))
-        };
-        self.palette_show(
-            Vec::new(),
+        let read = repo.clone();
+        self.palette_read(
             "The new branch's name",
             "type a name",
+            move || read.branch_list().map_err(|e| e.to_string()),
+            move |all| {
+                let make = named(local_names(&all), move |name| {
+                    let create = Choice::Create(name.into(), from.clone());
+                    entry(&repo, create, format!("New branch {name}"), at.clone())
+                });
+                Ok((Vec::new(), Some(make)))
+            },
             window,
             cx,
         );
-        self.palette_types("", Box::new(make), window, cx);
     }
 
     /// Asks what to stash the changes as.
@@ -385,19 +416,26 @@ impl Workspace {
                 );
             }
             Choice::AskRename(from) => {
-                self.palette_show(
-                    Vec::new(),
+                let (read, text) = (repo.clone(), from.clone());
+                self.palette_read(
                     "The branch's new name",
                     "type another name",
+                    move || read.branch_list().map_err(|e| e.to_string()),
+                    move |all| {
+                        let mut names = local_names(&all);
+                        names.retain(|name| *name != from);
+                        let old = from.clone();
+                        let make = named(names, move |to| {
+                            let rename = Choice::Rename(from.clone(), to.into());
+                            entry(&repo, rename, format!("Rename {from} to {to}"), "")
+                        });
+                        let other = move |text: &str| (text != old).then(|| make(text)).flatten();
+                        Ok((Vec::new(), Some(Box::new(other))))
+                    },
                     window,
                     cx,
                 );
-                let text = from.clone();
-                let make = move |to: &str| {
-                    let rename = Choice::Rename(from.clone(), to.into());
-                    (to != from).then(|| entry(&repo, rename, format!("Rename {from} to {to}"), ""))
-                };
-                self.palette_types(&text, Box::new(make), window, cx);
+                self.palette_text(text, window, cx);
             }
             Choice::Rename(from, to) => {
                 let work = move |repo: &Repo| repo.rename_branch(&from, &to);
@@ -465,12 +503,21 @@ impl Workspace {
             }
             Choice::TagAt(rev) => {
                 let at = format!("at {}", crate::short_rev(&rev));
-                let make = move |name: &str| {
-                    let tag = Choice::Tag(name.into(), rev.clone());
-                    Some(entry(&repo, tag, format!("New tag {name}"), at.clone()))
-                };
-                self.palette_show(Vec::new(), "The new tag's name", "type a name", window, cx);
-                self.palette_types("", Box::new(make), window, cx);
+                let read = repo.clone();
+                self.palette_read(
+                    "The new tag's name",
+                    "type a name",
+                    move || read.tag_names().map_err(|e| e.to_string()),
+                    move |names| {
+                        let make = named(names, move |name| {
+                            let tag = Choice::Tag(name.into(), rev.clone());
+                            entry(&repo, tag, format!("New tag {name}"), at.clone())
+                        });
+                        Ok((Vec::new(), Some(make)))
+                    },
+                    window,
+                    cx,
+                );
             }
             Choice::Tag(name, rev) => {
                 let work = move |repo: &Repo| repo.create_tag(&name, &rev);

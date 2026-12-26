@@ -690,6 +690,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Enter in the box for a new file's path, before its name or with one that is taken, closed the box, and what
   was typed next went into the file in front. The box stays and says why, as do those for a folder, a copy, and
   another name, and every list stays open while nothing in it can be chosen.
+- A new branch's or tag's name that git does not take, or that is taken, is told of in the box it is typed in.
+  It closed the box and failed. Spaces typed become dashes. The path of a new folder may end in a slash.
 - The code of a Markdown file's or a comment's code blocks kept its font and size whatever `code_family` and
   `size` were. It has that font, and is as large as code in the text.
 - With a larger `size` under `[font]`, the names of the settings and of their sections, the rows of the file

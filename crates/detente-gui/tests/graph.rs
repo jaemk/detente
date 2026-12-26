@@ -365,6 +365,18 @@ fn a_branch_is_reset_and_tags_made_at_a_commit(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
     assert_eq!(git(d, &["log", "-1", "--format=%s", "v1"]), "first");
+    // One there is told of, and the box stays.
+    choose(vcx, &ws, &graph, "first", "New Tag Here...");
+    vcx.simulate_input("v1");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let offered = vcx.update(|_, cx| {
+        let palette = ws.read(cx).palette.as_ref().expect("the box");
+        let titles = palette.entries.iter().map(|e| e.title.clone());
+        titles.collect::<Vec<_>>()
+    });
+    assert_eq!(offered, ["v1 is there already"]);
+    vcx.simulate_keystrokes("escape");
     choose(vcx, &ws, &graph, "first", "Delete Tag v1");
     assert_eq!(git(d, &["tag"]), "");
 

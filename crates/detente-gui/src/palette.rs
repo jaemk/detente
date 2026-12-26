@@ -401,8 +401,20 @@ impl Workspace {
     ) {
         if let Some(palette) = self.palette.as_mut() {
             palette.typed = Some(typed);
+            self.palette_text(text.to_owned(), window, cx);
+        }
+    }
+
+    /// Has `text` typed in the palette.
+    pub(crate) fn palette_text(
+        &mut self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(palette) = self.palette.as_ref() {
             let input = palette.input.clone();
-            input.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
+            input.update(cx, |input, cx| input.set_value(text, window, cx));
             self.palette_filter(cx);
         }
     }
