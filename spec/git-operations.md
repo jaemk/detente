@@ -60,6 +60,10 @@ git or a hook says when it fails shows over the message, which is kept. A first 
 characters is counted. A message not committed counts as unsent when the tab is closed, but not the
 one of the commit to amend as it was given.
 
+When a file of the commit has unsaved edits, in any window, Commit first asks: Save and Commit (and stage
+them, where the file was staged whole), Commit Without Them, or Back. A stash (GITOPS-7) asks the same
+about any file of the work tree.
+
 During a merge, cherry-pick, or revert the box holds the message git prepared
 (`Repo::prepared_message`), unless something is written there. It is put there once, is not unsent
 until it is changed, and is taken away when the operation ends elsewhere. A merge that changes no
@@ -229,7 +233,11 @@ Built (`detente_core::branches`): StashChanges (Git menu) asks for a message, wh
 and stashes staged and unstaged changes and untracked files. ListStashes lists the stashes, newest
 first. For the one chosen, a second list offers to show what it changes in a diff tab (without its
 untracked files), apply it and drop it, apply it and keep it, or drop it. One that conflicts is
-kept, and the conflict view opens. None is applied while files are unmerged, nor one with an untracked
+kept, and the conflict view opens. There TakeStashOut (over the conflicts and in the Conflicts menu), once
+asked twice in a row, puts the files the stash changed back as they were before it, in the index and the
+work tree, and deletes the untracked ones it brought unless they were changed since
+(`detente_core::stash_out`). What that needs is kept in the git directory when the stash is applied, and is
+used only until something is committed or the stash is dropped. None is applied while files are unmerged, nor one with an untracked
 file that is there again, which git would leave out: it is refused by name. A stash is known by its
 commit, so one made or dropped meanwhile does not change which is meant.
 

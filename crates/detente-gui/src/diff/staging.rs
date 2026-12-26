@@ -512,7 +512,7 @@ impl DiffView {
     pub fn ask_discard_file(&mut self, index: usize, cx: &mut Context<Self>) -> Result<(), String> {
         self.shown_changes()?;
         if self.staged(index) == Staged::Conflict {
-            return Err("it has a conflict: resolve it, or abort the merge".into());
+            return Err("it has a conflict: resolve it first".into());
         }
         let file = self.changed_path(index).ok_or("no such file")?;
         let new = (self.files.get(index)).is_some_and(|file| file.status == Status::Added);
@@ -629,8 +629,8 @@ impl DiffView {
         }
     }
 
-    /// Commits what is staged with the message written, off the UI thread. The message is kept
-    /// when it fails, as when a hook refuses it.
+    /// [`Self::commit_now`], once asked whether to save the files of the commit that have unsaved
+    /// edits, when some have. What is saved of one that is staged whole is staged too.
     pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         self.shown_changes().or_else(|error| {
             // Amending the last commit's message needs no change.
@@ -645,6 +645,50 @@ impl DiffView {
         if let Some(why) = self.uncommittable(cx) {
             return Err(why.into());
         }
+        let root = self.repo.root().to_path_buf();
+        let mut unsaved = crate::files::unsaved_files(&root, cx);
+        let of = |path: &PathBuf| self.staging.files.get(path).copied();
+        unsaved.retain(|path| matches!(of(path), Some(Staged::All | Staged::Part)));
+        if unsaved.is_empty() {
+            return self.commit_now(Vec::new(), window, cx);
+        }
+        let whole: Vec<_> = (unsaved.iter())
+            .filter(|path| of(path) == Some(Staged::All))
+            .map(|path| ChangedPath {
+                path: path.clone(),
+                old: None,
+            })
+            .collect();
+        let also = match whole.len() == unsaved.len() {
+            true => "",
+            false => {
+                " A file with only some changes staged is saved, and committed as it is staged."
+            }
+        };
+        let (files, view) = (unsaved.into_iter().collect(), cx.weak_entity());
+        let then = move |saved: Result<bool, String>, window: &mut Window, cx: &mut App| {
+            let _ = view.update(cx, |this, cx| {
+                let again = |saved| if saved { whole } else { Vec::new() };
+                let result = saved.and_then(|saved| this.commit_now(again(saved), window, cx));
+                this.report(result, cx);
+            });
+        };
+        crate::guard::ask_to_save("Commit", (root, files), also, window, cx, then);
+        Ok(())
+    }
+
+    /// Commits what is staged, with `again` staged as they are now first, with the message
+    /// written, off the UI thread. The message is kept when it fails, as when a hook refuses it.
+    fn commit_now(
+        &mut self,
+        again: Vec<ChangedPath>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        // It may have changed while something was asked.
+        if let Some(why) = self.uncommittable(cx) {
+            return Err(why.into());
+        }
         let message = self.staging.message.read(cx).value().to_string();
         let (amend, signoff) = (self.staging.amend, self.staging.signoff);
         self.staging.working = true;
@@ -654,6 +698,7 @@ impl DiffView {
         let (repo, sent) = (self.repo.clone(), message.clone());
         // A hook can take a while: the tests, a formatter.
         let made = crate::busy::spawn("Committing...", cx, async move {
+            put(&repo, &again, true)?;
             let commit = repo.commit_staged(&sent, amend, signoff)?;
             Ok::<_, String>((repo.parent_or_empty(&commit), commit))
         });

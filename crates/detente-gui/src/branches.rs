@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use detente_core::branches::{Applied, Branch, Deleted, Left, Stash, Switched};
 use detente_core::git::Repo;
 use detente_core::operation::{Operation, Started};
-use gpui::{Context, PromptLevel, SharedString, Window};
+use gpui::{App, Context, PromptLevel, SharedString, Window};
 
 use crate::palette::{Entry, Typed};
 use crate::workspace::Workspace;
@@ -479,21 +479,8 @@ impl Workspace {
             Choice::Start(op, rev) => self.start(op, rev, false, repo, window, cx),
             Choice::StashAndStart(op, rev) => self.start(op, rev, true, repo, window, cx),
             Choice::Edit(from) => self.edit_commits(Some(from), window, cx),
-            Choice::Stash(message) => {
-                let work = move |repo: &Repo| repo.stash(&message);
-                self.with_repo(repo, STASHING, window, cx, work, Self::did);
-            }
-            Choice::StashThen(message, next) => {
-                let work = move |repo: &Repo| repo.stash(&message);
-                self.with_repo(
-                    repo,
-                    STASHING,
-                    window,
-                    cx,
-                    work,
-                    move |this, _, repo, window, cx| this.git_choice(*next, repo, window, cx),
-                );
-            }
+            Choice::Stash(message) => self.stash(message, None, repo, window, cx),
+            Choice::StashThen(message, next) => self.stash(message, Some(*next), repo, window, cx),
             Choice::Stashed(stash) => {
                 let entries = vec![
                     entry(
@@ -608,6 +595,49 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// Stashes the changes as `message`, then does `next`, once asked whether to save the files
+    /// that have unsaved edits, when some have.
+    fn stash(
+        &mut self,
+        message: String,
+        next: Option<Choice>,
+        repo: Repo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = repo.root().to_path_buf();
+        let unsaved = crate::files::unsaved_files(&root, cx);
+        if unsaved.is_empty() {
+            return self.stash_now(message, next, repo, window, cx);
+        }
+        let (files, view) = (unsaved.into_iter().collect(), cx.weak_entity());
+        let then = move |saved: Result<bool, String>, window: &mut Window, cx: &mut App| {
+            let _ = view.update(cx, |this, cx| match saved {
+                Ok(_) => this.stash_now(message, next, repo, window, cx),
+                Err(error) => this.tell_failed(error, cx),
+            });
+        };
+        crate::guard::ask_to_save("Stash", (root, files), "", window, cx, then)
+    }
+
+    fn stash_now(
+        &mut self,
+        message: String,
+        next: Option<Choice>,
+        repo: Repo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let work = move |repo: &Repo| repo.stash(&message);
+        let done =
+            move |this: &mut Self, said, repo, window: &mut Window, cx: &mut Context<_>| match next
+            {
+                Some(next) => this.git_choice(next, repo, window, cx),
+                None => this.did(said, repo, window, cx),
+            };
+        self.with_repo(repo, STASHING, window, cx, work, done)
     }
 
     /// Starts `op` with `rev`, setting changes in its way aside when told to `stash`, and asking

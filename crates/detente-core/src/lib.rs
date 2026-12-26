@@ -64,6 +64,7 @@ pub mod shell_env;
 pub mod since;
 pub mod staging;
 pub mod stand_in;
+pub mod stash_out;
 pub mod terminal;
 pub mod test_here;
 pub mod threads;

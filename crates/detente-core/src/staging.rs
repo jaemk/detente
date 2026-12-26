@@ -798,7 +798,7 @@ pub fn staged_of(staged: &BTreeMap<PathBuf, Staged>, file: &ChangedPath) -> Stag
 }
 
 /// `paths` as git reads a list of them.
-fn ended_by_nul<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<u8> {
+pub(crate) fn ended_by_nul<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<u8> {
     let mut list = Vec::new();
     for path in paths {
         list.extend_from_slice(path.as_os_str().as_encoded_bytes());

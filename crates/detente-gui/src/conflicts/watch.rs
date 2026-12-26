@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 use detente_core::git::{self, Repo};
 use detente_core::operation::Operation;
 use detente_core::resolution::{Cursor, Session};
+use detente_core::stash_out::StashApplied;
 use gpui::{AppContext, Context, Task};
 
 use super::{ConflictView, Undo};
@@ -27,6 +28,8 @@ fn stamp(path: &Path) -> Stamp {
 pub(super) struct Reading {
     pub session: Result<Session, git::Error>,
     pub operation: Option<Operation>,
+    /// The stash whose changes are what conflicts.
+    pub stash: Option<StashApplied>,
     /// The names of the sides, and their commits.
     pub sides: (Option<String>, Option<String>),
     pub commits: (Option<String>, Option<String>),
@@ -41,6 +44,7 @@ impl Reading {
         Reading {
             session: Session::load(repo),
             operation: repo.operation(),
+            stash: repo.stash_applied(),
             sides: repo.side_names(),
             commits: repo.side_commits(),
             staged: written.iter().filter_map(staged).collect(),
@@ -110,6 +114,7 @@ impl ConflictView {
         let Reading {
             session,
             operation,
+            stash,
             sides,
             commits,
             staged,
@@ -123,6 +128,7 @@ impl ConflictView {
         };
         // A branch made or moved at a side's commit only names it anew.
         self.sides = sides;
+        self.stash = stash;
         if operation != self.operation || commits != self.commits {
             let was = self.operation;
             self.operation = operation;

@@ -153,6 +153,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Checking out a pull request asks to stash the changes in the way first, as Switch Branch does.
+- A stash that conflicts where it is applied can be taken out again: Take the stash back out, over the
+  conflicts, puts the files back as they were before it and keeps the stash.
+- Commit and Stash Changes ask whether to save first when a file they take has unsaved edits.
 - After amending or rebasing commits that are pushed, the arrows beside the branch are one that pushes with
   force, once asked. They offered to pull the old commits back in. Amend says when the commit is pushed.
 - What a hook or git says at length (a commit, push, or rebase refused) scrolls in the room of a few lines

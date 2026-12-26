@@ -8,6 +8,7 @@ use detente_core::diff::Diff;
 use detente_core::git::{self, Keep, Repo};
 use detente_core::operation::{Operation, STASH_CONFLICTS};
 use detente_core::resolution::{Choice, Cursor, FileResolution, Region, Session, State};
+use detente_core::stash_out::StashApplied;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::highlighter::{HighlightTheme, SyntaxHighlighter};
@@ -28,6 +29,7 @@ mod find;
 mod navigate;
 mod rows;
 mod stage;
+mod stash;
 mod watch;
 pub use agent::view_of;
 use cell::Cell;
@@ -43,7 +45,7 @@ use crate::{
     EditWholeResult, FindInConflicts, FindNext, FindPrevious, FindReferences, GoBack, GoForward,
     GoToDefinition, LineDown, LineUp, MagicWand, MarkResolved, NextAnyConflict, NextConflict,
     PageDown, PageUp, PeekDefinition, PreviousAnyConflict, PreviousConflict, Reopen, SkipOperation,
-    ToggleBase, UndoChoice,
+    TakeStashOut, ToggleBase, UndoChoice,
 };
 
 /// A way to end the step an operation stopped on (GITOPS-6).
@@ -52,6 +54,13 @@ pub enum Step {
     Continue,
     Skip,
     Abort,
+}
+
+/// What runs when asked for twice in a row, as resolutions are lost with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    Step(Step),
+    TakeStashOut,
 }
 
 /// What ours and theirs changed from the base in a region, as byte ranges in each side's text
@@ -192,12 +201,14 @@ pub struct ConflictView {
     undo: Vec<Undo>,
     /// The operation in progress in `repo`.
     pub operation: Option<Operation>,
+    /// The stash whose changes are what conflicts, when that is so.
+    stash: Option<StashApplied>,
     /// What ours and theirs are: a branch, or a commit's short id and subject.
     pub sides: (Option<String>, Option<String>),
     /// The commits they are.
     commits: (Option<String>, Option<String>),
-    /// Whether the next abort runs: the first one asks.
-    confirming: Option<Step>,
+    /// What runs when it is next asked for.
+    confirming: Option<Asked>,
     /// Whether closing the edited result editor was asked about once.
     confirm_cancel: bool,
     /// The file edited by hand that marking resolved again overwrites.
@@ -258,10 +269,12 @@ impl ConflictView {
         let cursor = session.next_open(None);
         let file = cursor.map_or(0, |c| c.file);
         let operation = repo.as_ref().and_then(Repo::operation);
+        let stash = repo.as_ref().and_then(Repo::stash_applied);
         let sides = repo.as_ref().map(Repo::side_names).unwrap_or_default();
         let commits = repo.as_ref().map(Repo::side_commits).unwrap_or_default();
         let mut view = ConflictView {
             operation,
+            stash,
             sides,
             commits,
             confirming: None,
@@ -900,7 +913,8 @@ impl ConflictView {
         )
     }
 
-    /// Drops a question asked and not answered: skipping, aborting, or writing the shown file.
+    /// Drops a question asked and not answered: skipping, aborting, taking a stash
+    /// out, or writing the shown file.
     pub fn not_yet(&mut self) {
         self.confirming = None;
         self.overwrite = None;
@@ -1014,8 +1028,8 @@ impl ConflictView {
                 return;
             }
             // Both drop the resolutions: they run when asked twice in a row.
-            Step::Skip | Step::Abort if self.confirming != Some(step) => {
-                self.confirming = Some(step);
+            Step::Skip | Step::Abort if self.confirming != Some(Asked::Step(step)) => {
+                self.confirming = Some(Asked::Step(step));
                 self.status = match step {
                     Step::Skip => "skip this commit? its resolutions are lost".into(),
                     _ => format!("abort the {op}? resolutions are lost"),
@@ -1173,18 +1187,9 @@ impl ConflictView {
         // On to another commit: what stopped it are that one's conflicts.
         let moved = self.commits.1 != reading.commits.1;
         let now = reading.operation;
-        self.operation = now;
-        self.sides = reading.sides;
-        self.commits = reading.commits;
-        let session = match reading.session {
-            Ok(session) => session,
-            Err(error) => {
-                self.status = error.to_string();
-                return;
-            }
+        let Some(conflicts) = self.take_in(reading) else {
+            return;
         };
-        let conflicts = !session.files.is_empty() || !session.other.is_empty();
-        self.replace(session);
         let ended = match step {
             Step::Abort => "aborted",
             _ => "finished",
@@ -1204,6 +1209,26 @@ impl ConflictView {
             }
             (Ok(()), None) => format!("{op} {ended}"),
         };
+    }
+
+    /// Shows what was read in place of what is shown, and returns whether files conflict. `None`
+    /// when they could not be read, which the status then says.
+    fn take_in(&mut self, reading: watch::Reading) -> Option<bool> {
+        self.operation = reading.operation;
+        self.stash = reading.stash;
+        self.sides = reading.sides;
+        self.commits = reading.commits;
+        match reading.session {
+            Ok(session) => {
+                let conflicts = !session.files.is_empty() || !session.other.is_empty();
+                self.replace(session);
+                Some(conflicts)
+            }
+            Err(error) => {
+                self.status = error.to_string();
+                None
+            }
+        }
     }
 
     /// Shows `session` in place of the one shown.
@@ -1427,6 +1452,23 @@ impl ConflictView {
                     cx,
                 )
             })
+            .when(self.stash.is_some(), |bar| {
+                let title = "Put these files back as they were before the stash, which is kept";
+                bar.child(div().flex_1())
+                    .child(crate::chrome::chip("stash applied", theme.info))
+                    .child(
+                        self.asking(
+                            button("take-stash-out", title, Box::new(TakeStashOut))
+                                .icon(IconName::Undo2)
+                                .label("Take the stash back out")
+                                .debug_selector(|| "take-stash-out".into()),
+                            self.confirming == Some(Asked::TakeStashOut),
+                            ("confirm-stash-out", "take the stash out"),
+                            Box::new(TakeStashOut),
+                            cx,
+                        ),
+                    )
+            })
             .when_some(self.operation, |bar, op| {
                 bar.child(div().flex_1())
                     .child(crate::chrome::chip(
@@ -1454,7 +1496,7 @@ impl ConflictView {
                                 button("skip", "Skip this commit", Box::new(SkipOperation))
                                     .icon(IconName::SkipForward)
                                     .label("Skip"),
-                                self.confirming == Some(Step::Skip),
+                                self.confirming == Some(Asked::Step(Step::Skip)),
                                 ("confirm-skip", "skip the commit"),
                                 Box::new(SkipOperation),
                                 cx,
@@ -1466,7 +1508,7 @@ impl ConflictView {
                             button("abort", "Abort the operation", Box::new(AbortOperation))
                                 .icon(IconName::Ban)
                                 .label("Abort"),
-                            self.confirming == Some(Step::Abort),
+                            self.confirming == Some(Asked::Step(Step::Abort)),
                             ("confirm-abort", "abort"),
                             Box::new(AbortOperation),
                             cx,
@@ -2188,6 +2230,10 @@ impl Render for ConflictView {
             .on_action(cx.listener(|this, _: &AbortOperation, window, cx| {
                 this.drop_message(window, cx);
                 this.step(Step::Abort, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &TakeStashOut, _, cx| {
+                this.take_stash_out(cx);
                 cx.notify();
             }))
             .children(self.message_panel(cx))

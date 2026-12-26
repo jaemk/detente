@@ -323,14 +323,19 @@ pub(crate) fn views(cx: &App) -> Vec<Entity<CodeView>> {
         .collect()
 }
 
-/// Saves the files of the work tree at `root` with unsaved edits, in every window, as
-/// [`CodeView::save_files`] does those of a view: what runs there reads the disk. Files deleted
-/// there stay so. Returns the first refusal, after trying them all.
-pub(crate) fn save_work_tree(root: &Path, window: &mut Window, cx: &mut App) -> Result<(), String> {
+/// Saves the files of the work tree at `root` with unsaved edits, or `only` some of them, in every
+/// window, as [`CodeView::save_files`] does those of a view: what runs there reads the disk. Files
+/// deleted there stay so. Returns the first refusal, after trying them all.
+pub(crate) fn save_work_tree(
+    root: &Path,
+    only: Option<&[PathBuf]>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<(), String> {
     let mut saved = Ok(());
     for view in views(cx) {
         if view.read(cx).repo.root() == root {
-            let written = view.update(cx, |view, cx| view.save_files(false, window, cx));
+            let written = view.update(cx, |view, cx| view.save_files(false, only, window, cx));
             saved = saved.and(written.map(|_| ()));
         }
     }
@@ -2349,14 +2354,15 @@ impl CodeView {
     /// from, refusing those changed on disk, which only [`CodeView::save`] overwrites. A file
     /// written is no longer unsaved. Returns the first refusal, after trying them all.
     pub fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
-        self.save_files(true, window, cx).map(|_| ())
+        self.save_files(true, None, window, cx).map(|_| ())
     }
 
     /// [`CodeView::save_all`], with files deleted on disk that have no edits written again only when
-    /// `deleted`. Returns how many it wrote.
+    /// `deleted`, and `only` some of the files when given. Returns how many it wrote.
     pub(crate) fn save_files(
         &mut self,
         deleted: bool,
+        only: Option<&[PathBuf]>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<usize, String> {
@@ -2369,13 +2375,14 @@ impl CodeView {
             };
             refused.get_or_insert(format!("could not save {}: {why}", path.display()));
         };
-        if self.modified(cx) || (deleted && self.gone) {
+        let wanted = |path: &PathBuf| only.is_none_or(|only| only.contains(path));
+        if wanted(&self.location.path) && (self.modified(cx) || (deleted && self.gone)) {
             match self.save_shown(None, window, cx) {
                 Ok(_) => written += 1,
                 Err(error) => refuse(&self.shown.borrow(), error),
             }
         }
-        for path in self.left_unsaved() {
+        for path in self.left_unsaved().into_iter().filter(wanted) {
             let Some((saved, edited)) = self.unsaved.get(&path) else {
                 continue;
             };

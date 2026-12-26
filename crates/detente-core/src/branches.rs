@@ -421,11 +421,10 @@ impl Repo {
             let why = format!("its untracked {these} would be written over: move or delete {them}");
             return failed(&why);
         }
-        if let Err(error) = self.git(&["stash", "apply", "--quiet", oid]) {
-            return match self.has_unmerged() {
-                true => Ok(Applied::Conflicts),
-                false => failed(&plain(error)),
-            };
+        match self.apply_keeping(&[], oid) {
+            Ok(false) => {}
+            Ok(true) => return Ok(Applied::Conflicts),
+            Err(error) => return failed(&plain(error)),
         }
         if drop {
             self.drop_stash(oid)?;
@@ -439,15 +438,14 @@ impl Repo {
     /// Makes the changes of stash `oid` again where they were made, those staged staged, and
     /// drops it. Where only that conflicts, they come back as [`Self::apply_stash`] has them.
     pub(crate) fn put_back(&self, oid: &str) -> Result<Applied, String> {
-        let there = self.there_again(oid)?;
-        let staged = ["stash", "apply", "--quiet", "--index", oid];
-        if there.is_empty() && self.git(&staged).is_ok() {
-            return self.drop_stash(oid).map(Applied::Done);
+        if self.there_again(oid)?.is_empty() {
+            match self.apply_keeping(&["--index"], oid) {
+                Ok(false) => return self.drop_stash(oid).map(Applied::Done),
+                Ok(true) => return Ok(Applied::Conflicts),
+                Err(_) => {}
+            }
         }
-        match self.has_unmerged() {
-            true => Ok(Applied::Conflicts),
-            false => self.apply_stash(oid, true),
-        }
+        self.apply_stash(oid, true)
     }
 
     /// The untracked files stash `oid` has that are in the work tree again.
@@ -708,6 +706,66 @@ mod tests {
         let refused = "could not apply the stash: there are conflicts to resolve first";
         assert_eq!(repo.apply_stash(&all[1].oid, true), Err(refused.into()));
         assert_eq!(repo.stashes().unwrap().len(), 2, "both are kept");
+    }
+
+    #[test]
+    fn a_stash_that_conflicts_is_taken_out_again() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        let write = |name: &str, text: &str| {
+            let at = d.join(name);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, text).unwrap()
+        };
+        let lines = "1\n2\n3\n4\n5\n6\n7\n8\n";
+        for name in ["b", "gone", "mine", "other"] {
+            write(name, lines);
+        }
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "files"]);
+        write("a", "stashed\n");
+        write("b", &lines.replace('1', "one"));
+        git(d, &["rm", "-q", "gone"]);
+        write("added", "added\n");
+        git(d, &["add", "added"]);
+        for name in ["new", "in/a/dir", "in/kept"] {
+            write(name, "new\n");
+        }
+        repo.stash("").unwrap();
+        let oid = repo.stashes().unwrap().remove(0).oid;
+        write("a", "committed\n");
+        git(d, &["commit", "-qam", "committed"]);
+        // Changes of its own that the stash goes along with, one in a file it changes too.
+        write("b", &lines.replace('8', "eight"));
+        git(d, &["add", "b"]);
+        write("mine", "mine\n");
+        let status = || git(d, &["status", "--porcelain", "--untracked-files=all"]);
+        let before = (status(), git(d, &["diff", "HEAD"]));
+        assert_eq!(repo.stash_applied(), None);
+        assert_eq!(repo.apply_stash(&oid, true), Ok(Applied::Conflicts));
+        let b = std::fs::read_to_string(d.join("b")).unwrap();
+        assert!(b.starts_with("one") && b.ends_with("eight\n"));
+
+        let applied = repo.stash_applied().unwrap();
+        assert_eq!(applied.oid, oid);
+        // One changed since is kept.
+        write("in/kept", "changed\n");
+        write("other", "changed\n");
+        let said = "took the stash out again: it is still in Git > Stashes...";
+        assert_eq!(repo.take_stash_out(&applied), Ok(said.into()));
+        assert_eq!(status(), format!("{}\n M other\n?? in/kept", before.0));
+        git(d, &["checkout", "-q", "other"]);
+        assert_eq!(git(d, &["diff", "HEAD"]), before.1);
+        assert!(!d.join("in/a").exists() && d.join("gone").exists());
+        assert_eq!(repo.stashes().unwrap().len(), 1);
+
+        // Not once something was committed, or the stash is dropped.
+        assert!(repo.take_stash_out(&applied).is_err());
+        std::fs::remove_file(d.join("in/kept")).unwrap();
+        assert_eq!(repo.apply_stash(&oid, true), Ok(Applied::Conflicts));
+        assert!(repo.stash_applied().is_some());
+        repo.drop_stash(&oid).unwrap();
+        assert_eq!(repo.stash_applied(), None);
     }
 
     #[test]

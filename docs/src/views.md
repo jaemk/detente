@@ -99,7 +99,7 @@ A diff of the work tree from `HEAD` (Review > Show Changes, or `detente diff`) s
 - The box beside a file stages it, or takes it out of the index; the one over the list does all of them. A dashed box is a file staged in part. `alt-shift-i` is the shown file's.
 - `alt-i` stages the selected lines, or the change the cursor is in, and unstages them when they are. A staged line has a tick beside its number.
 - `alt-backspace` puts the selected lines, or the change the cursor is in, back as the last commit has them, and Git > Discard File... the whole file, once you confirm (`enter`, or `escape` for no). `alt-shift-backspace` puts back the last discard, then the one before it; each is also kept as a patch in `.git/detente/discarded/` for 30 days.
-- `alt-m` goes to the commit message under the list, `secondary-enter` in it commits, and `escape` goes back to the diff. Amend replaces the last commit, starting from its message. Hooks and signing run as git is configured, and what a hook says when it refuses shows over the message. During a merge, cherry-pick, or revert the message starts as the one git prepared.
+- `alt-m` goes to the commit message under the list, `secondary-enter` in it commits, and `escape` goes back to the diff. Amend replaces the last commit, starting from its message. Hooks and signing run as git is configured, and what a hook says when it refuses shows over the message. A file of the commit with unsaved edits is asked about first. During a merge, cherry-pick, or revert the message starts as the one git prepared.
 
 What is staged elsewhere (a terminal, an agent) shows within 2 seconds.
 
@@ -113,7 +113,7 @@ A pull merges or rebases as git is configured (`pull.rebase`), and opens the [co
 
 `secondary-alt-s`, or a click on the branch in the file tree's header, lists the branches to switch to, by last commit. Typing a name no branch has offers to make it. Changes in the work tree come along; when some would be overwritten, detente asks to stash them first. The Git menu also makes, renames, and deletes branches. Deleting one with commits no other branch has asks first. A branch that is checked out in another folder (a `git worktree`, as a pull request's In a new folder makes) is listed with that folder: switching to it opens a window there, and deleting it removes the folder too, once asked.
 
-Git > Stash Changes... sets the work tree's changes aside, untracked files too. Git > Stashes... lists what was stashed: choose one to see what it changes, apply it, or drop it.
+Git > Stash Changes... sets the work tree's changes aside, untracked files too. Git > Stashes... lists what was stashed: choose one to see what it changes, apply it, or drop it. When one conflicts, Take the stash back out over the conflicts undoes that and keeps the stash.
 
 ### Commit graph
 

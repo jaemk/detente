@@ -11,7 +11,7 @@ use detente_core::git::Keep;
 use detente_core::resolution::{Choice, Cursor, Region, State};
 use gpui::{App, Context, Entity, Global, Task, WeakEntity};
 
-use super::{ConflictView, ResultEdit, Step};
+use super::{Asked, ConflictView, ResultEdit, Step};
 
 /// The conflict views made, to find a repository's.
 #[derive(Default)]
@@ -262,7 +262,7 @@ impl ConflictView {
             OperationStep::Abort => Step::Abort,
         };
         // Asked for, so not asked again.
-        self.confirming = Some(step);
+        self.confirming = Some(Asked::Step(step));
         self.step(step, cx);
         cx.notify();
         if !self.busy {

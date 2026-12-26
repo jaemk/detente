@@ -159,6 +159,8 @@ actions!(
         SkipOperation,
         /// Abort the operation in progress; the first press asks.
         AbortOperation,
+        /// Take the stash whose changes conflict out of the files again; the first press asks.
+        TakeStashOut,
         /// Go back to the previous location (NAVIGA-3).
         GoBack,
         /// Go forward to the location gone back from (NAVIGA-3).
@@ -1782,6 +1784,7 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Continue", ContinueOperation),
                 MenuItem::action("Skip", SkipOperation),
                 MenuItem::action("Abort", AbortOperation),
+                MenuItem::action("Take the Stash Back Out", TakeStashOut),
             ],
         ),
         menu(
