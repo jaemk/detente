@@ -21,6 +21,7 @@ follow_agent = true  # false: the agent's moves wait while you are using the win
 vim = false          # true: code views are modal, with vim's keys
 relative_line_numbers = false  # true: lines are numbered from the cursor's
 wrap_lines = true    # false: long lines of code scroll sideways
+close_brackets = true  # false: typing ( [ { or a quote adds no closing one
 tab_width = 4        # columns between the tab stops of code, 1 to 16
 editor = ""          # Open in Your Editor, e.g. "code"; "": $VISUAL or $EDITOR; see "Your editor"
 restore_tabs = true  # false: a repository opens on its changes, not the tabs it had

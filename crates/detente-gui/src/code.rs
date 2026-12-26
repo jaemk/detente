@@ -672,6 +672,9 @@ pub struct CodeView {
     problem_tally: (usize, usize),
     /// What is in view, kept there when the lines wrap anew, and where the view goes.
     kept: place::Kept,
+    /// Whether the editor adds the closing bracket or quote to an opening one, as it does until
+    /// told otherwise.
+    closes_brackets: bool,
     /// Whether the shown file's lines are soft wrapped: by the `wrap_lines` setting and its size
     /// ([`wraps`]), or as
     /// `ToggleWrap` last set it.
@@ -978,6 +981,7 @@ impl CodeView {
             problem_tally: (0, 0),
             kept: Default::default(),
             // The editor's default.
+            closes_brackets: true,
             wrapped: true,
             tabs: TabSize::default(),
             scratch: scratch.is_some(),
@@ -3507,6 +3511,11 @@ impl Render for CodeView {
             self.tabs.tab_size = tab_width;
             let tabs = self.tabs;
             (self.editor).update(cx, |editor, cx| editor.set_tab_size(tabs, cx));
+        }
+        let closes = crate::settings::settings(cx).close_brackets;
+        if self.closes_brackets != closes {
+            self.closes_brackets = closes;
+            (self.editor).update(cx, |editor, cx| editor.set_auto_close(closes, window, cx));
         }
         let theme = cx.theme();
         let (bg, fg, border, muted, info) = (

@@ -181,6 +181,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   new pane as well as in its own (Split File Right and Down), and show what was shown before (Show Previous).
 - Conflicts > Show Conflicts shows the conflicts of the repository, also once their tab was closed. Reopen Closed Tab
   opens it again too.
+- Setting `close_brackets` (`true`): whether typing an opening bracket or a quote adds the closing one.
 - `escape` dismisses what the bar at the window's foot says when nothing else takes it.
 - `shift-f10` opens the menu of the commit chosen in the commit graph.
 - In vim mode diffs take counts (`12j`, `3]c`), `V` to select rows, `w b 0 ^ $`, `{ }`, `* #`, `ctrl-e ctrl-y`,
@@ -395,6 +396,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The question before unsaved edits are lost names the files.
 - A failure stays in the notice only until other git work begins.
 - Closing a pane gives the keys to the one that had them before, not to the one beside it.
+- A closing bracket typed on a line of its own goes where the line that opens it starts.
 - Searching everywhere from a diff opens the file on its new side, and `escape` goes back to the diff.
 - Vim's registers, macros, last change, last search, and uppercase marks are the same in every file and window.
 - Vim's `:sp` and `:vs` without a file, and `ctrl-w` with `s` or `v`, show the file in both panes. They moved its tab.

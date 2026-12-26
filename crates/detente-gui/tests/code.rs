@@ -4068,11 +4068,11 @@ fn vim_deletes_and_changes_selections(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("j shift-v j c");
     view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("INSERT")));
-    cx.simulate_input("}");
+    cx.simulate_input("x");
     cx.simulate_keystrokes("escape");
     assert_eq!(
         text(&view, cx),
-        "fn () {\n    }\n",
+        "fn () {\n    x\n",
         "the first line's indentation stays"
     );
 

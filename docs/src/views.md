@@ -167,7 +167,7 @@ Files of the work tree can be edited. Other revisions are read-only.
 
 Rename, code actions, and formatting come from the [language server](#language-servers). Rename changes the shown file and writes the others. Undoing it in the shown file takes it back in all of them. It is refused while one of them has unsaved edits in another tab or window. Code actions that run a command in the server are not listed. Formatting is one edit, and is not saved.
 
-Tab and `enter` indent as the file does, with tabs or by its number of spaces.
+Tab and `enter` indent as the file does, with tabs or by its number of spaces. Typing `(`, `[`, `{`, or a quote adds the closing one, unless `close_brackets` is `false` in the [settings](settings.md); a closing bracket typed on a line of its own moves to the indentation of the line that opens it.
 
 With nothing selected, cut and copy take the cursor's whole line, and pasting puts it above the cursor's line. Dragging with alt and shift held selects a block of columns, with a cursor on each line. Typing, pasting, and the keys for lines work at every cursor; with as many lines copied as there are cursors, each gets one.
 

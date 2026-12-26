@@ -601,6 +601,38 @@ fn a_search_from_a_diff_is_of_its_new_side_and_goes_back(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_closing_bracket_on_its_own_line_goes_where_it_belongs(cx: &mut TestAppContext) {
+    let mut s = shown(cx, "");
+    s.keys("secondary-a");
+    // The closing ones that came with the opening ones are gone behind.
+    for typed in ["fn a() {", "if b {", "c;"] {
+        s.enter(typed);
+    }
+    s.vcx.simulate_input("}");
+    s.keys("enter");
+    s.vcx.simulate_input("}");
+    let nested = "fn a() {\n    if b {\n        c;\n    }\n}";
+    assert_eq!(s.text(), nested);
+    s.vcx.simulate_input("x");
+    assert_eq!(s.text(), format!("{nested}x"));
+}
+
+#[gpui::test]
+fn closing_brackets_are_added_only_with_the_setting(cx: &mut TestAppContext) {
+    let mut s = shown(cx, "close_brackets = false\nvim = true");
+    s.keys("d d i");
+    for typed in ["fn a() {", "c;"] {
+        s.enter(typed);
+    }
+    assert_eq!(s.text(), "fn a() {\n    c;\n    three\n");
+    s.keys("enter up");
+    s.vcx.simulate_input("}");
+    assert_eq!(s.text(), "fn a() {\n    c;\n}\n    three\n");
+    s.vcx.simulate_input("(\"");
+    assert_eq!(s.text(), "fn a() {\n    c;\n}(\"\n    three\n");
+}
+
+#[gpui::test]
 fn the_commit_graph_is_walked_and_searched(cx: &mut TestAppContext) {
     let mut s = shown(cx, VIM);
     for n in 0..4 {

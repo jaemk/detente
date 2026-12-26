@@ -230,6 +230,14 @@ impl SettingsView {
                 "Long lines of code go on below instead of scrolling sideways.",
                 cx,
             ),
+            flag(
+                settings,
+                Flag::CloseBrackets,
+                "settings-close",
+                "Close brackets",
+                "Typing ( [ { or a quote adds the closing one.",
+                cx,
+            ),
             tab_width(settings, cx),
             self.text(
                 Text::Editor,

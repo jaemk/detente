@@ -224,6 +224,10 @@ most of its lines; its language's usual one when nothing is indented). Tab stops
 columns apart (4) in files, diffs, conflicts, and search results; what is drawn as text shows a tab
 as the spaces to the next stop (`detente_gui::tab_stops`).
 
+Typing an opening bracket or a quote adds the closing one, unless `close_brackets` is off. A closing bracket typed
+first on its line, on or off, takes the indentation of the line that opens it, and the closing one that was added for
+that further down goes (`detente_core::brackets::typed`, `crates/detente-gui/tests/vim.rs`).
+
 ## WORKSP-4 Highlights and annotations
 
 A view shows highlights (line or character ranges with a style: focus, info, warning, error,
@@ -858,6 +862,7 @@ notify = { agent = true, checks = true, reviews = true }  # desktop notification
 vim = false       # true: code views are modal, with vim's keys
 relative_line_numbers = false  # true: lines are numbered from the cursor's (WORKSP-3)
 wrap_lines = true # false: code views scroll long lines sideways (WORKSP-3)
+close_brackets = true # false: typing an opening bracket or a quote adds no closing one (WORKSP-3)
 tab_width = 4     # columns between the tab stops of code, 1 to 16 (WORKSP-3)
 restore_tabs = true  # false: opening a repository does not bring back its tabs (WORKSP-1)
 display = "auto"  # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on

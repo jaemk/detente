@@ -15,6 +15,7 @@
 
 pub mod avatars;
 pub mod bookmarks;
+pub mod brackets;
 pub mod branches;
 pub mod clones;
 pub mod command;
