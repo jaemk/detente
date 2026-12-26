@@ -263,7 +263,15 @@ impl Workspace {
         note: Option<String>,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
-        let highlight = self.mark(view, lines, Style::Info, Owner::User, note.clone(), cx)?;
+        let highlight = self.mark(
+            view,
+            None,
+            lines,
+            Style::Info,
+            Owner::User,
+            note.clone(),
+            cx,
+        )?;
         let Some((root, rev)) = self.bookmarked_in(view, cx) else {
             return Ok(highlight);
         };

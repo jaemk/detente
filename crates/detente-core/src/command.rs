@@ -51,6 +51,29 @@ impl Lines {
         Some(first.start..last.end)
     }
 
+    /// Refuses these lines unless they are all in `text`, the content of `of`.
+    pub fn check(&self, text: &str, of: &str) -> Result<(), String> {
+        let count = text.lines().count().max(1);
+        if 1 <= self.start && self.start <= self.end && self.end <= count {
+            return Ok(());
+        }
+        let are = match self.start == self.end {
+            true => format!("line {self} is"),
+            false => format!("lines {self} are"),
+        };
+        let has = match count {
+            1 => "1 line".into(),
+            _ => format!("{count} lines"),
+        };
+        Err(format!("{are} not in {of}, which has {has}"))
+    }
+
+    /// [`Self::check`] of the first of these lines: the last may be past the end.
+    pub fn check_start(&self, text: &str, of: &str) -> Result<(), String> {
+        let end = self.end.min(self.start);
+        Lines { end, ..*self }.check(text, of)
+    }
+
     /// The lines the byte range `range` of `text` spans. A non-empty range ending just after a
     /// line break ends on the line before.
     pub fn spanning(text: &str, range: Range<usize>) -> Lines {
@@ -906,6 +929,9 @@ pub enum Command {
         title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<String>,
+        /// The lines of its file it is about now.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lines: Option<Lines>,
     },
     /// Reads the window's findings and their triage.
     ListFindings,
@@ -913,9 +939,11 @@ pub enum Command {
     /// with those left.
     RemoveFindings { ids: Vec<u64> },
     /// Highlights `lines` of the file view `view` shows; in a diff view, of the new version of
-    /// the file it shows.
+    /// changed file `path`, else of the one it shows.
     Highlight {
         view: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<PathBuf>,
         lines: Lines,
         /// Only these characters of the lines, in a code view.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -923,10 +951,12 @@ pub enum Command {
         #[serde(default)]
         style: Style,
     },
-    /// Highlights `lines` of the file view `view` shows with a Markdown note; `info` style
+    /// Highlights `lines` as [`Command::Highlight`] does, with a Markdown note; `info` style
     /// unless given. `clear` removes it as a highlight.
     Annotate {
         view: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<PathBuf>,
         lines: Lines,
         note: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1055,9 +1085,11 @@ pub enum Outcome {
     Drafted {
         window: u64,
     },
-    /// The highlight added, unique within its window.
+    /// The highlight added, unique within its window, and in a diff view the file it is on.
     Highlighted {
         highlight: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<PathBuf>,
     },
     /// How many highlights were removed.
     Cleared {

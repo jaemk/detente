@@ -109,7 +109,11 @@ fn tours_walk_through_files_and_diffs(cx: &mut TestAppContext) {
                 steps: vec![step(d, "a.rs", None, false), step(d, "b.rs", None, true)]
             }
         ),
-        Err("step 1: b.rs did not change".into())
+        Err(
+            "step 1: b.rs did not change from HEAD to the work tree: give base to compare from \
+             another revision, e.g. for a branch's changes"
+                .into()
+        )
     );
 
     let steps = vec![
@@ -297,9 +301,12 @@ fn diff_step_highlights_show_while_the_step_does(cx: &mut TestAppContext) {
                 .collect::<Vec<_>>()
         })
     };
+    // The step's own line is marked as well.
+    let at = ("a.rs".into(), lines(1, 1), Style::Focus, None);
     assert_eq!(
         marks(vcx),
         [
+            at.clone(),
             (
                 "a.rs".into(),
                 lines(2, 3),
@@ -326,13 +333,17 @@ fn diff_step_highlights_show_while_the_step_does(cx: &mut TestAppContext) {
             Row::Removed { .. } => None,
         })
         .collect();
-    assert_eq!(filled, [2, 3, 4]);
+    assert_eq!(filled, [1, 2, 3, 4]);
     vcx.simulate_keystrokes("f9");
-    assert_eq!(marks(vcx), [], "leaving the step clears its highlights");
+    assert_eq!(
+        marks(vcx),
+        std::slice::from_ref(&at),
+        "leaving the step clears its highlights"
+    );
     vcx.simulate_keystrokes("shift-f9");
-    assert_eq!(marks(vcx).len(), 2, "going back shows them again");
+    assert_eq!(marks(vcx).len(), 3, "going back shows them again");
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.cancel_tour(1, cx)).unwrap());
-    assert_eq!(marks(vcx), [], "ending the tour clears them");
+    assert_eq!(marks(vcx), [at], "ending the tour clears them");
 }
 
 #[gpui::test]
@@ -491,6 +502,38 @@ fn tours_and_questions_wait_while_the_user_is_busy_and_not_following(cx: &mut Te
 
     vcx.dispatch_action(detente_gui::GoToAgent);
     assert_eq!(at(vcx), (Some(2), None));
+}
+
+#[gpui::test]
+fn stepping_a_tour_keeps_the_keys_in_its_comment_box(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let steps = vec![
+        step(d, "b.rs", Some(Lines { start: 1, end: 1 }), false),
+        step(d, "a.rs", Some(Lines { start: 1, end: 3 }), true),
+    ];
+    run(cx, Command::Tour { steps }).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let comment = vcx.update(|_, cx| ws.read(cx).tours[0].comment.clone());
+    vcx.update(|window, cx| window.focus(&comment.focus_handle(cx), cx));
+    vcx.simulate_input("fine");
+    vcx.simulate_keystrokes("f9");
+    vcx.run_until_parked();
+    vcx.simulate_input("why?");
+    let (_, at, reactions) = state(vcx, 1);
+    let comments: Vec<_> = reactions.iter().map(|r| r.comment.as_deref()).collect();
+    assert_eq!((at, comments), (1, vec![Some("fine"), Some("why?")]));
+    // All the step's lines are marked in the diff, not its first alone.
+    let marked = vcx.update(|_, cx| {
+        let diff = ws.read(cx).active_view().unwrap().diff().unwrap();
+        let marks = diff.read(cx).marks.iter();
+        marks.map(|mark| mark.lines).collect::<Vec<_>>()
+    });
+    assert_eq!(marked, [Lines { start: 1, end: 3 }]);
 }
 
 #[gpui::test]

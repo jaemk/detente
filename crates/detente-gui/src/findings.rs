@@ -19,6 +19,10 @@ use crate::chrome::PathText;
 use crate::diff::DiffView;
 use crate::workspace::{View, Workspace};
 
+mod lines;
+
+pub(crate) use lines::Followed;
+
 /// A finding in a window and the user's triage of it.
 pub struct Found {
     /// Unique within the window.
@@ -567,6 +571,7 @@ impl Workspace {
             });
             added.push(id);
         }
+        self.watch_findings(cx);
         cx.notify();
         let states = self.finding_states(cx);
         Ok(states
@@ -634,9 +639,15 @@ impl Workspace {
         severity: Option<Severity>,
         title: Option<String>,
         body: Option<String>,
+        lines: Option<Lines>,
         cx: &mut Context<Self>,
     ) -> Result<FindingState, String> {
+        if let Some(lines) = lines {
+            let place = self.found(id)?.finding.place.clone();
+            self.check_moved(&place, lines)?;
+        }
         let found = self.found(id)?;
+        found.finding.place.lines = lines.or(found.finding.place.lines);
         if let Some(severity) = severity {
             found.finding.severity = severity;
         }
@@ -646,6 +657,7 @@ impl Workspace {
         if let Some(body) = body {
             found.finding.body = body;
         }
+        self.watch_findings(cx);
         cx.notify();
         self.finding_states(cx)
             .into_iter()

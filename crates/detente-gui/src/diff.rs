@@ -555,6 +555,8 @@ pub struct DiffView {
     glance: glance::Glance,
     /// Lines highlighted while a tour step shows them (AGENT-5).
     pub marks: Vec<Mark>,
+    /// The text of the new version the lines of each of them are of, by its id.
+    marked_in: HashMap<u64, Arc<str>>,
     /// The bookmarks shown.
     pub(crate) bookmarks: crate::bookmarks::Shown,
     /// The rows the new comment box is on; empty for a comment on the whole file.
@@ -1070,6 +1072,7 @@ impl DiffView {
             press: None,
             dragged: false,
             marks: Vec::new(),
+            marked_in: HashMap::new(),
             bookmarks: Default::default(),
             drafting: None,
             draft_on: String::new(),
@@ -1451,6 +1454,9 @@ impl DiffView {
 
     /// Adds highlight `mark`.
     pub fn add_mark(&mut self, mark: Mark, cx: &mut Context<Self>) {
+        if let Some(text) = self.new_text(&mark.path) {
+            self.marked_in.insert(mark.id, text);
+        }
         self.marks.push(mark);
         self.lay_out();
         cx.notify();
@@ -1460,6 +1466,7 @@ impl DiffView {
     pub fn remove_marks(&mut self, gone: impl Fn(&Mark) -> bool, cx: &mut Context<Self>) -> usize {
         let before = self.marks.len();
         self.marks.retain(|m| !gone(m));
+        (self.marked_in).retain(|id, _| self.marks.iter().any(|m| m.id == *id));
         self.lay_out();
         cx.notify();
         before - self.marks.len()
@@ -1836,6 +1843,7 @@ impl DiffView {
             let was = std::mem::take(&mut self.diff);
             self.take_prepared(prepared, error, folded);
             self.bookmarks.replaced();
+            self.follow_marks();
             self.find_matches(cx);
             if here && !self.diff.rows.is_empty() {
                 self.stay(&was, top, cx);
@@ -2075,21 +2083,6 @@ impl DiffView {
         self.lay_out();
         cx.notify();
         true
-    }
-
-    /// Whether `lines` are all in the shown file's new version.
-    pub fn has_lines(&self, lines: Lines) -> bool {
-        let last = self
-            .diff
-            .rows
-            .iter()
-            .filter_map(|row| match row {
-                Row::Same { new, .. } | Row::Added { new } => Some(*new),
-                Row::Removed { .. } => None,
-            })
-            .max()
-            .unwrap_or(0);
-        1 <= lines.start && lines.start <= lines.end && lines.end <= last
     }
 
     /// The text of line `line` of the shown file's new version, when the diff shows it.

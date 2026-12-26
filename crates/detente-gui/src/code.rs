@@ -1704,6 +1704,12 @@ impl CodeView {
         self.decorate(cx);
     }
 
+    /// Refuses `lines` unless they start in the shown file.
+    pub fn check_lines(&self, lines: Lines, cx: &App) -> Result<(), String> {
+        let text = self.editor.read(cx).text().to_string();
+        lines.check_start(&text, &self.location.path.display().to_string())
+    }
+
     /// Moves the cursor to the start of `lines` of the shown file and scrolls to them,
     /// remembering where it was to go back to.
     pub fn scroll_to(
@@ -1712,13 +1718,7 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let text = self.editor.read(cx).text().to_string();
-        if lines.byte_range(&text).is_none() {
-            return Err(format!(
-                "lines {}-{} are not in the file",
-                lines.start, lines.end
-            ));
-        }
+        self.check_lines(lines, cx)?;
         let to = Location {
             path: self.location.path.clone(),
             line: lines.start - 1,
@@ -2199,6 +2199,18 @@ impl CodeView {
         }
     }
 
+    /// Moves the shown file's highlights to where the lines they were on in `was`, the text it
+    /// showed until now, are in the one that took its place.
+    fn follow_reload(&mut self, was: &ropey::Rope, cx: &App) {
+        let Some(shift) = place::line_shift(was, self.editor.read(cx).text()) else {
+            return;
+        };
+        let path = &self.location.path;
+        for highlight in self.highlights.iter_mut().filter(|h| h.path == *path) {
+            highlight.lines = shift.lines(highlight.lines);
+        }
+    }
+
     /// The repository shown.
     pub fn repo(&self) -> &Repo {
         &self.repo
@@ -2608,6 +2620,7 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         let at = self.editor.read(cx).cursor_position();
+        let was = self.editor.read(cx).text().clone();
         self.vim_settle(cx);
         self.saved = text.clone();
         self.stale = None;
@@ -2620,6 +2633,7 @@ impl CodeView {
         self.vim_reloaded(cx);
         self.lsp_synced = false;
         self.bookmarks.replaced();
+        self.follow_reload(&was, cx);
         self.decorate(cx);
         self.compare_head(std::time::Duration::ZERO, cx);
         self.read_symbols(std::time::Duration::ZERO, cx);

@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use similar::Algorithm;
 
+use crate::command::Lines;
 use crate::diff::shared;
 
 /// What an edit did to the lines of a text, all of them counted from 0.
@@ -78,6 +79,23 @@ impl LineShift {
     pub fn nearest(&self, line: usize) -> usize {
         self.line(line).unwrap_or_else(|instead| instead)
     }
+
+    /// Where `lines` went, those deleted left out: the line now in their place when all were.
+    pub fn lines(&self, lines: Lines) -> Lines {
+        let is = |line: usize| self.line(line - 1).ok().map(|line| line + 1);
+        let mut left = (lines.start.max(1)..=lines.end).filter_map(is);
+        let Some(start) = left.next() else {
+            let line = self.nearest(lines.start.max(1) - 1) + 1;
+            return Lines {
+                start: line,
+                end: line,
+            };
+        };
+        Lines {
+            start,
+            end: left.next_back().unwrap_or(start),
+        }
+    }
 }
 
 /// Whether each of the lines `old` was changed where it is, or not at all: there are as many in
@@ -118,6 +136,36 @@ mod tests {
         assert_eq!(went("", "a\nb\n"), "");
         // In two places at once, as a formatter or a checkout does.
         assert_eq!(went("a\nb\nc\nd\ne\n", "x\na\nb\nd\ne\n"), "1 2 -3 3 4");
+    }
+
+    #[test]
+    fn a_range_keeps_the_lines_left_of_it() {
+        let to = |before: &str, after: &str, start, end| {
+            let went = LineShift::between(before, after).lines(Lines { start, end });
+            went.to_string()
+        };
+        assert_eq!(to("a\nb\nc\n", "x\na\nb\nc\n", 2, 3), "3-4");
+        assert_eq!(
+            to("a\nb\nc\n", "a\nb\nx\nc\n", 2, 3),
+            "2-4",
+            "one put in it"
+        );
+        assert_eq!(
+            to("a\nb\nc\nd\n", "a\nc\nd\n", 2, 3),
+            "2",
+            "its first deleted"
+        );
+        assert_eq!(
+            to("a\nb\nc\nd\n", "a\nb\nd\n", 2, 3),
+            "2",
+            "its last deleted"
+        );
+        assert_eq!(
+            to("a\nb\nc\nd\n", "a\nd\n", 2, 3),
+            "2",
+            "the line in their place"
+        );
+        assert_eq!(to("a\nb\nc\n", "a\n", 2, 3), "1");
     }
 
     #[test]

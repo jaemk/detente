@@ -224,7 +224,10 @@ entry of the activity panel (WORKSP-10); showing one goes to its view and first 
 returns to where the view was). Going to a line in a code view
 keeps the lines after it in view (`crates/detente-gui/tests/workspace.rs`). The command
 `annotate` adds a highlight (`info` unless styled) with a Markdown note; `clear` removes them
-as highlights. A highlight in a code view follows edits to the text: drawing it again and
+as highlights. In a diff view both take a changed file's `path`, the one shown without it, and
+answer with the file marked; lines past its end are refused with how many it has. A highlight in a
+code view follows edits to the text, also those another program makes to the file, and one in a diff
+view its file read again: drawing it again and
 `list_highlights` use its lines (and columns) as edited. A code view draws each note below the
 last of its lines, with a bar in its style: the editor makes blank rows there (gpui-kit's spacer rows, `code::notes`) and the lines
 after it move down. Notes ending on one line share its rows; the rows follow the line through

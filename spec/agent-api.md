@@ -144,7 +144,8 @@ reviews (another author's or the user's own) and explanations of code paths.
 Built: the commands `tour`, `get_tour`, and `cancel_tour`, and the MCP tools `tour`,
 `await_tour`, and `cancel_tour`, which wait as in AGENT-4. A step is a file at a revision and
 line range (as for `open`), or with `diff` set, a file in a diff (as for `open_diff`, shown at
-the line in the new version); steps are checked before the tour starts. The window shows the
+the line in the new version, with the step's lines highlighted), which one with a `base` is; steps
+are checked before the tour starts, and one whose file does not have its lines is refused. The window shows the
 oldest open tour below any question: the step number, its place, its note, Agree and Dismiss
 toggles, a comment box, and Back and Next (Done on the last step); f9 and shift-f9 also move.
 A line under the heading has a part for each step, colored by what the user made of it, that shows
@@ -174,7 +175,9 @@ accepted findings become comments in the pending GitHub review (REVIEW-6), which
 submits.
 
 Built: the commands `add_findings`, `update_finding`, and `list_findings`, and the MCP tools of
-the same names (`add_findings` answers with the ids alone). A finding's place is as for a tour step (AGENT-5) and is checked when added;
+the same names (`add_findings` answers with the ids alone). A finding's place is as for a tour step (AGENT-5) and is checked when added.
+The lines of one in the work tree follow the edits made to its file (`findings::lines`, which looks
+at those files every second and when the agent asks), and `update_finding` can move them;
 severities are `high`, `medium` (the default), and `low`. The window lists findings by severity
 in the side column, each with a checkbox that chooses it to act on (accepts it; unticked, it
 is open again), and All and None above the list, which choose every finding but the dismissed

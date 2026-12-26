@@ -25,8 +25,8 @@ of the task in progress (else start one), then report briefly:
   `comment` notes into account, and leave the rest alone.
 - `review [BASE | #PULL]`: review what changed since the branch left BASE (default `main`), shown
   with `open_diff` and what `git merge-base BASE HEAD` prints as its `base`, or the pull request
-  with `open_pr`. Add what you find with `add_findings`, and tell the user to tick the ones to act
-  on.
+  with `open_pr`. Add what you find with `add_findings`, each with the same `base` (or `pull`), and
+  tell the user to tick the ones to act on.
 - `show PATH[:LINES]`: open it in the window.
 - `end`: end the session.
 
@@ -100,7 +100,8 @@ Keep the `view` id: later calls name it.
   an issue, a commit, a comparison, or a file. When a release or a deployment waits for approval,
   open its run: the user approves it there. Do not approve it yourself.
 - `highlight`: `{"view": 1, "start_line": 44, "end_line": 46, "style": "warning"}`. Styles:
-  focus, info, warning, error, added, removed.
+  focus, info, warning, error, added, removed. In a diff add the changed file as `path`, here and
+  for `annotate`: without it the lines are of the file in front, which the user may have changed.
 - `annotate`: `{"view": 1, "start_line": 44, "note": "This retries forever."}` (Markdown).
 - `clear`: `{"owner": "agent"}` removes your highlights and leaves the user's.
 - `layout`, `focus`, `scroll`, `close`, `raise` arrange the window.
@@ -183,8 +184,8 @@ The pending result repeats this in its `next` field.
   `pull`) or a `patch` that choosing the option shows. `multiple` allows several choices,
   `free_text` a written answer.
 - `tour`: `{"steps": [{"note": "Where the token is read.", "path": "src/auth.rs", "start_line":
-  10}]}` walks the user through places; with `"diff": true` a step shows the file's changes. The
-  result has the user's reaction to each step. The user can end a tour early: `step` is the one
+  10}]}` walks the user through places. With `"diff": true` a step shows the file's changes not
+  committed yet, and with `"base"` (a commit or branch) those since that. The result has the user's reaction to each step. The user can end a tour early: `step` is the one
   shown when it ended, and a step without a reaction may not have been seen.
 - `propose_patch`: `{"title": "Handle the empty list", "edits": [{"path": "src/list.rs", "old":
   "items[0]", "new": "items.first()"}]}` shows changes to files, those of one file made in turn.
@@ -199,8 +200,9 @@ The pending result repeats this in its `next` field.
 ## Findings and pull request reviews
 
 - `add_findings`: `{"findings": [{"severity": "high", "title": "...", "body": "...", "path":
-  "src/auth.rs", "start_line": 44}]}`. Severities: high, medium (when left out), low. It answers
-  with their ids.
+  "src/auth.rs", "start_line": 44, "base": "main"}]}`. Severities: high, medium (when left out),
+  low. With `base` as given to `open_diff` a finding shows in that diff, without it in the file. Its
+  lines follow the edits to the file. It answers with their ids.
 - `list_findings` reads the user's triage: `accepted` is a finding the user ticked to act on,
   `dismissed` one they marked not an issue, and `comment` their note to you about it.
   `sent` marks those the user asked you to fix. `tour_findings` walks the user through the other
