@@ -45,7 +45,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `pageup` | `PageUp` | Move a diff's cursor up a page, or scroll the conflicts. |
 | `home` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
 | `end` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
-| `f12` | `input::GoToDefinition` |  |
+| `f12` | `input::GoToDefinition` | Go to the definition of the name at the cursor. |
 | `shift-f12` | `FindReferences` | List the references to the identifier at the cursor. |
 | `alt-f12` | `PeekDefinition` | Show the definition of the identifier at the cursor below its line, without leaving the view. |
 | `secondary-f` | `FindInConflicts` | Find text in the shown file across the conflict view's columns. |
@@ -62,7 +62,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 
 | Keys | Action | Does |
 |------|--------|------|
-| `f12` | `input::GoToDefinition` |  |
+| `f12` | `input::GoToDefinition` | Go to the definition of the name at the cursor. |
 | `alt-cmd-left / ctrl-alt-left` | `GoBack` | Go back to the previous location. |
 | `alt-cmd-right / ctrl-alt-right` | `GoForward` | Go forward to the location gone back from. |
 | `secondary-[` | `GoBack` | Go back to the previous location. |
@@ -75,7 +75,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `f8` | `NextProblem` | Go to the next error or warning the language servers reported, across the work tree's files, or in a diff, on the shown file's rows. |
 | `shift-f8` | `PreviousProblem` | Go to the previous error or warning. |
 | `secondary-shift-m` | `Problems` | List the errors and warnings the work tree's language servers reported, by file. |
-| `secondary-k secondary-i` | `input::ShowHover` |  |
+| `secondary-k secondary-i` | `input::ShowHover` | Show the type and the documentation of the name at the cursor. |
 | `secondary-shift-f` | `FindEverywhere` | Search the files and lines of the repository as one types, listing the results in a picker. |
 | `secondary-shift-o` | `Outline` | List the shown file's declarations in a picker, filtered as one types. |
 | `secondary-t` | `GoToSymbol` | List the repository's declarations whose name holds what is typed, in a picker: the language servers' workspace symbols, else those found by name. |
@@ -94,7 +94,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-[` | `GoBack` | Go back to the previous location. |
 | `secondary-]` | `GoForward` | Go forward to the location gone back from. |
 | `secondary-shift-f` | `FindEverywhere` | Search the files and lines of the repository as one types, listing the results in a picker. |
-| `alt-cmd-f / ctrl-h` | `input::Replace` |  |
+| `alt-cmd-f / ctrl-h` | `input::Replace` | Find and replace in the shown file. |
 | `secondary-.` | `CodeActions` | List the edits the file's language server offers at the cursor or for the selection, such as quick fixes, in a picker; picking one makes it. |
 
 ## `Picker`
@@ -201,7 +201,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `f12` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision. |
 | `shift-f12` | `FindReferences` | List the references to the identifier at the cursor. |
 | `alt-f12` | `PeekDefinition` | Show the definition of the identifier at the cursor below its line, without leaving the view. |
-| `secondary-k secondary-i` | `input::ShowHover` |  |
+| `secondary-k secondary-i` | `input::ShowHover` | Show the type and the documentation of the name at the cursor. |
 | `ctrl-f12` | `GoToImplementation` | List where the identifier at the cursor is implemented. |
 | `left` | `CaretLeft` | Move a diff's caret a character left in the cursor's line. |
 | `right` | `CaretRight` | Move a diff's caret a character right in the cursor's line. |
@@ -230,14 +230,14 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-s` | `ToggleSplit` | Show a diff's old and new versions side by side, or unified again. |
 | `alt-a` | `ToggleAllFiles` | Show every file of a diff in one scroll, or one file at a time again. |
 | `alt-w` | `ToggleWhitespace` | Leave lines that differ only in whitespace out of a diff, or show them again. |
-| `alt-c` | `NewComment` | Open the box for a new comment on a pull request's selected lines. |
+| `alt-c` | `NewComment` | Open the box for a new comment on a diff's selected lines: a pull request's, else one for the agent. |
 | `space` | `NextChange` | Go to the next change: of a diff, across files, or in a work tree file, of its changes from HEAD. |
 | `shift-space` | `PreviousChange` | Go to the previous change. |
 | `t` | `FilterFiles` | Type in the box that filters a diff's changed files. |
 | `v` | `MarkViewedAndNext` | Mark the shown file of a pull request or work tree diff viewed and show the next one not viewed. |
 | `x` | `MarkChangeRead` | Mark the change at a diff's cursor, or those selected, read, and go to the file's next one that is not; after its last, mark the file viewed and show the next one not viewed. |
 | `m` | `FollowMove` | Go from code that a diff moves to where it was, or from there to where it is. |
-| `c` | `NewComment` | Open the box for a new comment on a pull request's selected lines. |
+| `c` | `NewComment` | Open the box for a new comment on a diff's selected lines: a pull request's, else one for the agent. |
 | `r` | `ReplyToThread` | Reply to the pull request thread at a diff's cursor. |
 | `shift-r` | `ResolveThread` | Resolve the pull request thread at a diff's cursor, or unresolve it. |
 | `e` | `ResolveThread` | Resolve the pull request thread at a diff's cursor, or unresolve it. |
@@ -415,8 +415,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `%` | `vim::MatchingBracket` | Move to the matching bracket (`%`). |
 | `ctrl-d` | `vim::HalfPageDown` | Scroll down half the lines in view, or the count, the cursor with them (`ctrl-d`). |
 | `ctrl-u` | `vim::HalfPageUp` | Scroll up half the lines in view, or the count, the cursor with them (`ctrl-u`). |
-| `g d` | `input::GoToDefinition` |  |
-| `shift-k` | `input::ShowHover` |  |
+| `g d` | `input::GoToDefinition` | Go to the definition of the name at the cursor. |
+| `shift-k` | `input::ShowHover` | Show the type and the documentation of the name at the cursor. |
 | `ctrl-o` | `GoBack` | Go back to the previous location. |
 | `ctrl-i` | `GoForward` | Go forward to the location gone back from. |
 | `/` | `vim::SearchForward` | Type a search for the text after the cursor (`/`). |
@@ -432,7 +432,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `g ,` | `vim::NewerChange` | Go to the place of a newer change, after `g;` (`g,`). |
 | `m` | `vim::SetMark` | Set the mark of the letter typed next at the cursor (`m`). |
 | `'` | `vim::GoToMarkLine` | Go to the line of the mark of the letter typed next (`'`). |
-| ``` | `vim::GoToMark` | Go to the mark of the letter typed next (`` ` ``). |
+| `` ` `` | `vim::GoToMark` | Go to the mark of the letter typed next (`` ` ``). |
 | `] d` | `NextProblem` | Go to the next error or warning the language servers reported, across the work tree's files, or in a diff, on the shown file's rows. |
 | `[ d` | `PreviousProblem` | Go to the previous error or warning. |
 | `] q` | `NextResult` | Go to the next of the places last listed, once the list is closed: definitions, references, implementations, or callers, or the lines Find Everywhere found. |
@@ -458,14 +458,14 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `x` | `vim::DeleteChar` | Delete the character at the cursor and the count's after it (`x`). |
 | `s` | `vim::ChangeChar` | Change the character at the cursor and the count's after it (`s`). |
 | `1` | `vim::Count1` | Start or extend the count of the next motion (`1` to `9`). |
-| `2` | `vim::Count2` |  |
-| `3` | `vim::Count3` |  |
-| `4` | `vim::Count4` |  |
-| `5` | `vim::Count5` |  |
-| `6` | `vim::Count6` |  |
-| `7` | `vim::Count7` |  |
-| `8` | `vim::Count8` |  |
-| `9` | `vim::Count9` |  |
+| `2` | `vim::Count2` | 2, in a count. |
+| `3` | `vim::Count3` | 3, in a count. |
+| `4` | `vim::Count4` | 4, in a count. |
+| `5` | `vim::Count5` | 5, in a count. |
+| `6` | `vim::Count6` | 6, in a count. |
+| `7` | `vim::Count7` | 7, in a count. |
+| `8` | `vim::Count8` | 8, in a count. |
+| `9` | `vim::Count9` | 9, in a count. |
 
 ## `VimNormal && !VimVisual && !VimOperator`
 
@@ -496,7 +496,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-f` | `vim::PageForward` | Scroll down a page, or the count's (`ctrl-f`). |
 | `ctrl-b` | `vim::PageBack` | Scroll up a page, or the count's (`ctrl-b`). |
 | `ctrl-[` | `vim::Normal` | Return to normal mode (`escape`). |
-| `ctrl-]` | `input::GoToDefinition` |  |
+| `ctrl-]` | `input::GoToDefinition` | Go to the definition of the name at the cursor. |
 | `ctrl-v` | `vim::VisualBlock` | Enter block visual mode, or leave it (`ctrl-v`). |
 | `ctrl-a` | `vim::Increment` | Add the count, or 1, to the number at or after the cursor in its line, or to the first number of each line selected (`ctrl-a`). |
 | `ctrl-x` | `vim::Decrement` | Take the count, or 1, from the number, as `ctrl-a` finds it (`ctrl-x`). |
@@ -576,9 +576,9 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-[` | `vim::Normal` | Return to normal mode (`escape`). |
 | `ctrl-o` | `vim::NormalOnce` | Run one normal mode command, then return to insert mode (`ctrl-o` in insert mode). |
 | `ctrl-r` | `vim::InsertRegister` | Type the text of the register named next (`ctrl-r` in insert mode). |
-| `ctrl-w` | `input::DeleteToPreviousWordStart` |  |
-| `ctrl-u` | `input::DeleteToBeginningOfLine` |  |
-| `ctrl-h` | `input::Backspace` |  |
+| `ctrl-w` | `input::DeleteToPreviousWordStart` | Delete the word before the cursor. |
+| `ctrl-u` | `input::DeleteToBeginningOfLine` | Delete the line before the cursor. |
+| `ctrl-h` | `input::Backspace` | Delete the character before the cursor. |
 
 ## `VimReplace > Input`
 
@@ -614,6 +614,13 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
 | `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
 
+## `VimPicker`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `j` | `SelectNext` | Highlight the next item of a picker or list. |
+| `k` | `SelectPrevious` | Highlight the previous item of a picker or list. |
+
 ## `VimList`
 
 | Keys | Action | Does |
@@ -647,7 +654,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
 | `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
 | `ctrl-i` | `GoForward` | Go forward to the location gone back from. |
-| `g d` | `input::GoToDefinition` |  |
+| `g d` | `input::GoToDefinition` | Go to the definition of the name at the cursor. |
 | `/` | `FindInConflicts` | Find text in the shown file across the conflict view's columns. |
 | `n` | `FindNext` | Go to the next match of a diff's find, wrapping. |
 
@@ -694,8 +701,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `a "` | `vim::AroundDoubleQuote` | The double-quoted string with its quotes (`a"`). |
 | `i '` | `vim::InnerSingleQuote` | Inside the single-quoted string (`i'`). |
 | `a '` | `vim::AroundSingleQuote` | The single-quoted string with its quotes (`a'`). |
-| `i `` | `vim::InnerBacktick` | Inside the backtick-quoted string (`` i` ``). |
-| `a `` | `vim::AroundBacktick` | The backtick-quoted string with its backticks (`` a` ``). |
+| `` i ` `` | `vim::InnerBacktick` | Inside the backtick-quoted string (`` i` ``). |
+| `` a ` `` | `vim::AroundBacktick` | The backtick-quoted string with its backticks (`` a` ``). |
 | `i (` | `vim::InnerParen` | Inside the parentheses around the cursor (`i(`, `i)`, `ib`). |
 | `i )` | `vim::InnerParen` | Inside the parentheses around the cursor (`i(`, `i)`, `ib`). |
 | `i b` | `vim::InnerParen` | Inside the parentheses around the cursor (`i(`, `i)`, `ib`). |
