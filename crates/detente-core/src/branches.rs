@@ -409,6 +409,20 @@ impl Repo {
         }))
     }
 
+    /// Makes the changes of stash `oid` again where they were made, those staged staged, and
+    /// drops it. Where only that conflicts, they come back as [`Self::apply_stash`] has them.
+    pub(crate) fn put_back(&self, oid: &str) -> Result<Applied, String> {
+        let there = self.there_again(oid)?;
+        let staged = ["stash", "apply", "--quiet", "--index", oid];
+        if there.is_empty() && self.git(&staged).is_ok() {
+            return self.drop_stash(oid).map(Applied::Done);
+        }
+        match self.has_unmerged() {
+            true => Ok(Applied::Conflicts),
+            false => self.apply_stash(oid, true),
+        }
+    }
+
     /// The untracked files stash `oid` has that are in the work tree again.
     fn there_again(&self, oid: &str) -> Result<Vec<String>, String> {
         let untracked = format!("{oid}^3");

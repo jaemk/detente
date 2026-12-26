@@ -44,6 +44,8 @@ pub enum Choice {
     Detach(String),
     /// Start this operation with this branch or commit (GITOPS-5).
     Start(Operation, String),
+    /// [`Choice::Start`] with the changes in its way set aside, and put back after it.
+    StashAndStart(Operation, String),
     /// List the commits from this one on, to rebase them as they are edited.
     Edit(String),
     /// Set the changes aside, as this message.
@@ -73,6 +75,18 @@ const STASHING: &str = "Stashing the changes...";
 /// What is said over the offer to stash the changes a switch would lose.
 pub(crate) const SWITCH_LOSES: &str =
     "Switching would overwrite some of them. Git > Stashes... brings them back.";
+
+/// What is asked when changes that are not committed keep git from `doing` something: whether to
+/// set them aside for it, which is `yes`.
+pub(crate) fn stash_first(doing: &str, yes: &'static str) -> (String, String, &'static str) {
+    (
+        format!("Stash your changes and {doing}?"),
+        "They are in its way. They are put back once it is done, and stay in Git > Stashes... when \
+         it stops for conflicts."
+            .into(),
+        yes,
+    )
+}
 
 fn about(branch: &Branch) -> String {
     let place = match &branch.folder {
@@ -469,17 +483,8 @@ impl Workspace {
                     |this, done, repo, window, cx| this.switched(done, choice, repo, window, cx),
                 );
             }
-            Choice::Start(op, rev) => {
-                let label = match op {
-                    Operation::Merge => "Merging...",
-                    Operation::Rebase => "Rebasing...",
-                    Operation::CherryPick => "Cherry-picking...",
-                    Operation::Revert => "Reverting...",
-                    Operation::Am => "Applying...",
-                };
-                let work = move |repo: &Repo| repo.start_operation(op, &rev);
-                self.with_repo(repo, label, window, cx, work, Self::started);
-            }
+            Choice::Start(op, rev) => self.start(op, rev, false, repo, window, cx),
+            Choice::StashAndStart(op, rev) => self.start(op, rev, true, repo, window, cx),
             Choice::Edit(from) => self.edit_commits(Some(from), window, cx),
             Choice::Stash(message) => {
                 let work = move |repo: &Repo| repo.stash(&message);
@@ -601,6 +606,46 @@ impl Workspace {
         .detach();
     }
 
+    /// Starts `op` with `rev`, setting changes in its way aside when told to `stash`, and asking
+    /// whether to otherwise.
+    fn start(
+        &mut self,
+        op: Operation,
+        rev: String,
+        stash: bool,
+        repo: Repo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (label, yes) = match op {
+            Operation::Merge => ("Merging...", "Stash and Merge"),
+            Operation::Rebase => ("Rebasing...", "Stash and Rebase"),
+            Operation::CherryPick => ("Cherry-picking...", "Stash and Cherry-Pick"),
+            Operation::Revert => ("Reverting...", "Stash and Revert"),
+            Operation::Am => ("Applying...", "Stash and Apply"),
+        };
+        let of = rev.clone();
+        let work = move |repo: &Repo| match stash {
+            true => repo.with_changes_aside(op.command(), |repo| repo.start_operation(op, &of)),
+            false => repo.start_operation(op, &of),
+        };
+        self.with_repo(
+            repo,
+            label,
+            window,
+            cx,
+            work,
+            move |this, done, repo, window, cx| {
+                if done != Started::WouldLose {
+                    return this.started(done, repo, window, cx);
+                }
+                let (title, detail, yes) = stash_first(op.command(), yes);
+                let again = (Choice::StashAndStart(op, rev), repo);
+                this.ask_choice(title, detail, yes, again, window, cx)
+            },
+        );
+    }
+
     /// Says what starting an operation or a pull came to, or shows the conflicts it stopped for,
     /// or left in the changes that were not committed.
     pub(crate) fn started(
@@ -620,6 +665,10 @@ impl Workspace {
                 self.read_marks_now(cx);
                 self.show_conflicts_of(repo, window, cx);
                 self.tell_failed(said, cx)
+            }
+            // Asked about where it was begun, or in its way again since.
+            Started::WouldLose => {
+                self.tell_failed("changes that are not committed are in the way", cx)
             }
         }
     }

@@ -46,6 +46,18 @@ impl Error {
             .any(|l| l.starts_with("Staged '") && l.ends_with("' using previous resolution."))
     }
 
+    /// Whether git did not begin for changes that are not committed: it would write over some, or
+    /// takes none along.
+    pub(crate) fn of_changes_in_the_way(&self) -> bool {
+        [
+            "would be overwritten",
+            "You have unstaged changes",
+            "index contains uncommitted changes",
+        ]
+        .iter()
+        .any(|why| self.message.contains(why))
+    }
+
     /// The error `git show REV:FILE` gave, naming `file` and `rev` plainly when one is missing.
     pub(crate) fn unread_at(self, rev: &str, file: impl fmt::Display) -> Error {
         let is = |what: &str| self.message.contains(what);

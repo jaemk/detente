@@ -16,6 +16,8 @@ use crate::workspace::Workspace;
 pub enum Sync {
     Fetch,
     Pull,
+    /// [`Sync::Pull`] with the changes in its way set aside, and put back after it.
+    StashAndPull,
     Push(Push),
 }
 
@@ -31,7 +33,7 @@ impl Sync {
     fn label(&self) -> &'static str {
         match self {
             Sync::Fetch => "Fetching...",
-            Sync::Pull => "Pulling...",
+            Sync::Pull | Sync::StashAndPull => "Pulling...",
             Sync::Push(_) => "Pushing...",
         }
     }
@@ -40,6 +42,9 @@ impl Sync {
         match self {
             Sync::Fetch => repo.fetch().map(Started::Done).map(Synced::Started),
             Sync::Pull => repo.pull().map(Synced::Started),
+            Sync::StashAndPull => {
+                (repo.with_changes_aside("pull", Repo::pull)).map(Synced::Started)
+            }
             Sync::Push(how) => repo.push_branch(how).map(Synced::Pushed),
         }
     }
@@ -132,6 +137,10 @@ impl Workspace {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.syncing = false;
                 match done {
+                    Ok(Synced::Started(Started::WouldLose)) => {
+                        let ask = crate::branches::stash_first("pull", "Stash and Pull");
+                        ask_sync(ask, Sync::StashAndPull, shown, window, cx)
+                    }
                     Ok(Synced::Started(done)) => this.started(done, shown, window, cx),
                     Ok(Synced::Pushed(done)) => this.pushed(done, shown, window, cx),
                     Err(error) => {

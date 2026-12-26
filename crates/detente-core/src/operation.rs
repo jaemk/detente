@@ -3,6 +3,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use crate::branches::Applied;
 use crate::git::{Error, Repo};
 
 /// An operation in progress.
@@ -67,10 +68,12 @@ pub enum Started {
     /// It stopped for conflicts, to be resolved and continued. git resolved and staged them all
     /// when they are as before and `rerere.autoupdate` is set.
     Conflicts,
-    /// It went through, said in a line, but the changes git had stashed for it
-    /// (`rebase.autoStash`, `merge.autoStash`) conflicted when it put them back: their files are
-    /// unmerged.
+    /// There are conflicts to resolve, and changes that were not committed are in the stash; said
+    /// in a line. It went through and those changes, set aside for it (`rebase.autoStash`,
+    /// `merge.autoStash`, [`Repo::with_changes_aside`]), conflict with it, or it stopped itself.
     StashConflicts(String),
+    /// It is not begun: changes that are not committed are in the way.
+    WouldLose,
 }
 
 /// What is said of [`Started::StashConflicts`], after what was done.
@@ -146,8 +149,8 @@ impl Repo {
         self.unmerged().is_ok_and(|files| !files.is_empty())
     }
 
-    /// What starting an operation came to when git failed with `error`: conflicts to resolve, or
-    /// else why, once what it left in progress is aborted.
+    /// What starting an operation came to when git failed with `error`: conflicts to resolve,
+    /// changes in the way, or else why, once what it left in progress is aborted.
     pub(crate) fn stopped(&self, error: Error) -> Result<Started, String> {
         if let Some(op) = self.operation() {
             if self.conflicted(op, &error) {
@@ -155,7 +158,47 @@ impl Repo {
             }
             self.abort_operation(op).map_err(|e| e.message)?;
         }
-        Err(error.message.trim().to_owned())
+        match error.of_changes_in_the_way() {
+            true => Ok(Started::WouldLose),
+            false => Err(error.message.trim().to_owned()),
+        }
+    }
+
+    /// Does `work`, named `what`, with the changes that are not committed in a stash, and puts
+    /// them back. They stay there when it stops for conflicts, or when they can not be put back.
+    pub fn with_changes_aside(
+        &self,
+        what: &str,
+        work: impl FnOnce(&Repo) -> Result<Started, String>,
+    ) -> Result<Started, String> {
+        let stash = self.set_aside(&format!("before the {what}"))?;
+        let kept = "your changes are in the stash (Git > Stashes...)";
+        let done = work(self);
+        if self.operation().is_some() {
+            return match done {
+                Ok(_) => Ok(Started::StashConflicts(format!(
+                    "the {what} stopped for conflicts: {kept}"
+                ))),
+                Err(why) => Err(format!("{why}. {kept}")),
+            };
+        }
+        let back = self.put_back(&stash);
+        if let Ok(Applied::Done(_)) = back {
+            return done.map(|done| match done {
+                Started::Done(said) => Started::Done(format!("{said}, and put your changes back")),
+                other => other,
+            });
+        }
+        let said = match done {
+            Ok(Started::Done(said)) | Err(said) => said,
+            Ok(_) => format!("the {what} was not begun"),
+        };
+        match back {
+            Ok(_) => Ok(Started::StashConflicts(format!(
+                "{said}, {STASH_CONFLICTS}"
+            ))),
+            Err(why) => Err(format!("{said}, but {kept}: {why}")),
+        }
     }
 
     /// Whether `op`, in progress, failed with `error` for conflicts, which git may have resolved.
@@ -451,6 +494,76 @@ mod tests {
             .output()
             .unwrap();
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    #[test]
+    fn changes_in_the_way_are_set_aside_and_put_back() {
+        let ops = [
+            (Operation::Merge, "topic"),
+            (Operation::Rebase, "topic"),
+            (Operation::CherryPick, "topic"),
+            (Operation::Revert, "main"),
+        ];
+        for (op, rev) in ops {
+            let (dir, repo) = diverged();
+            let d = dir.path();
+            // On `clean`, which has none of what `topic` changed: `g` of it is changed here too.
+            git(d, &["switch", "-qc", "clean", "topic~2"]);
+            if op == Operation::Revert {
+                git(d, &["merge", "-q", "main"]);
+            }
+            let changed = match op {
+                Operation::CherryPick => "g",
+                _ => "f",
+            };
+            std::fs::write(d.join(changed), "mine\n").unwrap();
+            std::fs::write(d.join("new"), "n\n").unwrap();
+            let start = |repo: &Repo| repo.start_operation(op, rev);
+            assert_eq!(start(&repo), Ok(Started::WouldLose), "{op}");
+            assert_eq!(repo.operation(), None);
+
+            let said = match repo.with_changes_aside(op.command(), start).unwrap() {
+                Started::StashConflicts(said) => said,
+                other => panic!("{op}: {other:?}"),
+            };
+            assert!(said.ends_with(STASH_CONFLICTS), "{said}");
+            assert_eq!(repo.unmerged().unwrap(), [Path::new(changed)]);
+            let stashes = repo.stashes().unwrap();
+            assert_eq!(stashes[0].message, format!("On clean: before the {op}"));
+            let now = std::fs::read_to_string(d.join(changed)).unwrap();
+            assert!(now.contains("<<<<<<<"), "{now}");
+        }
+    }
+
+    #[test]
+    fn what_was_staged_comes_back_staged() {
+        let (dir, repo) = diverged();
+        let d = dir.path();
+        std::fs::write(d.join("f"), "main\nstaged\n").unwrap();
+        git(d, &["add", "f"]);
+        std::fs::write(d.join("f"), "main\nstaged\nmore\n").unwrap();
+        let picks =
+            |rev: &'static str| move |repo: &Repo| repo.start_operation(Operation::CherryPick, rev);
+        assert_eq!(picks("topic")(&repo), Ok(Started::WouldLose));
+        let status = |repo: &Repo| {
+            let out = repo.git(&["status", "--porcelain"]).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let done = repo.with_changes_aside("cherry-pick", picks("topic"));
+        let said = "cherry-picked topic, and put your changes back";
+        assert_eq!(done, Ok(Started::Done(said.into())));
+        assert_eq!(status(&repo), "MM f\n");
+        assert_eq!(repo.stashes().unwrap(), []);
+
+        // One that stops keeps them in the stash, and one that fails leaves all as it was.
+        let failed = repo.with_changes_aside("cherry-pick", picks("no-such"));
+        assert!(failed.unwrap_err().starts_with("could not cherry-pick"));
+        assert_eq!(status(&repo), "MM f\n");
+        let stopped = repo.with_changes_aside("cherry-pick", picks("topic~1"));
+        let said = "the cherry-pick stopped for conflicts: your changes are in the stash \
+                    (Git > Stashes...)";
+        assert_eq!(stopped, Ok(Started::StashConflicts(said.into())));
+        assert_eq!(repo.stashes().unwrap().len(), 1);
     }
 
     #[test]

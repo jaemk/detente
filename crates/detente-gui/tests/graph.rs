@@ -570,6 +570,30 @@ fn a_rebase_that_conflicts_shows_the_conflicts(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_rebase_offers_to_stash_the_changes_in_its_way(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    commit(d, "third", "third", "third");
+    let (ws, graph, vcx) = open(cx, d);
+    std::fs::write(d.join("a.rs"), "mine\n").unwrap();
+    choose(vcx, &ws, &graph, "second", EDIT);
+    keys(vcx, "down d");
+    let listed = steps(vcx, &graph);
+    for answer in ["Cancel", "Stash and Rebase"] {
+        assert_eq!(steps(vcx, &graph), listed);
+        click(vcx, "rebase-start");
+        let (title, _) = vcx.pending_prompt().expect("a question");
+        assert_eq!(title, "Stash your changes and rebase?");
+        vcx.simulate_prompt_answer(answer);
+        vcx.run_until_parked();
+    }
+    let said = notice(vcx, &ws);
+    assert!(said.ends_with("and put your changes back"), "{said}");
+    assert!(!d.join("third").exists());
+    assert_eq!(std::fs::read_to_string(d.join("a.rs")).unwrap(), "mine\n");
+}
+
+#[gpui::test]
 fn commits_are_dragged_to_another_place(cx: &mut TestAppContext) {
     let dir = repo();
     let d = dir.path();

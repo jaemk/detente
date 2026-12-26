@@ -79,7 +79,8 @@ which the push makes again.
 - A pull is `git pull`, so it merges or rebases as configured. A branch with commits its upstream
   does not have, with neither configured, is left as it is, saying how to choose. One that
   conflicts opens the conflict view (GITOPS-6), also when only the changes git stashed for it do
-  (GITOPS-5).
+  (GITOPS-5). With uncommitted changes in its way it offers to stash them (GITOPS-5). One that stops for
+  another reason is taken back.
 - A push of a branch without an upstream, or made from another branch's (`fix` from
   `origin/main`), goes to a branch of its own name, which becomes its upstream. The remote is git's
   configured one, `origin`, or the only one. With `push.default` set, git decides.
@@ -144,6 +145,12 @@ With `rebase.autoStash` or `merge.autoStash` git stashes the changes that are no
 them back at the end. When they conflict then, git says so only on its standard error and exits 0:
 the unmerged files tell (`Started::StashConflicts`). The conflict view opens on them, and the notice, or
 the view's status when the operation ended there, says that the stash is kept.
+
+An operation or a pull that git does not begin, for changes that are not committed (`Started::WouldLose`),
+offers Stash and Merge, Stash and Rebase, Stash and Pull, and so on (`Repo::with_changes_aside`): they are
+stashed, untracked files too, and put back once it is done, those staged staged where that does not
+conflict. When it stops for conflicts, or they conflict with it, they stay in the stash, and the notice
+says so.
 
 Interactive rebase (`detente_core::rebase`, `crates/detente-gui/src/graph/rebase.rs`): InteractiveRebase
 (Git menu) lists the commits the branch's upstream does not have (without one, the remote's default
