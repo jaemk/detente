@@ -2021,14 +2021,21 @@ fn conflicts_git_resolves_as_before_are_continued(cx: &mut TestAppContext) {
 
     let (session, repo) = detente_gui::load(d).unwrap();
     let (view, cx) = open(cx, session, Some(repo));
+    let marked = |cx: &mut VisualTestContext| {
+        let workspace = workspace(cx);
+        workspace.read_with(cx, |ws, _| ws.tree.marks.clone())
+    };
+    assert_eq!(marked(cx), [("f".into(), 'U')].into());
     cx.simulate_keystrokes("alt-right");
     go_on(cx);
     assert_eq!(
         status(&view, cx),
         "the rebase stopped again; no conflicts left: continue the rebase"
     );
+    assert_eq!(marked(cx), [("g".into(), 'M')].into());
     go_on(cx);
     assert_eq!(status(&view, cx), "rebase finished");
+    assert_eq!(marked(cx), [].into(), "the file tree says so too, at once");
     assert_eq!(git(d, &["show", "HEAD:g"]), "both\n");
 }
 
@@ -2229,6 +2236,42 @@ fn a_side_kept_of_a_non_text_conflict_can_be_undone_in_place(cx: &mut TestAppCon
     assert!(!d.join("g").exists());
     cx.simulate_keystrokes("secondary-z");
     assert_eq!(git(d, &["ls-files", "-s", "g"]).lines().count(), 2);
+}
+
+#[gpui::test]
+fn the_file_of_a_non_text_conflict_opens_from_its_row(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["checkout", "-qb", "gone", "main~1"]);
+    git(d, &["rm", "-q", "f", "g"]);
+    git(d, &["commit", "-qm", "gone"]);
+    git(d, &["checkout", "-q", "topic"]);
+    git(d, &["merge", "-q", "gone"]);
+    std::fs::remove_file(d.join("g")).unwrap();
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    let click = |cx: &mut VisualTestContext, row, x| {
+        let row = cx.debug_bounds(row).expect(row);
+        let at = gpui::point(row.origin.x + row.size.width * x, row.center().y);
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    click(cx, "conflict-other-1", 0.1);
+    assert!(shown_code(cx).is_none());
+    assert_eq!(
+        status(&view, cx),
+        "g: changed on our side and deleted on theirs"
+    );
+    click(cx, "conflict-other-0", 0.1);
+    let shown = shown_code(cx).expect("a tab with the file");
+    shown.read_with(cx, |v, _| assert_eq!(v.location.path, Path::new("f")));
+    cx.dispatch_action(GoBack);
+    cx.run_until_parked();
+
+    // A button in the row keeps a side, and opens nothing.
+    click(cx, "keep-theirs-0", 0.5);
+    assert!(shown_code(cx).is_none());
+    assert_eq!(status(&view, cx), "deleted f, as their side did");
 }
 
 #[gpui::test]

@@ -3771,6 +3771,11 @@ impl Workspace {
         cx.observe(&view, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&view, window, Self::show_conflict_definitions)
             .detach();
+        let stepped =
+            |this: &mut Self, _, _: &crate::conflicts::Stepped, cx: &mut Context<Self>| {
+                this.read_marks_now(cx);
+            };
+        cx.subscribe(&view, stepped).detach();
         let (pane, index, id) = self.add_tab(target, View::Conflicts(view.clone()))?;
         self.activate(pane, index, window, cx);
         Ok((id, view))

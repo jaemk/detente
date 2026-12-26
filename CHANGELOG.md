@@ -157,6 +157,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   only when it next looks.
 - `get_messages` lists the questions, tours, and patches of an agent that wait for you, and those you decided
   whose result it has not read, so that an agent that lost its place finds them again.
+- A click on a conflicted file that is not text to merge, as one that one side deleted, shows it.
 - `get_conflicts` says whether you or the agent settled a conflict, and `get_layout` whether a tab
   shows conflicts, an issue, the settings, the commit graph, tests, or a run.
 - `ctrl-shift-g` shows the changes since `HEAD` (Show Changes), and `alt-m` goes to the commit message from any
@@ -365,6 +366,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The file tree went on showing a rebase and its changed files after Continue, Skip, or Abort ended it in the
+  conflict view, and changed files after a commit, until something else drew the window.
+- The magic wand made a version neither side wrote: `0.2.1` of `0.1.1` and `0.2.0`. A version, or a date, is
+  now one word to it, and stays a conflict when both sides changed it.
+- What the conflict view asks before it skips, aborts, or overwrites is beside the buttons that answer, not at
+  the window's foot.
 - In the conflict view, the file list can be dragged wider, keeps that width, and has each path in its
   tooltip. Opening the commit message box, or the question of Skip or Abort, no longer moves the toolbar's
   buttons: both open under it. A narrow tab leaves out the chip saying what settled a result, which took

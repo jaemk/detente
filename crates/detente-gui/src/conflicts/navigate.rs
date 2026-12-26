@@ -164,6 +164,30 @@ impl ConflictView {
         self.look_up(side, name, Ask::Definitions, cx);
     }
 
+    /// Shows the file of non-text conflict `i` (of the session's `other`) in a code view tab, as
+    /// the work tree has it: git leaves the one version there, or of two, ours. The status says why
+    /// it is a conflict when nothing is there to show.
+    pub fn open_other(&mut self, i: usize, cx: &mut Context<Self>) {
+        let (Some(repo), Some((path, error))) = (&self.repo, self.session.other.get(i)) else {
+            return;
+        };
+        if !repo.root().join(path).is_file() {
+            self.status = format!("{}: {}", path.display(), error.message);
+            return cx.notify();
+        }
+        cx.emit(ShowDefinitions {
+            repo: repo.clone(),
+            rev: None,
+            found: vec![Location {
+                path: path.clone(),
+                line: 0,
+                column: 0,
+            }],
+            what: String::new(),
+            listed: false,
+        });
+    }
+
     /// Goes to the definition of the identifier last clicked.
     pub fn go_to_definition(&mut self, cx: &mut Context<Self>) {
         self.look_up_word(Ask::Definitions, cx);
