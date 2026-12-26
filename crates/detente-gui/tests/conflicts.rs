@@ -2117,12 +2117,17 @@ fn agents_keep_a_side_of_non_text_conflicts(cx: &mut TestAppContext) {
         panic!("{state:?}");
     };
     assert_eq!(open, 1, "the file that is not text");
-    let outcome = run(cx, resolve(0, Some(Take::Theirs))).unwrap();
-    let detente_core::command::Outcome::Conflicts { other, status, .. } = outcome else {
-        panic!("{outcome:?}");
-    };
-    assert!(other.is_empty(), "{other:?}");
-    assert_eq!(status, "deleted g, as their side did");
+    assert_eq!(
+        run(cx, resolve(0, Some(Take::Theirs))),
+        Ok(detente_core::command::Outcome::Settled {
+            window: None,
+            path: "g".into(),
+            conflict: None,
+            open_in_file: 0,
+            open: 0,
+            status: "deleted g, as their side did".into(),
+        })
+    );
     assert!(!d.join("g").exists());
 }
 
@@ -2346,6 +2351,78 @@ fn agents_open_conflicts_in_the_focused_window(cx: &mut TestAppContext) {
         let ws = windows[0].workspace.read(cx);
         assert!(matches!(ws.active_view(), Some(View::Conflicts(_))));
     });
+}
+
+#[gpui::test]
+fn a_session_s_conflicts_open_in_its_own_window(cx: &mut TestAppContext) {
+    use detente_core::command::{Command as Do, Outcome, Request, Target};
+    cx.update(detente_gui::init);
+    let user_dir = side_definitions();
+    let repo = Repo::discover(user_dir.path()).unwrap();
+    let opening = cx.update(|cx| detente_gui::start::open_window(repo, None, cx));
+    cx.foreground_executor().block_test(opening).unwrap();
+    cx.run_until_parked();
+    let get = |cx: &mut TestAppContext, target, dir: &Path| {
+        let request = Request {
+            id: 1,
+            target,
+            session: Some("fixes".into()),
+            named: false,
+            command: Do::GetConflicts {
+                repo: dir.to_path_buf(),
+            },
+        };
+        let running = cx.update(|cx| {
+            cx.spawn(async move |cx| detente_gui::instance::run(Some(7), request, cx).await)
+        });
+        let result = cx.foreground_executor().block_test(running);
+        cx.run_until_parked();
+        match result {
+            Ok(Outcome::Conflicts { window, .. }) => Ok(window),
+            Ok(other) => panic!("{other:?}"),
+            Err(error) => Err(error),
+        }
+    };
+    let held = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let windows = &cx.global::<Instance>().windows;
+            (windows.iter())
+                .map(|w| w.workspace.read(cx).session.is_some())
+                .collect::<Vec<_>>()
+        })
+    };
+
+    // The user's, in the window they are in.
+    let user_repo = user_dir.path().to_path_buf();
+    run(cx, Do::GetConflicts { repo: user_repo }).unwrap();
+
+    // Not in the window the user is in: the session gets one of its own.
+    let dir = side_definitions();
+    assert_eq!(get(cx, Target::New, dir.path()), Ok(Some(2)));
+    assert_eq!(held(cx), [false, true]);
+    assert_eq!(get(cx, Target::Window(2), dir.path()), Ok(Some(2)));
+    let opened = cx.update(|cx| {
+        let windows = &cx.global::<Instance>().windows;
+        let conflicts = |ws: &Workspace| {
+            let tabs = ws.tabs().filter(|tab| tab.view.conflicts().is_some());
+            tabs.count()
+        };
+        (windows.iter())
+            .map(|w| conflicts(w.workspace.read(cx)))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(opened, [1, 1]);
+
+    // A tab the user has open is used where it is, and its window stays theirs.
+    assert_eq!(get(cx, Target::New, user_dir.path()), Ok(None));
+    assert_eq!(held(cx), [false, true]);
+
+    // A window the user closed is said to be gone.
+    let other = side_definitions();
+    assert_eq!(
+        get(cx, Target::Window(9), other.path()),
+        Err("no window 9".into())
+    );
 }
 
 #[gpui::test]
@@ -2704,10 +2781,19 @@ fn agents_mark_files_resolved_and_end_the_operation(cx: &mut TestAppContext) {
     }
 
     run(cx, resolve(1, Take::Theirs)).unwrap();
-    let Ok(Outcome::Conflicts { files, status, .. }) = run(cx, mark("file")) else {
-        panic!("no conflicts");
+    let Ok(Outcome::Settled {
+        path,
+        conflict,
+        open_in_file,
+        open,
+        status,
+        ..
+    }) = run(cx, mark("file"))
+    else {
+        panic!("not marked");
     };
-    assert!(files[0].staged);
+    assert_eq!((path, conflict), ("file".into(), None));
+    assert_eq!((open_in_file, open), (0, 0));
     assert_eq!(status, "file resolved and staged; no conflicts left");
     assert_eq!(
         std::fs::read_to_string(d.join("file")).unwrap(),
@@ -2764,7 +2850,7 @@ fn agents_mark_files_resolved_and_end_the_operation(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn agents_are_told_of_a_file_edited_by_hand(cx: &mut TestAppContext) {
-    use detente_core::command::{Command as Cmd, OperationStep, Outcome, Take};
+    use detente_core::command::{Command as Cmd, OperationStep, Take};
 
     cx.update(detente_gui::init);
     let dir = edited_conflict();
@@ -2790,10 +2876,8 @@ fn agents_are_told_of_a_file_edited_by_hand(cx: &mut TestAppContext) {
         let refused = run(cx, command).unwrap_err();
         assert!(refused.starts_with("file was edited by hand"), "{refused}");
     }
-    let Ok(Outcome::Conflicts { files, .. }) = run(cx, mark()) else {
-        panic!("no conflicts");
-    };
-    assert!(files[0].staged);
+    run(cx, mark()).unwrap();
+    assert_eq!(git(d, &["diff", "--name-only", "--diff-filter=U"]), "");
     assert_eq!(std::fs::read_to_string(d.join("file")).unwrap(), "x = 2\n");
 }
 
@@ -2837,6 +2921,7 @@ fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
     assert_eq!(
         run(cx, get()),
         Ok(Outcome::Conflicts {
+            window: Some(1),
             repo: root.clone(),
             operation: Some("merge".into()),
             open: 2,
@@ -2882,28 +2967,37 @@ fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
         assert_eq!(run(cx, command), Err(refusal.into()));
     }
 
-    run(cx, resolve("file", 0, Some(Take::Wand), None)).unwrap();
-    let Ok(Outcome::Conflicts {
-        open,
-        files,
-        status,
-        ..
-    }) = run(
-        cx,
-        resolve(&d.join("file").to_string_lossy(), 1, None, Some("x = 4")),
-    )
-    else {
-        panic!("no conflicts");
+    let answer = |conflict, open, status: &str| {
+        Ok(Outcome::Settled {
+            window: None,
+            path: "file".into(),
+            conflict: Some(conflict),
+            open_in_file: open,
+            open,
+            status: status.into(),
+        })
     };
     assert_eq!(
-        files[0].conflicts,
-        [
+        run(cx, resolve("file", 0, Some(Take::Wand), None)),
+        answer(
             conflict(0, 1, Settled::Wand, first, Some("A b C\n")),
+            1,
+            "1 conflict left"
+        ),
+        "that conflict alone"
+    );
+    assert_eq!(
+        run(
+            cx,
+            resolve(&d.join("file").to_string_lossy(), 1, None, Some("x = 4"))
+        ),
+        answer(
             conflict(1, 3, Settled::Text, second, Some("x = 4\n")),
-        ],
+            0,
+            "no conflicts left"
+        ),
         "text ends its line as the sides do"
     );
-    assert_eq!((open, status.as_str()), (0, "no conflicts left"));
     assert_eq!(
         std::fs::read_to_string(d.join("file")).unwrap(),
         merged,
@@ -2911,11 +3005,14 @@ fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
     );
 
     // Reopened, it is where the window is.
-    let Ok(Outcome::Conflicts { open, .. }) = run(cx, resolve("file", 1, Some(Take::Open), None))
-    else {
-        panic!("no conflicts");
-    };
-    assert_eq!(open, 1);
+    assert_eq!(
+        run(cx, resolve("file", 1, Some(Take::Open), None)),
+        answer(
+            conflict(1, 3, Settled::Open, second, None),
+            1,
+            "1 conflict left"
+        )
+    );
     let view = cx.update(|cx| conflicts::view_of(&root, cx)).unwrap();
     let cursor = cx.read(|cx| view.read(cx).cursor);
     assert_eq!(cursor, at(0, 2));

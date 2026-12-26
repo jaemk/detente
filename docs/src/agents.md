@@ -94,8 +94,8 @@ Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
 |------|------|
 | `open`, `open_diff`, `open_pr`, `list_pull_requests` | Show a file at a revision, a diff, or a pull request. |
 | `open_link` | Show what a GitHub link is to: an issue, an [Actions run](review.md#github-actions-runs), a commit, a comparison, a file, or a pull request. No tool approves a run: that is left to you. |
-| `list_issues`, `get_issue`, `get_checks`, `get_check_log`, `get_pull_request` | Read the repository's issues, a pull request's checks and whether it can be merged, a GitHub Actions check's log, or all of a pull request, from GitHub. |
-| `definition`, `references`, `implementations`, `type_definition`, `callers`, `hover`, `diagnostics` | Ask the language server the app runs for a file, with the text you see, unsaved edits included. While the server indexes, the answer waits up to 20 seconds, then says that it had not finished. |
+| `list_issues`, `get_issue`, `get_checks`, `get_check_log`, `get_pull_request` | Read the repository's issues, a pull request's checks and whether it can be merged, a GitHub Actions check's log, or a pull request, with its conversation when asked for, from GitHub. |
+| `definition`, `references`, `implementations`, `type_definition`, `callers`, `hover`, `diagnostics` | Ask the language server the app runs for a file, with the text you see, unsaved edits included. While the server indexes, the answer waits up to 20 seconds, then says that it had not finished. A long list stops at 100, or at `limit`, and says how many more there are. |
 | `highlight`, `annotate`, `clear`, `list_highlights` | Mark lines or characters, with an optional Markdown note. |
 | `layout`, `focus`, `scroll`, `close`, `raise` | Arrange the window and bring it forward. |
 | `set_label` | Label the session's window; the label starts its title. |
@@ -106,7 +106,7 @@ Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
 | `propose_patch`, `await_patch`, `cancel_patch` | Show a unified diff without applying it. |
 | `draft_pull_request` | Fill the New Pull Request form from the branch checked out. You edit it and open the pull request. |
 | `add_review_comments`, `get_review`, `remove_review_comment`, `submit_review` | Comments of a pull request's pending review, on new lines or removed ones. |
-| `get_threads`, `reply_to_thread`, `resolve_thread` | Read a pull request's review threads, reply in the pending review, and resolve them. |
+| `get_threads`, `reply_to_thread`, `resolve_thread` | Read a pull request's unresolved review threads (or all), reply in the pending review, and resolve them. |
 | `get_conflicts`, `resolve_conflict`, `mark_resolved`, `step_operation` | Read a repository's merge conflicts in its conflict tab, settle them there for the user to review, mark files resolved, and continue, skip, or abort the operation. |
 | `mark_reviewed` | Record a review snapshot of the work tree. |
 | `get_status`, `stage`, `commit` | Read what is changed and staged, stage files or the changes at given lines, and commit. The commit is listed in the window's activity, where a click shows what it changed. |
@@ -115,7 +115,7 @@ Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
 `list_pull_requests` lists the open pull requests. With `query` or `state` it searches instead, with
 `limit` and `after` to page through the matches.
 
-Paths are absolute, or relative to the server's working directory. Lines are 1-based and inclusive.
+Paths are absolute, or relative to the server's working directory. Lines are 1-based and inclusive. An argument a tool does not take is refused, with those it does; `null` leaves one out.
 
 ## Asking and waiting
 
@@ -163,7 +163,7 @@ Tabs an agent opened have a dot before their label. The activity panel lists wha
 
 ## Sending context to the agent
 
-`secondary-alt-m` starts a message with the focused view's selection (the cursor's line when nothing is selected). Send, or `secondary-enter` in the note box, queues it with your note, and the agent reads the queue with `get_messages`. An agent with nothing else to do can run `detente wait message` in the background, which ends when a message waits. Messages the agent has not read yet are listed in the side panel, where Edit puts one back in the box and Remove drops it. The server also offers the selection as the resource `detente://selection`.
+`secondary-alt-m` starts a message with the focused view's selection (the cursor's line when nothing is selected). Send, or `secondary-enter` in the note box, queues it with your note, and the agent reads the queue with `get_messages`. An agent with nothing else to do can run `detente wait message` in the background, which ends when a message waits. Messages the agent has not read yet are listed in the side panel, where Edit puts one back in the box and Remove drops it. What you send from a window that is no agent's goes to the agent connected when there is one; with several, or none, the panel says that nobody reads it. The server also offers the selection as the resource `detente://selection`.
 
 In a diff that is not a pull request's (the work tree's changes, a commit, a comparison), `alt-c` or Comment opens a comment box on the selected rows, as on a pull request. Send to agent queues the comment with its lines, and it shows under them until the agent reads it. Reviewing an agent's work this way is the same as reviewing a pull request.
 

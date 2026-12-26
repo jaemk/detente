@@ -96,7 +96,7 @@ impl Updates {
 
 impl Default for Updates {
     fn default() -> Self {
-        let exe = std::env::current_exe().unwrap_or_else(|_| "detente".into());
+        let exe = update::program();
         // Homebrew links to it from its `bin`.
         Updates::new(Arc::new(Real(exe.canonicalize().unwrap_or(exe))))
     }

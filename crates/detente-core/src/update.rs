@@ -5,6 +5,7 @@ use std::fmt;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -434,6 +435,24 @@ fn keep(
             asset.name
         )),
     }
+}
+
+/// The file this program was started from, or `detente` on `PATH` once an upgrade removed it.
+/// The first call, at the start, reads it: Linux names a file replaced since "... (deleted)".
+pub fn program() -> PathBuf {
+    static STARTED: OnceLock<Option<PathBuf>> = OnceLock::new();
+    present(
+        STARTED
+            .get_or_init(|| std::env::current_exe().ok())
+            .as_deref(),
+    )
+}
+
+fn present(started: Option<&Path>) -> PathBuf {
+    started
+        .filter(|exe| exe.is_file())
+        .unwrap_or(Path::new("detente"))
+        .to_owned()
 }
 
 /// Starts `exe` on each of `folders`, or on none, once this process has ended.

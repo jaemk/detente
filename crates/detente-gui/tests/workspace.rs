@@ -1362,6 +1362,116 @@ fn messages_to_the_agent_carry_the_selection_until_read(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn messages_from_a_window_of_no_agent_go_to_the_only_one_connected(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let on = |cx: &mut TestAppContext, connection, target, command| {
+        let request = Request {
+            id: 1,
+            target,
+            session: Some(format!("s{connection}")),
+            named: false,
+            command,
+        };
+        let running = cx.update(|cx| {
+            cx.spawn(async move |cx| instance::run(Some(connection), request, cx).await)
+        });
+        let result = cx.foreground_executor().block_test(running);
+        cx.run_until_parked();
+        result
+    };
+    let notes = |cx: &mut TestAppContext, connection, target| match on(
+        cx,
+        connection,
+        target,
+        Command::GetMessages,
+    ) {
+        Ok(Outcome::Messages { messages, .. }) => {
+            Ok(messages.into_iter().map(|m| m.note).collect::<Vec<_>>())
+        }
+        Ok(other) => panic!("{other:?}"),
+        Err(error) => Err(error),
+    };
+    // As `detente wait message --window W` asks.
+    let count =
+        |cx: &mut TestAppContext, id| match run(cx, Target::Window(id), Command::CountMessages) {
+            Ok(Outcome::MessageCount { window, count }) => (window, count),
+            other => panic!("{other:?}"),
+        };
+
+    run(cx, Target::New, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let say = |vcx: &mut VisualTestContext, text: &str| {
+        w.handle
+            .update(vcx, |_, window, cx| {
+                w.workspace
+                    .update(cx, |ws, cx| ws.compose_message(window, cx))
+            })
+            .unwrap();
+        vcx.simulate_input(text);
+        w.handle
+            .update(vcx, |_, window, cx| {
+                w.workspace.update(cx, |ws, cx| ws.send_message(window, cx))
+            })
+            .unwrap()
+            .unwrap();
+        vcx.run_until_parked();
+    };
+    let reader = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| w.workspace.update(cx, |ws, cx| ws.reader(cx)))
+            .unwrap()
+    };
+
+    say(vcx, "first");
+    assert!(vcx.debug_bounds("message-reader").is_some());
+    assert_eq!(
+        reader(vcx),
+        "No agent reads this window: none is connected."
+    );
+
+    // An agent with a window of its own hears of it, reads it, and takes no hold of the window.
+    on(vcx, 1, Target::New, open(d, "b.rs", None, None)).unwrap();
+    assert_eq!(reader(vcx), "The agent of \"s1\" reads what you send here.");
+    assert_eq!(count(vcx, 2), (2, 1));
+    assert_eq!(notes(vcx, 1, Target::Window(2)), Ok(vec!["first".into()]));
+    assert_eq!(count(vcx, 2), (2, 0));
+    assert!(vcx.update(|_, cx| w.workspace.read(cx).session.is_none()));
+
+    // With two of them it is not told which one the user means.
+    on(vcx, 2, Target::New, open(d, "b.rs", None, None)).unwrap();
+    say(vcx, "second");
+    assert!(reader(vcx).starts_with("No agent reads this window: several are connected"));
+    assert_eq!(count(vcx, 2), (2, 0));
+    assert_eq!(notes(vcx, 1, Target::Window(2)), Ok(Vec::new()));
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    let refused = notes(vcx, 3, Target::Focused).unwrap_err();
+    assert!(
+        refused.starts_with("other agents are connected"),
+        "{refused}"
+    );
+
+    // Nor is what the user wrote to an agent that left another's.
+    vcx.update(|_, cx| instance::connection_closed(2, cx));
+    vcx.run_until_parked();
+    let left = vcx.update(|_, cx| cx.global::<Instance>().windows[2].workspace.clone());
+    left.update(vcx, |ws, _| {
+        ws.messages.push(detente_core::command::Message {
+            note: "for s2".into(),
+            selection: None,
+        })
+    });
+    assert_eq!(notes(vcx, 1, Target::Window(2)), Ok(vec!["second".into()]));
+
+    // One that has no window yet reads it as the only one there is.
+    vcx.update(|_, cx| instance::connection_closed(1, cx));
+    say(vcx, "third");
+    assert_eq!(notes(vcx, 3, Target::Focused), Ok(vec!["third".into()]));
+}
+
+#[gpui::test]
 fn proposed_patches_are_shown_then_applied_or_rejected(cx: &mut TestAppContext) {
     use detente_core::command::ProposalStatus;
     cx.update(detente_gui::init);

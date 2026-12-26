@@ -89,13 +89,15 @@ the app refuses it, or no app answers (`crates/detente/tests/open.rs`).
 Waits for the user to answer question `ID`, finish tour `ID`, or accept or reject proposed patch
 `ID` in window `W`, checking every 200 ms, then prints the result as JSON (what `get_answer`,
 `get_tour`, or `get_proposal` gives). For an agent to run in the background after `ask`, `tour`,
-or `propose_patch` (AGENT-4). Exits 0 when it is settled, 1 when `--timeout` passes first (the
+or `propose_patch` (AGENT-4). When the window was closed, or the app quit while it waited, it prints
+the result as `cancelled`, with the `reason`. Exits 0 when it is settled, 1 when `--timeout` passes first (the
 pending result is printed), 2 when the app refuses or no app answers. A question, tour, or patch
 needs its `ID` and window.
 
 `detente wait message` waits for messages the user sends from window `W` (the focused one without
 it) and prints `N messages waiting; read them with get_messages`. It counts them
-(`count_messages`) and leaves them for `get_messages` (AGENT-9), so none is lost when it is killed
+(`count_messages`) and leaves them for `get_messages` (AGENT-9), so none is lost when it is killed.
+A closed window has no result: it exits 2, saying so
 (`crates/detente/tests/wait.rs`).
 
 ## CLI-9 `detente config [show | edit | path | check | socket]`
@@ -137,9 +139,8 @@ directory. Each call first reads the window NAME holds (`session_window`), so ca
 NAME share a window, made by the first that needs one; `list_pull_requests`, `list_issues`,
 `get_issue`, `get_checks`, `get_check_log`, and `get_pull_request` read GitHub only and do not
 start the app. `detente agent end` ends the session (`end_session`), printing the
-window it marked disconnected; with no app running it starts none and prints no window. When a
-call fails and the running app is another version than the command (an app from before named
-sessions refuses them), the error says to quit the app so the next call starts this version. `detente agent tools` lists the tools with the first sentence of
+window it marked disconnected; with no app running it starts none and prints no window.
+`detente agent tools` lists the tools with the first sentence of
 each description, and `detente agent tools TOOL` prints its description and the JSON schema of
 its arguments, without the app. `set_label` is not a tool here: a named session's label is its
 name. Exits 0 with the result, 1 when the tool fails (its error on standard error), and 2 for an

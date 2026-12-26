@@ -50,34 +50,13 @@ fn settled(state: &State) -> Settled {
 }
 
 impl ConflictView {
-    /// The view's unmerged files and their conflicts, as an [`Outcome::Conflicts`].
-    pub fn conflicts_state(&self) -> Outcome {
+    /// The view's unmerged files and their conflicts, as an [`Outcome::Conflicts`] of `window`.
+    pub fn conflicts_state(&self, window: Option<u64>) -> Outcome {
         let files = (self.session.files.iter().enumerate())
-            .map(|(file, resolution)| {
-                let conflicts = resolution
-                    .conflicts()
-                    .enumerate()
-                    .filter_map(|(number, region)| {
-                        let Region::Conflict { conflict, state } = &resolution.regions[region]
-                        else {
-                            return None;
-                        };
-                        Some(ConflictState {
-                            conflict: number,
-                            line: self.result_line(Cursor { file, region }) + 1,
-                            state: settled(state),
-                            ours: conflict.ours.clone(),
-                            base: conflict.base.clone(),
-                            theirs: conflict.theirs.clone(),
-                            result: resolution.regions[region].result(),
-                        })
-                    })
-                    .collect();
-                ConflictFile {
-                    path: resolution.path.clone(),
-                    staged: self.staged.contains(&file),
-                    conflicts,
-                }
+            .map(|(file, resolution)| ConflictFile {
+                path: resolution.path.clone(),
+                staged: self.staged.contains(&file),
+                conflicts: self.file_conflicts(file),
             })
             .collect();
         let other = (self.session.other.iter())
@@ -87,6 +66,7 @@ impl ConflictView {
             })
             .collect();
         Outcome::Conflicts {
+            window,
             repo: (self.repo.as_ref())
                 .map(|repo| repo.root().to_path_buf())
                 .unwrap_or_default(),
@@ -96,6 +76,53 @@ impl ConflictView {
             other,
             status: self.status.clone(),
             running: self.busy,
+        }
+    }
+
+    /// The conflicts of the session's `file`th file.
+    fn file_conflicts(&self, file: usize) -> Vec<ConflictState> {
+        let resolution = &self.session.files[file];
+        (resolution.conflicts().enumerate())
+            .filter_map(|(number, region)| {
+                let Region::Conflict { conflict, state } = &resolution.regions[region] else {
+                    return None;
+                };
+                Some(ConflictState {
+                    conflict: number,
+                    line: self.result_line(Cursor { file, region }) + 1,
+                    state: settled(state),
+                    ours: conflict.ours.clone(),
+                    base: conflict.base.clone(),
+                    theirs: conflict.theirs.clone(),
+                    result: resolution.regions[region].result(),
+                })
+            })
+            .collect()
+    }
+
+    /// Conflict `number` of `path` as it was settled, or `path` as marked resolved without one,
+    /// and what is left open, as an [`Outcome::Settled`] of `window`.
+    pub fn settled_state(
+        &self,
+        window: Option<u64>,
+        path: &Path,
+        number: Option<usize>,
+    ) -> Outcome {
+        let file = self.session.files.iter().position(|f| f.path == path);
+        let conflicts = file.map(|file| self.file_conflicts(file));
+        let mut conflicts = conflicts.unwrap_or_default();
+        let open_in_file = (conflicts.iter())
+            .filter(|conflict| conflict.state == Settled::Open)
+            .count();
+        Outcome::Settled {
+            window,
+            path: path.to_path_buf(),
+            conflict: number
+                .filter(|number| *number < conflicts.len())
+                .map(|number| conflicts.swap_remove(number)),
+            open_in_file,
+            open: self.session.left(),
+            status: self.status.clone(),
         }
     }
 

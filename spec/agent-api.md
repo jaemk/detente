@@ -34,13 +34,17 @@ question is of a symbol, the answer waits for it, up to 20 seconds; then `indexi
 had not finished, and a definition or reference it does not know is searched for by name, marked
 `by_name`; `crates/detente-gui/tests/lsp.rs`), `highlight`, `annotate`, `clear`, `list_highlights`, `layout`,
 `raise` (WORKSP-7), `close`, `focus`, and `scroll` (AGENT-2), and `get_layout`, `get_selection`, and
-`get_visible` (AGENT-3; before the session has a window, `get_selection` reads the window the
+`get_visible` (AGENT-3; what is long is cut in the server, with `left_out` saying by how much:
+places and diagnostics (errors first) after `limit`, 100 by default, and in `get_pull_request` the
+changed files after 100, the resolved threads, and the conversation, but for those `include` names;
+before the session has a window, `get_selection` reads the window the
 user focused last), and `ask`, `await_answer`, and
 `cancel_question` (AGENT-4), `tour`, `await_tour`, and `cancel_tour` (AGENT-5), and
 `add_findings`, `update_finding`, and `list_findings` (AGENT-6), and `propose_patch`,
 `await_patch`, and `cancel_patch` (AGENT-7). Tool
 results carry the command's outcome as JSON text and structured content; refusals are tool
-errors. Each request carries the session's name (the repository's directory name, else the
+errors. An argument the tool's schema does not have, also in an item of a list, is refused with
+those it takes, and null counts as leaving one out. Each request carries the session's name (the repository's directory name, else the
 working directory's); the app gives the window a request ran in to the session's connection (not the window the user focused, when the request reached it as that, e.g. `get_selection` before the session has a window),
 puts `LABEL - ` before its title, and when that connection closes, `LABEL (disconnected) - `
 with a bar saying so, until the session's next command
@@ -168,7 +172,7 @@ accepted findings become comments in the pending GitHub review (REVIEW-6), which
 submits.
 
 Built: the commands `add_findings`, `update_finding`, and `list_findings`, and the MCP tools of
-the same names. A finding's place is as for a tour step (AGENT-5) and is checked when added;
+the same names (`add_findings` answers with the ids alone). A finding's place is as for a tour step (AGENT-5) and is checked when added;
 severities are `high`, `medium` (the default), and `low`. The window lists findings by severity
 in the side column, each with a checkbox that chooses it to act on (accepts it; unticked, it
 is open again), and All and None above the list, which choose every finding but the dismissed
@@ -275,7 +279,8 @@ a comment, approval, or request for changes, starting one when there is none, wi
 as its summary in place of the window's summary box, whose text stays; it adds `submit review #N: EVENT` to the activity list, and
 `get_review` reads whether GitHub took it. It is refused while the review is still being sent
 (`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/mcp.rs`). `get_threads` (command
-and MCP tool) reads a shown pull request's review threads with their comments, whether a change
+and MCP tool, which leaves out the resolved ones unless given `all`) reads a shown pull request's
+review threads with their comments, whether a change
 is being sent, and the error when GitHub refused the last one. `reply_to_thread` adds a reply to
 a thread, by its id, in the pending review (starting one when there is none), and
 `resolve_thread` resolves or unresolves a thread on GitHub at once; a thread GitHub refuses to
@@ -286,7 +291,10 @@ such thread, and a reply while a comment or review is being sent
 
 `get_conflicts` (command and MCP tool) reads a repository's conflicts from its conflict tab
 (CONFLI-1), opening one in the window the command names (WORKSP-3), else a new one, when none
-is open, and is refused when it has no unmerged files: the
+is open, and is refused when it has no unmerged files. The MCP tools name the session's window,
+which is made for them as for `open` (AGENT-1); a tab open in another window is used there, and
+that window stays whose it is. It gives the
+window when the tab is in the one named, the
 operation in progress, the open count, each file's conflicts (number, the result line it starts
 on, ours, base, theirs, what settled it, and its result; a file both sides added has one for each
 place they differ, CONFLI-3), the files that are not text, and the
@@ -295,7 +303,8 @@ status line. `resolve_conflict` settles a conflict there as the toolbar or resul
 writing the file; it is refused for a file that is not unmerged, a conflict that is not there,
 one the wand cannot merge, and one whose result the user is editing. For a file that is not
 text it keeps `ours` or `theirs` for the file's one conflict, 0, and stages it (CONFLI-7),
-refusing any other take. The view goes to what was settled, unless the user is at work in its
+refusing any other take. It answers with the conflict as settled and how many are open in its file
+and in all, as `mark_resolved` does without the conflict. The view goes to what was settled, unless the user is at work in its
 window (WORKSP-7). It reads the index again before each of these commands (CONFLI-1). Neither is listed in a window's activity list (`crates/detente-gui/tests/conflicts.rs`,
 `crates/detente-core/src/mcp.rs`). `mark_resolved` marks a file resolved there as
 MarkResolved does (CONFLI-5), refused with the status when it cannot, and `step_operation`
@@ -324,7 +333,10 @@ resource `detente://selection` and notifies subscribers when it changes, for cli
 support resource subscriptions.
 
 Built: the command `get_messages` and the MCP tool of the same name, which reads the session's
-window (before it has one, the window the user focused last). Send selection in the side
+window and, while no other agent session holds one and is connected, the windows no session holds
+(`message_windows`). With several connected, or none, those are nobody's to read, which their panel
+says over the message (`Workspace::reader`). A window of a session that ended is only its own to
+read. Send selection in the side
 panel's Message the agent section (shown in a session's window, or while messages wait, and
 brought to the front to write one), or
 secondary-alt-m, starts a message with the focused view's selection (the cursor's line when

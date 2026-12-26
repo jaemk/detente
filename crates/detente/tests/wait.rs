@@ -14,7 +14,7 @@ use detente_core::ipc::{self, Bound};
 
 /// A stand-in app that records requests, each an `await` it answers at once. Question 7 is
 /// answered, tour 3 done, and two messages wait from the third time they are asked about;
-/// proposal 4 stays pending; there is nothing else.
+/// proposal 4 stays pending; there is nothing else. Window 6 is closed.
 fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let record = seen.clone();
@@ -29,6 +29,9 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
             let Cmd::Await { check, .. } = request.command else {
                 return Err("not an await".into());
             };
+            if request.target == Target::Window(6) {
+                return Err("no window 6".into());
+            }
             match *check {
                 Cmd::GetAnswer { question: 7 } => Ok(Outcome::Answer {
                     question: 7,
@@ -153,6 +156,55 @@ fn waits_until_messages_wait_without_reading_them() {
     wait(&socket, &["patch", "4"])
         .code(2)
         .stderr("error: wait patch needs --window\n");
+}
+
+/// What the command printed, as JSON.
+fn printed(done: assert_cmd::assert::Assert) -> serde_json::Value {
+    serde_json::from_slice(&done.get_output().stdout).unwrap()
+}
+
+#[test]
+fn a_closed_window_cancels_what_was_asked_in_it() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    app(&socket);
+
+    let closed = "window 6 is not open: the user closed it";
+    for (what, id, outcome) in [
+        ("question", "1", "answer"),
+        ("tour", "2", "tour"),
+        ("patch", "3", "proposal"),
+    ] {
+        let ended = printed(wait(&socket, &[what, id, "--window", "6"]).success());
+        assert_eq!(ended["outcome"], outcome);
+        assert_eq!(ended["status"], "cancelled", "{what}");
+        assert_eq!(ended["reason"], closed, "{what}");
+    }
+    wait(&socket, &["message", "--window", "6"])
+        .code(2)
+        .stderr(format!("error: {closed}\n"));
+}
+
+#[test]
+fn an_app_that_quits_cancels_what_was_asked_in_it() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixListener;
+
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            // Gone once it has the request.
+            let _ = BufReader::new(stream.unwrap()).read_line(&mut String::new());
+        }
+    });
+    let ended = printed(wait(&socket, &["question", "7", "--window", "5"]).success());
+    assert_eq!(ended["status"], "cancelled");
+    assert_eq!(
+        ended["reason"],
+        "the detente app quit, and its windows with it"
+    );
 }
 
 #[test]

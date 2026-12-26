@@ -28,6 +28,14 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     held: false,
                 }),
                 Cmd::Highlight { .. } => Ok(Outcome::Highlighted { highlight: 8 }),
+                Cmd::Ask { .. } => Ok(Outcome::Asked {
+                    window: 4,
+                    question: 7,
+                }),
+                Cmd::Await { .. } => Ok(Outcome::Answer {
+                    question: 7,
+                    answer: detente_core::command::Answer::Pending,
+                }),
                 Cmd::GetLayout => Ok(Outcome::Layout {
                     window: 4,
                     layout: detente_core::command::Layout::Pane(detente_core::command::Pane {
@@ -126,6 +134,53 @@ fn tools_drive_the_app() {
         seen.iter().all(|r| r.session.as_deref() == name),
         "the session keeps its repository's name when it sets a label"
     );
+}
+
+#[test]
+fn results_name_a_program_that_is_there_after_an_upgrade() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    app(&socket);
+    let repo = repo();
+    let installed = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let program = std::fs::canonicalize(installed.path())
+        .unwrap()
+        .join("detente");
+    std::fs::hard_link(assert_cmd::cargo::cargo_bin("detente"), &program).unwrap();
+    let mut mcp = std::process::Command::new(&program)
+        .arg("mcp")
+        .current_dir(repo.path())
+        .env(ipc::SOCKET_ENV, &socket)
+        .env_remove("DETENTE_SESSION")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = mcp.stdin.take().unwrap();
+    let mut replies = BufReader::new(mcp.stdout.take().unwrap()).lines();
+    let mut waits_with = || {
+        let ask = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "ask", "arguments": {"question": "Why?", "free_text": true}}});
+        writeln!(input, "{ask}").unwrap();
+        let reply: Value = serde_json::from_str(&replies.next().unwrap().unwrap()).unwrap();
+        let wait = reply["result"]["structuredContent"]["wait"].as_str();
+        let (program, _) = (wait.and_then(|wait| wait.split_once(" wait question")))
+            .unwrap_or_else(|| panic!("{reply}"));
+        program.to_owned()
+    };
+    let named = program.to_str().unwrap();
+    assert_eq!(waits_with(), named);
+    // Replaced in place, as `cargo install` does.
+    std::fs::remove_file(&program).unwrap();
+    std::fs::write(&program, "newer").unwrap();
+    assert_eq!(waits_with(), named);
+    // Gone, as after Homebrew upgrades: the new one is on `PATH`.
+    std::fs::remove_file(&program).unwrap();
+    assert_eq!(waits_with(), "detente");
+    drop(input);
+    assert!(mcp.wait().unwrap().success());
 }
 
 /// The commands sent by `detente mcp` with `DETENTE_SESSION` as `name`, opening a file: each

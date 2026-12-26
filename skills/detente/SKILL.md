@@ -131,14 +131,16 @@ bar the user can follow. Do not repeat the call.
   (`path`, `line`, `column`) and `diagnostics` (`path` optional): the app's language server,
   with the user's unsaved edits. With `indexing` in a result the server was still reading the
   repository after 20 seconds: an empty list then does not mean there is none. Ask again later.
+  Long lists stop at 100: `"left_out"` says how many more there are, and `limit` gives more.
 - `list_issues`, `get_issue`, `get_checks` (`pull`): issues and a pull request's checks on
   GitHub.
 - `list_pull_requests`: those that ask for the user's review, and their own. With `query` or
   `state` it searches all of the repository's.
 - `get_check_log` (`pull`, `check`, `lines`): a GitHub Actions check's log around its first error
   and its end. Read it before guessing why a check failed.
-- `get_pull_request` (`number` or `url`): a pull request's description, files, checks, review
-  threads, and conversation, without opening it.
+- `get_pull_request` (`number` or `url`): a pull request's description, files, checks, and
+  unresolved review threads, without opening it. `"include": ["conversation"]` adds the comments,
+  reviews, and commits.
 - `draft_pull_request` (`title`, `body`, `base`, `draft`): fill the New Pull Request form from
   the branch checked out. The user edits it and presses Open; nothing is pushed or opened before
   that, and `get_pull_request` reads it after. It fails when the user has typed in the form.
@@ -166,7 +168,8 @@ they cannot talk to you. So:
 3. Do not pass `timeout_seconds`, and do not call `await_answer`, `await_tour`, or
    `await_patch`: each blocks you the same way. Use them only when the user asks you to wait.
 4. When you are told the background command exited, read the JSON it printed (the same
-   result, no longer pending) and act on it.
+   result, no longer pending) and act on it. `cancelled` with a `reason` means the user closed the
+   window or quit the app: ask again only if you still need the answer.
 5. If the user answers in the chat instead, cancel what you asked with `cancel_question`,
    `cancel_tour`, or `cancel_patch` and the id, so it leaves the window.
 
@@ -208,7 +211,8 @@ The pending result repeats this in its `next` field.
   as removed ones. `get_review` reads the pending review back. `remove_review_comment`:
   `{"comment": "PRRC_..."}` takes one out by its id. The user's own comments are there too: leave
   those.
-- `get_threads` reads the pull request's review threads with their comments.
+- `get_threads` reads the pull request's unresolved review threads with their comments
+  (`"all": true` for the resolved ones too).
 - `reply_to_thread`: `{"thread": "PRRT_...", "body": "..."}` adds a reply to the pending review.
 - `resolve_thread` resolves a thread on GitHub at once (`"resolved": false` unresolves it). Do it
   only when the user asks, or agreed the change fixed it.
@@ -217,10 +221,11 @@ The pending result repeats this in its `next` field.
 ## Merge conflicts
 
 When a merge, rebase, cherry-pick, or revert stops on conflicts, show them to the user in
-detente's conflict window rather than editing the markers yourself:
+detente's conflict tab rather than editing the markers yourself:
 
-- `get_conflicts` opens the repository's conflict window and reads each file's conflicts: ours,
-  base, theirs, and what settled each. A file both sides added has one for each place they differ.
+- `get_conflicts` opens the repository's conflict tab in your window, unless the user has it open,
+  and reads each file's conflicts: ours, base, theirs, and what settled each. A file both sides
+  added has one for each place they differ.
 - `resolve_conflict`: `{"path": "src/lib.rs", "conflict": 0, "take": "theirs"}` settles one in
   the window for the user to review; `"text"` gives the result instead. A file under `other`
   (not a text merge: deleted on one side, binary, a link) has one conflict, 0: `ours` or

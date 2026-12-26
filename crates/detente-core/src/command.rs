@@ -1100,6 +1100,10 @@ pub enum Outcome {
     /// text file's conflicts, the files that are not text, the window's status line, and
     /// whether a step is running.
     Conflicts {
+        /// The window the command was sent to, or that was opened for it, when the tab is in
+        /// that one: it may be in another the user opened.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window: Option<u64>,
         repo: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         operation: Option<String>,
@@ -1111,6 +1115,19 @@ pub enum Outcome {
         /// Whether a step of the operation is running.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         running: bool,
+    },
+    /// What a conflict of `path` was settled with, or that the file was marked resolved
+    /// (without `conflict`, as for a file that is not text), and how many are open in it and
+    /// in all. `window` as for [`Outcome::Conflicts`].
+    Settled {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window: Option<u64>,
+        path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        conflict: Option<ConflictState>,
+        open_in_file: usize,
+        open: usize,
+        status: String,
     },
     /// Findings of a window, oldest first: those added, changed, or all of them.
     Findings {
@@ -1274,6 +1291,43 @@ impl Outcome {
             } | Outcome::Conflicts { running: true, .. }
                 | Outcome::MessageCount { count: 0, .. }
         )
+    }
+
+    /// The window it is of, when it names one a command ran in.
+    pub fn window(&self) -> Option<u64> {
+        match self {
+            Outcome::Opened { window, .. }
+            | Outcome::Raised { window, .. }
+            | Outcome::Selection { window, .. }
+            | Outcome::Asked { window, .. }
+            | Outcome::Drafted { window }
+            | Outcome::Recorded { window }
+            | Outcome::TourStarted { window, .. }
+            | Outcome::Findings { window, .. }
+            | Outcome::ReviewingFindings { window, .. }
+            | Outcome::Highlights { window, .. }
+            | Outcome::Reviewing { window, .. }
+            | Outcome::Review { window, .. }
+            | Outcome::Threads { window, .. }
+            | Outcome::Visible { window, .. }
+            | Outcome::Messages { window, .. }
+            | Outcome::MessageCount { window, .. }
+            | Outcome::Proposed { window, .. }
+            | Outcome::Layout { window, .. } => Some(*window),
+            Outcome::Conflicts { window, .. } | Outcome::Settled { window, .. } => *window,
+            Outcome::Pong { .. }
+            | Outcome::Starting
+            | Outcome::Snapshot { .. }
+            | Outcome::Session { .. }
+            | Outcome::Highlighted { .. }
+            | Outcome::Cleared { .. }
+            | Outcome::Tour { .. }
+            | Outcome::Proposal { .. }
+            | Outcome::Places { .. }
+            | Outcome::Hover { .. }
+            | Outcome::Diagnostics { .. }
+            | Outcome::Answer { .. } => None,
+        }
     }
 }
 

@@ -559,6 +559,11 @@ impl AgentSession {
         }
     }
 
+    /// Whether its agent may still ask for something.
+    pub(crate) fn connected(&self) -> bool {
+        !matches!(self.link, Link::Ended { .. })
+    }
+
     /// Whether this is named session `name`'s hold, whether or not it ended.
     pub fn is_named(&self, name: &str) -> bool {
         self.name == name && matches!(self.link, Link::Named | Link::Ended { named: true })
@@ -743,6 +748,8 @@ impl Workspace {
             self.session = session;
             self.refresh_title(window, cx);
             cx.notify();
+            // The others say who reads their messages.
+            cx.refresh_windows();
         }
     }
 
@@ -775,6 +782,7 @@ impl Workspace {
             session.link = Link::Ended { named };
             self.refresh_title(window, cx);
             cx.notify();
+            cx.refresh_windows();
         }
     }
 

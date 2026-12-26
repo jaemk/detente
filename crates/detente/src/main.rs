@@ -233,7 +233,8 @@ enum Command {
     /// the detente window, then prints the result as JSON; or until they send a message from it.
     /// The MCP tools `ask`, `tour`, and `propose_patch` return this command for an agent to
     /// run in the background. `detente wait message` leaves the messages for `get_messages`
-    /// to read. Exits 1 when `--timeout` passes first (printing the pending result), 2 when
+    /// to read. When the window is closed first, prints the result as cancelled, with the
+    /// `reason`. Exits 1 when `--timeout` passes first (printing the pending result), 2 when
     /// the app can't be reached or has no such item.
     Wait {
         /// What to wait for.
@@ -419,7 +420,20 @@ fn wait(what: Waited, id: Option<u64>, window: Option<u64>, timeout: Option<u64>
             check: Box::new(check.clone()),
             timeout_ms: hold.as_millis() as u64,
         };
-        let outcome = match client.call(target, wait) {
+        let answered = client.call(target, wait);
+        if let Some(why) = gone(target, &answered) {
+            return match cancelled(&check, &why) {
+                Some(ended) => {
+                    println!("{ended}");
+                    ExitCode::SUCCESS
+                }
+                None => {
+                    eprintln!("error: {why}");
+                    ExitCode::from(2)
+                }
+            };
+        }
+        let outcome = match answered {
             Ok(Ok(outcome)) => outcome,
             Ok(Err(error)) => {
                 eprintln!("error: {error}");
@@ -454,6 +468,55 @@ fn wait(what: Waited, id: Option<u64>, window: Option<u64>, timeout: Option<u64>
         // The rest of a wait the app cut short.
         std::thread::sleep(hold.saturating_sub(held.elapsed()));
     }
+}
+
+/// Why there is no more window to ask, when what the app `answered` for `target` says so.
+#[cfg(unix)]
+fn gone(
+    target: Target,
+    answered: &std::io::Result<Result<detente_core::command::Outcome, String>>,
+) -> Option<String> {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionReset, UnexpectedEof};
+
+    match (answered, target) {
+        (Ok(Err(error)), Target::Window(id)) if *error == format!("no window {id}") => {
+            Some(format!("window {id} is not open: the user closed it"))
+        }
+        (Err(error), _) => matches!(error.kind(), BrokenPipe | ConnectionReset | UnexpectedEof)
+            .then(|| "the detente app quit, and its windows with it".into()),
+        _ => None,
+    }
+}
+
+/// How what `check` asks about ended when its window is gone, and `why`. Messages do not end.
+#[cfg(unix)]
+fn cancelled(check: &detente_core::command::Command, why: &str) -> Option<serde_json::Value> {
+    use detente_core::command::{Answer, Command as Cmd, Outcome, ProposalStatus, TourStatus};
+
+    let outcome = match *check {
+        Cmd::GetAnswer { question } => Outcome::Answer {
+            question,
+            answer: Answer::Cancelled,
+        },
+        Cmd::GetTour { tour } => Outcome::Tour {
+            tour,
+            status: TourStatus::Cancelled,
+            step: 0,
+            reactions: Vec::new(),
+        },
+        Cmd::GetProposal { proposal } => Outcome::Proposal {
+            proposal,
+            status: ProposalStatus::Cancelled,
+            error: None,
+            edited: None,
+            note: None,
+            files: None,
+        },
+        _ => return None,
+    };
+    let mut ended = serde_json::to_value(outcome).ok()?;
+    ended["reason"] = why.into();
+    Some(ended)
 }
 
 /// The check `detente wait` repeats for `what`, and the window it asks.
@@ -739,6 +802,8 @@ fn conflicts(files: &[PathBuf]) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    // Read now: an upgrade may replace the file while this runs.
+    detente_core::update::program();
     let cli = Cli::parse();
     match cli.command {
         Some(Command::Conflicts { files }) => conflicts(&files),
@@ -1760,13 +1825,11 @@ fn mcp() -> ExitCode {
     let mut server = Server::new(cwd, |target, command| client.call(&name, target, command))
         .with_window(window)
         .with_watch(|target, command| watching.call(&name, target, command))
-        .with_recent(detente_core::recent::path());
+        .with_recent(detente_core::recent::path())
+        // Pending results name this program, which may not be on the agent's `PATH`.
+        .with_exe(detente_core::update::program);
     if !named {
         server = server.resuming();
-    }
-    // Pending results name this program, which may not be on the agent's `PATH`.
-    if let Ok(exe) = std::env::current_exe() {
-        server = server.with_exe(&exe);
     }
     let input = std::io::BufReader::new(std::io::stdin());
     let ran = server.run(input, std::io::stdout().lock());
@@ -1902,21 +1965,8 @@ fn agent(tool: &str, args: Option<&str>, session: Option<String>) -> ExitCode {
         };
         client.call(target, command)
     };
-    // An app older than named sessions refuses their commands; say so rather than how.
     let reached = |result: std::io::Result<Result<Outcome, String>>| {
-        let error = match result {
-            Ok(Ok(outcome)) => return Ok(outcome),
-            Ok(Err(error)) => error,
-            Err(error) => format!("could not reach the detente app: {error}"),
-        };
-        Err(match running_version() {
-            Some(version) if version != env!("CARGO_PKG_VERSION") => format!(
-                "the running detente app is version {version}, older than this command ({}); \
-                 quit it (detente > Quit) and call again to start this version",
-                env!("CARGO_PKG_VERSION")
-            ),
-            _ => error,
-        })
+        result.unwrap_or_else(|error| Err(format!("could not reach the detente app: {error}")))
     };
     if tool == "end" {
         // Nothing to end when no app is running, so this does not start one.
@@ -1955,11 +2005,9 @@ fn agent(tool: &str, args: Option<&str>, session: Option<String>) -> ExitCode {
     };
     let mut server = Server::new(cwd, call)
         .with_window(window)
-        .with_recent(detente_core::recent::path());
-    // Pending results name this program, which may not be on the agent's `PATH`.
-    if let Ok(exe) = std::env::current_exe() {
-        server = server.with_exe(&exe);
-    }
+        .with_recent(detente_core::recent::path())
+        // Pending results name this program, which may not be on the agent's `PATH`.
+        .with_exe(detente_core::update::program);
     print_result(server.call(tool, &args))
 }
 
@@ -1974,19 +2022,6 @@ fn reads_only(tool: &str) -> bool {
             | "get_check_log"
             | "get_pull_request"
     )
-}
-
-/// The version of the app answering on the socket, without starting one.
-#[cfg(unix)]
-fn running_version() -> Option<String> {
-    use detente_core::command::{Command as Cmd, Outcome};
-    use detente_core::ipc::{self, Client};
-
-    let mut client = Client::connect(&ipc::socket_path().ok()?).ok()?;
-    match client.call(Target::Focused, Cmd::Ping) {
-        Ok(Ok(Outcome::Pong { version })) => Some(version),
-        _ => None,
-    }
 }
 
 /// Prints a tool's result as JSON and exits 0, or its error and exits 1.
@@ -2153,7 +2188,7 @@ fn start_app(log: &std::path::Path) -> std::io::Result<std::process::Child> {
     use std::process::Stdio;
 
     let log = std::fs::File::create(log)?;
-    std::process::Command::new(std::env::current_exe()?)
+    std::process::Command::new(detente_core::update::program())
         .arg("serve")
         // Its own process group: a ctrl-c in the terminal, or a signal to the agent's process
         // group, ends the command that started the app, not the app and its windows.

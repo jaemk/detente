@@ -64,7 +64,7 @@ pub async fn run(
     if let Command::Symbol { .. } | Command::Diagnostics { .. } = &request.command {
         return crate::lsp::answer(request.command, cx).await;
     }
-    let read = match &request.command {
+    let mut read = match &request.command {
         Command::Follow { repo, link } => {
             let (repo, link) = (repo.clone(), link.clone());
             let places = cx.update(|cx| crate::links::places(&link, cx));
@@ -101,10 +101,11 @@ pub async fn run(
         _ => Read::Nothing,
     };
     if let Read::Conflicts(repo) = &read {
-        open_conflicts(repo.root(), request.target, cx).await?;
-        if stage_conflicts(repo, &request.command, cx).await? {
-            let repo = repo.root().to_path_buf();
-            request.command = Command::GetConflicts { repo };
+        let repo = repo.clone();
+        request.target = open_conflicts(repo.root(), request.target, cx).await?;
+        stage_conflicts(&repo, &request.command, cx).await?;
+        if let Command::MarkResolved { .. } = request.command {
+            read = Read::Marked(repo);
         }
     }
     let mut opened = None;
@@ -164,14 +165,15 @@ async fn settle(
 }
 
 /// Opens a conflict tab for the repository at `root` unless one is open (AGENT-8): in
-/// the window `target` names, else in a new one. An open one first takes in a change to the
-/// index made since it last checked (CONFLI-1), as the agent's own git commands make.
-async fn open_conflicts(root: &Path, target: Target, cx: &mut AsyncApp) -> Result<(), String> {
+/// the window `target` names, else in a new one, which is the target returned. An open one
+/// first takes in a change to the index made since it last checked (CONFLI-1), as the agent's
+/// own git commands make.
+async fn open_conflicts(root: &Path, target: Target, cx: &mut AsyncApp) -> Result<Target, String> {
     if let Some(view) = cx.update(|cx| crate::conflicts::view_of(root, cx)) {
         if let Some(reading) = cx.update(|cx| view.update(cx, |view, cx| view.check_index(cx))) {
             reading.await;
         }
-        return Ok(());
+        return Ok(target);
     }
     let dir = root.to_path_buf();
     let loading = cx
@@ -180,12 +182,18 @@ async fn open_conflicts(root: &Path, target: Target, cx: &mut AsyncApp) -> Resul
     let (session, repo) = loading.await?;
     // Another command may have opened one while this one's files were read.
     if cx.update(|cx| crate::conflicts::view_of(root, cx).is_some()) {
-        return Ok(());
+        return Ok(target);
     }
     cx.update(|cx| crate::start::record_recent(repo.root(), cx));
-    let shown = match cx.update(|cx| window(target, false, cx).ok()) {
-        Some(shown) => shown,
-        None => new_window(cx).await?,
+    let (shown, target) = match cx.update(|cx| window(target, false, cx)) {
+        Ok(shown) => (shown, target),
+        // The session's window was closed: it is told so.
+        Err(error) if matches!(target, Target::Window(_)) => return Err(error),
+        Err(_) => {
+            let made = new_window(cx).await?;
+            let id = cx.update(|cx| made.workspace.read(cx).id);
+            (made, Target::Window(id))
+        }
     };
     let workspace = shown.workspace.clone();
     cx.update(|cx| {
@@ -195,42 +203,35 @@ async fn open_conflicts(root: &Path, target: Target, cx: &mut AsyncApp) -> Resul
             })
         })
     })
-    .map_err(|e| e.to_string())?
-    .map(drop)
+    .map_err(|e| e.to_string())??;
+    Ok(target)
 }
 
 /// Stages in the open conflict view of `repo` what `command` does before it is answered, off the
 /// UI thread: the file marked resolved, or the resolved files before the operation goes on.
-/// Whether that was all of `command`, whose answer is then the conflicts.
-async fn stage_conflicts(
-    repo: &Repo,
-    command: &Command,
-    cx: &mut AsyncApp,
-) -> Result<bool, String> {
-    let (staging, all) = match command {
+async fn stage_conflicts(repo: &Repo, command: &Command, cx: &mut AsyncApp) -> Result<(), String> {
+    let staging = match command {
         Command::MarkResolved { path, .. } => {
             let path = within(repo, path)?;
             let view = cx.update(|cx| view_of(repo, cx))?;
-            let marking = cx.update(|cx| {
+            cx.update(|cx| {
                 let stay = busy_with(&view, cx);
                 view.update(cx, |view, cx| view.mark_path(&path, stay, cx))
-            });
-            (marking, true)
+            })
         }
         Command::StepOperation {
             step: OperationStep::Continue,
             ..
         } => {
             let view = cx.update(|cx| view_of(repo, cx))?;
-            let staging = cx.update(|cx| {
+            cx.update(|cx| {
                 let stay = busy_with(&view, cx);
                 view.update(cx, |view, cx| view.stage_resolved(stay, cx))
-            });
-            (staging, false)
+            })
         }
-        _ => return Ok(false),
+        _ => return Ok(()),
     };
-    staging.await.map(|()| all)
+    staging.await
 }
 
 /// The open conflict view of `repo`.
@@ -247,8 +248,27 @@ fn view_of(repo: &Repo, cx: &App) -> Result<Entity<crate::conflicts::ConflictVie
 fn busy_with(view: &Entity<crate::conflicts::ConflictView>, cx: &App) -> bool {
     workspaces(cx).iter().any(|ws| {
         let ws = ws.read(cx);
-        ws.busy() && ws.tabs().any(|tab| tab.view.conflicts() == Some(view))
+        ws.busy() && holds(ws, view)
     })
+}
+
+/// Whether `view` is a tab of `ws`.
+fn holds(ws: &Workspace, view: &Entity<crate::conflicts::ConflictView>) -> bool {
+    (ws.tabs()).any(|tab| tab.view.conflicts() == Some(view))
+}
+
+/// The window `target` names, when `view` is in that one.
+fn shown_in(
+    target: Target,
+    view: &Entity<crate::conflicts::ConflictView>,
+    cx: &App,
+) -> Option<u64> {
+    match target {
+        Target::Window(id) => find_window(id, cx)
+            .is_some_and(|w| holds(w.workspace.read(cx), view))
+            .then_some(id),
+        _ => None,
+    }
 }
 
 /// The open conflict view of the repository `read` found for a conflict command.
@@ -328,7 +348,7 @@ fn execute_read_on(
     // the session made a window) leaves it to the user.
     let claims = !matches!(target, Target::Focused);
     if let (Some(name), Ok(outcome), true) = (session, &result, claims) {
-        let id = outcome_window(outcome).or(match target {
+        let id = outcome.window().or(match target {
             Target::Window(id) => Some(id),
             _ => None,
         });
@@ -364,52 +384,46 @@ pub fn connection_closed(connection: u64, cx: &mut App) {
     }
 }
 
-/// The window whose messages are read or counted. An agent session (`session`) reading the
-/// focused window (it has none of its own yet) does not take another session's messages.
-fn message_window(session: bool, to: Target, cx: &mut App) -> Result<WorkspaceWindow, String> {
+/// The windows whose messages are read or counted for the agent of the window `to`, that one
+/// first: also those that no session holds, when no other agent is connected (AGENT-9). An
+/// agent session (`session`) reading the focused window has none of its own yet, and does not
+/// take another session's messages.
+fn message_windows(
+    session: bool,
+    to: Target,
+    cx: &mut App,
+) -> Result<Vec<WorkspaceWindow>, String> {
     let target = window(to, false, cx)?;
-    let others =
-        session && matches!(to, Target::Focused) && target.workspace.read(cx).session.is_some();
-    match others {
-        true => Err("the window focused last is another agent session's".into()),
-        false => Ok(target),
+    let id = target.workspace.entity_id();
+    let held = target.workspace.read(cx).session.clone();
+    if !session && !held.as_ref().is_some_and(AgentSession::connected) {
+        return Ok(vec![target]);
     }
-}
-
-/// The window an outcome names, when it names one.
-fn outcome_window(outcome: &Outcome) -> Option<u64> {
-    match outcome {
-        Outcome::Opened { window, .. }
-        | Outcome::Raised { window, .. }
-        | Outcome::Selection { window, .. }
-        | Outcome::Asked { window, .. }
-        | Outcome::Drafted { window }
-        | Outcome::Recorded { window }
-        | Outcome::TourStarted { window, .. }
-        | Outcome::Findings { window, .. }
-        | Outcome::ReviewingFindings { window, .. }
-        | Outcome::Highlights { window, .. }
-        | Outcome::Reviewing { window, .. }
-        | Outcome::Review { window, .. }
-        | Outcome::Threads { window, .. }
-        | Outcome::Visible { window, .. }
-        | Outcome::Messages { window, .. }
-        | Outcome::MessageCount { window, .. }
-        | Outcome::Proposed { window, .. }
-        | Outcome::Layout { window, .. } => Some(*window),
-        Outcome::Pong { .. }
-        | Outcome::Starting
-        | Outcome::Snapshot { .. }
-        | Outcome::Session { .. }
-        | Outcome::Highlighted { .. }
-        | Outcome::Cleared { .. }
-        | Outcome::Tour { .. }
-        | Outcome::Proposal { .. }
-        | Outcome::Conflicts { .. }
-        | Outcome::Places { .. }
-        | Outcome::Hover { .. }
-        | Outcome::Diagnostics { .. }
-        | Outcome::Answer { .. } => None,
+    let own = !(session && matches!(to, Target::Focused));
+    let others = session_windows(AgentSession::connected, cx)
+        .iter()
+        .any(|w| !own || w.workspace.entity_id() != id);
+    let mut windows = match own || held.is_none() {
+        true => vec![target],
+        false => Vec::new(),
+    };
+    if !others {
+        let open = cx.global::<Instance>().windows.clone();
+        windows.extend(
+            open.into_iter().filter(|w| {
+                w.workspace.entity_id() != id && w.workspace.read(cx).session.is_none()
+            }),
+        );
+    } else if !own && held.is_none() {
+        return Err(
+            "other agents are connected too, so messages from a window that is no agent's go to \
+             none of them: open a window of your own for the user to write in"
+                .into(),
+        );
+    }
+    match windows.is_empty() {
+        true => Err("the window focused last is another agent session's".into()),
+        false => Ok(windows),
     }
 }
 
@@ -445,6 +459,8 @@ enum Read {
     /// `get_conflicts`, `resolve_conflict`, `mark_resolved`, and `step_operation`: the
     /// repository.
     Conflicts(Repo),
+    /// `mark_resolved`, once the file is staged.
+    Marked(Repo),
     /// `ask`, `tour`, and `add_findings`: the command with its places checked, to run.
     Checked(Box<Command>),
     /// `propose_patch`: the repository and what the patch's diff reads.
@@ -606,9 +622,16 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         Command::Symbol { .. } | Command::Diagnostics { .. } => {
             Err("language server questions run only through the app's socket".into())
         }
-        // Stages the file off the UI thread, so only [`run`] takes it.
-        Command::MarkResolved { .. } => {
-            Err("mark_resolved runs only through the app's socket".into())
+        // Staged off the UI thread, by [`run`].
+        Command::MarkResolved { path, .. } => {
+            let Read::Marked(repo) = read else {
+                return Err("mark_resolved runs only through the app's socket".into());
+            };
+            let view = view_of(&repo, cx)?;
+            let shown = shown_in(request.target, &view, cx);
+            Ok(view
+                .read(cx)
+                .settled_state(shown, &within(&repo, &path)?, None))
         }
         Command::Start { path, from } => {
             let opening = crate::Start::new(path.as_deref()).asked_in(from).open(cx);
@@ -1028,7 +1051,8 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         }
         Command::GetConflicts { .. } => {
             let (_, view) = conflict_view(read, cx)?;
-            Ok(view.read(cx).conflicts_state())
+            let shown = shown_in(request.target, &view, cx);
+            Ok(view.read(cx).conflicts_state(shown))
         }
         Command::ResolveConflict {
             path,
@@ -1041,16 +1065,16 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             let path = within(&repo, &path)?;
             let stay = busy_with(&view, cx);
             view.update(cx, |view, cx| {
-                view.take(&path, conflict, take, text, stay, cx)?;
-                Ok(view.conflicts_state())
-            })
+                view.take(&path, conflict, take, text, stay, cx)
+            })?;
+            let shown = shown_in(request.target, &view, cx);
+            Ok(view.read(cx).settled_state(shown, &path, Some(conflict)))
         }
         Command::StepOperation { step, .. } => {
             let (_, view) = conflict_view(read, cx)?;
-            view.update(cx, |view, cx| {
-                view.run_step(step, cx)?;
-                Ok(view.conflicts_state())
-            })
+            view.update(cx, |view, cx| view.run_step(step, cx))?;
+            let shown = shown_in(request.target, &view, cx);
+            Ok(view.read(cx).conflicts_state(shown))
         }
         Command::GetThreads { pull } => {
             let target = window(request.target, false, cx)?;
@@ -1277,19 +1301,22 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .map_err(|e| e.to_string())?
         }
         Command::GetMessages => {
-            let target = message_window(request.session.is_some(), request.target, cx)?;
-            let messages = target.workspace.update(cx, |ws, cx| ws.take_messages(cx));
+            let windows = message_windows(request.session.is_some(), request.target, cx)?;
+            let messages = (windows.iter())
+                .flat_map(|w| w.workspace.update(cx, |ws, cx| ws.take_messages(cx)))
+                .collect();
             Ok(Outcome::Messages {
-                window: target.workspace.read(cx).id,
+                window: windows[0].workspace.read(cx).id,
                 messages,
             })
         }
         Command::CountMessages => {
-            let target = message_window(request.session.is_some(), request.target, cx)?;
-            let workspace = target.workspace.read(cx);
+            let windows = message_windows(request.session.is_some(), request.target, cx)?;
             Ok(Outcome::MessageCount {
-                window: workspace.id,
-                count: workspace.messages.len(),
+                window: windows[0].workspace.read(cx).id,
+                count: (windows.iter())
+                    .map(|w| w.workspace.read(cx).messages.len())
+                    .sum(),
             })
         }
         Command::GetVisible => {
@@ -1360,6 +1387,17 @@ pub(crate) fn sessions(except: gpui::EntityId, cx: &App) -> Vec<String> {
     (windows.unwrap_or_default().iter())
         .filter(|w| w.workspace.entity_id() != except)
         .filter_map(|w| Some(w.workspace.read(cx).session.as_ref()?.name.clone()))
+        .collect()
+}
+
+/// The labels of the sessions connected that hold the windows but `except`'s.
+pub(crate) fn connected(except: gpui::EntityId, cx: &App) -> Vec<String> {
+    let windows = cx.try_global::<Instance>().map(|i| i.windows.as_slice());
+    (windows.unwrap_or_default().iter())
+        .filter(|w| w.workspace.entity_id() != except)
+        .filter_map(|w| w.workspace.read(cx).session.as_ref())
+        .filter(|session| session.connected())
+        .map(|session| session.label.clone())
         .collect()
 }
 
@@ -1724,6 +1762,8 @@ pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
                 if let Some(workspace) = shown {
                     workspace.read(cx).write_tabs_now(cx);
                 }
+                // The others say who reads their messages.
+                cx.refresh_windows();
             })
         });
         let instance = cx.default_global::<Instance>();
