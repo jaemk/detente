@@ -142,10 +142,25 @@ pub struct Pane {
     pub active: Option<u64>,
 }
 
+/// What a view shows that is neither a file nor a diff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shows {
+    Conflicts,
+    Issue,
+    Settings,
+    Graph,
+    Tests,
+    Run,
+}
+
 /// What a view shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewInfo {
     pub view: u64,
+    /// `None` for a file or a diff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shows: Option<Shows>,
     pub repo: PathBuf,
     pub path: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -483,6 +498,9 @@ pub struct ConflictState {
     /// The 1-based line of the file's result it starts on, an open conflict taking our side.
     pub line: usize,
     pub state: Settled,
+    /// Who settled it, unless it is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<Owner>,
     pub ours: String,
     pub base: String,
     pub theirs: String,
@@ -858,7 +876,7 @@ pub enum Command {
     /// Settles conflict `conflict` (its number among the file's conflicts, from 0) of `path` in
     /// the conflict tab of the repository at `repo`, opening one when none is open, with
     /// `take`, else with `text` as its result (AGENT-8). Nothing is written until the file is
-    /// marked resolved.
+    /// marked resolved. One the user settled is left as it is unless `replace` is set.
     ResolveConflict {
         repo: PathBuf,
         path: PathBuf,
@@ -867,6 +885,8 @@ pub enum Command {
         take: Option<Take>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        replace: bool,
     },
     /// Marks unmerged file `path` resolved in the conflict tab of the repository at `repo`,
     /// as the user would (CONFLI-5): writes and stages it when none of its conflicts is open.

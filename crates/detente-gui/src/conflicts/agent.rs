@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use detente_core::command::{
-    ConflictFile, ConflictState, NotText, OperationStep, Outcome, Settled, Take,
+    ConflictFile, ConflictState, NotText, OperationStep, Outcome, Owner, Settled, Take,
 };
 use detente_core::git::Keep;
 use detente_core::resolution::{Choice, Cursor, Region, State};
@@ -87,10 +87,16 @@ impl ConflictView {
                 let Region::Conflict { conflict, state } = &resolution.regions[region] else {
                     return None;
                 };
+                let by_agent = self.by_agent.get(&(resolution.path.clone(), number));
+                let by = match by_agent == Some(state) {
+                    true => Owner::Agent,
+                    false => Owner::User,
+                };
                 Some(ConflictState {
                     conflict: number,
                     line: self.result_line(Cursor { file, region }) + 1,
                     state: settled(state),
+                    by: (*state != State::Open).then_some(by),
                     ours: conflict.ours.clone(),
                     base: conflict.base.clone(),
                     theirs: conflict.theirs.clone(),
@@ -123,6 +129,21 @@ impl ConflictView {
             open_in_file,
             open: self.session.left(),
             status: self.status.clone(),
+        }
+    }
+
+    /// Refuses conflict `number` of `path` to an agent when the user settled it.
+    pub fn check_not_users(&self, path: &Path, number: usize) -> Result<(), String> {
+        let file = self.session.files.iter().position(|f| f.path == path);
+        let conflicts = file
+            .map(|file| self.file_conflicts(file))
+            .unwrap_or_default();
+        match conflicts.get(number).and_then(|conflict| conflict.by) {
+            Some(Owner::User) => Err(format!(
+                "the user settled conflict {number} of {}: ask them, then pass replace",
+                path.display()
+            )),
+            _ => Ok(()),
         }
     }
 
@@ -204,6 +225,8 @@ impl ConflictView {
                 State::Chosen(Choice::Custom(text))
             }
         };
+        self.by_agent
+            .insert((path.to_path_buf(), number), state.clone());
         if stay {
             self.settle(at, state);
             self.status = self.summary();
