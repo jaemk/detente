@@ -35,6 +35,7 @@ pub mod history;
 pub mod ipc;
 pub mod job_log;
 pub mod language;
+pub mod line_shift;
 pub mod links;
 pub mod lsp;
 pub mod markdown;

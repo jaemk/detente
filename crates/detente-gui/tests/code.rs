@@ -880,6 +880,80 @@ fn the_places_last_listed_are_gone_through_without_the_list(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn places_kept_in_a_file_follow_its_edits(cx: &mut TestAppContext) {
+    use gpui::AppContext as _;
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo.clone(), None, at("lib.rs", 0, 9));
+    let step = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| v.step_result(true, window, cx));
+        cx.run_until_parked();
+        (
+            view.read_with(cx, |v, _| v.location.clone()),
+            cursor(&view, cx),
+        )
+    };
+    cx.simulate_keystrokes("shift-f12");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    assert_eq!(step(cx), (at("main.rs", 1, 4), (1, 4)));
+
+    // The results last listed, with two lines put above one.
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("main.rs", 0, 0), window, cx)
+    });
+    cx.simulate_input("//");
+    cx.simulate_keystrokes("enter enter");
+    let edited = "//\n\nfn main() {\n    helper();\n}\n";
+    assert_eq!(text(&view, cx), edited);
+    let other = cx.update(|window, cx| {
+        cx.new(|cx| CodeView::new(repo, None, at("main.rs", 0, 0), window, cx))
+    });
+    assert_eq!(step(cx).0, at("lib.rs", 0, 7));
+    assert_eq!(step(cx), (at("main.rs", 3, 4), (3, 4)));
+    // Once, though another view of the file reads them from disk.
+    cx.simulate_keystrokes("secondary-s");
+    other.update_in(cx, |v, window, cx| assert!(v.check_disk(window, cx)));
+    cx.run_until_parked();
+    assert_eq!(text(&other, cx), edited);
+    step(cx);
+    assert_eq!(step(cx), (at("main.rs", 3, 4), (3, 4)));
+
+    // So does the history: back to where this went from `main`, now in the third line.
+    let go = |cx: &mut VisualTestContext, forward| {
+        view.update_in(cx, |v, window, cx| match forward {
+            true => v.go_forward(window, cx),
+            false => v.go_back(window, cx),
+        });
+        cx.run_until_parked();
+        cursor(&view, cx)
+    };
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("main.rs", 2, 3), window, cx);
+        v.navigate(at("main.rs", 0, 0), window, cx);
+    });
+    cx.simulate_keystrokes("enter");
+    assert_eq!(go(cx, false), (3, 3));
+    assert_eq!(go(cx, false), (4, 4));
+    assert_eq!(go(cx, true), (3, 3));
+    // A place on a line deleted stays, on the line that is there now.
+    view.update_in(cx, |v, window, cx| {
+        let call = text_range(v, "    helper();\n", cx);
+        v.editor.update(cx, |editor, cx| {
+            editor.set_selected_range(call, cx);
+            editor.replace("", window, cx);
+        });
+    });
+    assert_eq!(go(cx, false), (4, 1), "the line of `}}`, to its end");
+}
+
+/// The bytes of `part` in the text `view` shows.
+fn text_range(view: &CodeView, part: &str, cx: &gpui::App) -> std::ops::Range<usize> {
+    let text = view.editor.read(cx).value();
+    let start = text.find(part).unwrap();
+    start..start + part.len()
+}
+
+#[gpui::test]
 fn a_name_without_a_definition_says_so(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     std::fs::write(
@@ -2965,6 +3039,55 @@ fn vim_marks_follow_edits(cx: &mut TestAppContext) {
     assert_eq!(line_of(cx, "g g ' d").0, 1);
     cx.simulate_keystrokes("ctrl-r");
     assert_eq!(line_of(cx, "g g ' e").0, 2);
+}
+
+#[gpui::test]
+fn vim_places_follow_edits(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("p.txt"), "a\nb\nc\nd\ne\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("p.txt", 0, 0));
+    vim(cx);
+    let run = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        cursor(&view, cx)
+    };
+    // Where jumps were made from, with a line put above them.
+    run("3 shift-g shift-g g g shift-o x escape", cx);
+    assert_eq!(text(&view, cx), "x\na\nb\nc\nd\ne\n");
+    assert_eq!(run("ctrl-o", cx), (5, 0));
+    assert_eq!(run("ctrl-o", cx), (3, 0));
+    assert_eq!(run("ctrl-i", cx), (5, 0));
+    assert_eq!(run("g g d d ' '", cx), (4, 0));
+    assert_eq!(text(&view, cx), "a\nb\nc\nd\ne\n");
+
+    // The lines selected last, which a change does not shorten the selection of.
+    run("g g j shift-v j j > g v >", cx);
+    let twice = "a\n        b\n        c\n        d\ne\n";
+    assert_eq!(text(&view, cx), twice);
+    run("g g shift-o x escape g v < g v < :", cx);
+    assert_eq!(text(&view, cx), "x\na\nb\nc\nd\ne\n");
+    cx.simulate_input("'<,'>t0");
+    run("enter", cx);
+    assert_eq!(text(&view, cx), "b\nc\nd\nx\na\nb\nc\nd\ne\n");
+    run("u", cx);
+
+    // The changes `g;` goes to, and where `gi` inserts.
+    run("4 shift-g shift-a ! escape", cx);
+    assert_eq!(text(&view, cx), "x\na\nb\nc!\nd\ne\n");
+    run("g g d d", cx);
+    assert_eq!(run("g ;", cx), (0, 0));
+    assert_eq!(run("g ;", cx), (2, 1), "the `!`");
+    run("g g g i ? escape", cx);
+    assert_eq!(text(&view, cx), "a\nb\nc!?\nd\ne\n");
+    // Undone and redone, it is still known where.
+    run("u u ctrl-r g g", cx);
+    assert_eq!(text(&view, cx), "a\nb\nc!\nd\ne\n");
+    assert_eq!(run("g ;", cx), (0, 0));
+    assert_eq!(run("g ;", cx), (2, 1));
+    // As in vim, that line gone, `gi` inserts at the cursor.
+    run("d d g g g i ? escape", cx);
+    assert_eq!(text(&view, cx), "?a\nb\nd\ne\n");
 }
 
 #[gpui::test]

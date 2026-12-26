@@ -13,6 +13,9 @@ struct Results {
     what: String,
     /// The one last gone to.
     at: Option<usize>,
+    /// The texts the places in the files edited since are of, the same whichever view is told of
+    /// an edit first.
+    texts: HashMap<PathBuf, Rope>,
 }
 
 impl gpui::Global for Results {}
@@ -48,6 +51,32 @@ pub(crate) fn step(forward: bool, cx: &mut App) -> Option<Step> {
     })
 }
 
+/// Has the places last listed in the file at `path` of the work tree at `root` follow its lines, now
+/// that a view shows it holding `text`, and `before` until then when it did.
+pub(super) fn follow_lines(
+    root: &Path,
+    path: &Path,
+    before: Option<&Rope>,
+    text: &Rope,
+    cx: &mut App,
+) {
+    let of_work_tree = |last: &Results| last.rev.is_none() && last.repo.root() == root;
+    let listed = (cx.try_global::<Results>())
+        .is_some_and(|last| of_work_tree(last) && last.places.iter().any(|at| at.path == path));
+    if !listed {
+        return;
+    }
+    let last = cx.global_mut::<Results>();
+    let known = last.texts.insert(path.to_owned(), text.clone());
+    let before = known.as_ref().or(before);
+    let Some(shift) = before.and_then(|before| place::line_shift(before, text)) else {
+        return;
+    };
+    for at in last.places.iter_mut().filter(|at| at.path == path) {
+        at.line = shift.nearest(at.line);
+    }
+}
+
 impl CodeView {
     /// Keeps the places listed to go through later, from the choice at `ix`, when they are
     /// [`Listed::what`] to do so with.
@@ -65,6 +94,7 @@ impl CodeView {
             places: self.choices[self.name_matches..].to_vec(),
             what,
             at: ix.map(|ix| ix - self.name_matches),
+            texts: HashMap::new(),
         });
     }
 
@@ -76,6 +106,7 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.follow_lines(cx);
         let shown = cx.try_global::<Results>().is_some_and(|last| {
             last.rev == self.rev && last.repo.root() == self.repo.root() && !self.scratch
         });

@@ -1,5 +1,6 @@
 //! Where a place gone to is shown in the view, and going back to it as it was left (NAVIGA-3).
-//! Keeping what is read in place when the lines wrap anew (WORKSP-3).
+//! Keeping what is read in place when the lines wrap anew (WORKSP-3), and the places in a file
+//! on their lines as it changes.
 //!
 //! The editor keeps how far it is scrolled in pixels. In a view made narrower the lines above
 //! take more rows, so what was read goes down out of view: when it is split, or a panel opens
@@ -8,13 +9,15 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use detente_core::line_shift::LineShift;
 use detente_core::navigate::Location;
 use gpui::base::input::RopeExt;
-use gpui::component::input::{EditorState, Position};
+use gpui::component::input::{EditorState, Position, Rope};
 use gpui::prelude::*;
-use gpui::{App, Pixels, Window, point, px};
+use gpui::{Pixels, Window, point, px};
+use ropey::LineType;
 
-use super::CodeView;
+use super::{CodeView, results};
 
 /// How far down the view a line is put that was not in it.
 const DOWN: f64 = 1. / 3.;
@@ -177,8 +180,37 @@ pub(super) struct Kept {
 }
 
 impl CodeView {
+    /// Has the places kept in the shown file follow its lines through the edits made since this
+    /// was last called: those of the history, of vim mode, and of the results last listed. It is
+    /// called at each change of the text, and before a place is kept or gone to by what may have
+    /// changed it first.
+    pub(crate) fn follow_lines(&mut self, cx: &mut Context<Self>) {
+        let text = self.editor.read(cx).text().clone();
+        let path = self.shown.borrow().clone();
+        let before = self.vim.history.placed.replace(text.clone());
+        if self.rev.is_none() && !self.scratch {
+            results::follow_lines(self.repo.root(), &path, before.as_ref(), &text, cx);
+        }
+        let mut visited = self.back.iter().chain(&self.forward);
+        let kept = visited.any(|place| place.at.path == path) || self.vim.keeps_places(&path);
+        let shift = before.filter(|_| kept).and_then(|b| line_shift(&b, &text));
+        let Some(shift) = shift else {
+            return;
+        };
+        for place in self.back.iter_mut().chain(&mut self.forward) {
+            if place.at.path == path {
+                place.at.line = shift.nearest(place.at.line);
+                if let Some(seen) = &mut place.seen {
+                    seen.row.line = shift.nearest(seen.row.line as usize) as u32;
+                }
+            }
+        }
+        self.vim_shift(&path, &shift);
+    }
+
     /// The place the view is at, to come back to.
-    pub(crate) fn visited(&self, cx: &App) -> Visited {
+    pub(crate) fn visited(&mut self, cx: &mut Context<Self>) -> Visited {
+        self.follow_lines(cx);
         let state = self.editor.read(cx);
         let seen = match self.kept.goal.get() {
             // Not drawn since it went there.
@@ -317,10 +349,124 @@ impl CodeView {
     }
 }
 
+/// What the edit that made `after` of `before` did to the lines, `None` when they are the same. Each
+/// key typed asks, so only the lines from the first to the last change are read as such.
+pub(super) fn line_shift(before: &Rope, after: &Rope) -> Option<LineShift> {
+    let start = alike(before, after, false);
+    if start == before.len() && start == after.len() {
+        return None;
+    }
+    let above = before.byte_to_line_idx(start, LineType::LF);
+    let start = before.line_to_byte_idx(above, LineType::LF);
+    let end = alike(before, after, true);
+    let end = end.min(before.len().min(after.len()) - start);
+    // The lines both end with start after a line break that both have.
+    let below = before.byte_to_line_idx(before.len() - end, LineType::LF) + 1;
+    let end = match below < before.len_lines(LineType::LF) {
+        true => before.len() - before.line_to_byte_idx(below, LineType::LF),
+        false => 0,
+    };
+    let part = |text: &Rope| text.slice(start..text.len() - end).to_string();
+    let shift = LineShift::between(&part(before), &part(after));
+    // The empty line after a final line break is none to go to.
+    let ended = after.len() > 0 && after.byte(after.len() - 1) == b'\n';
+    let last = after.len_lines(LineType::LF) - 1 - usize::from(ended);
+    Some(shift.within(above, last))
+}
+
+/// How many bytes `a` and `b` start with alike, or `from_end` end with.
+fn alike(a: &Rope, b: &Rope, from_end: bool) -> usize {
+    let [mut a, mut b] = [a, b].map(|text| match from_end {
+        true => text.chunks_at(text.len()).0.reversed(),
+        false => text.chunks(),
+    });
+    let (mut x, mut y): (&[u8], &[u8]) = (&[], &[]);
+    let mut count = 0;
+    loop {
+        while x.is_empty() {
+            let Some(chunk) = a.next() else { return count };
+            x = chunk.as_bytes();
+        }
+        while y.is_empty() {
+            let Some(chunk) = b.next() else { return count };
+            y = chunk.as_bytes();
+        }
+        let len = x.len().min(y.len());
+        let (p, q);
+        if from_end {
+            (x, p) = x.split_at(x.len() - len);
+            (y, q) = y.split_at(y.len() - len);
+        } else {
+            (p, x) = x.split_at(len);
+            (q, y) = y.split_at(len);
+        }
+        // An edit leaves the chunks it is not in to both.
+        if !std::ptr::eq(p, q) && p != q {
+            let pairs = p.iter().zip(q);
+            let same = |(a, b): &(&u8, &u8)| a == b;
+            return count
+                + match from_end {
+                    true => pairs.rev().take_while(same).count(),
+                    false => pairs.take_while(same).count(),
+                };
+        }
+        count += len;
+    }
+}
+
 /// Scrolls the editor down to `y`, and sideways to `left` when it is given.
 fn scroll(state: &mut EditorState, left: Option<Pixels>, y: f64, cx: &mut Context<EditorState>) {
     if let Some(left) = left {
         state.set_scroll_offset(point(left, px(y as f32)), cx);
     }
     state.set_scroll_y_f64(y, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shift_told_from_what_changed_is_that_of_the_whole_text() {
+        let long: String = (0..2000).map(|n| format!("line {n} \u{e9}\n")).collect();
+        let cut = |at: usize| format!("{}{}", &long[..at], &long[at + 40..]);
+        let texts = [
+            "",
+            "\n",
+            "a",
+            "a\n",
+            "a\na\n",
+            "a\na\na\n",
+            "a\nb",
+            "a\nb\n",
+            "b\na\n",
+            "a\nab\nb\n",
+            "a\r\nb\r\n",
+            "\u{e9}\n\u{e8}\n",
+            "\u{e8}\n\u{e9}\n",
+            "\u{129}\n",
+            &long,
+            &format!("{long}x"),
+            &format!("x{long}"),
+            &format!("x\n{long}x\n"),
+            &cut(0),
+            &cut(9000),
+            &long.replace("line 1000", "one\nline"),
+        ];
+        for before in texts {
+            for after in texts {
+                let shift = line_shift(&Rope::from_str(before), &Rope::from_str(after));
+                let whole = (before != after).then(|| LineShift::between(before, after));
+                assert_eq!(shift, whole, "from {before:.20?} to {after:.20?}");
+            }
+        }
+        // One that shares its chunks with the text before.
+        let before = Rope::from_str(&long);
+        let mut after = before.clone();
+        after.insert(9000, "x\ny");
+        after.remove(20..60);
+        let whole = LineShift::between(&long, &after.to_string());
+        assert_eq!(line_shift(&before, &after), Some(whole));
+        assert_eq!(line_shift(&before, &before.clone()), None);
+    }
 }

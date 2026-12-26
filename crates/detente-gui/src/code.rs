@@ -811,6 +811,7 @@ impl CodeView {
             if !matches!(event, InputEvent::Change) {
                 return;
             }
+            this.follow_lines(cx);
             if this.texts_put > 0 {
                 this.texts_put -= 1;
                 return;
@@ -2689,6 +2690,7 @@ impl CodeView {
                     let wrap = crate::settings::settings(cx).wrap_lines && wraps(&shown);
                     let was = self.wrapped;
                     self.wrapped = wrap;
+                    self.follow_lines(cx);
                     self.vim_settle(cx);
                     self.indent_as(&to.path, &shown, cx);
                     self.editor.update(cx, |state, cx| {
@@ -2717,7 +2719,7 @@ impl CodeView {
                             self.leave_in_server(root, &was, cx);
                         }
                     }
-                    self.vim_shown(was, &to.path);
+                    self.vim_shown(was, &to.path, cx);
                     self.lsp_synced = false;
                     self.diagnostics_shown = None;
                     self.decorations.problems.set(Vec::new(), cx);

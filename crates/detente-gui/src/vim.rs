@@ -2,6 +2,7 @@
 //! mode, where keys move the cursor, until a key enters insert mode.
 
 use detente_core::git::Repo;
+use detente_core::line_shift::LineShift;
 use detente_core::navigate::Location;
 use detente_core::vim::{self, Motion, Operator};
 use gpui::base::input::RopeExt;
@@ -751,9 +752,26 @@ pub enum Fold {
 /// Marks by [`CodeView::mark_key`].
 pub type Marks = std::collections::HashMap<(PathBuf, char), Location>;
 
+/// A line and a character column of a file, both from 0. Unlike a byte it can follow edits.
+pub type Spot = (usize, usize);
+
+/// The last selection of a visual mode, for `gv` and `'<,'>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Selected {
+    pub anchor: Spot,
+    pub head: Spot,
+    /// As in [`Selecting`].
+    pub line: bool,
+    pub block: bool,
+    pub to_end: bool,
+}
+
 /// What vim mode knows of a file's text: its changes, for `u`, and the places left in it.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct History {
+    /// The text that the places kept in the file, here, in [`Vim::marks`], and in the view's
+    /// history, are of: see [`CodeView::follow_lines`].
+    pub placed: Option<Rope>,
     /// The text as of the last change `u` knows of, from when vim mode first saw it.
     pub shadow: Option<String>,
     /// Whether the text changed since [`History::shadow`] was taken.
@@ -767,16 +785,20 @@ pub struct History {
     pub undo_marks: Vec<(Marks, Marks)>,
     /// The same of each change of [`History::redo`], for redoing it.
     pub redo_marks: Vec<(Marks, Marks)>,
+    /// The marks from before the text changed, when it did since [`History::shadow`] was taken.
+    pub marks_before: Option<Marks>,
+    /// Where each change of [`History::undo`] was made, for `g;`.
+    pub undo_at: Vec<Spot>,
     /// The change of [`History::undo`] `g;` and `g,` last went to, until the next change.
     pub change_index: Option<usize>,
     /// Where insert mode was last left, for `gi`.
-    pub last_insert: Option<usize>,
+    pub last_insert: Option<Spot>,
     /// The last visual selection, which `gv` selects again.
-    pub last_visual: Option<Selecting>,
+    pub last_visual: Option<Selected>,
 }
 
 /// A code view's vim state.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Vim {
     /// Whether the view is in insert mode rather than normal mode.
     pub insert: bool,
@@ -845,6 +867,18 @@ pub struct Vim {
     /// The column `j` and `k` keep (`usize::MAX` after `$`: each line's end), and the byte they
     /// left the cursor at; another place starts from the cursor's column again.
     pub column: Option<(usize, usize)>,
+}
+
+impl Vim {
+    /// Whether any place in the shown file, at `path`, is kept: a mark, a change, the last insert,
+    /// or the last selection.
+    pub(crate) fn keeps_places(&self, path: &Path) -> bool {
+        let history = &self.history;
+        !history.undo_at.is_empty()
+            || history.last_insert.is_some()
+            || history.last_visual.is_some()
+            || self.marks.values().any(|mark| mark.path == path)
+    }
 }
 
 /// Keys that `@` or `.` types.
@@ -1699,16 +1733,24 @@ impl CodeView {
         let at = Position::new(line as u32, character as u32);
         // A motion or search landing in a closed fold opens it.
         self.editor.update(cx, |state, cx| state.unfold_at(at, cx));
-        if let Some(visual) = self.vim.visual.as_mut().filter(|v| v.block) {
+        if let Some(visual) = &mut self.vim.visual {
             visual.head = to;
-            self.vim.history.last_visual = Some(*visual);
+            let visual = *visual;
+            self.follow_lines(cx);
+            self.vim.history.last_visual = Some(Selected {
+                anchor: vim::line_column(text, visual.anchor),
+                head: vim::line_column(text, to),
+                line: visual.line,
+                block: visual.block,
+                to_end: visual.to_end,
+            });
+        }
+        if self.vim.visual.is_some_and(|v| v.block) {
             self.editor.update(cx, |state, cx| {
                 state.set_cursor_position(at, window, cx);
                 state.focus(window, cx);
             });
-        } else if let Some(visual) = &mut self.vim.visual {
-            visual.head = to;
-            self.vim.history.last_visual = Some(*visual);
+        } else if let Some(visual) = self.vim.visual {
             let range = vim::visual_range(text, visual.anchor, to, visual.line);
             let reversed = to < visual.anchor;
             self.editor.update(cx, |state, cx| {
@@ -2914,21 +2956,15 @@ impl CodeView {
             return;
         };
         let text = self.editor.read(cx).text().to_string();
-        let fit = |i: usize| {
-            let mut i = i.min(text.len());
-            while !text.is_char_boundary(i) {
-                i -= 1;
-            }
-            i
-        };
+        let head = spot_byte(&text, last.head);
         self.vim.visual = Some(Selecting {
-            anchor: fit(last.anchor),
-            head: fit(last.head),
+            anchor: spot_byte(&text, last.anchor),
+            head,
             line: last.line,
             block: last.block,
             to_end: last.to_end,
         });
-        self.vim_go(&text, fit(last.head), window, cx);
+        self.vim_go(&text, head, window, cx);
     }
 
     /// Starts recording a macro, waiting for its register; while one is recorded, stops (`q`).
@@ -3290,8 +3326,7 @@ impl CodeView {
         all: bool,
         cx: &App,
     ) -> Result<(usize, usize), String> {
-        let line_of = |at: usize| text[..at.min(text.len())].matches('\n').count();
-        let cursor = line_of(self.editor.read(cx).cursor());
+        let cursor = vim::line_column(text, self.editor.read(cx).cursor()).0;
         let last = text.matches('\n').count();
         let Some((a, b)) = range else {
             return Ok(match all {
@@ -3316,8 +3351,8 @@ impl CodeView {
             vim::Address::Line(line) => Some(line.saturating_sub(first_line).min(last)),
             vim::Address::Current => Some(cursor),
             vim::Address::Last => Some(last),
-            vim::Address::VisualStart => visual.map(|v| line_of(v.anchor.min(v.head))),
-            vim::Address::VisualEnd => visual.map(|v| line_of(v.anchor.max(v.head))),
+            vim::Address::VisualStart => visual.map(|v| v.anchor.min(v.head).0.min(last)),
+            vim::Address::VisualEnd => visual.map(|v| v.anchor.max(v.head).0.min(last)),
         };
         match (resolve(a), resolve(b)) {
             (Some(a), Some(b)) => Ok((a.min(b), a.max(b))),
@@ -3513,6 +3548,7 @@ impl CodeView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        self.follow_lines(cx);
         if keystroke.key != "escape" {
             self.vim.indented = match keystroke.key.as_str() {
                 "o" | "c" | "enter" => true,
@@ -3552,7 +3588,7 @@ impl CodeView {
     }
 
     /// Keeps the history of `was`, navigated away from, and takes back that of `to`, shown now.
-    pub(crate) fn vim_shown(&mut self, was: PathBuf, to: &Path) {
+    pub(crate) fn vim_shown(&mut self, was: PathBuf, to: &Path, cx: &mut Context<Self>) {
         let next = self.vim.left.remove(to).unwrap_or_default();
         let history = std::mem::replace(&mut self.vim.history, next);
         if !history.undo.is_empty() || !history.redo.is_empty() {
@@ -3560,6 +3596,7 @@ impl CodeView {
         }
         // Its text may be another than when it was left: a change of its own.
         self.vim.history.changed = true;
+        self.follow_lines(cx);
         self.vim_text_replaced();
     }
 
@@ -3592,49 +3629,38 @@ impl CodeView {
         }
     }
 
-    /// Moves the shown file's marks with `change` to `before`, as vim does: those after it by
-    /// the lines it added or removed, those on whole lines it removed gone.
-    fn vim_shift_marks(&mut self, before: &str, change: &vim::Change) {
-        let first = before[..change.at].matches('\n').count();
-        let removed = change.old.matches('\n').count();
-        let added = change.new.matches('\n').count();
-        // Whole lines in, whole lines out: from a line's start, each ending in a line break.
-        let starts_line = change.at == 0 || before[..change.at].ends_with('\n');
-        let lines = |text: &str| text.is_empty() || text.ends_with('\n');
-        let aligned = starts_line && lines(&change.old) && lines(&change.new);
-        // The first line after the change.
-        let after = first + removed + usize::from(!aligned);
-        let path = self.location.path.clone();
-        self.vim.marks.retain(|_, mark| {
-            if mark.path != path || mark.line < first {
+    /// Has the marks in the shown file, at `path`, and the places its history keeps follow the
+    /// lines as `shift` says. As in vim, a mark goes with its line when that is deleted, and
+    /// the place to insert again at too; the others stay, on the line in its place.
+    pub(crate) fn vim_shift(&mut self, path: &Path, shift: &LineShift) {
+        let vim = &mut self.vim;
+        let history = &mut vim.history;
+        if history.marks_before.is_none() {
+            history.marks_before = Some(vim.marks.clone());
+        }
+        vim.marks.retain(|_, mark| {
+            if mark.path != path {
                 return true;
             }
-            if mark.line >= after {
-                mark.line = mark.line + added - removed;
-                return true;
-            }
-            // On lines the change rewrote: gone with them, or kept within what replaced them.
-            if aligned && change.new.is_empty() {
-                return false;
-            }
-            mark.line = mark.line.min(first + added);
-            true
+            let line = shift.line(mark.line);
+            mark.line = line.unwrap_or(mark.line);
+            line.is_ok()
         });
+        history.last_insert =
+            (history.last_insert).and_then(|(line, column)| Some((shift.line(line).ok()?, column)));
+        let selected = history.last_visual.iter_mut();
+        let ends = selected.flat_map(|last| [&mut last.anchor, &mut last.head]);
+        for (line, _) in ends.chain(&mut history.undo_at) {
+            *line = shift.nearest(*line);
+        }
     }
 
-    /// Puts the marks as they were on one side of a change undone or redone by `edit` of
-    /// `before`: the marks as they are `from` on the other side go back to their places `to`,
-    /// those gone with the change come back, and those set or moved since move with `edit`.
-    fn vim_restore_marks(&mut self, from: &Marks, to: &Marks, before: &str, edit: &vim::Change) {
-        let current = std::mem::take(&mut self.vim.marks);
-        let (kept, since): (Marks, Marks) = (current.iter())
-            .map(|(key, mark)| (key.clone(), mark.clone()))
-            .partition(|(key, mark)| from.get(key) == Some(mark));
-        self.vim.marks = since;
-        self.vim_shift_marks(before, edit);
+    /// Puts the marks as they were on one side of a change just undone or redone: of the marks
+    /// `were` before that, the ones as they are `from` on the other side go back to their places
+    /// `to`, those gone with the change come back, and those set or moved since stay.
+    fn vim_restore_marks(&mut self, from: &Marks, to: &Marks, were: &Marks) {
         for (key, mark) in to {
-            let gone = !from.contains_key(key) && !current.contains_key(key);
-            if gone || kept.contains_key(key) {
+            if from.get(key) == were.get(key) {
                 self.vim.marks.insert(key.clone(), mark.clone());
             }
         }
@@ -3647,22 +3673,23 @@ impl CodeView {
         if self.vim.history.shadow.is_some() && !std::mem::take(&mut self.vim.history.changed) {
             return;
         }
+        self.follow_lines(cx);
         let text = self.editor.read(cx).text().to_string();
-        let Some(shadow) = self.vim.history.shadow.replace(text) else {
+        let history = &mut self.vim.history;
+        let marks_before = history.marks_before.take();
+        let Some(shadow) = history.shadow.replace(text) else {
             return;
         };
-        let text = self.vim.history.shadow.as_deref().unwrap_or_default();
+        let text = history.shadow.as_deref().unwrap_or_default();
         if let Some(change) = vim::change(&shadow, text) {
-            let before = self.vim.marks.clone();
-            self.vim_shift_marks(&shadow, &change);
-            self.vim
-                .history
-                .undo_marks
-                .push((before, self.vim.marks.clone()));
-            self.vim.history.undo.push(change);
-            self.vim.history.redo.clear();
-            self.vim.history.redo_marks.clear();
-            self.vim.history.change_index = None;
+            let marks = self.vim.marks.clone();
+            let before = marks_before.unwrap_or_else(|| marks.clone());
+            history.undo_marks.push((before, marks));
+            history.undo_at.push(vim::line_column(text, change.at));
+            history.undo.push(change);
+            history.redo.clear();
+            history.redo_marks.clear();
+            history.change_index = None;
         }
     }
 
@@ -3693,10 +3720,8 @@ impl CodeView {
         };
         self.vim.history.change_index = Some(to);
         let text = self.editor.read(cx).text().to_string();
-        let mut at = self.vim.history.undo[to].at.min(text.len());
-        while !text.is_char_boundary(at) {
-            at -= 1;
-        }
+        let (line, column) = self.vim.history.undo_at[to];
+        let at = vim::line_place(&text, line, column).unwrap_or(text.len());
         self.vim_go(&text, at, window, cx);
     }
 
@@ -3705,11 +3730,7 @@ impl CodeView {
         self.vim_sync(cx);
         if let Some(at) = self.vim.history.last_insert {
             let text = self.editor.read(cx).text().to_string();
-            let mut at = at.min(text.len());
-            while !text.is_char_boundary(at) {
-                at -= 1;
-            }
-            self.vim_go(&text, at, window, cx);
+            self.vim_go(&text, spot_byte(&text, at), window, cx);
         }
         self.vim_insert(false, window, cx);
     }
@@ -3767,31 +3788,34 @@ impl CodeView {
                 false => (&change.new, &change.old),
             };
             let range = change.at..change.at + now.len();
-            let text = self.editor.read(cx).text().to_string();
+            let marks_were = self.vim.marks.clone();
             self.editor.update(cx, |state, cx| {
                 state.set_selected_range_with_direction(range, false, cx);
                 state.replace(was.as_str(), window, cx);
             });
             at = Some(change.at);
+            if !redo {
+                self.vim.history.undo_at.pop();
+            }
+            self.follow_lines(cx);
+            self.vim.history.marks_before = None;
             // The marks as they were on that side of the change.
             let marks = match redo {
                 true => self.vim.history.redo_marks.pop(),
                 false => self.vim.history.undo_marks.pop(),
             };
             if let Some((before, after)) = &marks {
-                let edit = vim::Change {
-                    at: change.at,
-                    old: now.clone(),
-                    new: was.clone(),
-                };
                 match redo {
-                    true => self.vim_restore_marks(before, after, &text, &edit),
-                    false => self.vim_restore_marks(after, before, &text, &edit),
+                    true => self.vim_restore_marks(before, after, &marks_were),
+                    false => self.vim_restore_marks(after, before, &marks_were),
                 }
             }
             let marks = marks.unwrap_or_default();
             match redo {
                 true => {
+                    let text = self.editor.read(cx).text().to_string();
+                    let made = vim::line_column(&text, change.at);
+                    self.vim.history.undo_at.push(made);
                     self.vim.history.undo.push(change);
                     self.vim.history.undo_marks.push(marks);
                 }
@@ -4052,7 +4076,9 @@ impl CodeView {
         self.vim_drop_indent(window, cx);
         self.vim_insert_times_done(window, cx);
         self.vim.insert = false;
-        self.vim.history.last_insert = Some(self.editor.read(cx).cursor());
+        self.follow_lines(cx);
+        let (text, at) = self.vim_at(cx);
+        self.vim.history.last_insert = Some(vim::line_column(&text, at));
         self.vim.replacing = None;
         if self.vim.block_insert.is_some() {
             self.vim_block_insert_done(window, cx);
@@ -4563,6 +4589,11 @@ pub fn with_count(keys: &[gpui::Keystroke], count: usize) -> Vec<gpui::Keystroke
     }
     out.extend_from_slice(&keys[i..]);
     out
+}
+
+/// The byte of `text` at `spot`, at most the end of its line.
+fn spot_byte(text: &str, (line, column): Spot) -> usize {
+    vim::line_byte(text, line, column).unwrap_or(text.len())
 }
 
 /// The last line of `text` (from 0) to go to: not the empty one after a final line break,
