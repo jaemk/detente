@@ -79,6 +79,37 @@ impl PullAction {
         }
     }
 
+    /// What it is doing, to `count` commits when it merges them into `base`.
+    fn doing(self, count: usize, base: &str) -> String {
+        match self {
+            PullAction::Merge(method) => merging(method, count, base),
+            PullAction::Close => "Closing".into(),
+            PullAction::Reopen => "Reopening".into(),
+            PullAction::Ready => "Marking it ready for review".into(),
+            PullAction::UpdateBranch => format!("Merging {base} into the branch"),
+            PullAction::AutoMerge(_) => "Turning on auto-merge".into(),
+            PullAction::DisableAutoMerge => "Turning off auto-merge".into(),
+            PullAction::Draft => "Converting it to a draft".into(),
+            PullAction::RerunFailed => "Running the failed checks again".into(),
+            PullAction::Revert => "Opening a pull request that reverts it".into(),
+            PullAction::RestoreBranch => "Restoring the branch".into(),
+            PullAction::Enqueue => "Adding it to the merge queue".into(),
+            PullAction::Dequeue => "Taking it out of the merge queue".into(),
+        }
+    }
+
+    /// Shows on `pull` what it did, until it is read again.
+    fn show_done(self, pull: &mut PullRequest) {
+        match self {
+            PullAction::Merge(_) => pull.state = PullState::Merged,
+            PullAction::Close => pull.state = PullState::Closed,
+            PullAction::Reopen => pull.state = PullState::Open,
+            PullAction::Ready => pull.draft = false,
+            PullAction::Draft => pull.draft = true,
+            _ => {}
+        }
+    }
+
     /// What it does, after "could not".
     fn verb(self) -> &'static str {
         match self {
@@ -119,16 +150,31 @@ pub(super) fn merge_button(method: MergeMethod, count: usize) -> String {
     }
 }
 
-/// What merging `count` commits into `base` by `method` does; `count` is 0 when it is not known.
-pub(super) fn merges(method: MergeMethod, count: usize, base: &str) -> String {
-    let what = match count {
+/// `count` commits, or `it` when that is 0, as not known.
+fn commits_or_it(count: usize) -> String {
+    match count {
         0 => "it".to_owned(),
         count => crate::activity::counted(count, "commit"),
-    };
+    }
+}
+
+/// What merging `count` commits into `base` by `method` does; `count` is 0 when it is not known.
+pub(super) fn merges(method: MergeMethod, count: usize, base: &str) -> String {
+    let what = commits_or_it(count);
     match method {
         MergeMethod::Merge => format!("merge {what} into {base}"),
         MergeMethod::Squash => format!("squash {what} into {base}"),
         MergeMethod::Rebase => format!("rebase {what} onto {base}"),
+    }
+}
+
+/// [`merges`] while it is under way.
+pub(super) fn merging(method: MergeMethod, count: usize, base: &str) -> String {
+    let what = commits_or_it(count);
+    match method {
+        MergeMethod::Merge => format!("Merging {what} into {base}"),
+        MergeMethod::Squash => format!("Squashing {what} into {base}"),
+        MergeMethod::Rebase => format!("Rebasing {what} onto {base}"),
     }
 }
 
@@ -351,23 +397,16 @@ impl DiffView {
         if pull.state != PullState::Open {
             return Err("the pull request is not open".into());
         }
-        if self.pr.acting {
-            return Err("a change to the pull request is being sent".into());
-        }
-        self.pr.acting = true;
-        self.pr.sync_error = None;
-        self.notice = None;
-        cx.notify();
         let branch = checkout_branch(&pull);
         let base = pull.base_ref.clone();
+        let doing = self.begin(format!("Merging {base} into {branch} here..."), cx)?;
         let (repo, into) = (self.repo.clone(), branch.clone());
-        let merged = crate::busy::transfer("Merging the base into the branch...", cx, async move {
-            repo.merge_pull_base(&into, &pull)
-        });
+        let merged =
+            crate::busy::transfer(doing, cx, async move { repo.merge_pull_base(&into, &pull) });
         cx.spawn(async move |this, cx| {
             let merged = merged.await;
             let _ = this.update(cx, |this, cx| {
-                this.pr.acting = false;
+                this.pr.acting = None;
                 match merged {
                     Ok(true) => {
                         this.pr.actions_open = false;
@@ -396,25 +435,15 @@ impl DiffView {
     /// then reads the pull request again.
     pub fn push_pull(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         let pull = self.pull.clone().ok_or("not a pull request")?;
-        if self.pr.acting {
-            return Err("a change to the pull request is being sent".into());
-        }
-        self.pr.acting = true;
-        self.pr.sync_error = None;
-        self.notice = None;
-        cx.notify();
         let branch = checkout_branch(&pull);
+        let pushing = self.begin(format!("Pushing {branch}..."), cx)?;
         let (repo, from) = (self.repo.clone(), branch.clone());
         let pushed =
-            crate::busy::transfer(
-                "Pushing...",
-                cx,
-                async move { repo.push_pull(&from, &pull) },
-            );
+            crate::busy::transfer(pushing, cx, async move { repo.push_pull(&from, &pull) });
         cx.spawn_in(window, async move |this, cx| {
             let pushed = pushed.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.pr.acting = false;
+                this.pr.acting = None;
                 match pushed {
                     Ok(()) => {
                         this.pr.actions_open = false;
@@ -489,9 +518,6 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let pull = self.pull.as_ref().ok_or("not a pull request")?;
-        if self.pr.acting {
-            return Err("a change to the pull request is being sent".into());
-        }
         let runs = failed_runs(&pull.checks);
         if action == PullAction::RerunFailed && runs.is_empty() {
             return Err("no failed check can be run again".into());
@@ -561,20 +587,21 @@ impl DiffView {
         let repository = pull.repository.clone();
         // A merge GitHub makes later deletes no branch.
         let kept_later = matches!(action, PullAction::AutoMerge(_)) && self.pr.delete_branch;
-        self.pr.acting = true;
-        self.pr.sync_error = None;
-        self.notice = None;
-        cx.notify();
-        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let deleting = delete.is_some();
         // One in a stack on GitHub is merged, or queued, with those below it.
         let stacked = self.pr.stack.place.is_some();
         let below = super::stack::numbers(self.pr.stack.merges_with())
             .filter(|_| merge || action == PullAction::Enqueue);
+        let with = below.map_or(String::new(), |below| format!(" with {below}"));
         let (number, timer) = (pull.number, cx.background_executor().clone());
         let deleted = about.and_then(|about| about.deleted);
         let pulls = format!("{}/pull", repository.url());
-        let sent = crate::busy::spawn("Sending to GitHub...", cx, async move {
+        let doing = action.doing(self.commit_count(), &pull.base_ref);
+        let doing = self.begin(format!("{doing}{with}..."), cx)?;
+        // From a box of the panel, which is not shown meanwhile.
+        self.refocus(window, cx);
+        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
+        let sent = crate::busy::spawn(doing, cx, async move {
             let mut client = connect.client()?;
             let mut opened = None;
             let mut merged = Merging::Merged;
@@ -630,17 +657,22 @@ impl DiffView {
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
             drop(writing);
             let _ = this.update_in(cx, |this, window, cx| {
-                this.pr.acting = false;
+                this.pr.acting = None;
                 this.pr.merging = None;
                 this.pr.closing = false;
                 this.pr.reverting = false;
                 match result {
                     Ok((kept, opened, merged)) => {
+                        // At once: reading it again takes a moment, and may be held.
+                        if let Some(pull) = this.pull.as_mut()
+                            && merged == Merging::Merged
+                        {
+                            action.show_done(pull);
+                        }
                         this.pr.actions_open = false;
                         this.pr.merge_filled = None;
                         this.pr.delete_branch = false;
                         let _ = this.refresh_pull(window, cx);
-                        let with = below.map_or(String::new(), |below| format!(" with {below}"));
                         let done = match merged {
                             Merging::Merged => action.done(),
                             Merging::Queued => PullAction::Enqueue.done(),
@@ -689,14 +721,13 @@ impl DiffView {
     pub fn check_out_pull(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         let pull = self.pull.as_ref().ok_or("not a pull request")?;
         let (branch, head) = (checkout_branch(pull), pull.head_oid.clone());
+        let doing = self.begin(format!("Checking out {branch}..."), cx)?;
         let repo = self.repo.clone();
-        self.pr.sync_error = None;
-        self.notice = None;
-        cx.notify();
-        let done = cx.background_spawn(async move { repo.check_out(&branch, &head) });
+        let done = crate::busy::transfer(doing, cx, async move { repo.check_out(&branch, &head) });
         cx.spawn(async move |this, cx| {
             let done = done.await;
             let _ = this.update(cx, |this, cx| {
+                this.pr.acting = None;
                 match done {
                     Ok(what) => {
                         this.pr.actions_open = false;
@@ -835,26 +866,24 @@ impl DiffView {
             .label("Actions")
             .icon(IconName::ChevronDown)
             .selected(open)
+            .disabled(self.pr.acting.is_some())
             .tooltip("Merge, close, or check out the pull request")
             .on_click(cx.listener(move |this, _, _, cx| this.show_actions(!open, cx)))
     }
 
     /// The actions panel: how the pull request stands, then a row each to merge it (each way
     /// asking to confirm), change it (ready, draft, base, closed), and work on it here, as its
-    /// state allows.
+    /// state allows. Not while one of them is under way, which the header says in its place.
     pub(super) fn actions_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let pull = self.pull.as_ref().filter(|_| self.pr.actions_open)?;
-        let acting = self.pr.acting;
+        let shown = self.pr.actions_open && self.pr.acting.is_none();
+        let pull = self.pull.as_ref().filter(|_| shown)?;
         let act = |id: &'static str, label: String, action: PullAction, cx: &mut Context<Self>| {
-            Button::new(id)
-                .small()
-                .label(label)
-                .loading(self.pending(id))
-                .disabled(acting)
-                .on_click(cx.listener(move |this, _, window, cx| {
+            Button::new(id).small().label(label).on_click(cx.listener(
+                move |this, _, window, cx| {
                     let result = this.pull_action(action, window, cx);
-                    this.pressed(id, result, cx);
-                }))
+                    this.report(result, cx);
+                },
+            ))
         };
         // GitHub refuses a merge with conflicts from anyone; what else blocks one can be passed
         // over by some.
@@ -889,7 +918,7 @@ impl DiffView {
             )
             .debug_selector(|| "enqueue".into())
             .primary()
-            .disabled(acting || conflicts)
+            .disabled(conflicts)
         });
         let dequeue = queued.map(|_| {
             act(
@@ -928,7 +957,6 @@ impl DiffView {
                         .small()
                         .label("Revert")
                         .tooltip("Open a pull request that takes back its changes")
-                        .disabled(acting)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.pr.reverting = true;
                             cx.notify();
@@ -992,7 +1020,7 @@ impl DiffView {
                     let button = Button::new(("merge", i))
                         .small()
                         .label(merge_button(method, self.commit_count()))
-                        .disabled(acting || conflicts)
+                        .disabled(conflicts)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.ask_merge(Some(method), window, cx);
                         }));
@@ -1010,8 +1038,8 @@ impl DiffView {
             v_flex()
                 .debug_selector(|| "merge-message".into())
                 .gap_1()
-                .child(Input::new(&self.pr.merge_title).disabled(acting))
-                .child(Textarea::new(&self.pr.merge_body).disabled(acting))
+                .child(Input::new(&self.pr.merge_title))
+                .child(Textarea::new(&self.pr.merge_body))
         });
         // Deleting a branch can close those opened into it.
         let standing = super::stack::numbers(self.pr.stack.standing());
@@ -1027,7 +1055,6 @@ impl DiffView {
             let checkbox = Checkbox::new("delete-branch")
                 .label("Delete the branch after merging")
                 .checked(self.pr.delete_branch)
-                .disabled(acting)
                 .on_click(cx.listener(|this, delete: &bool, _, cx| {
                     this.pr.delete_branch = *delete;
                     cx.notify();
@@ -1056,7 +1083,6 @@ impl DiffView {
                     .ghost()
                     .small()
                     .label("Close")
-                    .disabled(acting)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.pr.closing = true;
                         cx.notify();
@@ -1134,7 +1160,6 @@ impl DiffView {
                         .ghost()
                         .small()
                         .label("Change base")
-                        .disabled(acting)
                         .tooltip(format!("It is opened into {}", pull.base_ref))
                         .on_click(cx.listener(|this, _, _, cx| {
                             let result = this.choose_base(cx);
@@ -1149,11 +1174,9 @@ impl DiffView {
                             .small()
                             .danger()
                             .label(format!("Confirm: change the base to {base}"))
-                            .loading(self.pending("confirm-base"))
-                            .disabled(acting)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let result = this.change_base(window, cx);
-                                this.pressed("confirm-base", result, cx);
+                                this.report(result, cx);
                             })),
                     )
                     .child(
@@ -1183,11 +1206,9 @@ impl DiffView {
                 .primary()
                 .label(format!("Push {count} {commits}"))
                 .tooltip(format!("Push {branch} here to the pull request's branch"))
-                .loading(self.pending("push-pull"))
-                .disabled(acting)
                 .on_click(cx.listener(|this, _, window, cx| {
                     let result = this.push_pull(window, cx);
-                    this.pressed("push-pull", result, cx);
+                    this.report(result, cx);
                 }))
         });
         let resolve = (open && conflicts).then(|| {
@@ -1199,11 +1220,9 @@ impl DiffView {
                     "Check out {branch}, merge {} into it, and show the conflicts",
                     pull.base_ref
                 ))
-                .loading(self.pending("resolve-conflicts"))
-                .disabled(acting)
                 .on_click(cx.listener(|this, _, _, cx| {
                     let result = this.resolve_conflicts(cx);
-                    this.pressed("resolve-conflicts", result, cx);
+                    this.report(result, cx);
                 }));
             if unpushed.is_none() {
                 button.primary()

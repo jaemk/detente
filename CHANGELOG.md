@@ -104,6 +104,17 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- While a pull request is merged, closed, or checked out, or anything else of it is changed, its header
+  says so with a spinner in place of the panel with the buttons, and it shows as merged as soon as GitHub
+  has merged it.
+- Approve and merge names the pull requests of the stack that merge with it, and adds the pull request
+  to its base's merge queue where there is one.
+- A pull request is read again once a review is submitted, so that its header says who approved it and
+  whether it can be merged.
+- Whether a pull request can be merged shows within seconds of a push. It said that it was being worked out
+  for up to a minute.
+- Commits pushed while a merge waits to be confirmed or a review is written take the question back, and the
+  header says so. The next click merged them unseen.
 - A job's log opens at the first error of the step that failed, not where Actions says that it did, and reads
   as on GitHub: titles, errors, and warnings are filled in place of their `##[error]` marks. `f8` and
   `shift-f8` go through the errors and warnings. An agent's `get_check_log` has the same text.
@@ -208,6 +219,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A review or comment is sent for the commit that was read, also when another was pushed since.
+- A comment, or a review submitted, when a review of the pull request was started elsewhere (on GitHub's page or
+  in the web app) failed with GitHub's refusal. The comment is added to that review, and its other comments
+  show before it is submitted.
+- Posting a comment took the keys from what the user went on to type in, and left the comment in the box
+  when that had moved to other lines, to be posted twice.
+- What was written and not sent when detente quit is said to be back again: the note was wiped at once.
 - Copilot's reviews show how severe each of their findings is, and a comment's `<picture>` its
   version for dark themes in one.
 - The head of a table in a comment can be read in the dark theme.

@@ -333,7 +333,7 @@ impl DiffView {
     /// The buttons that link the stack on GitHub and take it apart there.
     fn stack_links(&self, pull: &PullRequest, cx: &Context<Self>) -> Vec<AnyElement> {
         let stack = &self.pr.stack;
-        let acting = self.pr.acting;
+        let acting = self.pr.acting.is_some();
         let mut buttons = Vec::new();
         if let Some(joining) = stack.joining(pull).filter(|_| pull.can_edit) {
             let (label, tip) = match &joining {
@@ -433,22 +433,17 @@ impl DiffView {
         write: impl FnOnce(&mut Client, &Repository) -> Result<(), String> + Send + 'static,
     ) -> Result<(), String> {
         let pull = self.pull.as_ref().ok_or("not a pull request")?;
-        if self.pr.acting {
-            return Err("a change to the pull request is being sent".into());
-        }
         let repository = pull.repository.clone();
-        self.pr.acting = true;
-        self.pr.sync_error = None;
-        cx.notify();
+        let changing = self.begin("Changing the stack on GitHub...", cx)?;
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
-        let sent = crate::busy::spawn("Sending to GitHub...", cx, async move {
+        let sent = crate::busy::spawn(changing, cx, async move {
             write(&mut connect.client()?, &repository)
         });
         cx.spawn(async move |this, cx| {
             let result = sent.await;
             drop(writing);
             let _ = this.update(cx, |this, cx| {
-                this.pr.acting = false;
+                this.pr.acting = None;
                 this.pr.unstacking = false;
                 match result {
                     Ok(()) => {

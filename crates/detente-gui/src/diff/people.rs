@@ -101,21 +101,15 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let pull = self.pull.as_ref().ok_or("not a pull request")?;
-        if self.pr.acting {
-            return Err("a change to the pull request is being sent".into());
-        }
         // Its author may ask one who reviewed it to do so again.
         if !pull.can_edit && !pull.may_triage() {
             return Err("GitHub does not let you edit this pull request".into());
         }
         let id = pull.id.clone();
-        self.pr.acting = true;
-        self.pr.sync_error = None;
-        self.notice = None;
-        cx.notify();
-        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let what = change.what();
-        let sent = crate::busy::spawn("Saving to GitHub...", cx, async move {
+        let changing = self.begin(format!("Changing {what}..."), cx)?;
+        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
+        let sent = crate::busy::spawn(changing, cx, async move {
             let mut client = connect.client()?;
             match change {
                 PeopleChange::Label { id: label, add } => client.set_labels(&id, &[label], add),
@@ -128,7 +122,7 @@ impl DiffView {
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
             drop(writing);
             let _ = this.update_in(cx, |this, window, cx| {
-                this.pr.acting = false;
+                this.pr.acting = None;
                 match result {
                     Ok(()) => {
                         this.pr.picking = None;

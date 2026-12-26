@@ -49,12 +49,13 @@ impl DiffView {
         }
         view.set_pull(pull, window, cx);
         view.read_left(cx);
-        view.take_unsent(window, cx);
         match base {
             Some(base) => view.show_copy(base, window, cx),
             None => view.find_copy(window, cx),
         }
         let _ = view.refresh_pull(window, cx);
+        // After the refresh, which clears the notice.
+        view.take_unsent(window, cx);
         view
     }
 

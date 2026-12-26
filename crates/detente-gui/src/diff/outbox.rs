@@ -188,7 +188,7 @@ impl DiffView {
             // Without it, the next read of the pull request says so.
             if let Ok(review) = read.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.set_pending_review(review);
+                    this.set_pending_review(review.map(super::review::Pending::here));
                     cx.notify();
                 });
             }

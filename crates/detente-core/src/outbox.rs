@@ -90,13 +90,13 @@ impl Write {
             }
             match client.pending_review(pull)? {
                 Some(review) => Ok(Some(review)),
-                None => client.start_review(pull).map(Some),
+                None => client.start_review(pull, None).map(Some),
             }
         };
         match self {
             Write::Thread { new, in_review } => match review(client, *in_review)? {
                 Some(review) => client.add_thread(&review, new),
-                None => client.comment(pull, new),
+                None => client.comment(pull, None, new),
             }
             .map(Written::Thread),
             Write::Reply {

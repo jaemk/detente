@@ -9,10 +9,10 @@ use std::time::Duration;
 use detente_core::command::{Command, Request, Target};
 use detente_core::diff::Row;
 use detente_core::github::{
-    Client, MergeMethod, MergeState, PullFile, PullRequest, Repository, RestMethod, ReviewComment,
-    ReviewThread, Side, Viewed,
+    Client, MergeMethod, MergeState, PullFile, PullRequest, PullState, Repository, RestMethod,
+    ReviewComment, ReviewThread, Side, Viewed,
 };
-use detente_gui::diff::{DiffView, Finish, GitHub, PullAction};
+use detente_gui::diff::{DiffView, Finish, GitHub, PullAction, Read};
 use detente_gui::instance::{self, Instance};
 use detente_gui::workspace::Workspace;
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -304,7 +304,39 @@ fn what_is_approved_is_merged_when_github_says_it_can_be(cx: &mut TestAppContext
         )
     };
 
-    // The approval is not counted at once.
+    // The approval is not counted at once. The header says what is under way, with nothing to
+    // press.
+    *states.lock().unwrap() = vec!["BLOCKED"];
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.ask_approve_and_merge(window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("submit-approve-merge").is_some());
+    press(vcx, "secondary-enter");
+    let doing = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        let said = vcx.update(|_, cx| diff.read(cx).pr.acting.clone());
+        assert_eq!(vcx.debug_bounds("acting").is_some(), said.is_some());
+        said.map(String::from)
+    };
+    let approved = Some("Approved. Rebasing it onto main...".to_owned());
+    assert_eq!(doing(vcx), approved);
+    let refused = vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            d.show_actions(true, cx);
+            d.check_out_pull(cx)
+        })
+    });
+    assert!(refused.is_err());
+    assert_eq!(doing(vcx), approved);
+    assert!(vcx.debug_bounds("standing").is_none());
+    for _ in 0..6 {
+        let wait = std::time::Duration::from_secs(2);
+        vcx.executor().advance_clock(wait);
+        vcx.run_until_parked();
+    }
+    assert_eq!(doing(vcx), None);
+    assert!(vcx.debug_bounds("standing").is_some(), "the panel is back");
+
     let (merged, auto, _) = run(vcx, &shown, &["BLOCKED", "UNKNOWN", "CLEAN"]);
     assert_eq!((merged.len(), auto.len()), (1, 0));
     assert_eq!(
@@ -337,6 +369,159 @@ fn what_is_approved_is_merged_when_github_says_it_can_be(cx: &mut TestAppContext
     let said =
         "approved, but not merged: Merging is blocked: required check test has not finished.";
     assert_eq!(error.as_deref(), Some(said));
+}
+
+#[gpui::test]
+fn a_review_started_elsewhere_is_found_and_not_submitted_unseen(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let sent = github(cx, |query, _| {
+        if query.contains("addPullRequestReview(") {
+            let error = "User can only have one pending review per pull request";
+            return Some(json!({"errors": [{"message": error}]}));
+        }
+        (query.contains("reviews(states: [PENDING]"))
+            .then(|| json!({"data": {"node": {"reviews": {"nodes": [{"id": "PRR_9"}]}}}}))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let (pull, base) = repository(dir.path());
+    let head = pull.head_oid.clone();
+    let (diff, vcx) = open(cx, dir.path(), pull.clone(), base);
+    let pending = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| diff.read(cx).pull.as_ref().unwrap().pending_review.clone())
+    };
+
+    // A comment that GitHub does not post at once can be added to it.
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.open_file_draft(window, cx)?;
+            d.set_draft_text("why", window, cx);
+            d.post_draft(false, window, cx)
+        })
+    })
+    .unwrap();
+    vcx.run_until_parked();
+    let refused = "could not comment: User can only have one pending review per pull request. Add \
+                   it to the review you started, or submit that first";
+    assert_eq!(error(vcx, &diff).as_deref(), Some(refused));
+    assert_eq!(pending(vcx).as_deref(), Some("PRR_9"));
+    let asked = sent_as(&sent, "addPullRequestReview(");
+    assert_eq!(asked, [json!({"pull": "PR_12", "commit": head})]);
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.close_draft(window, cx);
+            d.pull = Some(pull.clone());
+        })
+    });
+
+    // A review is submitted with it only once its comments were asked for.
+    let approve = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| {
+                d.open_finish(true, window, cx);
+                d.submit_from_box(Finish::Approve, window, cx);
+            })
+        });
+        vcx.run_until_parked();
+    };
+    approve(vcx);
+    assert!(sent_as(&sent, "submitPullRequestReview").is_empty());
+    let said = error(vcx, &diff).unwrap();
+    assert!(said.contains("started elsewhere"), "{said}");
+    assert_eq!(pending(vcx).as_deref(), Some("PRR_9"));
+    approve(vcx);
+    let submitted = json!({"review": "PRR_9", "event": "APPROVE", "body": ""});
+    assert_eq!(sent_as(&sent, "submitPullRequestReview"), [submitted]);
+}
+
+#[gpui::test]
+fn a_merge_is_asked_about_again_when_commits_are_pushed(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let _sent = github(cx, |_, _| None);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (mut pull, base) = repository(d);
+    pull.commits = 1;
+    let shown = pull.clone();
+    let (diff, vcx) = open(cx, d, pull, base.clone());
+    let read_as = |vcx: &mut VisualTestContext, pull: &PullRequest| {
+        let repo = detente_core::git::Repo::discover(d).unwrap();
+        let read = Read::listed(&repo, &base, Some(&pull.head_oid), None).unwrap();
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| {
+                d.update_pull(pull.clone(), base.clone(), read, window, cx)
+            })
+        });
+        vcx.run_until_parked();
+        vcx.update(|_, cx| diff.read(cx).pr.merging)
+    };
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.show_actions(true, cx);
+            d.ask_merge(Some(MergeMethod::Squash), window, cx);
+        })
+    });
+    assert_eq!(read_as(vcx, &shown), Some(MergeMethod::Squash));
+
+    std::fs::write(d.join("b.rs"), "b3\n").unwrap();
+    git(d, &["commit", "-qam", "more"]);
+    let mut pushed = shown;
+    pushed.head_oid = git(d, &["rev-parse", "HEAD"]);
+    pushed.commits = 2;
+    assert_eq!(read_as(vcx, &pushed), None);
+    let said = notice(vcx, &diff);
+    let pushed = "a commit was pushed: look at it before you go on";
+    assert_eq!(said.as_deref(), Some(pushed));
+}
+
+#[gpui::test]
+fn what_is_approved_goes_into_the_merge_queue_of_its_base(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let queued = Arc::new(Mutex::new(false));
+    let queue = queued.clone();
+    let sent = github(cx, move |query, _| {
+        if query.contains("issueOrPullRequest") {
+            return Some(
+                json!({"data": {"repository": {"id": "R_1", "viewerPermission": "WRITE",
+                "issueOrPullRequest": {"__typename": "PullRequest", "id": "PR_12",
+                    "pullState": "OPEN", "isMergeQueueEnabled": true,
+                    "isInMergeQueue": *queue.lock().unwrap(),
+                    "mergeQueueEntry": {"position": 1}}}}}),
+            );
+        }
+        query
+            .contains("{ ... on PullRequest { updatedAt ")
+            .then(|| {
+                json!({"data": {"node": {"updatedAt": "2026-12-21T00:00:00Z", "state": "OPEN",
+                "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN"}}})
+            })
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let (mut pull, base) = repository(dir.path());
+    pull.merge_state = Some(MergeState::Blocked);
+    let shown = pull.clone();
+    let (diff, vcx) = open(cx, dir.path(), pull, base);
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_finish(true, window, cx)));
+    vcx.run_until_parked();
+    let bounds = vcx.debug_bounds("approve-merge").expect("offered");
+    vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    press(vcx, "secondary-enter");
+    vcx.run_until_parked();
+    let into = sent_as(&sent, "enqueuePullRequest");
+    assert_eq!(into, [json!({"pull": "PR_12", "head": shown.head_oid})]);
+    assert!(sent_as(&sent, "mergePullRequest").is_empty());
+
+    // One in the queue already is not offered to be merged.
+    *queued.lock().unwrap() = true;
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, _| d.pull = Some(shown.clone()));
+        let card = diff.read(cx).pr.about.clone().unwrap();
+        card.update(cx, |card, cx| card.read(cx));
+    });
+    vcx.run_until_parked();
+    let refused =
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.ask_approve_and_merge(window, cx)));
+    assert_eq!(refused.unwrap_err(), "it is in the merge queue");
 }
 
 #[gpui::test]
@@ -938,7 +1123,7 @@ fn one_in_a_stack_merges_with_those_below_it(cx: &mut TestAppContext) {
     *stacks.merges.lock().unwrap() = vec![json!({ "status": "merged" }), pending.clone(), pending];
     merge(vcx, MergeMethod::Squash);
     assert_eq!(stacks.asked(), std::slice::from_ref(&put));
-    assert!(vcx.update(|_, cx| diff.read(cx).pr.acting));
+    assert!(vcx.update(|_, cx| diff.read(cx).pr.acting.is_some()));
     let get = ("get", "pulls/12/merge-async/u1".to_owned(), Value::Null);
     for _ in 0..2 {
         vcx.executor().advance_clock(Duration::from_secs(2));
@@ -950,6 +1135,11 @@ fn one_in_a_stack_merges_with_those_below_it(cx: &mut TestAppContext) {
     assert_eq!(said.as_deref(), Some(done), "{:?}", error(vcx, &diff));
 
     // One queued is said to be, and one refused why.
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, _| {
+            d.pull.as_mut().unwrap().state = PullState::Open;
+        })
+    });
     *stacks.merges.lock().unwrap() = vec![json!({ "status": "enqueued" })];
     merge(vcx, MergeMethod::Squash);
     let said = notice(vcx, &diff);
@@ -981,7 +1171,7 @@ fn a_merge_that_takes_long_is_left_to_github(cx: &mut TestAppContext) {
         vcx.executor().advance_clock(Duration::from_secs(2));
     }
     vcx.run_until_parked();
-    assert!(!vcx.update(|_, cx| diff.read(cx).pr.acting));
+    assert!(vcx.update(|_, cx| diff.read(cx).pr.acting.is_none()));
     assert_eq!(stacks.asked().len(), 46, "it is not asked for ever");
 }
 

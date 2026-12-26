@@ -1587,8 +1587,18 @@ fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppC
         vars,
         json!({"pull": "PR_12", "method": "SQUASH", "head": head})
     );
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| diff.read(cx).pull.as_ref().unwrap().state)
+    };
+    assert_eq!(state(vcx), PullState::Merged, "shown before it is read");
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, _| {
+            d.pull.as_mut().unwrap().state = PullState::Open;
+        })
+    });
     act(vcx, PullAction::Close).unwrap();
     assert_eq!(shown(vcx).1.as_deref(), Some("the pull request was closed"));
+    assert_eq!(state(vcx), PullState::Closed);
     assert!(last(&sent).0.contains("closePullRequest("));
 
     // A reviewer who reviewed is asked again; a team cannot be.
@@ -1645,12 +1655,25 @@ fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppC
 #[gpui::test]
 fn the_header_says_what_stands_in_the_way_of_merging(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
-    // GitHub has worked out that it conflicts when it is asked again.
+    // GitHub has worked out that it conflicts the third time it is asked again.
+    let answers = Arc::new(Mutex::new(vec!["DIRTY", "UNKNOWN", "UNKNOWN"]));
+    let said = answers.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(|_: &str| {
-            Ok(Client::new(Box::new(|_: Value| {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let said = said.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                // Not what else is read, as the stack.
+                let query = body["query"].as_str().unwrap();
+                let state = match query.contains("PullRequest { updatedAt") {
+                    true => said.lock().unwrap().pop().unwrap_or("UNKNOWN"),
+                    false => "UNKNOWN",
+                };
+                let mergeable = match state {
+                    "DIRTY" => "CONFLICTING",
+                    _ => "UNKNOWN",
+                };
                 Ok(json!({"data": {"node": {"updatedAt": "T1", "state": "OPEN",
-                    "mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY"}}}))
+                    "mergeable": mergeable, "mergeStateStatus": state}}}))
             })))
         })))
     });
@@ -1680,9 +1703,19 @@ fn the_header_says_what_stands_in_the_way_of_merging(cx: &mut TestAppContext) {
         vcx.update(|_, cx| diff.read(cx).pull.as_ref().unwrap().merge_state)
     };
     assert!(vcx.debug_bounds("merge-conflicts").is_none());
-    vcx.executor()
-        .advance_clock(std::time::Duration::from_secs(5));
-    vcx.run_until_parked();
+    let wait = |vcx: &mut VisualTestContext, times: usize| {
+        for _ in 0..times {
+            vcx.executor()
+                .advance_clock(std::time::Duration::from_secs(4));
+            vcx.run_until_parked();
+        }
+    };
+    wait(vcx, 1);
+    assert_eq!(state(vcx), Some(MergeState::Unknown));
+    wait(vcx, 4);
+    assert_eq!(state(vcx), Some(MergeState::Conflicts));
+    // What was known stays while it is worked out again.
+    wait(vcx, 20);
     assert_eq!(state(vcx), Some(MergeState::Conflicts));
     let chip = vcx.debug_bounds("merge-conflicts").unwrap();
 
@@ -2515,7 +2548,7 @@ fn agents_read_reply_to_and_resolve_threads(cx: &mut TestAppContext) {
     assert_eq!(
         vars,
         [
-            json!({"pull": "PR_12"}),
+            json!({"pull": "PR_12", "commit": head}),
             json!({"thread": "T_new", "body": "done", "review": "PRR_1"}),
             json!({"thread": "T_new"}),
             json!({"thread": "T_bad"}),
@@ -3974,9 +4007,10 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
             submitted.clone(),
             None,
             0,
-            None,
+            Some("could not refresh: no pull request o/n#12".into()),
             Some("submitted the approval".into())
-        )
+        ),
+        "it is read again"
     );
     assert!(!vcx.update(|_, cx| diff.read(cx).pr.finishing));
     assert!(focused(vcx));
@@ -4005,12 +4039,14 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
     assert!(focused(vcx));
 
     let sent = sent.lock().unwrap();
+    // The pull request is read again after a review is submitted.
     let calls: Vec<(&str, &Value)> = sent
         .iter()
-        .map(|b| {
-            let query = b["query"].as_str().unwrap();
+        .map(|b| (b["query"].as_str().unwrap(), &b["variables"]))
+        .filter(|(query, _)| query.starts_with("mutation"))
+        .map(|(query, variables)| {
             let name = query.split(['(', '{']).nth(2).unwrap_or("").trim();
-            (name, &b["variables"])
+            (name, variables)
         })
         .collect();
     let thread = |body: &str| {
@@ -4020,13 +4056,19 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
     assert_eq!(
         calls,
         [
-            ("addPullRequestReview", &json!({"pull": "PR_12"})),
+            (
+                "addPullRequestReview",
+                &json!({"pull": "PR_12", "commit": head})
+            ),
             ("addPullRequestReviewThread", &thread("now")),
             (
                 "submitPullRequestReview",
                 &json!({"review": "PRR_1", "event": "COMMENT", "body": ""})
             ),
-            ("addPullRequestReview", &json!({"pull": "PR_12"})),
+            (
+                "addPullRequestReview",
+                &json!({"pull": "PR_12", "commit": head})
+            ),
             ("addPullRequestReviewThread", &thread("why?")),
             (
                 "addPullRequestReviewThreadReply",
@@ -4040,7 +4082,10 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
                 "submitPullRequestReview",
                 &json!({"review": "PRR_1", "event": "APPROVE", "body": "lgtm"})
             ),
-            ("addPullRequestReview", &json!({"pull": "PR_12"})),
+            (
+                "addPullRequestReview",
+                &json!({"pull": "PR_12", "commit": head})
+            ),
             ("addPullRequestReviewThread", &thread("hmm")),
             ("deletePullRequestReview", &json!({"review": "PRR_1"})),
         ]
@@ -4076,6 +4121,33 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
         assert_eq!(d.draft_text(cx), "");
         assert_eq!(d.notice, None);
     });
+
+    // Nor is it from a box moved to other rows, which keeps the focus.
+    let show = |vcx: &mut VisualTestContext, name: &str| {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| d.show_file(Path::new(name), None, window, cx))
+        })
+        .unwrap();
+        vcx.run_until_parked();
+    };
+    show(vcx, "a.rs");
+    vcx.simulate_keystrokes("alt-c");
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.set_draft_text("three", window, cx);
+            d.post_draft(false, window, cx).unwrap();
+            window.focus(&d.focus_handle(cx), cx);
+        })
+    });
+    vcx.simulate_keystrokes("shift-down alt-c");
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let d = diff.read(cx);
+        assert_eq!(d.pull.as_ref().unwrap().threads.len(), 6, "posted");
+        assert!(d.drafting.is_some());
+        assert_eq!(d.draft_text(cx), "");
+    });
+    assert!(!focused(vcx), "the box has the focus");
 }
 
 #[gpui::test]
@@ -4289,7 +4361,10 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
             json!(["b.rs", null, null, null, "**about b.rs**\n\n**why**"]),
         ]
     );
-    assert_eq!(sent[0]["variables"], json!({"pull": "PR_12"}));
+    assert_eq!(
+        sent[0]["variables"],
+        json!({"pull": "PR_12", "commit": head})
+    );
     assert_eq!(sent[4]["variables"]["review"], "PRR_1");
 }
 
@@ -5308,9 +5383,9 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
             pull: 12,
             sending: false,
             comments: vec![],
-            error: None,
+            error: Some("could not refresh: no pull request o/n#12".into()),
         }),
-        "nothing is pending once GitHub has it"
+        "nothing is pending once GitHub has it, and it is read again"
     );
     let submitted = vcx.update(|_, cx| {
         let ws = ws.read(cx);
@@ -5324,11 +5399,18 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
             Some("submit review #12: request changes".into())
         )
     );
-    let last = sent_copy.lock().unwrap().last().unwrap()["variables"].clone();
+    let submitting = |b: &&Value| {
+        b["query"]
+            .as_str()
+            .unwrap()
+            .contains("submitPullRequestReview(")
+    };
+    let sent = sent_copy.lock().unwrap();
     assert_eq!(
-        last,
+        sent.iter().rfind(submitting).unwrap()["variables"],
         json!({"review": "PRR_1", "event": "REQUEST_CHANGES", "body": "see the comments"})
     );
+    drop(sent);
 
     // A review GitHub refuses is not listed as submitted.
     vcx.update(|_, cx| {

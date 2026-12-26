@@ -12,7 +12,10 @@ use detente_core::outbox::Write;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex, v_flex};
-use gpui::{AnyElement, App, Context, ElementId, Entity, Hsla, Task, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, ElementId, Entity, Hsla, SharedString, Task, Window, div, prelude::*,
+    px,
+};
 
 use super::{DiffView, Finish, Item, Writer};
 use crate::activity::{Did, UserDid};
@@ -113,27 +116,77 @@ fn insert_suggestion(
     });
 }
 
-/// Runs `send` in pending review `review` of pull request `pull`, starting one when `None`,
-/// with the review's id (once there is one) beside the result.
+/// Why a review is not submitted when one started elsewhere is found: what it says is not shown.
+const ELSEWHERE: &str = "one you started elsewhere is not submitted: it is read now, submit it \
+                         again to send its comments too";
+
+/// What to do with a comment GitHub does not post for a review started elsewhere.
+const ADD_TO_IT: &str = "Add it to the review you started, or submit that first";
+
+/// What a comment or review is sent to: the pull request's node id, its head as read, and the
+/// viewer's pending review.
+pub(super) struct ReviewTarget {
+    pub pull: String,
+    pub head: String,
+    pub review: Option<String>,
+}
+
+/// The viewer's pending review, once known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Pending {
+    pub review: String,
+    /// Whether it was started elsewhere, so that its comments are not shown.
+    pub elsewhere: bool,
+}
+
+impl Pending {
+    /// One whose comments are shown.
+    pub fn here(review: String) -> Self {
+        Self {
+            review,
+            elsewhere: false,
+        }
+    }
+}
+
+/// Runs `send` in the pending review of `target`, starting one when there is none, with the
+/// review (once there is one) beside the result. GitHub allows one: when it refuses another, the
+/// one started elsewhere is found.
 pub(super) fn send_in_review<T>(
     connect: Writer,
-    pull: &str,
-    review: Option<String>,
-    send: impl FnOnce(&mut Client, &str) -> Result<T, String>,
-) -> (Option<String>, Result<T, String>) {
+    target: ReviewTarget,
+    send: impl FnOnce(&mut Client, &Pending) -> Result<T, String>,
+) -> (Option<Pending>, Result<T, String>) {
+    let known = target.review.map(Pending::here);
     let mut client = match connect.client() {
         Ok(client) => client,
-        Err(error) => return (review, Err(error)),
+        Err(error) => return (known, Err(error)),
     };
-    let review = match review {
-        Some(review) => review,
-        None => match client.start_review(pull) {
-            Ok(review) => review,
-            Err(error) => return (None, Err(error)),
+    let pending = match known {
+        Some(pending) => pending,
+        None => match client.start_review(&target.pull, Some(&target.head)) {
+            Ok(review) => Pending::here(review),
+            Err(error) => match elsewhere(&mut client, &target.pull, &error) {
+                Some(pending) => pending,
+                None => return (None, Err(error)),
+            },
         },
     };
-    let result = send(&mut client, &review);
-    (Some(review), result)
+    let result = send(&mut client, &pending);
+    (Some(pending), result)
+}
+
+/// The viewer's review of `pull` started elsewhere, when there is one, once starting another
+/// failed with `error`.
+fn elsewhere(client: &mut Client, pull: &str, error: &str) -> Option<Pending> {
+    if github::unreached(error) {
+        return None;
+    }
+    let review = client.pending_review(pull).ok()??;
+    Some(Pending {
+        review,
+        elsewhere: true,
+    })
 }
 
 /// Whether a suggestion on `thread` could be committed: the pull request is open, and the
@@ -259,19 +312,25 @@ impl DiffView {
         Ok(())
     }
 
-    /// The pull request's node id and pending review, refusing while something is being sent.
-    pub(super) fn review_target(&self) -> Result<(String, Option<String>), String> {
+    /// What a comment or review is sent to, refusing while something is being sent.
+    pub(super) fn review_target(&self) -> Result<ReviewTarget, String> {
         let pull = self.pull.as_ref().ok_or("not a pull request")?;
         if self.sending {
             return Err("a comment or review is being sent".into());
         }
-        Ok((pull.id.clone(), pull.pending_review.clone()))
+        Ok(ReviewTarget {
+            pull: pull.id.clone(),
+            head: pull.head_oid.clone(),
+            review: pull.pending_review.clone(),
+        })
     }
 
-    /// Records `review` as the pull request's pending review.
-    pub(super) fn set_pending_review(&mut self, review: Option<String>) {
-        if let (Some(pull), Some(review)) = (self.pull.as_mut(), review) {
-            pull.pending_review = Some(review);
+    /// Records `pending` as the pull request's pending review. The comments of one started
+    /// elsewhere are read once nothing holds that.
+    pub(super) fn set_pending_review(&mut self, pending: Option<Pending>) {
+        if let (Some(pull), Some(pending)) = (self.pull.as_mut(), pending) {
+            pull.pending_review = Some(pending.review);
+            self.pr.held |= pending.elsewhere;
         }
     }
 
@@ -435,8 +494,8 @@ impl DiffView {
             self.send_to_agent(rows, body, window, cx);
             return Ok(());
         }
-        let (pull, review) = self.review_target()?;
-        if !in_review && (review.is_some() || self.review_pending()) {
+        let target = self.review_target()?;
+        if !in_review && (target.review.is_some() || self.review_pending()) {
             return Err("a review is pending: add the comment to it, or submit it first".into());
         }
         let path = self.path().to_string_lossy().into_owned();
@@ -462,16 +521,25 @@ impl DiffView {
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let sent = crate::busy::spawn("Posting comment...", cx, async move {
             if in_review {
-                send_in_review(connect, &pull, review, |client, review| {
-                    client.add_thread(review, &new)
-                })
-            } else {
-                (
-                    None,
-                    connect.client().and_then(|mut c| c.comment(&pull, &new)),
-                )
+                return send_in_review(connect, target, |client, pending| {
+                    client.add_thread(&pending.review, &new)
+                });
             }
+            let mut client = match connect.client() {
+                Ok(client) => client,
+                Err(error) => return (None, Err(error)),
+            };
+            let posted = client.comment(&target.pull, Some(&target.head), &new);
+            posted.map_or_else(
+                |error| match elsewhere(&mut client, &target.pull, &error) {
+                    // The box then offers to add it to that.
+                    Some(pending) => (Some(pending), Err(format!("{error}. {ADD_TO_IT}"))),
+                    None => (None, Err(error)),
+                },
+                |thread| (None, Ok(thread)),
+            )
         });
+        let focused = window.focused(cx);
         cx.spawn_in(window, async move |this, cx| {
             let (review, result) = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
@@ -507,22 +575,24 @@ impl DiffView {
                             });
                             pull.threads.extend(new.then_some(thread));
                         }
-                        // Closed only while it holds what was posted: text typed while it
-                        // was sent stays, in the box still open. Kept when another file
-                        // showed meanwhile, it is not kept to be posted again.
-                        let kept = this.drafting.is_none();
-                        if (kept || this.drafting == Some(rows))
-                            && this.draft_text(cx).trim() == sent_body
-                        {
-                            this.drafting = None;
-                            this.draft
-                                .update(cx, |state, cx| state.set_value("", window, cx));
-                            if kept && this.notice.as_deref() == Some(super::KEPT_DRAFT) {
+                        // Text typed while it was sent stays, in the box still open. What was
+                        // posted goes, also from a box closed or moved to other rows meanwhile.
+                        if this.draft_text(cx).trim() == sent_body {
+                            this.set_draft_text("", window, cx);
+                            if this.drafting.is_none()
+                                && this.notice.as_deref() == Some(super::KEPT_DRAFT)
+                            {
                                 this.notice = None;
+                            }
+                            if this.drafting == Some(rows) {
+                                this.drafting = None;
+                                // Unless the user went on to type elsewhere.
+                                if window.focused(cx) == focused {
+                                    this.refocus(window, cx);
+                                }
                             }
                         }
                         this.lay_out();
-                        this.refocus(window, cx);
                     }
                     Err(error) => this.pr.sync_error = Some(format!("could not comment: {error}")),
                 }
@@ -564,16 +634,16 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Task<Vec<bool>>, String> {
-        let (pull, review) = self.review_target()?;
+        let target = self.review_target()?;
         self.sending = true;
         self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let sent = crate::busy::spawn("Posting comments...", cx, async move {
-            send_in_review(connect, &pull, review, |client, review| {
-                let results: Vec<_> = new.iter().map(|n| client.add_thread(review, n)).collect();
-                Ok(results)
+            send_in_review(connect, target, |client, pending| {
+                let add = |new| client.add_thread(&pending.review, new);
+                Ok(new.iter().map(add).collect::<Vec<_>>())
             })
         });
         Ok(cx.spawn_in(window, async move |this, cx| {
@@ -680,20 +750,22 @@ impl DiffView {
         let (number, head) =
             (self.pull.as_ref()).map_or_else(Default::default, |p| (p.number, p.head_oid.clone()));
         // Listed as the user's once GitHub has it.
-        let result = self.submit_review(event, window, cx).map(|sent| {
-            cx.spawn_in(window, async move |this, cx| {
-                if sent.await {
-                    let did = Did::Submitted { number, event };
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        cx.emit(UserDid { path: None, did });
-                        if let Finish::Merge(method) = finish {
-                            this.merge_approved(head, method, window, cx);
-                        }
-                    });
-                }
-            })
-            .detach()
-        });
+        let result = self
+            .submit_review_with(finish, None, window, cx)
+            .map(|sent| {
+                cx.spawn_in(window, async move |this, cx| {
+                    if sent.await {
+                        let did = Did::Submitted { number, event };
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            cx.emit(UserDid { path: None, did });
+                            if let Finish::Merge(method) = finish {
+                                this.merge_approved(head, method, window, cx);
+                            }
+                        });
+                    }
+                })
+                .detach()
+            });
         self.report(result, cx);
     }
 
@@ -706,19 +778,20 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Task<bool>, String> {
-        self.submit_review_with(event, None, window, cx)
+        self.submit_review_with(event.into(), None, window, cx)
     }
 
-    /// [`Self::submit_review`], with `body` as the summary in place of the box's text, which
-    /// then keeps what the user typed (AGENT-8).
+    /// [`Self::submit_review`] as `finish`, with `body` as the summary in place of the box's text,
+    /// which then keeps what the user typed (AGENT-8).
     pub fn submit_review_with(
         &mut self,
-        event: ReviewEvent,
+        finish: Finish,
         body: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Task<bool>, String> {
-        let (pull, review) = self.review_target()?;
+        let target = self.review_target()?;
+        let event = finish.event();
         let body = body.unwrap_or_else(|| self.summary_text(cx));
         let body = body.trim().to_owned();
         if let Some(why) = self.refused(event, &body) {
@@ -734,10 +807,12 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let sent = crate::busy::spawn("Sending review...", cx, async move {
-            send_in_review(connect, &pull, review, |client, review| {
-                client.submit_review(review, event, &body)
+            send_in_review(connect, target, |client, pending| match pending.elsewhere {
+                true => Err(ELSEWHERE.into()),
+                false => client.submit_review(&pending.review, event, &body),
             })
         });
+        let focused = window.focused(cx);
         Ok(cx.spawn_in(window, async move |this, cx| {
             let (review, result) = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
@@ -748,7 +823,9 @@ impl DiffView {
                 let taken = result.is_ok();
                 match result {
                     Ok(()) => {
-                        this.refocus(window, cx);
+                        if window.focused(cx) == focused {
+                            this.refocus(window, cx);
+                        }
                         if let Some(pull) = this.pull.as_mut() {
                             pull.pending_review = None;
                             let comments = pull.threads.iter_mut().flat_map(|t| &mut t.comments);
@@ -761,10 +838,17 @@ impl DiffView {
                             this.set_summary_text("", window, cx);
                         }
                         this.pr.finishing = false;
+                        // How it stands now shows at once. A merge reads it once it is merged.
+                        if !matches!(finish, Finish::Merge(_)) {
+                            this.read_again(window, cx);
+                        }
                         this.say_done(format!("submitted the {}", event_name(event)), cx);
                         cx.emit(super::ReviewSent);
                     }
                     Err(error) => {
+                        if this.pr.held {
+                            this.read_again(window, cx);
+                        }
                         this.pr.sync_error = Some(format!("could not submit the review: {error}"))
                     }
                 }
@@ -782,8 +866,7 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let (_, review) = self.review_target()?;
-        let review = review.ok_or("no review is pending")?;
+        let review = (self.review_target()?.review).ok_or("no review is pending")?;
         self.sending = true;
         self.pr.sync_error = None;
         self.notice = None;
@@ -831,6 +914,24 @@ impl DiffView {
         Ok(())
     }
 
+    /// Notes that `what` ("Merging it into main...") is being done to the pull request: the header
+    /// says so, in place of its panels, until `acting` is cleared. Refused while something is.
+    pub(super) fn begin(
+        &mut self,
+        what: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Result<SharedString, String> {
+        if self.pr.acting.is_some() {
+            return Err("a change to the pull request is being sent".into());
+        }
+        let what = what.into();
+        self.pr.acting = Some(what.clone());
+        self.pr.sync_error = None;
+        self.notice = None;
+        cx.notify();
+        Ok(what)
+    }
+
     /// Reports `result`'s error in the header.
     pub(crate) fn report(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
         if let Err(error) = result {
@@ -867,7 +968,7 @@ impl DiffView {
 
     /// Whether what button `id` was pressed for is being sent.
     pub fn pending(&self, id: impl Into<ElementId>) -> bool {
-        (self.sending || self.pr.acting) && self.pr.pressed == Some(id.into())
+        (self.sending || self.pr.acting.is_some()) && self.pr.pressed == Some(id.into())
     }
 
     /// The new comment box, under the rows it is on.
@@ -1006,6 +1107,7 @@ impl DiffView {
             .small()
             .label(label)
             .selected(self.pr.finishing)
+            .disabled(self.pr.acting.is_some())
             .on_click(
                 cx.listener(move |this, _, window, cx| this.open_finish(!finishing, window, cx)),
             )
@@ -1013,7 +1115,7 @@ impl DiffView {
 
     /// The box submitting the review: its summary, how to submit it, and discarding it.
     pub(super) fn finish_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.pr.finishing {
+        if !self.pr.finishing || self.pr.acting.is_some() {
             return None;
         }
         let sending = self.sending;
@@ -1037,11 +1139,15 @@ impl DiffView {
                     this.pressed(id, Ok(()), cx);
                 }))
         };
+        let queues = self.queues(cx);
         // Merging cannot be taken back, so it asks first, saying how.
         let submits = match leads {
             Finish::Merge(method) => {
                 let base = self.pull.as_ref().map_or("", |pull| &pull.base_ref);
-                let how = super::actions::merges(method, self.commit_count(), base);
+                let how = match queues {
+                    true => "add it to the merge queue".to_owned(),
+                    false => super::actions::merges(method, self.commit_count(), base),
+                };
                 let confirm = format!("Confirm: approve, then {how}");
                 let back = Button::new("not-merge")
                     .debug_selector(|| "not-merge".into())
@@ -1061,8 +1167,9 @@ impl DiffView {
                     "Request changes".into(),
                     Finish::RequestChanges,
                 );
-                let merge = self.can_approve_and_merge().is_ok().then(|| {
+                let merge = self.can_approve_and_merge(cx).is_ok().then(|| {
                     let label = match self.commit_count() {
+                        _ if queues => "Approve and queue".to_owned(),
                         0 => "Approve and merge".to_owned(),
                         count => format!(
                             "Approve and merge {}",
@@ -1073,7 +1180,13 @@ impl DiffView {
                         .debug_selector(|| "approve-merge".into())
                         .small()
                         .label(label)
-                        .tooltip("Merge it once it is approved, now or when its checks pass")
+                        .tooltip(match queues {
+                            true => "Approve it, then add it to the merge queue of its base",
+                            false => {
+                                "Approve it, then merge it: now, or when its required checks pass \
+                                 where GitHub can wait for them"
+                            }
+                        })
                         .disabled(sending)
                         .on_click(cx.listener(|this, _, window, cx| {
                             let result = this.ask_approve_and_merge(window, cx);
@@ -1123,6 +1236,7 @@ impl DiffView {
                 .ghost()
                 .small()
                 .label("Not yet")
+                .disabled(sending)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.pr.discarding = false;
                     cx.notify();
@@ -1133,7 +1247,9 @@ impl DiffView {
             .ghost()
             .small()
             .label("Cancel")
+            .disabled(sending)
             .on_click(cx.listener(|this, _, window, cx| this.open_finish(false, window, cx)));
+        let merges = matches!(leads, Finish::Merge(_));
         Some(
             v_flex()
                 .gap_2()
@@ -1141,6 +1257,7 @@ impl DiffView {
                 .pb_2()
                 .max_w(px(720.))
                 .child(markdown_box("summary", &self.pr.summary, self.page_url()))
+                .children(merges.then(|| self.stack_note(cx)).flatten())
                 .child(
                     h_flex()
                         .gap_2()

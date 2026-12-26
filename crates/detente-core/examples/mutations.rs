@@ -4,6 +4,9 @@
 
 use detente_core::github::{self, Client, CommentKind, MergeMethod, NewThread, ReviewEvent, Side};
 
+/// A commit that is in no repository.
+const NO_COMMIT: &str = "0000000000000000000000000000000000000000";
+
 fn main() -> Result<(), String> {
     let mut client = Client::new(github::http(github::token()?));
     let missing = "PRR_doesnotexist";
@@ -20,9 +23,15 @@ fn main() -> Result<(), String> {
             client.reply(missing, "probe", Some(missing)).map(drop),
         ),
         ("set_resolved", client.set_resolved(missing, true)),
-        ("start_review", client.start_review(missing).map(drop)),
+        (
+            "start_review",
+            client.start_review(missing, Some(NO_COMMIT)).map(drop),
+        ),
         ("add_thread", client.add_thread(missing, &new).map(drop)),
-        ("comment", client.comment(missing, &new).map(drop)),
+        (
+            "comment",
+            client.comment(missing, Some(NO_COMMIT), &new).map(drop),
+        ),
         (
             "add_comment",
             client.add_comment(missing, "probe").map(drop),
@@ -52,28 +61,20 @@ fn main() -> Result<(), String> {
         ("unreact", client.react(missing, "thumbs_up", false)),
         (
             "merge",
-            client.merge(
-                missing,
-                MergeMethod::Squash,
-                "0000000000000000000000000000000000000000",
-                None,
-            ),
+            client.merge(missing, MergeMethod::Squash, NO_COMMIT, None),
         ),
         ("close", client.set_open(missing, false)),
         ("reopen", client.set_open(missing, true)),
         ("ready_for_review", client.ready_for_review(missing)),
         ("request_review", client.request_review(missing, missing)),
-        (
-            "update_branch",
-            client.update_branch(missing, "0000000000000000000000000000000000000000"),
-        ),
+        ("update_branch", client.update_branch(missing, NO_COMMIT)),
         ("delete_ref", client.delete_ref(missing)),
         (
             "enable_auto_merge",
             client.enable_auto_merge(
                 missing,
                 MergeMethod::Squash,
-                "0000000000000000000000000000000000000000",
+                NO_COMMIT,
                 Some(("probe", "probe")),
             ),
         ),

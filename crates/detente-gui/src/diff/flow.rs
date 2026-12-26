@@ -7,7 +7,7 @@ use std::time::Duration;
 use detente_core::github::{MergeMethod, MergeState};
 use detente_core::outbox::Write;
 
-use super::actions::{PullAction, can_merge_when_ready, merge_note};
+use super::actions::{PullAction, can_merge_when_ready, merge_note, merging};
 use super::*;
 use crate::activity::counted;
 
@@ -22,7 +22,8 @@ pub enum Finish {
     Comment,
     Approve,
     RequestChanges,
-    /// Approves, then merges the pull request, or has GitHub merge it once it is ready.
+    /// Approves, then merges the pull request, or has GitHub merge it once it is ready, or adds
+    /// it to its base's merge queue.
     Merge(MergeMethod),
 }
 
@@ -33,6 +34,16 @@ impl Finish {
             Finish::Comment => ReviewEvent::Comment,
             Finish::Approve | Finish::Merge(_) => ReviewEvent::Approve,
             Finish::RequestChanges => ReviewEvent::RequestChanges,
+        }
+    }
+}
+
+impl From<ReviewEvent> for Finish {
+    fn from(event: ReviewEvent) -> Self {
+        match event {
+            ReviewEvent::Comment => Finish::Comment,
+            ReviewEvent::Approve => Finish::Approve,
+            ReviewEvent::RequestChanges => Finish::RequestChanges,
         }
     }
 }
@@ -68,7 +79,7 @@ impl DiffView {
     }
 
     /// The way approving and merging would merge the pull request, or why it cannot be done.
-    pub(super) fn can_approve_and_merge(&self) -> Result<MergeMethod, String> {
+    pub(super) fn can_approve_and_merge(&self, cx: &App) -> Result<MergeMethod, String> {
         let pull = self.pull.as_ref().ok_or("not a pull request")?;
         if let Some(why) = self.refused(ReviewEvent::Approve, "") {
             return Err(why.into());
@@ -88,6 +99,9 @@ impl DiffView {
         if pull.merge_state == Some(MergeState::Conflicts) {
             return Err(format!("it conflicts with {}", pull.base_ref));
         }
+        if (self.about_pull(cx)).is_some_and(|about| about.queued.is_some()) {
+            return Err("it is in the merge queue".into());
+        }
         // As the actions panel leads with.
         Ok((pull.merge_methods.first().copied()).unwrap_or(MergeMethod::Squash))
     }
@@ -99,7 +113,7 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let method = self.can_approve_and_merge()?;
+        let method = self.can_approve_and_merge(cx)?;
         self.open_finish_as(Finish::Merge(method), window, cx)
     }
 
@@ -113,11 +127,22 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(id) = self.pull.as_ref().map(|pull| pull.id.clone()) else {
+        let Some(pull) = self.pull.as_ref() else {
             return;
         };
-        self.pr.acting = true;
-        cx.notify();
+        let id = pull.id.clone();
+        let then = match self.queues(cx) {
+            true => "Adding it to the merge queue".to_owned(),
+            false => merging(method, self.commit_count(), &pull.base_ref),
+        };
+        // GitHub may take a while to count the approval, so this is said until it is merged.
+        let doing = match self.begin(format!("Approved. {then}..."), cx) {
+            Ok(doing) => doing,
+            Err(why) => {
+                self.report(Err(format!("approved, but not merged: {why}")), cx);
+                return;
+            }
+        };
         let github = cx.default_global::<GitHub>().clone();
         let host = self.host();
         cx.spawn_in(window, async move |this, cx| {
@@ -127,10 +152,9 @@ impl DiffView {
                     host: host.clone(),
                 };
                 let id = id.clone();
+                let doing = doing.clone();
                 let Ok(asked) = this.update(cx, |_, cx| {
-                    crate::busy::spawn("Merging...", cx, async move {
-                        writer.client()?.pull_status(&id)
-                    })
+                    crate::busy::spawn(doing, cx, async move { writer.client()?.pull_status(&id) })
                 }) else {
                     return;
                 };
@@ -161,6 +185,7 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let queues = self.queues(cx);
         let state = match status {
             Ok(status) => status.merge_state,
             Err(error) => {
@@ -177,6 +202,7 @@ impl DiffView {
         pull.merge_state = state;
         let action = match state {
             None => return self.left_approved("it is no longer open", cx),
+            Some(MergeState::Clean) if queues => PullAction::Enqueue,
             Some(MergeState::Clean) => PullAction::Merge(method),
             Some(_) if can_merge_when_ready(pull) => PullAction::AutoMerge(method),
             // The review may not be counted yet.
@@ -189,7 +215,7 @@ impl DiffView {
                 return self.left_approved(&why, cx);
             }
         };
-        self.pr.acting = false;
+        self.pr.acting = None;
         // GitHub words the commit: boxes left filled in the actions panel are not this merge's.
         self.pr.merge_filled = None;
         self.pr.delete_branch = false;
@@ -200,7 +226,7 @@ impl DiffView {
 
     /// Says `why` the pull request was approved and not merged.
     fn left_approved(&mut self, why: &str, cx: &mut Context<Self>) -> bool {
-        self.pr.acting = false;
+        self.pr.acting = None;
         self.pr.sync_error = Some(format!("approved, but not merged: {why}"));
         cx.notify();
         true

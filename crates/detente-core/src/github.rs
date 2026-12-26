@@ -3860,11 +3860,17 @@ impl Client {
         Ok(review.as_str().map(str::to_owned))
     }
 
-    /// Starts a pending review of the pull request with node id `pull`, returning its node id.
-    pub fn start_review(&mut self, pull: &str) -> Result<String, String> {
-        let query = "mutation($pull: ID!) { \
-             addPullRequestReview(input: {pullRequestId: $pull}) { pullRequestReview { id } } }";
-        let data = self.graphql(query, json!({ "pull": pull }))?;
+    /// Starts a pending review of the pull request with node id `pull` as of `commit`, the head
+    /// that was read (its latest when `None`), returning its node id.
+    pub fn start_review(&mut self, pull: &str, commit: Option<&str>) -> Result<String, String> {
+        let query = "mutation($pull: ID!, $commit: GitObjectID) { \
+             addPullRequestReview(input: {pullRequestId: $pull, commitOID: $commit}) { \
+             pullRequestReview { id } } }";
+        let mut variables = json!({ "pull": pull });
+        if let Some(commit) = commit {
+            variables["commit"] = commit.into();
+        }
+        let data = self.graphql(query, variables)?;
         text(&data["addPullRequestReview"]["pullRequestReview"], "id")
     }
 
@@ -3917,11 +3923,16 @@ impl Client {
     }
 
     /// Posts thread `new` on the pull request with node id `pull` at once, as a review of just
-    /// it, returning the thread. The viewer must have no pending review (GitHub allows one); a
-    /// review started here and not submitted is deleted. An error after it was started is never
-    /// [`unreached`]: some of it was sent.
-    pub fn comment(&mut self, pull: &str, new: &NewThread) -> Result<ReviewThread, String> {
-        let review = self.start_review(pull)?;
+    /// it as of `commit` ([`Self::start_review`]), returning the thread. The viewer must have no
+    /// pending review (GitHub allows one); a review started here and not submitted is deleted. An
+    /// error after it was started is never [`unreached`]: some of it was sent.
+    pub fn comment(
+        &mut self,
+        pull: &str,
+        commit: Option<&str>,
+        new: &NewThread,
+    ) -> Result<ReviewThread, String> {
+        let review = self.start_review(pull, commit)?;
         let posted = self.add_thread(&review, new).and_then(|thread| {
             self.submit_review(&review, ReviewEvent::Comment, "")
                 .map(|()| thread)
@@ -5676,7 +5687,7 @@ mod tests {
             json!({"data": {"deletePullRequestReview": {"clientMutationId": null}}}),
         ];
         let mut client = Client::new(transport(pages, sent.clone()));
-        assert_eq!(client.start_review("PR_1"), Ok("R_1".into()));
+        assert_eq!(client.start_review("PR_1", Some("abc")), Ok("R_1".into()));
         let new = NewThread {
             path: "a.rs".into(),
             side: Side::Left,
@@ -5704,7 +5715,10 @@ mod tests {
         let sent = sent.lock().unwrap();
         let query = |i: usize| sent[i]["query"].as_str().unwrap().to_owned();
         assert!(query(0).contains("addPullRequestReview(input"));
-        assert_eq!(sent[0]["variables"], json!({"pull": "PR_1"}));
+        assert_eq!(
+            sent[0]["variables"],
+            json!({"pull": "PR_1", "commit": "abc"})
+        );
         assert!(query(1).contains("addPullRequestReviewThread(input"));
         assert_eq!(
             sent[1]["variables"],
@@ -6792,10 +6806,10 @@ mod tests {
             start_line: None,
             body: "why?".into(),
         };
-        let error = Client::new(Box::new(answer)).comment("PR", &new);
+        let error = Client::new(Box::new(answer)).comment("PR", None, &new);
         assert!(!unreached(&error.unwrap_err()));
         let none = |_| Err("could not reach GitHub: no route".into());
-        let error = Client::new(Box::new(none)).comment("PR", &new);
+        let error = Client::new(Box::new(none)).comment("PR", None, &new);
         assert!(unreached(&error.unwrap_err()));
     }
 
@@ -6825,10 +6839,10 @@ mod tests {
             start_line: None,
             body: "why?".into(),
         };
-        let posted = client.comment("PR_1", &new).unwrap();
+        let posted = client.comment("PR_1", None, &new).unwrap();
         assert_eq!(posted.id, "T_9");
         assert!(!posted.comments[0].pending, "submitted");
-        assert_eq!(client.comment("PR_1", &new), Err("no".into()));
+        assert_eq!(client.comment("PR_1", None, &new), Err("no".into()));
 
         let sent = sent.lock().unwrap();
         let calls: Vec<(bool, &Value)> = sent

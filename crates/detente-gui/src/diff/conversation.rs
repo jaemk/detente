@@ -148,7 +148,7 @@ impl DiffView {
         if body.is_empty() {
             return Err("the comment is empty".into());
         }
-        let (pull, _) = self.review_target()?;
+        let pull = self.review_target()?.pull;
         self.sending = true;
         self.pr.sync_error = None;
         self.notice = None;
@@ -998,7 +998,7 @@ impl DiffView {
             }
             let description = &self.pr.pull_description;
             let description = crate::comments::markdown_box("description", description, &*pull.url)
-                .disabled(self.pr.acting);
+                .disabled(self.pr.acting.is_some());
             card.child(description).child(
                 h_flex()
                     .gap_2()
@@ -1018,7 +1018,7 @@ impl DiffView {
                     .xsmall()
                     .label("Re-run failed")
                     .loading(self.pending("rerun-failed"))
-                    .disabled(self.pr.acting)
+                    .disabled(self.pr.acting.is_some())
                     .debug_selector(|| "rerun-failed".into())
                     .on_click(cx.listener(|this, _, window, cx| {
                         let result = this.pull_action(super::PullAction::RerunFailed, window, cx);

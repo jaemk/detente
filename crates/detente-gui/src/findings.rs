@@ -190,7 +190,7 @@ impl Workspace {
             ));
         }
         let sent = diff.update(cx, |diff, cx| {
-            diff.submit_review_with(event, body, window, cx)
+            diff.submit_review_with(event.into(), body, window, cx)
         })?;
         let view = self
             .tabs()
