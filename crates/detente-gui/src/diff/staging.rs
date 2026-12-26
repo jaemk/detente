@@ -512,7 +512,7 @@ impl DiffView {
     pub fn ask_discard_file(&mut self, index: usize, cx: &mut Context<Self>) -> Result<(), String> {
         self.shown_changes()?;
         if self.staged(index) == Staged::Conflict {
-            return Err("it has a conflict: resolve it, or abort the merge".into());
+            return Err("it has a conflict: resolve it first".into());
         }
         let file = self.changed_path(index).ok_or("no such file")?;
         let new = (self.files.get(index)).is_some_and(|file| file.status == Status::Added);

@@ -799,6 +799,7 @@ These are in the menus or the command palette, and can be given keys.
 | `StartAgent` | Start the agent of the settings (`claude`) in a terminal at the shown repository, with this window as its own. |
 | `StashChanges` | Ask for a message and set the work tree's changes aside. |
 | `SuggestChange` | Suggest other text for the lines the new comment box is on. |
+| `TakeStashOut` | Take the stash whose changes conflict out of the files again; the first press asks. |
 | `ToggleBlame` | Show beside the shown file's lines the date and author of the commit each last changed in, or stop showing them; clicking one shows that commit. |
 | `TogglePullServer` | Start a language server on the shown pull request's code, checked out beside the work tree, or stop it. |
 | `ToggleWaitingThreads` | List only the threads of a pull request that wait for your answer, or all of them again. |
