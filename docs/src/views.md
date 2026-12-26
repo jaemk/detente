@@ -1,58 +1,176 @@
-# Code and diff views
+# Code and diffs
 
-Every tab in a window is a view with a repository and a revision (any tree-ish, or the work tree). A window is a tree of splits, and each pane holds tabs.
+A window shows files and diffs in tabs. A file is shown at a revision or as it is in the work tree, and a diff goes from one revision to another or to the work tree. Revisions are read from git, so nothing is checked out.
 
-File > Open File... (`secondary-o`) and Open Folder... (`secondary-k secondary-o`) open a path chosen in the system's dialog in the current window, as `detente PATH` does. Started without a path outside a repository (e.g. from its icon), or with every tab closed, the window shows a welcome page with buttons for both, the pull requests on github.com that wait for your review, whichever repository they are of (click one to open it; one of a repository you have no folder of offers to clone it), what to do in the repository shown (find files and text, its uncommitted changes, pull requests, and commit graph), and the last five other repositories shown (kept in `folders.json` beside the file `DETENTE_RECENT` names; see [the CLI](cli.md)). Open Pull Request, Issue, or Link... (`secondary-k secondary-l`) there takes a link or `OWNER/NAME#N`. File > Open Recent lists the last ten.
+In keys, `secondary` is cmd on macOS and ctrl elsewhere. The [command palette](#command-palette) (`secondary-shift-p`) finds every command and shows its key.
 
-## Code view
+## Open something
 
-One file at a revision, scrolled to a line range, with syntax highlighting. Files at other revisions are read from git objects, so nothing is checked out.
+| To open | Do |
+|---------|----|
+| A repository | `detente PATH`, File > Open Folder... (`secondary-k secondary-o`), or File > Open Recent |
+| A file | `secondary-p` and a part of its name, a click in the [file tree](#file-tree), File > Open File... (`secondary-o`), or `detente open PATH:LINE` |
+| The uncommitted changes | Review > Show Changes, or `detente diff` |
+| What a branch changed | Review > Compare With..., or `detente diff main...` |
+| What changed [since you last looked](#review-snapshots) | Review > Changes Since Reviewed, or `detente diff reviewed` |
+| What one commit changed | the [commit graph](git.md#commit-graph) (`secondary-alt-g`), or Go > History... |
+| A pull request, an issue, or a run | `secondary-alt-p` for the [lists](review.md#the-github-panel), or File > Open Link... (`secondary-k secondary-l`) |
+| What the window showed lately | `secondary-e`, again for the next |
 
-![A code view with two highlights labeled in the gutter and a note below the editor](images/code.png)
+A repository opened for the first time shows its merge conflicts, else its uncommitted changes, else its README or first file. Opened again it shows the tabs it had (see [Panes and tabs](#panes-and-tabs)).
 
-- **Go to definition**: `secondary-click` an identifier, or `f12`. In the work tree, the language's server answers when one is installed (see below), else the revision is searched for declarations of the name. What a search found is said to be found `by name` in the status bar and over the list of candidates, with why: no language server, one that is starting, or one that did not answer or found none. With several candidates a picker over the top of the code (which does not move) lists them grouped by file, with the lines around the highlighted one beside the list, in syntax colors; click a row to go there and keep the picker open for the others, or use up and down and enter (which also closes it); escape or Close closes. The status bar says `searching for NAME...` while it looks; escape cancels the search. A library's definition, which the language server names outside the work tree, opens its file read-only.
-- **References**: `shift-f12` lists the references the language server finds, else every whole-word occurrence of the name in the revision (`by name`, as for definitions), with the name filled in each line and in the preview.
-- **Next result**: `f4` and `shift-f4` (Go > Next Result, Previous Result; `] q` and `[ q` in vim mode) go to the next and the previous of the places last listed, across files and around at the ends, with the list closed: definitions, references, implementations, types, or callers, or the lines of Find everywhere once you went to one. The status bar says which it is, `3 of 17 references to NAME`. In a diff `f4` goes to the next commit; use the menu there.
-- **Implementations, types, and callers**: Go to Implementation (`ctrl-f12`), Go to Type Definition, and Show Callers (Go menu) list what the language server finds for the identifier at the cursor, in the same picker as references. They need a server, in the work tree; there is no search by name for them.
-- **Links**: `secondary-click` a web address, or `f12` on it, in a file, a job's log, or a diff, to open it: in the app when it is a page the app shows, else in the browser. In a commit's message (click its subject over the diff), addresses, `#12`, `owner/name#12`, and whole hashes are links. So are the tickets of another tracker (`PROJ-12`) once `[tickets]` in [the settings](settings.md) has their page, in all of these and in what is written on GitHub, and the title and branch of a pull request list theirs.
-- **Hover**: in the work tree, resting the mouse on an identifier, or `secondary-k secondary-i` (Go > Show Hover) at the cursor, shows its type and docs from the language server. Escape closes it.
-- **Diagnostics**: in the work tree, the language server's errors and warnings are underlined as you edit. The line above the status bar shows the one under the mouse or at the cursor, and the status bar counts them (a click lists them all). Marks beside the scrollbar show where they are, and the file tree and a diff's changed files count each file's. Saving a file lets servers that check on save (rust-analyzer runs `cargo check`) report on the whole work tree.
-- **Diagnostics in diffs**: work tree diffs underline the same diagnostics on the new version's lines, and the status bar shows the one on the cursor's row.
-- **Rename**: in the work tree, `f2` (Edit > Rename Symbol..., or the right-click menu) asks for a new name for the identifier at the cursor, starting with the old one; enter renames it everywhere the language server finds it. The shown file's edits can be undone at once; other files with unsaved edits in the view get them there, and the rest are written. With unsaved edits to one of the files in another tab or window, nothing is renamed: save it first.
-- **Code actions**: in the work tree, `secondary-.` (Edit > Code Actions..., or the right-click menu) lists the fixes and refactorings the language server offers at the cursor or for the selection, its preferred fixes first; enter makes one. Actions that run a command in the server are not listed.
-- **Format Document**: in a work tree file, `secondary-shift-i` (Edit > Format Document, or the right-click menu) lays the file out as the language server's formatter does, told the file's own indentation. It is one edit to undo, and is not saved.
-- **Blame**: View > Blame (or the right-click menu) shows the commit each line last changed in, left of the text: its date and author, its subject on the line below, and a bar that is brighter the more recent it is. Lines you changed say `not committed`. Hover one for the whole subject, the hash, and the date, with every line of that commit filled, and click it to see what that commit changed in the file. Go > Blame Before Line's Commit opens the file as it was before the commit of the cursor's line, blamed.
-- **Pull request of a line**: Go > Pull Request of Line (or the right-click menu, in files and diffs) opens the pull request that the cursor's line came from; of a removed line, the one that wrote it. The commit graph's right-click menu and the header of a commit's diff open the commit's.
-- **A commit**: over a commit's diff are its hash (click it to copy the full one), subject, author, and age. Hover the subject for the whole message, or click it to keep the message above the diff. The arrows, or `shift-f4` and `f4`, go to the commit before and the one after it on the branch, and from the changes of one file to the commits that changed that file. Whole commit shows everything such a commit changed, and the last button opens its pull request.
-- **Changed lines**: in a work tree file, the lines added (green) and changed (blue) since the last commit are marked beside the line numbers and the scrollbar, and a red wedge shows where lines were removed. Click a mark for the lines that were there, with Show Diff. `f7` and `shift-f7` (Go > Next Change, Previous Change) step through them. A file not yet committed, or over 1 MiB, has no marks.
-- **File history**: View > File History... lists the commits that changed the file of a code view or diff, newest first, following renames, each with its date, author, and how many lines of the file it added and removed, 200 at a time. Choose one to see what it changed in the file. The file tree's right-click menu has it for any file, and Folder History for a folder, whose commits show in the graph.
-- **History**: Go > History... lists the checked out branch's commits, newest first, with each one's date and author, 200 at a time ("More..." lists the older ones). Choose one to see everything it changed; a merge commit shows what it brought in.
-- **Server state**: the status bar of a work tree file names its language server and where it is: starting, busy with what it reports (indexing), running, failed, or stopped, with why in a tooltip. One that stops is started again, at most 3 times in 5 minutes, and the status bar says why it stopped: the last line it logged. Click it, or View > Restart Language Server, to start another.
-- **Problems**: `secondary-shift-m` (View > Problems) lists every error and warning the work tree's language servers reported, by file; enter goes to one. `f8` and `shift-f8` go from one to the next, across files. In a diff `alt-f8` and `alt-shift-f8` go through those of the shown file.
-- **In a pull request**: with [a language server on its code](review.md#a-language-server-on-the-code), definitions, references, implementations, types, callers, hover, diagnostics, problems, and symbols come from the server there too.
-- **Peek definition**: `alt-f12` shows the definition, with the lines after it, below the cursor's line without leaving the file. Up and down show the other definitions, enter goes there, escape closes it.
-- **Outline**: `secondary-shift-o` (View > Outline) lists the file's declarations (`fn`, `struct`, `impl`, `class`, `def`, `func`, ...) nested by indentation, starting at the one the cursor is in. Type to filter by name; enter goes there.
-- **Other places of a name**: once the cursor rests on a name, the file's other places of it are filled, in a file and in a diff. Keywords are left out.
-- **Path bar**: after the file's path, the declarations the cursor is in, outermost first, as the outline reads them; click one to go to it. When there is no room the outermost are cut first. Markdown and plain text files show none.
-- **Go to symbol**: `secondary-t` (Go > Go to Symbol...) lists the repository's declarations whose name has what you type, starting with the selected text or the word at the cursor. In the work tree it asks the running language servers for workspace symbols, and searches declarations by name in the languages of a server that is starting, still indexing, or finds none; with none running or none found, in all files. Exact names come first, then those starting with what you type. Each is listed with its file and line; enter goes there. It and Find Everywhere (`secondary-p`) work from anywhere in a window showing a repository: with no file or diff in front, they open its `README.md` (else the file tree's cursor file, else its first text file) first.
-- **Find everywhere**: `secondary-shift-f` or `secondary-p` (Edit > Find Everywhere) opens the picker with a box, starting with the selected text, else your last search, else the word at the cursor. As you type it lists the files whose path has every word, then those with each word's letters in order, near each other or at the starts of the path's parts (`lxr` finds `lexer.rs`), then the lines that contain the text, grouped by file with a preview and the text filled, from the shown file and those nearest to it first. The heading counts both (`2 files named, 500+ lines in 80 files`; each list stops at 500). Over lines, the first 8 files are listed, and Show all lists the rest. Case is ignored unless you type a capital. The buttons after the box match the same case (`alt-c`, `cmd-alt-c` on macOS), whole words (`alt-w`), or a regular expression (`alt-r`), of paths too. Up and down choose, enter goes there, escape closes. The box after `in` limits it to the folders, files, or patterns named there, with commas between them: `src` is any folder of that name, `/src` the one at the root, `*.rs` files by their names, and `!*.snap` leaves files out. Find in Folder... in the right-click menu of a folder in the file tree fills it. From a diff it opens the line in a code view first.
-- **Replace everywhere**: `secondary-shift-h` (Edit > Replace Everywhere...) is the same picker with a box for what replaces the text, in the files named after `in`, and matches the same case at first. For a regular expression, `$1` and `${name}` in what replaces it are what its groups matched. Enter there, or Preview, shows every change to the work tree's files, those not in git yet too, as a diff, with a checkbox per file in the side panel. Replace writes them, and Undo takes back all of it or one file. Files with unsaved edits have to be saved first.
-- **Status bar**: at the right, the cursor's position (`Ln 12, Col 5`, with how much is selected), then the file's language and line ending (`LF` or `CRLF`). A diff's says the same of the cursor's row, adding `removed`, `added`, or the line's old number when it moved.
-- **Go to line**: `ctrl-g` (Go > Go to Line...), or clicking the cursor's position at the status line's right, asks for a line number, or `LINE:COLUMN`; enter goes there, as a jump that back returns from, and escape closes it. In vim mode `:` asks too.
-- **Open in GitHub**: `cmd-ctrl-b` on macOS, `ctrl-shift-b` elsewhere, the right-click menu, or Go > Open in GitHub opens the selected lines (the cursor's when nothing is selected) on GitHub, at the shown revision's commit, or `HEAD`'s for the work tree, so edits since then can move the lines. In a diff it opens the new version's lines, or the old version's when only removed lines are selected. The repository is the first GitHub remote, `upstream` then `origin`; a bar says so when no branch there has the commit, since GitHub then may not have it. Copy GitHub Link, below it in both menus, copies that link instead. The file tree's right-click menu opens the page of a file or folder.
-- **Back and forward**: `secondary-[` and `secondary-]`, `secondary-alt-left` and `secondary-alt-right`, or mouse buttons 4 and 5, show the text as it was scrolled when you left it.
-- **Wrapping**: lines are soft wrapped, except in a file over 5,000 lines or 1 MiB, which opens unwrapped so it shows at once. `alt-z` (`cmd-alt-z` on macOS, View > Wrap Lines) wraps the shown file or stops wrapping it. With `wrap_lines = false` in the settings, files open unwrapped.
-- **Indentation**: tab, enter, and Format Document indent as the file does, with tabs or by its number of spaces. `tab_width` in the settings says how wide tabs show.
-- **Editing**: work tree files are editable, with undo, find (`secondary-f`), and replace (`ctrl-h`, `cmd-alt-f` on macOS). `secondary-s` saves, and `secondary-k s` (File > Save All) saves every file with unsaved edits. Other revisions are read-only. Unsaved edits are kept while you navigate to other files, and are undone in one step after coming back. The text of a file deleted on disk is kept the same way, until it is saved or its tab is closed, which asks. A change made on disk shows at once in a file without unsaved edits, and undo brings the text before it back. Closing a tab or window with unsaved files offers Save, Discard, or Cancel; Save writes each of them, except one changed on disk since it was read. A file deleted while open keeps its text, is marked deleted with its tab struck through, and is written again by saving.
-- **Markdown**: `secondary-shift-v` (View > Preview Markdown, or Preview at the top right) draws a `.md` file in place of its text, and shows the text again. Links to files of the repository open in the tab, those to headings scroll there, and images are read from the work tree. The README a repository opens on is drawn.
-- **Images**: png, jpg, gif, webp, bmp, tiff, and ico files up to 20 MB are drawn in their tab, fitted to the view, with their size in pixels and bytes. An SVG file opens as text; Show Image draws it.
-- **Files not shown**: another file that is binary, not UTF-8, or cannot be read says so in its tab, with its size and buttons to open it on GitHub or show it in the file tree. It is not written, and it is shown once it reads as text.
+Outside a repository, or with every tab closed, the window shows a welcome page: the pull requests on github.com that wait for your review, the repositories shown lately, and what to do in the one shown. Until a repository was opened it also signs you in to GitHub and has the line that connects an agent.
 
-`secondary` is cmd on macOS and ctrl elsewhere.
+Compare With..., or a click on the revisions over a work tree diff, lists the last commit, the last review, the branches, and the last 50 commits. The diff goes from where the chosen one and `HEAD` meet (their merge base) to the work tree, so a branch shows what you changed since you left it.
 
-### Language servers
+## Diff view
 
-Showing a work tree file starts its language's server for the work tree, if it is installed and on `PATH`:
+The changed files are listed on the left, beside the diff of the selected one. Changes and Files over the list switch between it and the file tree. Removed lines are red and added lines green, with the changed words filled more. A diff of the work tree follows the files as they change and keeps your place.
+
+![A diff with removed lines in red, added lines in green, and the changed words filled more](images/diff.png)
+
+### Move through a diff
+
+| Keys | Go to |
+|------|-------|
+| `space`, `shift-space` (or `f7`, `shift-f7`) | the next or previous change, across files |
+| `f8`, `shift-f8` | the next or previous file |
+| `alt-shift-down`, `alt-shift-up` | the next or previous function, type, or other declaration that changed |
+| `secondary-shift-o` | a list of the changed declarations, to filter by name |
+| `m` | where moved code came from, or went to |
+| `f6`, `shift-f6` | the next or previous unresolved thread of a pull request |
+| `f4`, `shift-f4` | the next or previous commit, from the diff of one or in a pull request |
+| `alt-f8`, `alt-shift-f8` | the next or previous problem a language server reports in the file |
+| `secondary-f`, then `f3` and `shift-f3` | text in the file, or with All files in the bar in every file of the diff |
+
+Finding ignores case unless you type a capital. [Definitions, references, and the rest](#find-your-way) work in a diff as in a file, in the revision of the row.
+
+### Choose how it shows
+
+| Keys | Button over the diff | Setting | Shows |
+|------|--------|---------|-------|
+| `alt-s` | side by side | `diff.side_by_side` | the old version beside the new |
+| `alt-a` | all files | `diff.all_files` | every file in one scroll, each under a header that stays in view |
+| `alt-w` | whitespace | | no lines that differ only in whitespace, as `git diff -w` |
+
+- **Folds**: unchanged rows more than 3 rows from a change are folded. A fold names the declaration the next change is in. Click it to open it, or use its arrows for 20 rows at a time.
+- **Moved code**, of three lines or more, to another file or within one, is gray in both places, with only the lines edited on the way in red and green. A line over it says where it came from or went to, and a click on it goes there.
+- **Left out until you choose Show diff**: generated and vendored files (`linguist-generated` and `linguist-vendored` in `.gitattributes`, lock files, `.min.js`, and files under `vendor`, `node_modules`, `third_party`, or `dist`), and those over 5,000 changed lines or 1 MiB on a side. Binary files have no diff.
+- **Images** show the old version beside the new one. Swipe lays one over the other with a line to drag between them, and Onion skin blends them.
+- **A submodule** shows the commit it was at and the one it is at. A file that became executable, a symbolic link, or a submodule says so beside its path.
+
+### Select and comment
+
+Click or drag over line numbers to select rows, or use `shift-down`, `shift-up`, and `shift-click`. Drag over text to select within a line. `secondary-c` copies the selection.
+
+The `+` beside a line number, or `c`, comments on the selection or on that row: [on GitHub](review.md#comment) in a pull request, [to the agent](agents.md#sending-context-to-the-agent) in another diff. The right-click menu has these too, with Open in GitHub, peeking, and references.
+
+### Mark what you have read
+
+In a diff of the work tree and in a pull request:
+
+| Keys | Mark |
+|------|------|
+| `v` (or `alt-shift-v`) | the file viewed, and go to the next one not viewed |
+| `alt-v` | the file viewed or not, and stay |
+| `x` (or `alt-x`) | the change at the cursor read, and go to the next unread one, or take that mark off. After a file's last, the file is viewed |
+
+A file changed since shows as not viewed, with a dot, and a change whose lines were edited is unread again. The marks are kept when the app quits. Those of a pull request's files are [synced with GitHub](review.md#read-the-changes).
+
+### Filter the files
+
+`t` goes to the box over the file list. `up` and `down` step through the files listed, `enter` goes to the diff, and `escape` takes the filter off.
+
+| Type | Lists |
+|------|-------|
+| `api` | files with that in their path |
+| `*.rs` | files by extension |
+| `!test` | files without that in their path |
+| `@name` | the files of a code owner, as `CODEOWNERS` at the base says; a file's tooltip names its owners |
+| `!@` | files without an owner |
+
+## Find your way
+
+| Keys | Do |
+|------|----|
+| `secondary-click`, or `f12` | go to the definition of an identifier |
+| `alt-f12` | peek at the definition, below the line |
+| `shift-f12` | list the references |
+| `ctrl-f12` | list the implementations; Go > Go to Type Definition and Go > Show Callers have no key |
+| the mouse resting on a name, or `secondary-k secondary-i` | show its type and docs |
+| `f4`, `shift-f4` | go to the next or previous of the places last listed, with the list closed (in a diff, from the Go menu) |
+| `secondary-p` (or `secondary-shift-f`) | find files and text [everywhere](#find-and-replace-everywhere) |
+| `secondary-t` | go to a function, type, or other declaration of the repository by name |
+| `secondary-shift-o` | list the declarations of the file |
+| `ctrl-g` | go to a line, or `LINE:COLUMN` |
+| `secondary-[`, `secondary-]` (or mouse buttons 4 and 5) | go back and forward |
+
+In the work tree a [language server](#language-servers) answers when one is installed, and in a pull request when you [start one on its code](review.md#a-language-server-on-the-code). Otherwise definitions and references are searched for by name, at any revision. The status bar and the list then say `by name`, and why. Implementations, types, and callers need a server.
+
+Several places are listed in a picker over the code, by file, with the lines around the chosen one beside them. A click goes to one and keeps the picker open, `enter` goes there and closes it. A definition in a library opens its file read-only.
+
+The other places of the name at the cursor are filled in the file. The path over a file names the declarations the cursor is in; click one to go to it.
+
+### Find and replace everywhere
+
+`secondary-p` starts with the selected text, else your last search, else the word at the cursor. As you type it lists:
+
+1. the files whose path has every word, then those with each word's letters in order (`lxr` finds `lexer.rs`)
+2. the lines that contain the text, by file, from the shown file and those nearest to it first
+
+Each list stops at 500. Lines are listed for the first 8 files, and Show all lists the rest. Case is ignored unless you type a capital.
+
+| Keys | Match |
+|------|-------|
+| `alt-c` (`cmd-alt-c` on macOS) | the same case |
+| `alt-w` (`cmd-alt-w`) | whole words |
+| `alt-r` (`cmd-alt-r`) | a regular expression |
+
+The box after `in` limits it, with commas between: `src` is any folder of that name, `/src` the one at the root, `*.rs` files by name, and `!*.snap` leaves files out. Find in Folder... in the file tree's right-click menu fills it.
+
+Edit > Replace Everywhere... (`secondary-shift-h`) adds a box for the new text, in which `$1` and `${name}` are the groups of a regular expression. `enter`, or Preview, shows the changes as a diff with a checkbox per file, and Replace writes them. Undo takes back all of it or one file. Save files with unsaved edits first.
+
+### Links in code
+
+A web address in a file, a diff, or a job's log opens with `secondary-click` or `f12`: in the app when the app shows such a page, else in the browser. `#12`, `owner/name#12`, and commit hashes in a commit's message are links too, as are tickets of another tracker (`PROJ-12`) once `[tickets]` in the [settings](settings.md) has their page.
+
+Go > Open in GitHub (`ctrl-shift-b`, `cmd-ctrl-b` on macOS) opens the selected lines on GitHub at the shown revision's commit, or `HEAD`'s for the work tree. Copy GitHub Link copies that link. The repository is the remote `upstream`, else `origin`. A bar says so when no branch there has the commit.
+
+## Read a file
+
+- **Changed lines** since the last commit are marked beside the line numbers and the scrollbar: added green, changed blue, and a red wedge where lines were removed. Click a mark for the lines that were there. `f7` and `shift-f7` go through them. A file over 1 MiB, or not yet committed, has no marks.
+- **Blame and history**: see [Who changed a line](git.md#who-changed-a-line).
+- **Markdown** files show drawn with `secondary-shift-v` (View > Preview Markdown), or as text again. Links to files of the repository open in the tab. The README a repository opens on is drawn.
+- **Images** up to 20 MB are drawn. An SVG file opens as text, and Show Image draws it.
+- **Long lines** are wrapped, except in a file over 5,000 lines or 1 MiB. `alt-z` (`cmd-alt-z` on macOS) turns that on or off for the file, and `wrap_lines` in the settings for all.
+- **A file that is not text** says so, with buttons to open it on GitHub or show it in the file tree.
+- **The status bar** has the cursor's position (click it to go to a line), the language, its server, and the line ending.
+
+## Edit a file
+
+Files of the work tree can be edited. Other revisions are read-only.
+
+| Keys | Do |
+|------|----|
+| `secondary-s`, `secondary-k s` | save the file, save all |
+| `secondary-f`, `ctrl-h` (`cmd-alt-f` on macOS) | find, replace in the file |
+| `f2` | rename the identifier everywhere |
+| `secondary-.` | list the fixes and refactorings at the cursor (Code Actions) |
+| `secondary-shift-i` | format the file |
+| `secondary-k e` | open it in [your own editor](settings.md#your-editor) |
+| `secondary-k t` | open a terminal at the repository |
+
+Rename, code actions, and formatting come from the [language server](#language-servers). Rename changes the shown file, to undo at once, and writes the others. It is refused while one of them has unsaved edits in another tab or window. Code actions that run a command in the server are not listed. Formatting is one edit, and is not saved.
+
+Tab and `enter` indent as the file does, with tabs or by its number of spaces.
+
+A file without unsaved edits follows changes made on disk, and undo brings the text before them back. One with unsaved edits keeps them, also while you go to other files, and is saved over a change made on disk only when you save twice. A file deleted while open keeps its text, and saving writes it again. Closing a tab or window with unsaved edits offers Save, Discard, and Cancel.
+
+[Vim mode](vim.md) (`vim = true` in the settings) makes files and diffs take vim's keys.
+
+## Language servers
+
+Showing a file of the work tree starts its language's server, if it is installed and on `PATH`:
 
 | Language | Server | Installed with |
 | --- | --- | --- |
@@ -62,92 +180,35 @@ Showing a work tree file starts its language's server for the work tree, if it i
 | TypeScript, JavaScript | `typescript-language-server --stdio` | `npm install -g typescript-language-server typescript` |
 | C, C++ | `clangd` | the system's package manager |
 
-When a server is not installed, a bar over the window says how to install it. Install runs the command and starts the server when it finishes, and Cancel ends the command while it runs; Copy Command copies it to run yourself; Don't Ask Again adds the program to `lsp.dont_ask` in the settings; the close button stops asking until detente restarts. To run no server for a language, set its command to `[]` in `[lsp.servers]`.
+When it is not installed, a bar offers to install it, to copy the command, or not to ask again for that server. `[lsp]` in the [settings](settings.md#language-servers) names other commands and turns servers off.
 
-The server runs until the app quits and sees unsaved edits. It is told of files that change on disk (a commit, a checkout, an agent's edit) before it is asked, when the app's window is focused, and every few seconds while it is. While it starts or indexes, or when it finds nothing within 5 seconds, definitions and references are searched for by name. In a diff of the work tree, identifiers in rows of the work tree's file ask the server too. Other revisions are always searched by name. `[lsp]` in the settings turns servers off or names other commands (see [Settings](settings.md)).
+Problems (errors and warnings) are underlined as you edit, in files and in work tree diffs. The line over the status bar shows the one at the mouse or the cursor. The file tree and the list of changed files count each file's.
 
-## Diff view
+| Keys | Do |
+|------|----|
+| `f8`, `shift-f8` | go to the next or previous problem, across files (in a diff `alt-f8`, `alt-shift-f8`) |
+| `secondary-shift-m` | list the problems of the work tree, by file |
 
-The files changed between two revisions, or a revision and the work tree, listed in the window's left column beside the selected file's diff. Changes and Files over the column switch between the changed files and the repository's file tree. A diff of the work tree follows it: when a file changes, the list and the shown diff are read again, keeping your place.
-
-![A diff with removed lines in red, added lines in green, and the changed words filled more](images/diff.png)
-
-- Removed lines are red and added lines green, with word-level changes filled more.
-- `alt-s` (or the side-by-side button over the diff) puts the old version beside the new. Diffs opened after open the same way; `[diff] side_by_side = true` in the settings opens them side by side from the start.
-- `alt-a` (or the all-files button over the diff) shows every file in one scroll, each under a header that stays at the top while its file is there. The file list follows the scroll, and choosing a file goes to it. A selection stays within one file. `[diff] all_files = true` in the settings opens diffs this way.
-- `alt-w` (or the whitespace button over the diff) leaves out lines that differ only in whitespace, as `git diff -w` does.
-- Unchanged rows more than 3 rows from a change are folded. A fold names the declaration the change after it is in; click it to open it, or use its arrows to show 20 rows at a time next to a change.
-- Select rows by clicking or dragging over their line numbers, with `shift-down` and `shift-up`, or with `shift-click`, and copy them with `secondary-c`. Drag over text to select within a line. The line numbers of every selected row are filled.
-- Right-click a row to comment on it, copy it, or open it in a code view or on GitHub, and an identifier to go to or peek at its definition or find its references. In the selection, the menu is for all of it.
-- The `+` beside a row's line number comments on the selection, or on that row: for the agent in a local diff, on GitHub in a pull request.
-- `f7` and `shift-f7` step through changes, `f8` and `shift-f8` through files, and in a pull request `f6` and `shift-f6` through unresolved comments. The arrows over the diff step through changes too, around which one the cursor is in.
-- `secondary-shift-o` (Go > Changed Declarations...) lists the functions, types, and other declarations the diff changes, in all of its files, with the lines added to and removed from each. Type to filter by name; enter goes to its first changed line. `alt-shift-down` and `alt-shift-up` step from one to the next, across files. Files that show no diff until asked are left out.
-- `secondary-f` finds text in the shown file, filling each match. `enter` or `f3` goes to the next, `shift-enter` or `shift-f3` to the previous; in vim mode, `/`, `n`, and `N`. The search ignores case unless it has an uppercase letter. All files in the bar searches every file of the diff, and stepping goes on from file to file.
-- Code that moved, to another file or within one, is gray in both places, with only the lines edited on the way in red and green. A line over it says where it came from, or went to, and a click on it (or `m` in the block) goes there. Indentation does not count as an edit. A block is at least three lines.
-- `alt-h` (`cmd-ctrl-h` on macOS) highlights the selected lines as yours, and `alt-shift-h` (`cmd-ctrl-shift-h`) asks for a note on them. Your highlights are marked with a dot in the gutter, and an agent's with its number. Yours last between runs: Go > Go to Highlight... lists the repository's by file, with their notes or code, and so does the side panel's Activity.
-- `f12` goes to the definition of the identifier at the caret (moved with left and right) in the row's revision; with the caret on none, it shows the cursor's line in a code view at that revision. `shift-f12` lists the references to the identifier at the caret, and `alt-f12` peeks at its definition below the row, as in a code view.
-- Resting the mouse on an identifier, or `secondary-k secondary-i` with the caret on it, shows its type and docs, and the problems there, where a language server reads the row's file: in a diff of the work tree, and in a pull request with [a server on its code](review.md#a-language-server-on-the-code). Escape closes it.
-- A box over the file list (`t`) filters it. In it `up` and `down` step through the files listed, `enter` goes to the diff, and `escape` takes the filter off: `*.ext` by extension, `@name` by code owner, `!word` to exclude, anything else matches part of the path. The owners are those `CODEOWNERS` names at the base of the diff or the pull request, and a file's tooltip lists them; `!@` leaves the files without one.
-- In a diff of the work tree, `alt-v` or a file's check marks it viewed, and `alt-shift-v` marks it and goes to the next one not viewed. A file changed since shows as not viewed, with a dot. `x` marks the change at the cursor read, as in a [pull request](review.md). The marks are kept when the app quits.
-
-Generated and vendored files (`linguist-generated` and `linguist-vendored` in `.gitattributes`, lock files, `.min.js`, and files under `vendor`, `node_modules`, `third_party`, or `dist`) are collapsed until you choose Show diff. So are large files: over 5,000 changed lines, or over 1 MiB on a side. Binary files are never diffed. A binary image (png, jpg, gif, webp, bmp, tiff, ico) is shown as its old version beside its new one, or the one it has when added or deleted. Swipe, over them, lays the new one over the old one with a line to drag between them; Onion skin blends them as you drag across. A file that is not UTF-8 text shows an error in place of its diff. A submodule shows the commit it was at and the one it is at, and a file that became executable, a symbolic link, or a submodule (or stopped being one) says so beside its path.
-
-### Staging and committing
-
-A diff of the work tree from `HEAD` (Review > Show Changes, or `detente diff`) stages, discards, and commits what it shows.
-
-- The box beside a file stages it, or takes it out of the index; the one over the list does all of them. A dashed box is a file staged in part. `alt-shift-i` is the shown file's.
-- `alt-i` stages the selected lines, or the change the cursor is in, and unstages them when they are. A staged line has a tick beside its number.
-- `alt-backspace` puts the selected lines, or the change the cursor is in, back as the last commit has them, and Git > Discard File... the whole file, once you confirm (`enter`, or `escape` for no). `alt-shift-backspace` puts back the last discard, then the one before it; each is also kept as a patch in `.git/detente/discarded/` for 30 days. Of a submodule at another commit than the one recorded for it, the same button checks that one out.
-- `alt-m` goes to the commit message under the list, `secondary-enter` in it commits, and `escape` goes back to the diff. Amend replaces the last commit, starting from its message. Git > Undo Last Commit takes it back, its changes staged and its message in the box. Hooks and signing run as git is configured, and what a hook says when it refuses shows over the message, with a box to skip the hooks. A file of the commit with unsaved edits is asked about first. During a merge, cherry-pick, or revert the message starts as the one git prepared.
-
-What is staged elsewhere (a terminal, an agent) shows within 2 seconds.
-
-### Fetch, pull, and push
-
-The Git menu fetches, pulls, and pushes the shown repository's branch. The file tree's header counts the commits it is ahead of and behind its upstream: click the up arrow to push and the down arrow to pull. An up arrow without a count is a branch with no upstream, and pushing makes one of its name, or one whose upstream was deleted, and pushing makes it again. After amending or rebasing commits that are pushed, one arrow takes the place of both and pushes with force, once asked.
-
-A pull merges or rebases as git is configured (`pull.rebase`), and opens the [conflicts](conflicts.md) when it stops for some. With uncommitted changes in its way it offers to stash them and put them back after it, as a merge, rebase, cherry-pick, or revert does. Git > Push with Force... asks first. It names the commits of others it would replace, and is refused when the remote has some you have not fetched. git uses its own credentials (`gh auth setup-git` sets up GitHub's).
-
-### Branches and stashes
-
-`secondary-alt-s`, or a click on the branch in the file tree's header, lists the branches to switch to, by last commit. Typing a name no branch has offers to make it. Changes in the work tree come along; when some would be overwritten, detente asks to stash them first. The Git menu also makes, renames, and deletes branches. Deleting one with commits no other branch has asks first. A branch that is checked out in another folder (a `git worktree`, as a pull request's In a new folder makes) is listed with that folder: switching to it opens a window there, and deleting it removes the folder too, once asked.
-
-Git > Stash Changes... sets the work tree's changes aside, untracked files too. Git > Stashes... lists what was stashed: choose one to see what it changes, apply it, or drop it. When one conflicts, Take the stash back out over the conflicts undoes that and keeps the stash.
-
-### Commit graph
-
-`secondary-alt-g` (Git > Commit Graph) opens a tab with the repository's commits, newest first, joined to their parents by lines, with the branches and tags at each. A branch with a cloud beside its name is at the same commit on its remote, and `+N` stands for N more labels, named on hover. Untick All branches for only the commits of what is checked out. Up and down select a commit, and enter or a click shows what it changed. Uncommitted changes over the commits says how many files are changed in the work tree, and a click shows them.
-
-`secondary-f` searches the whole history: words of the message, `author:NAME`, `path:src/` for commits that changed a file there, or the start of a hash. Escape goes back to the graph, at the commit selected.
-
-Right-click a commit to copy its hash, compare it with the work tree, switch to a branch there, check it out, make a branch or a tag at it, delete a tag there, merge it, rebase onto it, cherry-pick it, or revert it. Reset to Here... moves the branch checked out to the commit. It says how many commits the branch leaves behind, and how many of those are on no other branch: Keep Changes leaves what they changed staged in the work tree, and Drop Changes does not. Neither touches changes that are not committed: a reset that would lose some is refused. Git > Merge Branch... and Git > Rebase onto Branch... choose from a list of branches instead. What stops for conflicts opens the [conflicts](conflicts.md), with Continue and Abort.
-
-### Interactive rebase
-
-Git > Interactive Rebase... lists the commits your branch has over its upstream, oldest first. Interactive Rebase from Here... in a commit's menu in the graph starts from that commit instead.
-
-- Drag a commit, or press `alt-up` and `alt-down`, to move it.
-- Click the word before a commit, or press its letter, to pick (`p`), reword (`r`), squash (`s`, joined to the one before with both messages), fixup (`f`, without its own message), or drop (`d`) it. In the message box, `secondary-enter` takes the new message.
-- Rebase, or `secondary-enter`, starts it. A cloud marks the commits that are pushed: once those change, the branch has to be pushed with force.
-
-When it stops for conflicts, they open as for a merge. When it cannot be done, the branch is left as it was. The notice at the end names the commit the branch was at, to go back to with `git reset --hard`.
+The status bar names the server and says whether it is starting, busy (e.g. indexing), running, failed, or stopped. Click it, or View > Restart Language Server, to start another. While a server starts or indexes, or when it has found nothing within 5 seconds, definitions and references are searched for by name. One that stops is started again, at most 3 times in 5 minutes. Servers run until the app quits and see unsaved edits.
 
 ## Highlights and annotations
 
-A highlight marks lines or a range of characters, with a style (focus, info, warning, error, added, removed). An annotation is a highlight with a Markdown note, drawn below its lines in code and diff views. An agent makes them with the `highlight` and `annotate` tools; you make yours with `alt-h`, or `alt-shift-h` (`cmd-ctrl-h` and `cmd-ctrl-shift-h` on macOS) to write a note with it. Yours last between runs, on the work tree's files and on those of a commit: they follow your edits, and after another program changes a file they are found again by their first line. The side panel lists them over the activity, to go to, write a note on, or remove. An agent's `clear` takes them away only when it names one or asks for yours. The panel also lists the agent's activity and yours (highlights, and pull request comments, replies, resolved threads, viewed files, and reviews), and `alt-]` and `alt-[` (with `cmd` on macOS) step through it. An entry whose view you closed opens it again; an entry for a highlight that is gone is dimmed.
+A highlight marks lines or characters, with a style (focus, info, warning, error, added, removed). An annotation is a highlight with a Markdown note, drawn below its lines. They show in files and in diffs.
+
+![A file with lines 9 to 12 highlighted and the highlight's number beside them](images/code.png)
+
+- **Yours**: `alt-h` highlights the selected lines, or takes that off, and `alt-shift-h` adds a note (`cmd-ctrl-h` and `cmd-ctrl-shift-h` on macOS). They have a dot beside the line number and last between runs. They follow your edits, and are found again by their first line after another program changes the file. Go > Go to Highlight... lists the repository's.
+- **An agent's**: its number is beside the line number. See [Working with an agent](agents.md).
+
+Activity in the side panel lists your highlights, to go to, note, or remove, and under them what you and the agent did: highlights, comments, viewed files, reviews. `alt-]` and `alt-[` (`cmd-alt-]` and `cmd-alt-[` on macOS) step through it. An entry whose tab you closed opens it again.
 
 ## Review snapshots
 
-Review > Mark Work Tree Reviewed (`secondary-alt-r`) records the work tree as reviewed. Review > Changes Since Reviewed (or `detente diff reviewed`) then shows what changed since you last looked, so reviewing an agent's work is incremental; marking it again starts that diff over. Review > Show Changes (or `detente diff`) shows the work tree's changes from `HEAD`. Review > Compare With..., or a click on the revisions in the diff's header, lists the last commit, the last review, the branches, most recently committed to first, and the last 50 commits; choosing one shows the work tree's changes from where it and `HEAD` meet (their merge base), so a branch shows what you changed since you left it.
-
-## Command palette
-
-`secondary-shift-p` (View > Command Palette...) lists every action that can be taken now, named as in the menus, with the menu it is in and the key bound to it. What the chosen one does is said below the list. The last five run are listed first, marked `recent`. Type to filter by name (`clos tab`, or letters in order), by menu (`git`), or by a word of what it does (`dark`), listed last, with an entry that finds in the settings what no command is named; up and down (or `ctrl-n` and `ctrl-p`) choose, enter runs it, escape closes. Vim mode's actions are listed when vim mode is on. Help > Key Bindings opens the list of every [default binding](keys.md).
-
-Typing the start of a key sequence (`secondary-k`, or in vim mode `g`, `ctrl-w`, `]`) shows what can follow it in a box at the window's bottom right, until the sequence ends.
+Review > Mark Work Tree Reviewed (`secondary-alt-r`) records the work tree as you read it. Review > Changes Since Reviewed, or `detente diff reviewed`, then shows only what changed after that, e.g. what an agent did since you last looked. Marking again starts that diff over.
 
 ## Panes and tabs
+
+A window is split into panes, and each pane holds tabs.
 
 | Action | Keys |
 |--------|------|
@@ -161,25 +222,45 @@ Typing the start of a key sequence (`secondary-k`, or in vim mode `g`, `ctrl-w`,
 | Next or previous pane | `secondary-k secondary-right`, `secondary-k secondary-left` |
 | Move tab to next or previous pane | `secondary-k shift-right`, `secondary-k shift-left` |
 | New window | `secondary-shift-n` |
+| Hide or show the file tree, the side panel | `secondary-b`, `secondary-alt-b` |
 
-Splitting a pane moves its shown tab to the new one. A file that is the pane's only tab shows in both, to read two places of it.
+Splitting moves the shown tab to the new pane. A file that is the pane's only tab shows in both, to read two places of it.
 
-Drag a tab onto another tab to put it before that one, or onto a pane to put it last. Drop it on the right or bottom quarter of a pane's view to split that pane, the tab taking the half tinted. Closing the shown tab shows the pane's tab used last. Reopen Closed Tab brings back the last 20, the latest first, each where it was; conflict views and diffs of patches are not kept. Go > Go to Recent... (`secondary-e`) lists the files, diffs, pull requests, issues, and runs the window showed, the latest first, whether their tabs are open or not: type to narrow them, or press the key again for the next, and enter goes there. A middle click closes a tab, and a right-click offers Close, Close Others, Close to the Right, Close All, and for a file, Copy Path, Copy Relative Path, and Reveal in File Tree, or for a pull request, Copy Link, Copy Number, and Copy Branch. Closing a tab with unsaved edits offers to save or discard them, and one with text written for GitHub and not sent asks whether to discard it. A window also asks about what was written for the agent and has not reached it. Hovering one shows its full path and revision, and tabs of files with the same name show their directories.
+Drag a tab onto another to put it before that one, onto a pane to put it last, or onto the right or bottom quarter of a pane to split it. The right-click menu of a tab closes others, and copies its path, or the link, number, or branch of a pull request.
 
-Opening a repository again shows the panes and tabs its window had, as wide as they were, and the directories open in its file tree, when it was opened as a folder (not on a file, and not by an agent). Files open on the line the cursor was on; diffs and pull requests are read when their tab is first shown. A file that is gone leaves no tab. Unsaved edits and conflict views are not kept. Set `restore_tabs = false` in the [settings](settings.md) to open on the changes instead.
+A repository opened again shows the panes and tabs its window had, when it was opened as a folder (not on a file, and not by an agent). Files open on the line you were at. Unsaved edits and conflict views are not kept. With `restore_tabs = false` in the [settings](settings.md) it opens on the changes instead.
 
 ## File tree
 
-The left of a window is a tree of the files of the shown view's repository: its tracked and untracked files (not ignored ones), or the files of the revision when a code view shows one. Its header names the repository's directory (hover for the full path), and the revision (`@ HEAD`) when it lists one, else the branch checked out (or the commit, when detached), the commits it is ahead of and behind its upstream, and a merge or rebase in progress; the tooltip spells these out. Click a directory to open or close it, and a file to show it in the focused pane. Right-click a file to open it, or open it in a new pane to the right of the focused one (Open to the Side, which leaves a tab of it elsewhere); a directory to find text in it; either to list the commits that changed it, open its page on GitHub, copy its path, absolute or from the repository root, or show it in the system's file manager. The shown file is filled, and its directories open when it changes. The icon buttons in its header show the open file (View > Reveal in File Tree), open or close every directory, and list the files again. In the path above a code or diff view, click a directory to open it in the tree, or the file name to show it there; right-click the path to copy it, absolute or from the repository root. Changed files are colored and marked `M` (modified), `A` (added), `?` (untracked), `R` (renamed), `D` (deleted), or `U` (unmerged), and directories holding one are colored. The marks follow saves and staging within a few seconds, and files made or removed since the tree listed them are listed again with them. Deleted files are listed too; clicking one shows its diff from `HEAD`. `secondary-shift-e` (View > Focus File Tree) gives the tree the keys at the shown file: up and down move, right opens a directory then goes into it, left goes out then closes it, enter shows a file or opens a directory, and escape goes back to the pane; in [vim mode](vim.md#file-tree), `j k h l` too.
+The left column lists the repository's files, without those git ignores, or the files of the revision shown. Its header has the branch, the commits to [push and pull](git.md#fetch-pull-and-push), and a merge or rebase in progress.
 
-The tree also changes the work tree's files, from a row's right-click menu, the File menu, and the command palette: New File, New Folder, Rename, Duplicate, and Move to Trash. Each but the last asks for a path from the repository's root, with the row's typed already, and makes the directories it needs. `f2` renames the row at the cursor and `delete` moves it to the system's trash, which asks first; without the tree's keys, both are of the shown file. Drag a row onto a directory to move it there, or below the rows for the root. Open tabs follow a file that moves, and Back and Forward find it. Nothing is written over or staged, and a file with unsaved edits is not moved.
-
-Drag the tree's right edge to resize it. Its hide button (or `secondary-b`, or View > File Tree) folds it to a strip, whose button shows it again.
+- **Marks**: `M` modified, `A` added, `?` untracked, `R` renamed, `D` deleted, `U` unmerged. A deleted file shows its diff on a click.
+- **Header buttons**: show the open file, open or close every directory, and list the files again.
+- **Right-click a file or directory** to open it to the side, find text in a folder, list the commits that changed it, open it on GitHub, in your editor, or in the system's file manager, or copy its path.
+- **Change files** from the same menu, or the File menu: New File, New Folder, Rename (`f2`), Duplicate, and Move to Trash (`delete`), which asks first. Drag a row onto a directory to move it there. Nothing is staged or written over, open tabs follow, and a file with unsaved edits is not moved.
+- **Keys**: `secondary-shift-e` gives the tree the keys. `up` and `down` move, `right` and `left` open and close directories, `enter` shows a file, and `escape` goes back.
 
 ## Links
 
-File > Open Link... (`secondary-k secondary-l`) opens a link to a pull request, an issue, a [GitHub Actions run](review.md#github-actions-runs), a commit, a comparison (`/compare/v1...v2`), a file, or a repository: GitHub's, `OWNER/NAME#N`, or `#N` for the repository shown. A link to a comment or a review (`#issuecomment-N`, `#pullrequestreview-N`, `#discussion_rN`) opens at it. One on the clipboard is typed already. The command palette takes them too.
+File > Open Link... (`secondary-k secondary-l`) and the command palette open links to a pull request, an issue, an [Actions run](review.md#github-actions-runs), a commit, a comparison (`/compare/v1...v2`), a file, or a repository on GitHub, and `OWNER/NAME#N`, or `#N` for the repository shown. A link to a comment or a review opens at it.
 
-`detente://` links open in the app from a browser or another program, on Linux after `detente install-desktop` ([install](install.md#linux-applications-menu)): `detente://pr/OWNER/NAME/N`, `detente://issue/OWNER/NAME/N`, `detente://run/OWNER/NAME/ID`, `detente://commit/OWNER/NAME/SHA`, `detente://open?repo=OWNER/NAME&compare=A...B`, and `detente://open?repo=OWNER/NAME&path=PATH&line=N`. The first two take a comment's place after them, as GitHub's do.
+`detente://` links open in the app from a browser or another program. On Linux that needs [`detente install-desktop`](install.md#linux-applications-menu), and on macOS `Detente.app`.
 
-A link opens from the folder that has its repository: of those opened lately, the clones in `~/src`, and for `detente LINK` the one it is run in. With none, an issue and a run open all the same, and for anything else the window offers to clone it. A file at a revision that is not fetched shows as it is in the work tree, and says so. The commits, tags, and branches of a comparison are fetched when they are not here.
+| Link | Opens |
+|------|-------|
+| `detente://pr/OWNER/NAME/N` | a pull request |
+| `detente://issue/OWNER/NAME/N` | an issue |
+| `detente://run/OWNER/NAME/ID` | an Actions run |
+| `detente://commit/OWNER/NAME/SHA` | a commit |
+| `detente://open?repo=OWNER/NAME&compare=A...B` | a comparison |
+| `detente://open?repo=OWNER/NAME&path=PATH&line=N` | a file, with `line=N-M` for lines and `rev=REV` for a revision; without `path`, the repository |
+
+The first two take a comment's place after them, as GitHub's do (`#issuecomment-N`, `#pullrequestreview-N`, `#discussion_rN`).
+
+A link opens from a folder that has its repository: one opened lately, or a clone in `~/src`. With none, an issue and a run open all the same, and for anything else the window offers to clone it. A file at a revision that is not fetched shows as it is in the work tree, and says so.
+
+## Command palette
+
+`secondary-shift-p` (View > Command Palette...) lists every command that can be run in the view, with its menu and its key, and says below the list what the chosen one does. The last five run come first. Type to filter by name (`clos tab`), by menu (`git`), or by a word of what it does (`dark`). The settings are found from here too. In a diff, `?` opens it.
+
+After the start of a key sequence (`secondary-k`, or in vim mode `g`, `ctrl-w`, `]`), a box at the bottom right shows what can follow. [Key bindings](keys.md) lists every default, and the [settings](settings.md#key-bindings) change them.
