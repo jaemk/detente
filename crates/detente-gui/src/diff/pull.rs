@@ -2118,7 +2118,8 @@ impl DiffView {
                         .suggestion(i, j)
                         .map(|_| self.commit_button(i, j, &comment.id, cx));
                     let author = comment.author.clone().unwrap_or("ghost".into());
-                    v_flex()
+                    crate::comments::with_menu(v_flex(), self.review_comment_menu(comment))
+                        .debug_selector(move || format!("comment-{i}-{j}"))
                         .gap_1()
                         .when(j > 0, |d| d.pt_2().border_t_1().border_color(border))
                         .child(

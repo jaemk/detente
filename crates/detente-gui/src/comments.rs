@@ -8,13 +8,17 @@ use detente_core::github::{
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::native_menu::NativeMenu;
 use gpui::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, IntoElement, Pixels, RenderOnce,
-    ScrollHandle, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, ElementId, Entity, IntoElement,
+    MouseButton, Pixels, RenderOnce, ScrollHandle, Window, div, prelude::*, px,
 };
 use std::cell::Cell;
+use std::path::Path;
 use std::rc::Rc;
+
+use crate::{CopyText, QuoteInNewIssue};
 
 /// The comment a link led to: it is marked, and brought up, where it stays until the user scrolls.
 #[derive(Clone)]
@@ -272,6 +276,42 @@ pub(crate) fn quoting(text: &str, body: &str) -> String {
         "\n\n"
     };
     format!("{text}{gap}{quoted}\n")
+}
+
+/// The review or comment `item` as an issue for the work tree at `root` quotes it; `None` when it
+/// says nothing, or was not sent yet.
+pub(crate) fn quoted(root: &Path, item: &TimelineItem) -> Option<QuoteInNewIssue> {
+    let ((_, url), body) = (item.said()?, item.body()?);
+    (!url.is_empty()).then(|| QuoteInNewIssue {
+        root: root.to_path_buf(),
+        author: item.actor.clone(),
+        url: url.to_owned(),
+        body: body.to_owned(),
+    })
+}
+
+/// `card` with the right-click menu of the `comment` it shows: Copy Link, and New Issue from This
+/// Comment.
+pub(crate) fn with_menu<E: InteractiveElement>(card: E, comment: Option<QuoteInNewIssue>) -> E {
+    let Some(comment) = comment else {
+        return card;
+    };
+    card.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+        let text = comment.url.clone();
+        NativeMenu::new()
+            .menu("Copy Link", Box::new(CopyText { text }))
+            .menu("New Issue from This Comment", Box::new(comment.clone()))
+            .show(event.position, window, cx);
+        // What it is drawn on has another menu.
+        cx.stop_propagation();
+    })
+}
+
+/// Copies the web address of `comment`, and gives what was done.
+pub(crate) fn copy_link(comment: &QuoteInNewIssue, cx: &mut App) -> String {
+    cx.write_to_clipboard(ClipboardItem::new_string(comment.url.clone()));
+    let author = comment.author.as_deref().unwrap_or("ghost");
+    format!("copied the link to what {author} wrote")
 }
 
 /// What the buttons on a comment ask for, naming it by node id.

@@ -19,6 +19,7 @@ use gpui::{
 
 use std::path::{Path, PathBuf};
 
+use crate::QuoteInNewIssue;
 use crate::comments::{self, Act, Comments, Found, Open, Said, flip};
 use crate::diff::GitHub;
 use crate::picker::{self, Changes, Choice, PeopleChange, Pick, Picking};
@@ -168,6 +169,17 @@ impl ShownIssue {
             can_edit: false,
             can_delete: false,
             hiding: None,
+        })
+    }
+
+    /// Its description as another issue quotes it, once it is read.
+    fn description(&self) -> Option<QuoteInNewIssue> {
+        let issue = self.issue.as_ref()?;
+        Some(QuoteInNewIssue {
+            root: self.root.clone(),
+            author: issue.author.clone(),
+            url: issue.url.clone(),
+            body: issue.body.clone(),
         })
     }
 
@@ -405,6 +417,8 @@ impl Workspace {
         let boxes = self.issue_texts.remove(&(root.clone(), number));
         if let Some(list) = self.pull_list.as_mut() {
             list.issue = Some(shown);
+            // The panel shows a form before an issue. What is written in one is kept.
+            (list.creating, list.writing_issue) = (false, false);
         }
         self.read_issue_at(&root, number, cx);
         if let Some((title, body)) = boxes {
@@ -1119,6 +1133,23 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Whether an issue is shown whose comments can be linked to and quoted.
+    pub(crate) fn reads_issue(&self) -> bool {
+        self.acted_issue()
+            .is_some_and(|shown| shown.issue.is_some())
+    }
+
+    /// The comment of the shown issue that a link led to, else its description.
+    pub(crate) fn issue_comment(&self) -> Option<QuoteInNewIssue> {
+        let shown = self.acted_issue()?;
+        let led_to = shown.led_to.as_ref();
+        (shown.issue.iter())
+            .flat_map(|issue| &issue.comments)
+            .find(|item| comments::LedTo::is(led_to, item))
+            .and_then(|item| comments::quoted(&shown.root, item))
+            .or_else(|| shown.description())
     }
 
     /// Adds `body` to the shown issue's comment box quoted, and focuses the box.
@@ -1855,10 +1886,13 @@ impl Workspace {
                     (!issue.body.trim().is_empty()).then(|| quote(&issue.id, &issue.body)),
                     cx,
                 ));
+            let said = editing.is_none().then(|| shown.description()).flatten();
             let description = match editing {
                 Some(editing) => editing.into_any_element(),
                 None => read.into_any_element(),
             };
+            let description = card(author, Some("opened"), &issue.created_at, description);
+            let root = &shown.root;
             let draw_comment = |i: usize, item: &TimelineItem| {
                 let Event::Comment {
                     id,
@@ -1901,6 +1935,9 @@ impl Workspace {
                 let card = comments::LedTo::mark(led_to, item, card, scroll, cx);
                 // The box a comment is edited in has the keys, also out of view.
                 let editing = open_comments.editing.is_some_and(|(at, _)| at == id);
+                let said = comments::quoted(root, item).filter(|_| !editing);
+                let card = comments::with_menu(card, said)
+                    .debug_selector(move || format!("issue-comment-{i}"));
                 Some(match editing || comments::LedTo::is(led_to, item) {
                     true => card.into_any_element(),
                     false => crate::in_view::in_view(("in-view", i), (body, hidden), card)
@@ -1955,7 +1992,7 @@ impl Workspace {
                         .children(beside),
                 )
                 .children(over)
-                .child(card(author, Some("opened"), &issue.created_at, description))
+                .child(comments::with_menu(description, said))
                 .children(issue.comments.iter().enumerate().flat_map(|(i, item)| {
                     // What happened since the last comment, then this one.
                     let since = i.checked_sub(1).map(|last| &*issue.comments[last].at);

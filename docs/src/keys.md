@@ -724,6 +724,7 @@ These are in the menus or the command palette, and can be given keys.
 | `ChooseWindowFontSize` | Choose the window's text size, and keep it in the settings file. |
 | `CompareWith` | Choose a branch or recent commit and show what changed in the work tree since its merge base with `HEAD`. |
 | `ContinueOperation` | Stage every resolved file and continue the operation in progress. |
+| `CopyCommentLink` | Copy the web address of the comment at a diff's cursor, or of the one a link led to. |
 | `CopyGitHubLink` | Copy the link that `OpenInGitHub` opens. |
 | `DeleteBranch` | List the shown repository's branches to delete one. |
 | `DiscardEdit` | Close the result editor and drop its edits. |
@@ -743,6 +744,7 @@ These are in the menus or the command palette, and can be given keys.
 | `MergePull` | Show the buttons that merge or close the shown pull request. |
 | `NewBranch` | Ask for the name of a branch to make from what is checked out. |
 | `NewIssue` | Open an issue of the repository the side panel lists, with a form there. |
+| `NewIssueFromComment` | Open an issue that quotes the comment at a diff's cursor, or the one a link led to. |
 | `NewPull` | Open a pull request from the branch checked out in the repository the side panel lists, with a form there. |
 | `NextImageMode` | Compare the two versions of an image the next way: side by side, by swiping between them, or one blended over the other. |
 | `OpenDocs` | Open the documentation in the browser. |

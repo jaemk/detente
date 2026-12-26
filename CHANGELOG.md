@@ -90,6 +90,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The buttons that merge a pull request say how many commits they take, and into which branch.
 - Waiting for you, over a pull request's threads, lists the unresolved ones you are part of (or all of your
   own pull request) where someone else wrote last. `f6` and `shift-f6` then go through only those.
+- The right-click menu of a comment, on a pull request or an issue, copies its link or opens a new issue
+  that quotes it.
 - Go > Go to Highlight... lists the lines you highlighted in the repository, with their notes or code.
 - The lists of commits (History, Compare With, a pull request's) find one by its author, date, or hash too.
 - `f8` and `shift-f8` in a file (Go > Next Problem, Previous Problem) go through the errors and warnings of

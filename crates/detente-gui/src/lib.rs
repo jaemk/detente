@@ -478,6 +478,12 @@ actions!(
         ReplyToThread,
         /// Resolve the pull request thread at a diff's cursor, or unresolve it (REVIEW-5).
         ResolveThread,
+        /// Copy the web address of the comment at a diff's cursor, or of the one a link led to
+        /// (REVIEW-5).
+        CopyCommentLink,
+        /// Open an issue that quotes the comment at a diff's cursor, or the one a link led to
+        /// (REVIEW-1).
+        NewIssueFromComment,
         /// Suggest other text for the lines the new comment box is on (REVIEW-6).
         SuggestChange,
         /// Show a pull request's conversation in the side panel (REVIEW-5).
@@ -856,6 +862,21 @@ pub struct AllFiles {
 #[action(namespace = detente, no_json, no_register)]
 pub struct CopyText {
     pub text: String,
+}
+
+/// Start an issue that quotes a comment on GitHub: New Issue from This Comment in the comment's
+/// right-click menu (REVIEW-1).
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct QuoteInNewIssue {
+    /// The work tree the issue is written for.
+    pub root: std::path::PathBuf,
+    /// The login of who wrote the comment; `None` for a deleted account.
+    pub author: Option<String>,
+    /// The comment's own address.
+    pub url: String,
+    /// In Markdown.
+    pub body: String,
 }
 
 /// Key context of the diff view.
