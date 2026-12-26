@@ -201,7 +201,7 @@ Showing a file of the work tree starts its language's server, if it is installed
 
 When it is not installed, a bar offers to install it, to copy the command, or not to ask again for that server. `[lsp]` in the [settings](settings.md#language-servers) names other commands and turns servers off.
 
-Problems (errors and warnings) are underlined as you edit, in files and in work tree diffs. The line over the status bar shows the one at the mouse or the cursor. The file tree and the list of changed files count each file's.
+Problems (errors and warnings) are underlined as you edit, in files and in work tree diffs. The mouse on one shows its text in a box, and the line over the status bar shows the one at the cursor. The file tree and the list of changed files count each file's.
 
 | Keys | Do |
 |------|----|

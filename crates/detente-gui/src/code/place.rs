@@ -188,6 +188,8 @@ struct Place {
     /// What the rows of the lines depend on: the widths of the editor and of its line numbers,
     /// the height of a row, and whether lines wrap.
     rows: (Pixels, Pixels, Pixels, bool),
+    /// How high the view is.
+    view: f64,
     /// The cursor and the text's length: with another, something else is in view on purpose.
     at: (usize, usize),
     /// The byte kept in place, and how far under the top of the view its row is.
@@ -423,12 +425,23 @@ impl CodeView {
                     return;
                 }
                 let (offset, under) = rows.kept();
+                let view = rows.view;
                 kept.place.set(Some(Place {
                     rows: drawn,
+                    view,
                     at,
                     kept: offset,
                     under,
                 }));
+                // What opened below the editor may not cover the cursor's line.
+                let covered = rows.top(at.0) + rows.scrolled - rows.lowest();
+                let was_shown = |old: Place| covered < old.view - view + 1.;
+                if covered >= 1. && place.is_some_and(was_shown) {
+                    let editor = editor.clone();
+                    window.defer(cx, move |_, cx| {
+                        editor.update(cx, |state, cx| state.scroll_by_y_f64(-covered, cx));
+                    });
+                }
             },
         )
         .absolute()

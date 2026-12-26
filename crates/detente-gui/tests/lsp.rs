@@ -1787,6 +1787,132 @@ fn a_server_in_trouble_is_said_and_not_that_there_are_no_problems(cx: &mut TestA
     assert_eq!(listed, "1 problem: 1 error");
 }
 
+#[gpui::test]
+fn a_problem_between_characters_underlines_one(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    std::fs::write(root.join("main.rs"), "fn a() {\n    helper()\n\n}\n").unwrap();
+    let (servers, _) = fakes(|root, method| match method {
+        "textDocument/didOpen" => json!({
+            "method": "textDocument/publishDiagnostics",
+            "params": {
+                "uri": file_uri(&root.join("main.rs")),
+                "diagnostics": [
+                    diagnostic(1, 12, 12, 1, "expected `;`"),
+                    diagnostic(1, 4, 4, 1, "expected *this*"),
+                    diagnostic(2, 0, 0, 1, "nothing here"),
+                ],
+            },
+        }),
+        _ => Value::Null,
+    });
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 12));
+    wait_running(&servers, &root, "main.rs");
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    poll(cx, &client, 1);
+    view.read_with(cx, |v, cx| {
+        let shown = v.editor.read(cx).diagnostics().unwrap();
+        let ranges: Vec<_> = shown.iter().map(|d| d.range.clone()).collect();
+        assert_eq!(ranges, [13..14, 20..21, 22..22]);
+        let problem = v.problem(cx).expect("at the end of the line");
+        assert_eq!(problem.message.as_str(), "expected `;`");
+        // The editor's box reads it as Markdown.
+        let boxed: Vec<_> = shown.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(
+            boxed,
+            ["expected \\*this\\*", "expected \\`\\;\\`", "nothing here"]
+        );
+    });
+}
+
+#[gpui::test]
+fn the_text_of_a_problem_leaves_the_cursors_line_in_view(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let lines: String = (0..200).map(|n| format!("// {n}\n")).collect();
+    std::fs::write(root.join("main.rs"), lines).unwrap();
+    let (servers, _) = fakes(|root, method| {
+        let long = vec!["a long story"; 60].join("\n");
+        let all: Vec<_> = (0..200).map(|n| diagnostic(n, 0, 2, 1, &long)).collect();
+        match method {
+            "textDocument/didOpen" => json!({
+                "method": "textDocument/publishDiagnostics",
+                "params": {"uri": file_uri(&root.join("main.rs")), "diagnostics": all},
+            }),
+            _ => Value::Null,
+        }
+    });
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 0, 5));
+    wait_running(&servers, &root, "main.rs");
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    poll(cx, &client, 1);
+    assert!(cx.debug_bounds("problem-line").is_none(), "beside it");
+
+    // The cursor goes onto the problem of the last line in view.
+    let last = view.read_with(cx, |v, cx| {
+        let editor = v.editor.read(cx);
+        let (first, view) = (
+            editor.range_to_bounds(&(0..0)).unwrap(),
+            editor.input_bounds(),
+        );
+        ((view.bottom() - first.top()) / first.size.height) as u32 - 1
+    });
+    assert!(last > 10, "{last}");
+    view.update_in(cx, |v, window, cx| {
+        let at = gpui::component::input::Position::new(last, 1);
+        v.editor
+            .update(cx, |state, cx| state.set_cursor_position(at, window, cx));
+    });
+    cx.run_until_parked();
+    let strip = cx.debug_bounds("problem-line").expect("the problem's text");
+    let shown = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let editor = v.editor.read(cx);
+            let (at, view) = (editor.cursor(), editor.input_bounds());
+            let line = editor.range_to_bounds(&(at..at)).expect("in view");
+            (line.top() >= view.top() && line.bottom() <= view.bottom() + gpui::px(1.))
+                .then_some(view)
+        })
+    };
+    let editor = shown(cx).expect("the cursor's line is whole");
+    assert!(strip.top() >= editor.bottom() - gpui::px(1.));
+    assert!(strip.size.height < gpui::px(120.), "{:?}", strip.size);
+}
+
+#[gpui::test]
+fn the_list_of_code_actions_takes_the_place_of_a_problems_box(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let (servers, _) = fakes(|root, method| match method {
+        "textDocument/didOpen" => json!({
+            "method": "textDocument/publishDiagnostics",
+            "params": {"uri": file_uri(&root.join("main.rs")),
+                       "diagnostics": [diagnostic(1, 4, 10, 1, "no `helper`")]},
+        }),
+        "textDocument/codeAction" => json!([{
+            "title": "Import it",
+            "edit": {"changes": {file_uri(&root.join("main.rs")): [text_edit(0, 0, 0, "use x;\n")]}},
+        }]),
+        _ => Value::Null,
+    });
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    poll(cx, &client, 1);
+    let name = view.read_with(cx, |v, cx| {
+        v.editor.read(cx).range_to_bounds(&(16..22)).unwrap()
+    });
+    cx.simulate_mouse_move(name.center(), None, gpui::Modifiers::none());
+    let boxed = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| v.editor.read(cx).diagnostic_popover().is_some())
+    };
+    assert!(boxed(cx));
+    cx.simulate_keystrokes(&format!("{}-.", detente_gui::SECONDARY));
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| assert_eq!(v.previews, ["Import it"]));
+    assert!(!boxed(cx));
+}
+
 fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
     let request = Request {
         id: 1,

@@ -10,10 +10,13 @@ use gpui::base::input::{DiagnosticEntry, DiagnosticSeverity};
 use gpui::component::input::{OverviewRulerDecoration, OverviewRulerLane, RopeExt};
 use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, h_flex};
-use gpui::{App, Context, Hsla, Window, div, prelude::*};
+use gpui::{App, Context, Hsla, Window, div, prelude::*, rems};
 
 use super::CodeView;
 use crate::lsp::{plural, severity_color, severity_name, severity_rank};
+
+/// The most of the view the text of the problem at the cursor takes, in rems: about four lines.
+const PROBLEM_HEIGHT: f32 = 6.5;
 
 /// The server's name for one of the editor's severities.
 fn published(severity: DiagnosticSeverity) -> Option<lsp_types::DiagnosticSeverity> {
@@ -102,7 +105,7 @@ impl CodeView {
             let text = state.text().clone();
             if let Some(diagnostics) = state.diagnostics_mut() {
                 diagnostics.reset(&text);
-                diagnostics.extend(crate::lsp::joined(found));
+                diagnostics.extend(crate::lsp::for_editor(found, &text));
             }
             cx.notify();
         });
@@ -136,19 +139,17 @@ impl CodeView {
         self.decorations.problems.get_ranges(cx)
     }
 
-    /// The diagnostic under the mouse, else the most severe at the cursor.
+    /// The most severe diagnostic at the cursor.
     pub fn problem(&self, cx: &App) -> Option<DiagnosticEntry> {
         let editor = self.editor.read(cx);
-        if let Some(hovered) = editor.diagnostic_popover() {
-            return Some((*hovered).clone());
-        }
         let cursor = editor.cursor();
-        editor
-            .diagnostics()?
-            .iter()
-            .filter(|d| d.range.contains(&cursor) || d.range.end == cursor)
+        let at_cursor = (editor.diagnostics()?.iter())
+            .filter(|d| d.range.contains(&cursor) || d.range.end == cursor);
+        let mut problem = at_cursor
             .min_by_key(|d| severity_rank(published(d.severity)))
-            .cloned()
+            .cloned()?;
+        problem.diagnostic.message = crate::lsp::said(&problem);
+        Some(problem)
     }
 
     /// The shown file's errors and warnings.
@@ -237,7 +238,8 @@ impl CodeView {
         cx.notify();
     }
 
-    /// The problem under the mouse or at the cursor, over the status bar.
+    /// The problem at the cursor, over the status bar. A long one scrolls. The one under the mouse is
+    /// in a box of the editor's, and not here, where it would move the text as the mouse does.
     pub(super) fn problem_line(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let problem = self.problem(cx)?;
         let severity = published(problem.severity);
@@ -250,6 +252,11 @@ impl CodeView {
             .collect::<Vec<_>>()
             .join("\n");
         let line = h_flex()
+            .id("problem-line")
+            .debug_selector(|| "problem-line".into())
+            .flex_none()
+            .max_h(rems(PROBLEM_HEIGHT))
+            .overflow_y_scroll()
             .px_2()
             .py_1()
             .gap_2()
