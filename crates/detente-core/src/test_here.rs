@@ -75,7 +75,7 @@ pub fn lines(root: &Path, path: &Path, text: &str, outline: &[Symbol]) -> Vec<us
         Kind::Rust => declared(&|s| {
             s.kind == "fn" && rust_test(&lines[first_line(&lines, s.line)..s.line]).is_some()
         }),
-        Kind::Go => declared(&|s| is_go_test(path, s)),
+        Kind::Go => declared(&|s| is_go_test(path, &lines, s)),
         Kind::Python if !is_pytests(path) => Vec::new(),
         Kind::Python => declared(&|s| s.kind == "def" && s.name.starts_with("test")),
         Kind::Elixir => starting(&["test \"", "property \""]),
@@ -89,12 +89,26 @@ pub fn lines(root: &Path, path: &Path, text: &str, outline: &[Symbol]) -> Vec<us
     }
 }
 
-/// Whether `symbol` of the file at `path` is one that `go test -run` runs.
-fn is_go_test(path: &Path, symbol: &Symbol) -> bool {
-    let named = ["Test", "Fuzz", "Example"].iter();
-    let mut named = named.map(|start| symbol.name.starts_with(start));
-    let file = path.to_string_lossy();
-    symbol.depth == 0 && file.ends_with("_test.go") && named.any(|is| is)
+/// Whether `symbol` of the file at `path`, of these `lines`, is one that `go test -run` runs: not a
+/// method, as those of a suite (testify) are, nor `TestMain`, nor an example that says no output.
+fn is_go_test(path: &Path, lines: &[&str], symbol: &Symbol) -> bool {
+    let after = |start: &str| symbol.name.strip_prefix(start);
+    let named = |rest: &str| !rest.starts_with(char::is_lowercase);
+    let method = |line: &&str| line.trim_start().starts_with("func (");
+    let has_output = || {
+        let within = symbol.line..(symbol.end + 1).min(lines.len());
+        lines[within].iter().any(|line| {
+            let said = line.trim_start().strip_prefix("//").unwrap_or_default();
+            let said = said.trim_start().to_ascii_lowercase();
+            said.starts_with("output:") || said.starts_with("unordered output:")
+        })
+    };
+    symbol.depth == 0
+        && path.to_string_lossy().ends_with("_test.go")
+        && !lines.get(symbol.line).is_some_and(method)
+        && symbol.name != "TestMain"
+        && (after("Test").or(after("Fuzz")).is_some_and(named)
+            || after("Example").is_some_and(named) && has_output())
 }
 
 /// The directory of the package that the JavaScript at `path` is of, from `root`. An error when
@@ -130,6 +144,8 @@ pub struct Test {
     one: bool,
     /// Whether that test runs as several, each with more to its name (`rstest`).
     cases: bool,
+    /// Whether that test is one of Rust's that only runs when asked for (`#[ignore]`).
+    ignored: bool,
 }
 
 impl Test {
@@ -144,6 +160,7 @@ impl Test {
             names: Vec::new(),
             one: false,
             cases: false,
+            ignored: false,
         };
         let lines: Vec<&str> = text.lines().collect();
         // A test's own lines start with what is said of it: `#[test]`, a decorator.
@@ -160,13 +177,15 @@ impl Test {
                         ("fn", Some(cases)) if !test.one => {
                             test.names.push(symbol.name);
                             (test.one, test.cases) = (true, cases);
+                            test.ignored = is_ignored(above);
                         }
                         _ => {}
                     }
                 }
             }
             Kind::Go => {
-                if let Some(found) = around().into_iter().find(|s| is_go_test(path, s)) {
+                let mut around = around().into_iter();
+                if let Some(found) = around.find(|s| is_go_test(path, &lines, s)) {
                     (test.names, test.one) = (vec![found.name], true);
                 }
             }
@@ -231,11 +250,19 @@ impl Test {
 
     fn cargo(&self, usual: &str, root: &Path) -> String {
         let nextest = runner(usual) == Some(Runner::Nextest);
-        let (usual, rest) = match usual.split_once(" -- ") {
+        let (usual, mut rest) = match usual.split_once(" -- ") {
             Some((usual, rest)) => (usual, format!(" {rest}")),
             None => (usual.strip_suffix(" --").unwrap_or(usual), String::new()),
         };
         let mut command = without_choice(usual);
+        // Both programs refuse to be told twice.
+        let told = usual.contains("--run-ignored") || rest.contains("ignored");
+        if self.ignored && !told {
+            match nextest {
+                true => command += " --run-ignored all",
+                false => rest += " --include-ignored",
+            }
+        }
         let package = nearest(root, &self.path, "Cargo.toml").unwrap_or_default();
         if package != Path::new("") {
             let manifest = shown(&package.join("Cargo.toml"));
@@ -381,6 +408,20 @@ fn rust_test(above: &[&str]) -> Option<bool> {
     let tests = last.iter().any(|name| name.contains("test"));
     let several = |name: &&str| name.contains("case") || (name.contains("test") && *name != "test");
     tests.then(|| last.iter().any(several))
+}
+
+/// Whether the attributes in what is `above` a test have it run only when asked for.
+fn is_ignored(above: &[&str]) -> bool {
+    above.iter().any(|line| {
+        let Some(attribute) = line.trim().strip_prefix("#[") else {
+            return false;
+        };
+        let mut words = attribute.split(|c: char| !c.is_alphanumeric() && c != '_');
+        match words.next() {
+            Some("cfg_attr") => words.any(|word| word == "ignore"),
+            name => name == Some("ignore"),
+        }
+    })
 }
 
 /// The titles of the groups and the test of Jest's or Vitest's that `line` is in, outermost
@@ -687,6 +728,22 @@ mod tests {
         let go = "func TestA(t *testing.T) {}\nfunc add() {}\nfunc FuzzB(f *testing.F) {}\n";
         assert_eq!(of("a_test.go", go), [0, 2]);
         assert!(of("a.go", go).is_empty());
+        // Those of Go that `-run` finds none of: a suite's methods, and what is only named so.
+        let go = "\
+func (s *Suite) TestOpen() {}
+func TestMain(m *testing.M) {}
+func Testable() {}
+func TestSuite(t *testing.T) {}
+func ExampleOpen() {
+\tfmt.Println(1)
+\t// Output: 1
+}
+func ExampleClose() {
+\tfmt.Println(1)
+}
+";
+        assert_eq!(of("a_test.go", go), [3, 4]);
+        assert_eq!(label("a_test.go", go, 0).unwrap(), "a_test.go");
         let python =
             "class TestA:\n    def test_b(self):\n        pass\n\ndef test_c():\n    pass\n";
         assert_eq!(of("test_a.py", python), [1, 4]);
@@ -784,6 +841,53 @@ mod tests {
         assert_eq!(
             unknown.unwrap(),
             "cargo test --lib -- --exact a::tests::sums"
+        );
+    }
+
+    #[test]
+    fn a_test_of_rust_that_is_ignored_is_run_when_asked_for() {
+        let dir = root(&[("Cargo.toml", ""), ("src/lib.rs", "")]);
+        let text = "\
+#[test]
+#[ignore = \"slow\"]
+fn slow() {}
+
+#[cfg_attr(windows, ignore)]
+#[test]
+fn elsewhere() {}
+
+/// Not `#[ignore]`d.
+#[test]
+fn quick() {}
+";
+        let run = |line: usize, usual: &str| {
+            let test = at("src/lib.rs", text, line).unwrap();
+            test.command(Some(usual), dir.path()).unwrap()
+        };
+        for (line, usual, expected) in [
+            (2, "cargo test", "--lib -- --include-ignored --exact slow"),
+            (
+                6,
+                "cargo test",
+                "--lib -- --include-ignored --exact elsewhere",
+            ),
+            (10, "cargo test", "--lib -- --exact quick"),
+            (3, "cargo test", "--lib"),
+            (
+                2,
+                "cargo test -- --nocapture --ignored",
+                "--lib -- --nocapture --ignored --exact slow",
+            ),
+        ] {
+            assert_eq!(run(line, usual), format!("cargo test {expected}"));
+        }
+        assert_eq!(
+            run(2, "cargo nextest run"),
+            "cargo nextest run --run-ignored all --lib -E 'test(=slow)'"
+        );
+        assert_eq!(
+            run(2, "cargo nextest run --run-ignored only"),
+            "cargo nextest run --run-ignored only --lib -E 'test(=slow)'"
         );
     }
 
