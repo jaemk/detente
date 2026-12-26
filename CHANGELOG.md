@@ -101,6 +101,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The inbox lists notifications by repository and takes out all of one at once, or with `e` the one at the
   arrow keys. Its button says how many there are.
 - Split Right and Split Down show the file of a pane's only tab in both panes. They said to open another tab.
+- Desktop notifications tell of comments that mention you, and of comments and reviews with only comments on
+  your pull requests. They have the first line of what was written, and a click goes to it.
 
 ### Changed
 

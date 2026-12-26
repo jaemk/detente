@@ -142,8 +142,18 @@ fn what_others_did_is_notified_and_opens_at_its_thread(cx: &mut TestAppContext) 
             .map(|n| [&n.tag, &n.title, &n.body].map(|text| text.to_string()))
             .collect::<Vec<_>>()
     };
-    let reviews = json!({"nodes": [{"id": "R1", "state": "APPROVED", "viewerDidAuthor": false,
-        "submittedAt": "2999-01-01T00:00:00Z", "author": {"login": "cy"}}]});
+    let at = "2999-01-01T00:00:00Z";
+    let review = |id: usize, state: &str, text: &str, comments: usize| {
+        json!({"id": format!("R{id}"), "state": state, "viewerDidAuthor": false,
+            "submittedAt": at, "author": {"login": "cy"}, "bodyText": text,
+            "url": format!("https://github.com/o/n/pull/5#pullrequestreview-{id}"),
+            "comments": {"totalCount": comments, "nodes": [{"replyTo": null}]}})
+    };
+    let reviews = json!({"nodes": [review(1, "APPROVED", "Nice\nand small", 0),
+        review(2, "COMMENTED", "", 2)]});
+    let comments = json!({"nodes": [{"id": "I1", "viewerDidAuthor": false, "createdAt": at,
+        "author": {"__typename": "User", "login": "bob"}, "bodyText": "hi @me",
+        "url": "https://github.com/o/n/pull/5#issuecomment-3"}]});
     let replied = |replies| found(12, json!({"reviewThreads": thread(replies)}));
     let first = json!({"asking": {"nodes": [found(3, json!({}))]}});
     assert!(look(vcx, Ok(first)).is_empty(), "there when first read");
@@ -152,8 +162,9 @@ fn what_others_did_is_notified_and_opens_at_its_thread(cx: &mut TestAppContext) 
         "asking": {"nodes": [found(3, json!({})), found(4, json!({}))]},
         "in": {"nodes": [
             replied(1),
-            found(5, json!({"viewerDidAuthor": true, "reviews": reviews})),
+            found(5, json!({"viewerDidAuthor": true, "reviews": reviews, "comments": comments})),
         ]},
+        "viewer": {"login": "me"},
     });
     let told = look(vcx, Ok(more.clone()));
     let expected = [
@@ -168,9 +179,19 @@ fn what_others_did_is_notified_and_opens_at_its_thread(cx: &mut TestAppContext) 
             "reply 0\n#12 T12 (o/n)",
         ],
         [
-            "news:github.com/o/n#5",
+            "news:github.com/o/n#5@issuecomment-3",
+            "detente: bob mentioned you",
+            "hi @me\n#5 T5 (o/n)",
+        ],
+        [
+            "news:github.com/o/n#5@pullrequestreview-1",
             "detente: cy approved",
-            "#5 T5 (o/n)",
+            "Nice\n#5 T5 (o/n)",
+        ],
+        [
+            "news:github.com/o/n#5@pullrequestreview-2",
+            "detente: cy reviewed",
+            "2 comments\n#5 T5 (o/n)",
         ],
     ];
     assert_eq!(told, expected);

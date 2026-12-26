@@ -91,7 +91,7 @@ pub fn parse(text: &str) -> Option<Link> {
 
 /// The comment that `anchor`, the part of a page's address after `#`, is of. In a pull request's
 /// files a comment is `r1` in place of `discussion_r1`.
-fn comment_at(anchor: &str) -> Option<String> {
+pub fn comment_at(anchor: &str) -> Option<String> {
     let of = |kind: &str| {
         (anchor.strip_prefix(kind))
             .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))

@@ -561,7 +561,7 @@ fn notifications(settings: &Settings, cx: &Context<SettingsView>) -> Vec<Row> {
             Flag::NotifyReviews,
             "settings-notify-reviews",
             "Reviews",
-            "Your review is asked for, and replies to you and reviews of your pull requests.",
+            "Your review is asked for, replies and mentions, and what is said on your pull requests.",
             cx,
         ),
     ]

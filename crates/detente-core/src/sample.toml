@@ -25,8 +25,8 @@
 [notify]               # desktop notifications
 # agent = true         # a question, tour, or patch from the agent
 # checks = true        # the checks of the pull request in front, or tests you ran, finished
-# reviews = true       # your review is asked for, a reply in a thread of yours, or a review of
-                       # your pull request
+# reviews = true       # your review is asked for, someone replied in a thread of yours or mentioned
+                       # you, or reviewed or commented on your pull request
 
 [diff]
 # side_by_side = false  # true: diffs open with the old and new versions side by side
