@@ -165,7 +165,8 @@ Every tab is a view with an id unique within its window, a repository root, and 
   a Preview button) draws it in the editor's place from the line of the cursor, following
   changes on disk. A link relative to the file opens the file in the view, `#anchor` scrolls to
   the heading GitHub gives that name, `#L12` goes to a line of code, and other links open as in
-  comments; images relative to the file are read from the work tree, those on GitHub as in comments
+  comments; images relative to the file are read from the work tree (files of at most 20 MB in it, not
+  what a symbolic link leads to outside), those on GitHub as in comments
   (REVIEW-1), and a `<picture>` shows its version for the theme (`detente_core::markdown`,
   `github::with_dark_pictures`, `crates/detente-gui/src/code/preview.rs`). Going to a line shows the text again. The README a
   repository opens on is drawn (`crates/detente-gui/tests/code.rs`).

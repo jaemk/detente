@@ -657,7 +657,14 @@ impl Repo {
                     .map_err(|e| e.unread_at(rev, &shown))?
             }
             None => {
-                std::fs::read(self.root().join(path)).map_err(|e| Error::unread_as(&shown, &e))?
+                let file = self.root().join(path);
+                // A device or a pipe may have no end. A symbolic link of the repository can lead
+                // to one.
+                let odd = |meta: std::fs::Metadata| !meta.is_file() && !meta.is_dir();
+                if file.metadata().is_ok_and(odd) {
+                    return Err(Error::unread(&shown, "not a file"));
+                }
+                std::fs::read(file).map_err(|e| Error::unread_as(&shown, &e))?
             }
         })
     }
@@ -813,6 +820,21 @@ mod tests {
 
     fn git(dir: &Path, args: &[&str]) {
         assert!(try_git(dir, args), "git {args:?}");
+    }
+
+    #[test]
+    fn a_link_to_a_device_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q"]);
+        std::os::unix::fs::symlink("/dev/zero", d.join("endless")).unwrap();
+        std::fs::write(d.join("one"), "one\n").unwrap();
+        std::os::unix::fs::symlink("one", d.join("link")).unwrap();
+        let repo = Repo::discover(d).unwrap();
+
+        let error = repo.read(None, Path::new("endless")).unwrap_err();
+        assert!(error.to_string().contains("not a file"), "{error}");
+        assert_eq!(repo.read(None, Path::new("link")).unwrap(), "one\n");
     }
 
     #[test]

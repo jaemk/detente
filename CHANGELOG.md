@@ -415,6 +415,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   many files, and moving through a list of thousands of branches.
 - A search of the commit graph ends when more is typed, and says `searching...` over the commits listed until
   then. In a long history each one typed was read to its end.
+- A symbolic link of a repository to a device or a pipe is said to be no file. Showing one that leads to
+  `/dev/zero` took all of the memory.
+- The preview of a Markdown file shows pictures of the repository only, also behind a symbolic link, and of
+  20 MB at most.
 
 ## [0.16.0] - 2026-12-24
 

@@ -11,8 +11,8 @@ use gpui::base::input::RopeExt as _;
 use gpui::component::ActiveTheme as _;
 use gpui::component::text::{TextView, TextViewState};
 use gpui::{
-    AppContext as _, Context, Entity, ImageSource, ImgResourceLoader, Resource, Window, div,
-    prelude::*, px,
+    App, AppContext as _, Asset, Context, Entity, ImageAssetLoader, ImageCacheError, ImageSource,
+    RenderImage, Resource, Window, div, prelude::*, px,
 };
 
 use super::CodeView;
@@ -20,13 +20,51 @@ use super::CodeView;
 /// How wide its text is at most.
 const WIDTH: f32 = 860.;
 
+/// Reads a picture of the repository, by the root of that and the path in it.
+enum PictureFile {}
+
+impl Asset for PictureFile {
+    type Source = (PathBuf, PathBuf);
+    type Output = Result<Arc<RenderImage>, ImageCacheError>;
+
+    fn load(
+        (root, path): Self::Source,
+        cx: &mut App,
+    ) -> impl Future<Output = Self::Output> + Send + 'static {
+        let read = ImageAssetLoader::load(Resource::from(root.join(&path)), cx);
+        async move {
+            if let Err(why) = can_read(&root, &path) {
+                log::info!("could not show the picture {}: {why}", path.display());
+                return Err(ImageCacheError::Asset(why.into()));
+            }
+            read.await
+        }
+    }
+}
+
+/// Whether the picture at `path` in the repository at `root` can be read whole, else why not. A
+/// symbolic link in it may lead to any file, and to what has no end.
+fn can_read(root: &Path, path: &Path) -> Result<(), String> {
+    let real = |path: &Path| path.canonicalize().map_err(|error| error.to_string());
+    let file = real(&root.join(path))?;
+    if !file.starts_with(real(root)?) {
+        return Err("it is not in the repository".into());
+    }
+    let meta = file.metadata().map_err(|error| error.to_string())?;
+    match (meta.is_file(), meta.len() <= crate::picture::LIMIT) {
+        (true, true) => Ok(()),
+        (false, _) => Err("it is not a file".into()),
+        (true, false) => Err("it is too large".into()),
+    }
+}
+
 /// Where the image `uri` of the Markdown file at `from` is, in its version for the theme: in the
 /// work tree at `root` for one relative to the file, which shows nothing when it leads out of
 /// there; on the web as in a comment, where only those on GitHub are read.
 fn image(root: &Path, from: &Path, uri: &gpui::SharedUri) -> ImageSource {
     let (light, dark) = pictures::versions(uri);
     let find = |link: &str| match markdown::target(from, link) {
-        Some((path, _)) => Ok(Resource::from(root.join(path))),
+        Some((path, _)) => Ok((root.to_owned(), path)),
         None => Err(crate::web_pictures::source(&link.to_owned().into())),
     };
     match (find(light), find(dark)) {
@@ -35,9 +73,11 @@ fn image(root: &Path, from: &Path, uri: &gpui::SharedUri) -> ImageSource {
                 true => &dark,
                 false => &light,
             };
-            window.use_asset::<ImgResourceLoader>(shown, cx)
+            window.use_asset::<PictureFile>(shown, cx)
         })),
-        (Ok(file), Err(_)) => ImageSource::Resource(file),
+        (Ok(file), Err(_)) => ImageSource::Custom(Arc::new(move |window, cx| {
+            window.use_asset::<PictureFile>(&file, cx)
+        })),
         // What is on the web tells its versions apart itself.
         (Err(_), _) => crate::web_pictures::source(uri),
     }
@@ -228,7 +268,35 @@ fn line_of(anchor: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::line_of;
+    use std::path::Path;
+
+    use super::{can_read, line_of};
+
+    #[test]
+    fn pictures_are_read_from_the_repository_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(dir.path().join("out.png"), "p").unwrap();
+        std::fs::write(root.join("docs/a.png"), "p").unwrap();
+        let large = std::fs::File::create(root.join("large.png")).unwrap();
+        large.set_len(crate::picture::LIMIT + 1).unwrap();
+        let link = |to: &str, name: &str| std::os::unix::fs::symlink(to, root.join(name)).unwrap();
+        link("docs/a.png", "in.png");
+        link("../out.png", "out.png");
+        link("/dev/zero", "endless.png");
+        link("docs", "folder.png");
+
+        let read = |path: &str| can_read(&root, Path::new(path));
+        assert_eq!(read("docs/a.png"), Ok(()));
+        assert_eq!(read("in.png"), Ok(()));
+        let outside = Err("it is not in the repository".to_owned());
+        assert_eq!(read("out.png"), outside);
+        assert_eq!(read("endless.png"), outside);
+        assert_eq!(read("folder.png"), Err("it is not a file".into()));
+        assert_eq!(read("large.png"), Err("it is too large".into()));
+        assert!(read("missing.png").is_err());
+    }
 
     #[test]
     fn anchors_of_code_name_lines() {
