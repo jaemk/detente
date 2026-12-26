@@ -6,11 +6,11 @@ use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::{ActiveTheme as _, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
+use gpui::{AnyElement, App, Context, Entity, SharedString, Window, div};
 
 use super::fields::What;
 use super::rows::{BOX, Row};
-use super::{LABEL, SettingsView};
+use super::{LABEL, SettingsView, wide};
 use crate::settings::AppSettings;
 
 /// What a language's server is configured with, being typed.
@@ -146,7 +146,7 @@ impl SettingsView {
             }));
         let mono = cx.theme().mono_font_family.clone();
         let text = div()
-            .w(px(560.))
+            .w(wide(560.))
             .debug_selector(move || id)
             .child(Textarea::new(&editing.text).font_family(mono));
         let buttons = h_flex()
@@ -154,7 +154,7 @@ impl SettingsView {
             .child(save)
             .child(cancel)
             .child(crate::chrome::send_hint(cx));
-        let typed = v_flex().pl(px(LABEL)).gap_1().child(text).child(buttons);
+        let typed = v_flex().pl(wide(LABEL)).gap_1().child(text).child(buttons);
         Self::with_error(typed, editing.error.as_ref(), cx)
     }
 
@@ -212,7 +212,7 @@ impl SettingsView {
             let row = h_flex()
                 .gap_2()
                 .child(super::rows::label("Not offered to install", "lsp.dont_ask"))
-                .child(div().w(px(BOX)).truncate().child(program.clone()))
+                .child(div().w(wide(BOX)).truncate().child(program.clone()))
                 .child(again);
             let words = format!("not offered to install {program} lsp.dont_ask");
             Row::new(&words, true, row)
