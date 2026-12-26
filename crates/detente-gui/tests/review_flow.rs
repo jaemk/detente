@@ -15,7 +15,7 @@ use detente_core::github::{
 use detente_gui::diff::{DiffView, Finish, GitHub, PullAction, Read};
 use detente_gui::instance::{self, Instance};
 use detente_gui::workspace::Workspace;
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, Focusable as _, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -708,6 +708,56 @@ fn approve(ws: &Entity<Workspace>, vcx: &mut VisualTestContext) -> Option<(u64, 
         let next = diff.read(cx).pr.next_review.clone();
         next.map(|next| (next.number, next.title, next.left))
     })
+}
+
+#[gpui::test]
+fn a_box_left_for_another_tab_has_the_keys_again(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    github(cx, |_, _| None);
+    let dir = tempfile::tempdir().unwrap();
+    let (pull, base) = repository(dir.path());
+    let (diff, vcx) = open(cx, dir.path(), pull, base);
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            let a = d.files.iter().position(|f| f.path == Path::new("a.rs"));
+            d.select(a.unwrap(), window, cx);
+            d.scroll_to_line(2, window, cx).unwrap();
+            d.open_draft(window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    vcx.simulate_input("why");
+    let written = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).draft_text(cx));
+    let other = Command::Open {
+        repo: dir.path().to_path_buf(),
+        path: "b.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(vcx, other);
+    let ws = vcx.update(|_, cx| cx.global::<Instance>().windows[0].workspace.clone());
+    let front = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).shown());
+    assert_ne!(front(vcx), Some(1));
+    vcx.simulate_input("not ");
+    let back = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.focus_view(Some(1), None, window, cx)))
+            .unwrap();
+        vcx.run_until_parked();
+    };
+    back(vcx);
+    vcx.simulate_input(" so");
+    assert_eq!(written(vcx), "why so");
+
+    // Not once it is closed: the keys are the diff's.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.close_draft(window, cx)));
+    vcx.run_until_parked();
+    let code = vcx.update(|_, cx| ws.read(cx).tabs().last().unwrap().id);
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.focus_view(Some(code), None, window, cx)))
+        .unwrap();
+    back(vcx);
+    let diffs = vcx.update(|window, cx| diff.read(cx).focus_handle(cx).is_focused(window));
+    assert!(diffs);
 }
 
 #[gpui::test]

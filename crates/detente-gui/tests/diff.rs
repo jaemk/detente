@@ -764,6 +764,210 @@ fn a_work_tree_diff_follows_the_work_tree(cx: &mut TestAppContext) {
     assert_eq!(text(vcx), "one\nTWO\nthree");
 }
 
+/// A repository whose `long.txt` of 300 lines is changed at lines 20, 150, and 280 in the work
+/// tree, and `other.txt`.
+fn long_repo() -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q"]);
+    let lines: Vec<String> = (1..=300).map(|n| format!("line {n}\n")).collect();
+    std::fs::write(d.join("long.txt"), lines.concat()).unwrap();
+    std::fs::write(d.join("other.txt"), "other\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    let changed: Vec<String> = (lines.iter().enumerate())
+        .map(|(at, line)| match at + 1 {
+            20 | 150 | 280 => line.to_uppercase(),
+            _ => line.clone(),
+        })
+        .collect();
+    let changed = changed.concat();
+    std::fs::write(d.join("long.txt"), &changed).unwrap();
+    (dir, changed)
+}
+
+/// Has the diff look at the work tree again.
+fn look_again(vcx: &mut VisualTestContext) {
+    vcx.executor().advance_clock(Duration::from_secs(3));
+    vcx.run_until_parked();
+}
+
+type Shown = gpui::Entity<detente_gui::diff::DiffView>;
+
+/// The row of the line `text`.
+fn row_of(vcx: &mut VisualTestContext, view: &Shown, text: &str) -> usize {
+    vcx.update(|_, cx| {
+        let diff = &view.read(cx).diff;
+        let is = |span: &std::ops::Range<usize>| diff.text[span.clone()] == *text;
+        diff.spans.iter().position(is).unwrap()
+    })
+}
+
+/// How far down in the window the line `text` is drawn, if it is in view.
+fn drawn_at(vcx: &mut VisualTestContext, view: &Shown, text: &str) -> Option<gpui::Pixels> {
+    let row = row_of(vcx, view, text);
+    let bounds = vcx.debug_bounds(format!("row-{row}").leak())?;
+    Some(bounds.top())
+}
+
+#[gpui::test]
+fn a_file_read_again_leaves_the_reader_where_they_are(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let (dir, text) = long_repo();
+    let d = dir.path();
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let cursor = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let view = view.read(cx);
+            view.diff.text[view.diff.spans[view.selected_rows().start].clone()].to_owned()
+        })
+    };
+    // Every line shows, the cursor is on one, and the view is scrolled away from it.
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.unfold(0..v.diff.rows.len(), cx);
+            v.scroll_to_line(150, window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    let at = within(vcx, "rows-list");
+    wheel(vcx, at, -1200.);
+    let seen = "line 180";
+    let before = drawn_at(vcx, &view, seen).expect("in view");
+    assert_eq!(cursor(vcx), "LINE 150");
+    assert_eq!(drawn_at(vcx, &view, "LINE 150"), None);
+
+    // Lines added above it, by an agent for one, move neither.
+    let mut now = format!("new 1\nnew 2\n{text}");
+    std::fs::write(d.join("long.txt"), &now).unwrap();
+    look_again(vcx);
+    assert_eq!(row_of(vcx, &view, "new 1"), 0);
+    assert_eq!(drawn_at(vcx, &view, seen), Some(before));
+    assert_eq!(cursor(vcx), "LINE 150");
+    // Nor does another file.
+    std::fs::write(d.join("other.txt"), "changed\n").unwrap();
+    look_again(vcx);
+    assert_eq!(vcx.update(|_, cx| view.read(cx).files.len()), 2);
+    assert_eq!(drawn_at(vcx, &view, seen), Some(before));
+
+    // What is selected stays so, while its lines do.
+    let selected = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).selected_text());
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            let row = v.selected_rows().start;
+            v.select_text((row, 1), (row + 2, 4), window, cx);
+        })
+    });
+    let text = selected(vcx);
+    assert_eq!(text, "INE 150\nline 151\nline");
+    now.insert_str(0, "new 0\n");
+    std::fs::write(d.join("long.txt"), &now).unwrap();
+    look_again(vcx);
+    assert_eq!(selected(vcx), text);
+    now = now.replace("line 151\n", "else\n");
+    std::fs::write(d.join("long.txt"), &now).unwrap();
+    look_again(vcx);
+    assert_eq!(selected(vcx), "line 152\n", "only the cursor's line");
+}
+
+#[gpui::test]
+fn a_comment_being_written_stays_as_the_file_changes(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let (dir, text) = long_repo();
+    let d = dir.path();
+    std::fs::write(d.join("other.txt"), "changed\n").unwrap();
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let commented = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let view = view.read(cx);
+            let rows = view.drafting.clone().expect("the box is open");
+            view.diff.text[view.diff.spans[rows.start].start..view.diff.spans[rows.end - 1].end]
+                .to_owned()
+        })
+    };
+    let written = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).draft_text(cx));
+    let notice = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).notice.clone());
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.scroll_to_line(150, window, cx).unwrap();
+            v.open_draft(window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    vcx.simulate_input("why");
+    assert_eq!(commented(vcx), "LINE 150");
+
+    // It moves with its line, and what is typed goes on in it.
+    let now = format!("new\n{text}");
+    std::fs::write(d.join("long.txt"), &now).unwrap();
+    look_again(vcx);
+    vcx.simulate_input(" is");
+    assert_eq!(
+        (commented(vcx), written(vcx)),
+        ("LINE 150".into(), "why is".into())
+    );
+    assert_eq!(notice(vcx), None);
+
+    // Its line changed: said, as the comment may be about what is gone.
+    std::fs::write(d.join("long.txt"), now.replace("LINE 150", "LINE 150!")).unwrap();
+    look_again(vcx);
+    vcx.simulate_input(" it");
+    assert_eq!(written(vcx), "why is it");
+    let changed = "the lines your comment is on changed";
+    assert_eq!(notice(vcx).as_deref(), Some(changed));
+
+    // The file is as it was: it shows until the box is closed.
+    git(d, &["checkout", "-q", "--", "long.txt"]);
+    look_again(vcx);
+    vcx.simulate_input("?");
+    assert_eq!(written(vcx), "why is it?");
+    let path = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).path().to_owned());
+    assert_eq!(path(vcx), Path::new("long.txt"));
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.close_draft(window, cx)));
+    look_again(vcx);
+    assert_eq!(path(vcx), Path::new("other.txt"));
+}
+
+#[gpui::test]
+fn a_comment_box_scrolled_out_of_view_keeps_the_keys(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let (dir, _) = long_repo();
+    let d = dir.path();
+    std::fs::write(d.join("other.txt"), "changed\n").unwrap();
+    let (view, vcx) = all_files(d, cx);
+    for all in [true, false] {
+        if !all {
+            vcx.update(|_, cx| view.update(cx, |v, cx| v.toggle_all_files(cx)));
+        }
+        vcx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.unfold(0..v.diff.rows.len(), cx);
+                v.scroll_to_line(20, window, cx).unwrap();
+                v.open_draft(window, cx).unwrap();
+            })
+        });
+        vcx.run_until_parked();
+        vcx.simulate_input("why");
+        let at = within(vcx, "rows-list");
+        for _ in 0..4 {
+            wheel(vcx, at, -1000.);
+        }
+        assert_eq!(drawn_at(vcx, &view, "LINE 20"), None, "{all}");
+        vcx.simulate_input(" so");
+        let written = vcx.update(|_, cx| view.read(cx).draft_text(cx));
+        assert_eq!(written, "why so", "{all}");
+        // Closed, the keys are the diff's again.
+        vcx.update(|window, cx| view.update(cx, |v, cx| v.close_draft(window, cx)));
+        vcx.run_until_parked();
+    }
+}
+
 #[gpui::test]
 fn side_by_side_pairs_removed_rows_with_added_ones(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);

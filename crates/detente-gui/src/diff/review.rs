@@ -432,7 +432,7 @@ impl DiffView {
     }
 
     /// The shown file and the lines `rows` are, in words: `src/a.rs:12`.
-    fn lines_said(&self, rows: &std::ops::Range<usize>) -> String {
+    pub(super) fn lines_said(&self, rows: &std::ops::Range<usize>) -> String {
         let path = self.path().display();
         let line = |row: &Row| match *row {
             Row::Same { new, .. } | Row::Added { new } => new,

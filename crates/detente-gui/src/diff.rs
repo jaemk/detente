@@ -39,10 +39,12 @@ use crate::{
     NewComment, NextChange, NextFile, PageDown, PageUp, PreviousChange, PreviousFile, RefreshPull,
     ToggleViewed, tab_stops,
 };
+use again::Place;
 use drawn::Drawn;
 
 mod about;
 mod actions;
+mod again;
 mod ahead;
 mod all;
 mod comments;
@@ -507,9 +509,8 @@ pub struct DiffView {
     ahead: Option<ahead::Ahead>,
     /// Rows of the shown diff that are not folded though away from any change.
     unfolded: Vec<Range<usize>>,
-    /// The file `reload` lists again, with the cursor's line in its old and new versions: shown
-    /// again, it keeps its place.
-    reloading: Option<(PathBuf, Option<usize>, Option<usize>)>,
+    /// Where a file goes to when it is the one shown next.
+    reloading: Option<again::Again>,
     /// The shown work tree file's stamp when its diff was computed.
     shown_stamp: Stamp,
     /// Whether a check of the work tree is out.
@@ -517,6 +518,8 @@ pub struct DiffView {
     /// Why the last check of the work tree found nothing to show, so it is said once.
     unfollowed: Option<String>,
     lines: ListState,
+    /// The items the list drawn was told have an open box for text ([`DiffView::tell_boxes`]).
+    told: Vec<(usize, FocusHandle)>,
     highlighter: SyntaxHighlighter,
     focus: FocusHandle,
     list: UniformListScrollHandle,
@@ -1035,6 +1038,7 @@ impl DiffView {
             item_of_row: Vec::new(),
             file_items: 0,
             lines: ListState::new(0, ListAlignment::Top, px(400.)),
+            told: Vec::new(),
             highlighter: SyntaxHighlighter::new("text"),
             focus: cx.focus_handle(),
             list: UniformListScrollHandle::new(),
@@ -1439,31 +1443,9 @@ impl DiffView {
         before - self.marks.len()
     }
 
-    /// Lays the list out again with the row at the top of the view kept there.
+    /// Lays the list out again with what is at the top of the view kept there.
     pub(crate) fn lay_out(&mut self) {
-        let top = self.lines.logical_scroll_top();
-        let before = self.first_item();
-        // The list's top is in the shown file, not in another above or below it.
-        let at = (before.and_then(|first| top.item_ix.checked_sub(first)))
-            .filter(|&at| self.all.is_none() || at < self.items.len());
-        let row = (at.map_or(&[][..], |at| &self.items[..self.items.len().min(at + 1)]))
-            .iter()
-            .rev()
-            .find_map(|item| match item {
-                Item::Row(row) => Some(*row),
-                Item::Fold(rows) => Some(rows.start),
-                Item::Pair(left, right) => left.or(*right),
-                _ => None,
-            });
-        self.lay_out_from_top();
-        self.others_changed();
-        let first = self.first_item().unwrap_or(0);
-        if let Some(&item) = row.and_then(|row| self.item_of_row.get(row)) {
-            self.lines.scroll_to(ListOffset {
-                item_ix: first + item,
-                offset_in_item: top.offset_in_item,
-            });
-        }
+        self.lay_out_at(self.top());
     }
 
     /// Scrolls to item `item` once the list has measured it, two frames on.
@@ -1592,6 +1574,7 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) {
         let files = match files {
+            Ok(files) if self.held_open(&files) => return,
             Ok(files) => files,
             Err(error) => return self.report(Err(error), cx),
         };
@@ -1599,6 +1582,12 @@ impl DiffView {
         self.read_marks = read_hunks::of_tree(self.repo.root(), &base, cx);
         self.base = base;
         self.show_files(files, window, cx);
+    }
+
+    /// Whether a comment is being written on the shown file and that is not among `files`, those
+    /// changed now: it stays until the box is closed, and the check after that sees it again.
+    fn held_open(&self, files: &[Changed]) -> bool {
+        self.drafting.is_some() && !files.iter().any(|file| file.path == self.path())
     }
 
     /// Shows `files`, the changed files listed again, or that nothing changed.
@@ -1628,6 +1617,7 @@ impl DiffView {
             return;
         }
         let files = match files {
+            Ok(files) if self.held_open(&files) => return,
             Ok(files) => files,
             Err(error) => {
                 // Said once: the diff stays as it was until something changes again.
@@ -1659,7 +1649,6 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) {
         let shown = self.path().to_path_buf();
-        let (old, new) = self.cursor_lines();
         // The shown file's place in the new list, until the chosen one shows; none when it is
         // no longer listed, so nothing done meanwhile goes to the file now at its old place.
         let place = |file: &Changed| files.iter().position(|f| f.path == file.path);
@@ -1669,7 +1658,7 @@ impl DiffView {
         let selected = (listed.or_else(|| after.iter().find_map(place)))
             .or_else(|| before.iter().rev().find_map(place))
             .unwrap_or(0);
-        self.reloading = Some((shown, old, new));
+        self.reloading = Some((shown, Place::Here));
         self.ahead = None;
         self.files = files;
         self.selected = listed.unwrap_or(self.files.len());
@@ -1679,12 +1668,7 @@ impl DiffView {
 
     /// The cursor's line in the old and the new version of the shown file, those it is in.
     fn cursor_lines(&self) -> (Option<usize>, Option<usize>) {
-        match self.cursor_row() {
-            Some(Row::Same { old, new }) => (Some(old), Some(new)),
-            Some(Row::Added { new }) => (None, Some(new)),
-            Some(Row::Removed { old }) => (Some(old), None),
-            None => (None, None),
-        }
+        self.cursor_row().map_or((None, None), again::lines)
     }
 
     /// Whether `file`'s diff is folded without computing it: generated, or with more changed
@@ -1795,7 +1779,8 @@ impl DiffView {
         }
     }
 
-    /// Shows `computed`, the diff of file `index`, at its first change.
+    /// Shows `computed`, the diff of file `index`, at its first change, or where it was
+    /// (`reloading`).
     fn show(
         &mut self,
         index: usize,
@@ -1810,53 +1795,46 @@ impl DiffView {
         self.loading = None;
         self.sync_all(cx);
         self.shown_stamp = computed.stamp;
+        let path = &self.files[index].path;
+        let place = (self.reloading.take()).filter(|(again, _)| again == path);
+        // One that had no rows to be at shows as it does the first time.
+        let place = place
+            .map(|(_, place)| place)
+            .filter(|place| *place != Place::Here || (self.loaded && !self.diff.rows.is_empty()));
+        let here = place == Some(Place::Here);
         let folded = matches!(computed.diff, Ok(None));
         let (prepared, error) = Prepared::or_empty(computed.diff);
-        let first = prepared.diff.hunks().first().copied().unwrap_or(0);
-        // The file listed again keeps its place: the row of the cursor's line, its unfolded
-        // rows, and the scroll.
-        let again = (self.reloading.take()).filter(|(path, _, _)| {
-            *path == self.files[index].path && !prepared.diff.rows.is_empty()
-        });
-        let place = again.map(|(_, old, new)| {
-            let rows = &prepared.diff.rows;
-            let at = |row: &Row| match row {
-                Row::Same { new: line, .. } | Row::Added { new: line } => Some(*line) == new,
-                Row::Removed { old: line } => Some(*line) == old,
-            };
-            // Else the first row past the line, in its version.
-            let past = |row: &Row| match row {
-                Row::Same { new: line, .. } | Row::Added { new: line } => {
-                    new.is_some_and(|n| *line >= n)
-                }
-                Row::Removed { old: line } => new.is_none() && old.is_some_and(|o| *line >= o),
-            };
-            (rows
-                .iter()
-                .position(at)
-                .or_else(|| rows.iter().position(past)))
-            .unwrap_or(rows.len() - 1)
-        });
-        self.take_prepared(prepared, error, folded);
-        self.bookmarks.replaced();
-        self.find_matches(cx);
-        if place.is_none() {
-            self.unfolded.clear();
-        }
-        self.close_draft_kept(cx);
-        self.caret = None;
-        match place {
-            Some(row) => {
-                self.lay_out();
-                self.move_to(row, window, cx);
-            }
-            None => {
+        if here && error.is_none() && self.error.is_none() && prepared.diff == self.diff {
+            // What is under its rows may be new.
+            self.lay_out();
+        } else {
+            let top = self.top();
+            let first = prepared.diff.hunks().first().copied().unwrap_or(0);
+            let was = std::mem::take(&mut self.diff);
+            self.take_prepared(prepared, error, folded);
+            self.bookmarks.replaced();
+            self.find_matches(cx);
+            if here && !self.diff.rows.is_empty() {
+                self.stay(&was, top, cx);
+            } else {
+                self.unfolded.clear();
+                self.close_draft_kept(cx);
+                self.caret = None;
                 self.lay_out_from_top();
-                self.move_to(first, window, cx);
-                self.scroll_to_header();
+                match place.filter(|_| !self.diff.rows.is_empty()) {
+                    Some(Place::Line(old, new)) => {
+                        self.move_to(again::row_at(&self.diff.rows, old, new), window, cx)
+                    }
+                    _ => {
+                        self.move_to(first, window, cx);
+                        self.scroll_to_header();
+                    }
+                }
             }
         }
-        self.reveal_selected(cx);
+        if !here {
+            self.reveal_selected(cx);
+        }
         self.load_images(cx);
         self.find_arrived(window, cx);
         self.land(window, cx);
@@ -4332,6 +4310,7 @@ impl Render for DiffView {
         self.occurring = self.occurring_name();
         self.follow_top(window, cx);
         self.sync_all(cx);
+        self.tell_boxes(cx);
         let theme = cx.theme();
         let (bg, fg, border, muted, red, green) = (
             theme.background,
@@ -4506,6 +4485,7 @@ impl Render for DiffView {
             .child(
                 v_flex()
                     .id("rows")
+                    .debug_selector(|| "rows-list".into())
                     .relative()
                     .flex_1()
                     .min_w_0()

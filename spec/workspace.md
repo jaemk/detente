@@ -129,7 +129,9 @@ it as it is drawn (`chrome::measured`), as it may be one pane of several. When n
 - the conflicts (CONFLI-2) have a narrower list of files.
 
 The keys go to the shown view when the element that had them is gone, or to what is around it
-(`take_lost_focus`), so that key bindings apply after a box typed in goes away.
+(`take_lost_focus`), so that key bindings apply after a box typed in goes away. A box of a view
+that had them when another view came in front gets them again with its view (`Workspace::note_keys`),
+but for a file's, whose text does.
 
 Tab keys act on the focused pane: the next and previous tab wrap, and a number past the pane's
 tabs shows its last. With vim mode on, `gt` and `gT` show the next and previous tab.
@@ -500,9 +502,15 @@ of file (executable or not, a symbolic link, a submodule) has that beside its pa
 (`Changed::mode`), and in the list when no line changed. Opening the same diff again reloads its tab. A
 work tree diff follows the work tree: every 2 seconds it lists the changed files again off the UI
 thread, and when the list or the shown file's size or time changed it shows the new list and
-diffs the shown file again, keeping the cursor's line and the folds opened
-(`DiffView::check_work_tree`); when nothing is changed any more it says so once and keeps the
-diff. `get_layout` reports a diff view's `base` and shown file (`crates/detente-gui/tests/diff.rs`).
+diffs the shown file again (`DiffView::check_work_tree`), with the reader where they were
+(`DiffView::stay`): the same line at the top of the view, the cursor on its line, the folds opened,
+what is selected while its lines are as they were, and an open comment box on its lines with the keys
+in it. A line is found again by its place in the old version or by how far it is after the unchanged
+line before it (`diff/again.rs`). When the lines of the comment changed the header says so, and while it
+is open a file that is no longer changed goes on showing. A box scrolled out of view, in a diff of one
+file or of all, keeps the keys (`DiffView::tell_boxes`). When nothing is changed any more the header
+says so once and keeps the diff. `get_layout` reports a diff view's `base` and shown file
+(`crates/detente-gui/tests/diff.rs`).
 Its files are marked viewed as a pull request's are (REVIEW-3): a check per file, the count over
 the list, only the files not viewed, and marking the shown one and going on. A mark keeps a hash
 of the file's text then (`diff/local_viewed.rs`): each check of the work tree compares the marked
