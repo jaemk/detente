@@ -497,7 +497,9 @@ Cancel: the comment shows the new text once GitHub has it, and when GitHub refus
 keeps the text and the error is shown. One GitHub lets the user delete (`viewerCanDelete`) has
 Delete, which asks again (Delete it, Keep it); the comment goes once GitHub has deleted it,
 with its thread when it was the only comment (`crates/detente-gui/tests/pulls.rs`). While an edit is
-not saved, another comment's Edit is refused with that, and its own gives the box the keys. An issue's
+not saved, another comment's Edit is refused with that, and its own gives the box the keys. What a
+submitted review says as a whole has the same, but for Delete, which GitHub does not do (one that says
+nothing is a line, without buttons; `crates/detente-gui/tests/about.rs`). An issue's
 comments have the same (`crates/detente-gui/src/comments.rs`), an error showing under its
 comment; an edit not saved is kept for the issue while the window is open
 (`Workspace::issue_edits`) and, as one on a pull request, asked about before closing

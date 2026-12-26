@@ -407,6 +407,83 @@ fn a_comment_is_hidden_with_a_reason_and_shown_again(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn what_a_review_says_is_edited_reacted_to_and_hidden(cx: &mut TestAppContext) {
+    let hub = Arc::new(Hub::default());
+    let (_dir, _, diff, vcx) = show(cx, &hub, PullState::Open);
+    let review = |id: &str, body: &str| TimelineItem {
+        at: "2026-12-02T00:00:00Z".into(),
+        actor: Some("me".into()),
+        event: Event::Review {
+            id: id.into(),
+            state: "approved".into(),
+            body: body.into(),
+            url: String::new(),
+            can_edit: true,
+            hiding: Hiding {
+                hidden: None,
+                allowed: true,
+            },
+            reactions: Vec::new(),
+        },
+    };
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            d.pull.as_mut().unwrap().timeline = vec![review("R_1", "Fine"), review("R_2", "")];
+            cx.notify();
+        })
+    });
+    vcx.run_until_parked();
+    let says = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let pull = diff.read(cx).pull.as_ref().unwrap();
+            let Event::Review {
+                body,
+                hiding,
+                reactions,
+                ..
+            } = &pull.timeline[0].event
+            else {
+                panic!("not a review");
+            };
+            (body.clone(), hiding.hidden.clone(), reactions.len())
+        })
+    };
+    assert!(
+        vcx.debug_bounds("hide-R_2").is_none(),
+        "one that says nothing is a line"
+    );
+
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.edit_comment(Some("R_1"), true, window, cx).unwrap();
+            assert_eq!(d.edit_text(cx), "Fine");
+            assert!(!d.has_unsent(cx), "nothing was typed yet");
+            d.set_edit_text("Fine, thanks", window, cx);
+            assert!(d.has_unsent(cx));
+            d.save_edit(window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    let edited = json!({"id": "R_1", "body": "Fine, thanks"});
+    assert_eq!(hub.sent(), [("updatePullRequestReview".to_owned(), edited)]);
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            d.toggle_reaction("R_1", "heart", cx).unwrap();
+            let refused = d.delete_comment("R_1", cx);
+            let error = "GitHub does not let you delete that comment";
+            assert_eq!(refused, Err(error.into()));
+        })
+    });
+    vcx.run_until_parked();
+    click(vcx, "hide-R_1");
+    click(vcx, "hide-OUTDATED");
+    let hidden = Some("outdated".to_owned());
+    assert_eq!(says(vcx), ("Fine, thanks".to_owned(), hidden, 1));
+    let names: Vec<_> = hub.sent().into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, ["addReaction", "minimizeComment"]);
+}
+
+#[gpui::test]
 fn an_issue_has_the_details_card_and_hides_comments(cx: &mut TestAppContext) {
     let hub = Arc::new(Hub::default());
     *hub.about.lock().unwrap() = json!({"__typename": "Issue", "id": "I_7", "locked": false,

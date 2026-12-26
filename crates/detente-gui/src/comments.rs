@@ -143,7 +143,44 @@ impl<'a> From<&'a ReviewComment> for Said<'a> {
     }
 }
 
-/// The top-level comment `id` among `items`.
+impl<'a> Said<'a> {
+    /// What of the comment or the submitted review `item` its footer needs. GitHub deletes no
+    /// submitted review.
+    pub fn of(item: &'a TimelineItem) -> Option<Self> {
+        match &item.event {
+            Event::Comment {
+                id,
+                can_edit,
+                can_delete,
+                hiding,
+                reactions,
+                ..
+            } => Some(Said {
+                id,
+                can_edit: *can_edit,
+                can_delete: *can_delete,
+                hiding,
+                reactions,
+            }),
+            Event::Review {
+                id,
+                can_edit,
+                hiding,
+                reactions,
+                ..
+            } => Some(Said {
+                id,
+                can_edit: *can_edit,
+                can_delete: false,
+                hiding,
+                reactions,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// The top-level comment, or the submitted review, `id` among `items`.
 pub(crate) fn find<'a>(items: &'a mut [TimelineItem], id: &str) -> Option<Found<'a>> {
     items.iter_mut().find_map(|item| match &mut item.event {
         Event::Comment {
@@ -158,6 +195,21 @@ pub(crate) fn find<'a>(items: &'a mut [TimelineItem], id: &str) -> Option<Found<
             kind: CommentKind::Issue,
             can_edit: *can_edit,
             can_delete: *can_delete,
+            hiding: Some(hiding),
+            body,
+            reactions,
+        }),
+        Event::Review {
+            id: review,
+            body,
+            can_edit,
+            hiding,
+            reactions,
+            ..
+        } if review == id => Some(Found {
+            kind: CommentKind::Summary,
+            can_edit: *can_edit,
+            can_delete: false,
             hiding: Some(hiding),
             body,
             reactions,
@@ -480,12 +532,12 @@ pub(crate) fn body<V: Comments>(
 }
 
 /// Comment `said`'s reactions, each a button adding the user's or taking it away, with buttons
-/// to react and, as GitHub allows, to edit, hide, and delete it, then `extra`.
+/// to react and, as GitHub allows, to edit, hide, and delete it, then those of `extra`.
 pub(crate) fn footer<V: Comments>(
     open: &Open,
     said: &Said,
     panel: bool,
-    extra: Option<Button>,
+    extra: impl IntoIterator<Item = Button>,
     cx: &Context<V>,
 ) -> AnyElement {
     let Said {
