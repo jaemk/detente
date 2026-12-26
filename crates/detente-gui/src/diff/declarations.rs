@@ -124,7 +124,7 @@ impl DiffView {
             false => rows.find(|&row| row > at),
         };
         if let Some(row) = row {
-            return self.move_to(row, window, cx);
+            return self.jump_to(self.change_from(row), window, cx);
         }
         let landing = match by < 0 {
             true => Landing::LastDeclaration,
@@ -174,7 +174,7 @@ impl DiffView {
             Landing::LastDeclaration => rows.last().copied(),
         };
         if let Some(row) = row {
-            self.move_to(row, window, cx);
+            self.jump_to(self.change_from(row), window, cx);
         }
     }
 }
