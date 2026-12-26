@@ -1955,10 +1955,10 @@ pub fn tools() -> Value {
         },
         "required": ["path", "line", "column"],
     });
-    let server_note = "Answered by the language server the app runs for the file (started when it is not running), with the text the user sees: a code view's unsaved edits when one shows the file. Places are relative to the repository root, lines and columns 1-based.";
+    let server_note = "Answered by the language server the app runs for the file (started when it is not running), with the text the user sees: a code view's unsaved edits when one shows the file. Places are relative to the repository root, lines and columns 1-based. A server still reading the repository is waited for, up to 20 seconds: with `indexing` (the work it names) in the result it had not finished, so what is missing may be found later. Ask again then.";
     let language = [
-        ("definition", "Go to a definition", "Where the symbol at a place in a file is defined, in the work tree."),
-        ("references", "Find references", "Where the symbol at a place in a file is referenced in the work tree, its declaration included."),
+        ("definition", "Go to a definition", "Where the symbol at a place in a file is defined, in the work tree. With `by_name`, the places are those a search by the name found, as the server had none yet."),
+        ("references", "Find references", "Where the symbol at a place in a file is referenced in the work tree, its declaration included. With `by_name`, the places are those a search by the name found, as the server had none yet."),
         ("hover", "Read a hover", "What the language server says about the symbol at a place in a file (its type, signature, and documentation), as Markdown; none when it says nothing."),
         ("implementations", "Find implementations", "Where the trait, interface, or method at a place in a file is implemented in the work tree."),
         ("type_definition", "Go to a type definition", "Where the type of the symbol at a place in a file is defined, in the work tree."),
@@ -3045,9 +3045,14 @@ mod tests {
                 (Target::Window(window), Command::DescribeSession { .. }) => Ok(Outcome::Session {
                     window: Some(window),
                 }),
-                (_, Command::Symbol { .. }) => Ok(Outcome::Places { places: Vec::new() }),
+                (_, Command::Symbol { .. }) => Ok(Outcome::Places {
+                    places: Vec::new(),
+                    indexing: None,
+                    by_name: false,
+                }),
                 (_, Command::Diagnostics { .. }) => Ok(Outcome::Diagnostics {
                     diagnostics: Vec::new(),
+                    indexing: None,
                 }),
                 (
                     _,

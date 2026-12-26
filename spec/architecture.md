@@ -232,6 +232,7 @@ waits for the user with one `await` request: the app runs its check (`get_answer
 `get_proposal`, or `get_conflicts`) every 50ms and answers once the outcome is no longer
 pending (a question unanswered, a tour or proposed patch open, a conflict window's step
 running) or the request's `timeout_ms` passes. It is held beside the requests after it, which
-run meanwhile. `detente wait` holds one for up to 30s at a time, and the MCP server for up to
+run meanwhile, as are questions for a language server and links that are read from GitHub, so one
+client's slow request does not hold up the others. `detente wait` holds one for up to 30s at a time, and the MCP server for up to
 1s, looking for the call's cancellation between (`crates/detente-gui/tests/questions.rs`,
 `crates/detente/tests/wait.rs`, `crates/detente-core/src/mcp.rs`).

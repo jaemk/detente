@@ -29,7 +29,10 @@ that open nothing), `draft_pull_request` (AGENT-8), `definition`,
 `references`, `implementations`, `type_definition`, `callers`, `hover`, and `diagnostics` (commands `symbol` and `diagnostics`, answered off the
 UI thread by `detente_gui::lsp::answer` from the language server the app runs for the file,
 started when it is not running, with a code view's text when one shows the file; a file no view
-shows is closed in its server after; `crates/detente-gui/tests/lsp.rs`), `highlight`, `annotate`, `clear`, `list_highlights`, `layout`,
+shows is closed in its server after. While the server reports work, but for `cargo check` when the
+question is of a symbol, the answer waits for it, up to 20 seconds; then `indexing` names what it
+had not finished, and a definition or reference it does not know is searched for by name, marked
+`by_name`; `crates/detente-gui/tests/lsp.rs`), `highlight`, `annotate`, `clear`, `list_highlights`, `layout`,
 `raise` (WORKSP-7), `close`, `focus`, and `scroll` (AGENT-2), and `get_layout`, `get_selection`, and
 `get_visible` (AGENT-3; before the session has a window, `get_selection` reads the window the
 user focused last), and `ask`, `await_answer`, and

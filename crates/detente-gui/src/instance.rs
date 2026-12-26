@@ -1735,37 +1735,67 @@ pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
     Ok(window)
 }
 
+/// What a connection's thread hands to the app's.
+#[cfg(unix)]
+enum Message {
+    Request(
+        u64,
+        Request,
+        std::sync::mpsc::Sender<Result<Outcome, String>>,
+    ),
+    Closed(u64),
+}
+
+/// Whether other connections' requests run while `command` does: it waits for the user, a
+/// language server, or GitHub. A connection sends its next request once it has its answer.
+#[cfg(unix)]
+fn runs_beside(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Await { .. }
+            | Command::Symbol { .. }
+            | Command::Diagnostics { .. }
+            | Command::Follow { .. }
+    )
+}
+
+/// Answers the requests of `receive` with `run`, one at a time but for those that
+/// [`runs_beside`] others.
+#[cfg(unix)]
+async fn answer_requests(
+    receive: async_channel::Receiver<Message>,
+    run: impl AsyncFn(u64, Request, &mut AsyncApp) -> Result<Outcome, String> + 'static,
+    cx: &mut AsyncApp,
+) {
+    let run = std::rc::Rc::new(run);
+    while let Ok(message) = receive.recv().await {
+        match message {
+            Message::Request(connection, request, reply) if runs_beside(&request.command) => {
+                let run = run.clone();
+                cx.spawn(async move |cx| {
+                    let _ = reply.send(run(connection, request, cx).await);
+                })
+                .detach();
+            }
+            Message::Request(connection, request, reply) => {
+                let _ = reply.send(run(connection, request, cx).await);
+            }
+            Message::Closed(connection) => cx.update(|cx| connection_closed(connection, cx)),
+        }
+    }
+}
+
 /// Serves `server` until the app exits: requests from connection threads run on the app's
-/// thread, one at a time, except that an [`Command::Await`] waits beside them.
+/// thread.
 #[cfg(unix)]
 pub fn serve(server: detente_core::ipc::Server, cx: &mut App) {
     use std::sync::mpsc;
 
-    type Reply = mpsc::Sender<Result<Outcome, String>>;
-    enum Message {
-        Request(u64, Request, Reply),
-        Closed(u64),
-    }
     let (send, receive) = async_channel::unbounded::<Message>();
     cx.spawn(async move |cx| {
-        while let Ok(message) = receive.recv().await {
-            match message {
-                // Held until what it checks settles: the requests after it run meanwhile.
-                Message::Request(connection, request, reply)
-                    if matches!(request.command, Command::Await { .. }) =>
-                {
-                    cx.spawn(async move |cx| {
-                        let _ = reply.send(run(Some(connection), request, cx).await);
-                    })
-                    .detach();
-                }
-                Message::Request(connection, request, reply) => {
-                    let result = run(Some(connection), request, cx).await;
-                    let _ = reply.send(result);
-                }
-                Message::Closed(connection) => cx.update(|cx| connection_closed(connection, cx)),
-            }
-        }
+        let run =
+            async |connection, request, cx: &mut AsyncApp| run(Some(connection), request, cx).await;
+        answer_requests(receive, run, cx).await;
     })
     .detach();
     std::thread::spawn(move || {
@@ -1792,6 +1822,52 @@ pub fn serve(server: detente_core::ipc::Server, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn requests_are_answered_while_a_slow_one_runs(cx: &mut gpui::TestAppContext) {
+        use std::sync::mpsc;
+        let (send, receive) = async_channel::unbounded();
+        let (finish, finished) = async_channel::bounded::<()>(1);
+        // Only a ping is answered at once.
+        let run = async move |_, request: Request, _: &mut AsyncApp| {
+            if request.command != Command::Ping {
+                let _ = finished.recv().await;
+            }
+            Ok(Outcome::Starting)
+        };
+        let answering =
+            cx.update(|cx| cx.spawn(async move |cx| answer_requests(receive, run, cx).await));
+        let ask = |command| {
+            let (reply, answer) = mpsc::channel();
+            let request = Request {
+                id: 1,
+                target: Target::Focused,
+                session: None,
+                named: false,
+                command,
+            };
+            let asked = Message::Request(1, request, reply);
+            send.try_send(asked).unwrap();
+            answer
+        };
+
+        let repo = std::path::PathBuf::from("/r");
+        let slow = ask(Command::Diagnostics {
+            repo: repo.clone(),
+            path: None,
+        });
+        let link = "https://github.com/o/n/pull/1".to_owned();
+        let link = ask(Command::Follow { repo, link });
+        let quick = ask(Command::Ping);
+        cx.run_until_parked();
+        assert!(quick.try_recv().is_ok(), "it does not wait for the others");
+        assert!(slow.try_recv().is_err() && link.try_recv().is_err());
+        drop(finish);
+        cx.run_until_parked();
+        assert!(slow.try_recv().is_ok() && link.try_recv().is_ok());
+        drop(answering);
+    }
 
     #[test]
     fn paths_through_a_link_to_the_repository_are_in_it() {
