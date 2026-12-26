@@ -871,8 +871,8 @@ impl DiffView {
         }))
     }
 
-    /// Deletes the pending review and its comments. Once GitHub has, they go from the threads
-    /// (and threads left empty go); when GitHub refuses, the error is shown.
+    /// Deletes the pending review and its comments, those not sent yet too. Once GitHub has, they
+    /// go from the threads (and threads left empty go); when GitHub refuses, the error is shown.
     pub fn discard_review(
         &mut self,
         window: &mut Window,
@@ -896,6 +896,7 @@ impl DiffView {
                 match result {
                     Ok(()) => {
                         this.refocus(window, cx);
+                        this.drop_waiting(this.waiting_in_review().collect(), cx);
                         // Kept by thread: thread indexes may move.
                         this.set_reply_aside(cx);
                         if let Some(pull) = this.pull.as_mut() {
@@ -1233,11 +1234,18 @@ impl DiffView {
                 }))
         });
         let confirm_discard = asking.then(|| {
+            let label = match self.waiting_in_review().count() {
+                0 => "Confirm: discard the review".to_owned(),
+                n => format!(
+                    "Confirm: discard the review, with {} not sent yet",
+                    crate::activity::counted(n, "comment")
+                ),
+            };
             let confirm = Button::new("confirm-discard-review")
                 .debug_selector(|| "confirm-discard-review".into())
                 .danger()
                 .small()
-                .label("Confirm: discard the review")
+                .label(label)
                 .loading(self.pending("confirm-discard-review"))
                 .disabled(sending)
                 .on_click(cx.listener(|this, _, window, cx| {

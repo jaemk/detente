@@ -810,18 +810,24 @@ yet, and sent once it can be. With the copies kept of pull requests (ARCH-5), on
 be reviewed on a flight.
 
 Built: a new thread, a reply, a comment on the pull request, or a viewed mark whose request was not
-sent for want of a connection (`github::unreached`: no address, no route, refused, or not connected
-within 15 s) goes to the outbox (`detente_core::outbox`, `crates/detente-gui/src/outbox.rs`): one
-list for the app, in `outbox.json` beside `recent.json`, readable by the user only. An answer that
-was lost after the request went out is reported as before, since GitHub may have taken it. The pull
-request shows what waits (`outbox::show`): comments with a `not sent yet` mark and ids starting with
+sent for want of a connection (`github::unreached`: no address, no route, refused, not connected
+within 15 s, or answered by another server, whose certificate is not GitHub's) goes to the outbox
+(`detente_core::outbox`, `crates/detente-gui/src/outbox.rs`): one list for the app, in `outbox.json`
+beside `recent.json`, readable by the user only. An answer that was lost after the request went out
+is reported as before, since GitHub may have taken it, but a viewed mark waits then too, as it can
+be made twice. Each keeps the head commit that was read: a comment is sent as of it, and a file that
+is another one in the head by then (`Client::changed_since`) is not marked viewed. The pull request
+shows what waits (`outbox::show`): comments with a `not sent yet` mark and ids starting with
 `not-sent-`, which can be edited and deleted but not replied to, resolved, or reacted to, and files
 as marked. The header counts them, with Send now. They are sent in order, tried again every 15 s and
 at the next start, whether the pull request is open or not; a comment for the review goes into the
-pending one, or starts one, and one being edited waits for that. A rate limit or a missing token
-keeps them waiting, and the header says why. What GitHub refuses is not tried again by itself: a
-comment is marked `refused`, with the reason, until it is edited, deleted, or sent with Send now,
-and a viewed mark goes back. A window that does not show the pull request says it in its notice. A
+pending one, or starts one, and one being edited waits for that. Only what GitHub refuses
+(`github::Failure`) is not tried again by itself: a comment is marked `refused`, with the reason,
+until it is edited, deleted, or sent with Send now, which is for the shown pull request, and a
+viewed mark goes back. A rate limit, a token that is missing or not known, and an answer that is
+lost keep them waiting, and the header says why. A comment whose answer was lost is marked `maybe
+sent`, and looked for among the user's on GitHub before it is sent again. Discarding the review
+drops its comments that wait. A window that does not show the pull request says it in its notice. A
 review with comments that wait is not submitted (`crates/detente-gui/tests/unsent.rs`). Other
 changes (submitting, resolving, reactions, edits of comments on GitHub) need a connection.
 

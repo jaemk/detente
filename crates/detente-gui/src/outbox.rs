@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use detente_core::github::{self, PullRequest, Repository};
+use detente_core::github::{Failure, PullRequest, Repository};
 use detente_core::outbox::{self, Waiting, Write, Written};
 use gpui::component::ActiveTheme;
 use gpui::{
@@ -108,14 +108,19 @@ fn waiting<'a>(node: &str, cx: &'a App) -> Option<&'a Waiting> {
 pub(crate) fn chip(node: &str, cx: &App) -> Option<AnyElement> {
     outbox::waiting_id(node)?;
     let theme = cx.theme();
-    let refused = waiting(node, cx).and_then(|w| w.refused.clone());
-    let chip = match &refused {
-        Some(_) => crate::chrome::chip("refused", theme.red),
-        None => crate::chrome::chip("not sent yet", theme.warning),
+    let waiting = waiting(node, cx);
+    let refused = waiting.and_then(|w| w.refused.clone());
+    let chip = match (&refused, waiting.is_some_and(|w| w.unanswered)) {
+        (Some(_), _) => crate::chrome::chip("refused", theme.red),
+        (None, true) => crate::chrome::chip("maybe sent", theme.warning),
+        (None, false) => crate::chrome::chip("not sent yet", theme.warning),
     };
-    let why: SharedString = match refused {
-        Some(why) => format!("GitHub refused it: {why}").into(),
-        None => "It is sent once GitHub is reached".into(),
+    let why: SharedString = match (refused, waiting.is_some_and(|w| w.unanswered)) {
+        (Some(why), _) => format!("GitHub refused it: {why}").into(),
+        (None, true) => {
+            "GitHub's answer was lost: it is sent again if GitHub does not have it".into()
+        }
+        (None, false) => "It is sent once GitHub is reached".into(),
     };
     Some(
         div()
@@ -142,8 +147,10 @@ impl Outbox {
             repository: pull.repository.clone(),
             number: pull.number,
             pull: pull.id.clone(),
+            head: Some(pull.head_oid.clone()).filter(|head| !head.is_empty()),
             at: jiff::Timestamp::now().to_string(),
             write,
+            unanswered: false,
             refused: None,
         });
         self.changed(cx);
@@ -180,10 +187,14 @@ impl Outbox {
         at.ok_or_else(|| "the comment was sent meanwhile".into())
     }
 
-    /// Replaces the text of the comment with number `id`; one GitHub refused is sent again.
+    /// Replaces the text of the comment with number `id`; one GitHub refused is sent again. One
+    /// GitHub may have is looked for first, so its text stays as it was sent.
     pub fn edit(&mut self, id: u64, text: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let at = self.at_rest(id)?;
         let waiting = &mut self.waiting[at];
+        if waiting.unanswered {
+            return Err("GitHub may have the comment: that is found out first".into());
+        }
         *waiting.write.body_mut().ok_or("not a comment")? = text.to_owned();
         waiting.refused = None;
         self.changed(cx);
@@ -230,10 +241,13 @@ impl Outbox {
         };
     }
 
-    /// Sends what waits now, those GitHub refused too.
-    pub fn send_now(&mut self, cx: &mut Context<Self>) {
+    /// Sends what waits now, those too that GitHub refused of pull request `number` of
+    /// `repository`.
+    pub fn send_now(&mut self, repository: &Repository, number: u64, cx: &mut Context<Self>) {
         for waiting in &mut self.waiting {
-            waiting.refused = None;
+            if waiting.number == number && waiting.repository.same(repository) {
+                waiting.refused = None;
+            }
         }
         self.changed(cx);
         // One under way goes on to the rest by itself, and is not to be cut off.
@@ -285,7 +299,7 @@ impl Outbox {
                         .background_spawn(async move {
                             let mut client =
                                 (github.0)(&sent.repository.host).map_err(|e| (e, false))?;
-                            (sent.write.send(&mut client, &sent.pull)).map_err(|e| (e, true))
+                            sent.send(&mut client).map_err(|e| (e, true))
                         })
                         .await;
                     let stays = this.update(cx, |this, cx| this.answered(next, answer, cx));
@@ -307,12 +321,13 @@ impl Outbox {
         }));
     }
 
-    /// The next to send, to a host not in `lost`.
+    /// The next to send, to a host not in `lost`. One being edited waits, unless GitHub may have
+    /// it: it is looked for as it was sent.
     fn next(&mut self, lost: &HashSet<String>) -> Option<Waiting> {
         let next = self.waiting.iter().find(|w| {
             w.refused.is_none()
                 && !lost.contains(&w.repository.host)
-                && !self.held.values().any(|held| *held == w.id)
+                && (w.unanswered || !self.held.values().any(|held| *held == w.id))
         });
         let next = next.cloned();
         self.going = next.as_ref().map(|w| w.id);
@@ -335,10 +350,19 @@ impl Outbox {
                 at.map(|at| self.waiting.remove(at));
                 cx.emit(Sent::Taken(sent, written));
             }
-            Err((error, asked))
-                if !asked || github::unreached(&error) || github::rate_limited(&error) =>
-            {
-                let stuck = (!github::unreached(&error)).then_some(error);
+            Err((error, asked)) if !asked || Failure::of(&error) != Failure::Refused => {
+                let failure = asked.then(|| Failure::of(&error));
+                // A comment GitHub may have is not to be there twice; a mark can be made again.
+                if failure == Some(Failure::Unknown)
+                    && !matches!(sent.write, Write::Viewed { .. })
+                    && let Some(at) = at.filter(|at| !self.waiting[*at].unanswered)
+                {
+                    self.waiting[at].unanswered = true;
+                    self.changed(cx);
+                }
+                // Without a connection there is no more to say, unless another server answered.
+                let offline = failure == Some(Failure::Unreached) && !error.contains("certificate");
+                let stuck = (!offline).then_some(error);
                 if self.stuck != stuck {
                     self.stuck = stuck;
                     cx.notify();

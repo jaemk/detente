@@ -1710,14 +1710,57 @@ pub fn rate_limited(error: &str) -> bool {
     error.contains("rate limit")
 }
 
+/// How the error of a request that was sent and got no answer starts.
+const NO_ANSWER: &str = "GitHub did not answer";
+
 /// What to say of `error`, of a request to GitHub: whether it was not sent, or was and got no
 /// answer.
 fn lost(error: &ureq::Error) -> String {
     match not_sent(error) {
         true => unreached_for(error),
-        false => format!("GitHub did not answer: {}", plainly(error)),
+        false => format!("{NO_ANSWER}: {}", plainly(error)),
     }
 }
+
+/// What became of a write that failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// It was not sent ([`unreached`]).
+    Unreached,
+    /// It was not done, and may be later: GitHub takes no more requests for now, or does not know
+    /// the token.
+    NotNow,
+    /// It was sent, and GitHub's answer was lost or says nothing: it may have been done.
+    Unknown,
+    /// GitHub refused it.
+    Refused,
+}
+
+impl Failure {
+    /// Of a write that failed with `error`, which a [`Client`] gave.
+    pub fn of(error: &str) -> Failure {
+        let status = (error.strip_prefix("GitHub answered "))
+            .and_then(|rest| rest.get(..3)?.parse::<u16>().ok());
+        match status {
+            _ if unreached(error) => Failure::Unreached,
+            _ if rate_limited(error) => Failure::NotNow,
+            Some(401) => Failure::NotNow,
+            Some(500..) => Failure::Unknown,
+            Some(_) if error.contains("with no JSON") => Failure::Unknown,
+            _ if error.starts_with(NO_ANSWER)
+                || error.starts_with(LOST_MEANWHILE)
+                // What a mutation that took too long is answered with.
+                || error.starts_with("Something went wrong while executing your query") =>
+            {
+                Failure::Unknown
+            }
+            _ => Failure::Refused,
+        }
+    }
+}
+
+/// How the error of a comment starts that some of was sent.
+const LOST_MEANWHILE: &str = "the connection was lost while it was posted";
 
 /// Says that `error` kept GitHub from being reached.
 pub(crate) fn unreached_for(error: &ureq::Error) -> String {
@@ -1747,9 +1790,23 @@ fn not_sent(error: &ureq::Error) -> bool {
                     | ErrorKind::HostUnreachable
                     | ErrorKind::NetworkDown
             ) || error.to_string().contains("failed to lookup address")
+                || (error.get_ref())
+                    .and_then(|e| e.downcast_ref::<rustls::Error>())
+                    .is_some_and(not_github)
         }
+        ureq::Error::Rustls(error) => not_github(error),
         _ => false,
     }
+}
+
+/// Whether `error` is of who answered, found while the connection is made: a network that wants
+/// its page seen first, e.g. a hotel's, answers in GitHub's place.
+fn not_github(error: &rustls::Error) -> bool {
+    use rustls::Error::{InvalidCertificate, NoCertificatesPresented, PeerIncompatible};
+    matches!(
+        error,
+        InvalidCertificate(_) | NoCertificatesPresented | PeerIncompatible(_)
+    )
 }
 
 /// The transport to `api.github.com` authenticated with `token`.
@@ -3879,6 +3936,21 @@ impl Client {
             .map(drop)
     }
 
+    /// Whether the file at `path` is not as it was in commit `was` in the head of the pull request
+    /// with node id `pull`, also when that commit is gone.
+    pub fn changed_since(&mut self, pull: &str, path: &str, was: &str) -> Result<bool, String> {
+        let query = "query($pull: ID!, $path: String!, $was: GitObjectID!) { node(id: $pull) { \
+             ... on PullRequest { \
+             commits(last: 1) { nodes { commit { oid file(path: $path) { oid } } } } \
+             repository { was: object(oid: $was) { \
+             ... on Commit { oid file(path: $path) { oid } } } } } } }";
+        let variables = json!({ "pull": pull, "path": path, "was": was });
+        let data = self.graphql(query, variables)?;
+        let now = &data["node"]["commits"]["nodes"][0]["commit"];
+        let was = &data["node"]["repository"]["was"];
+        Ok(was["oid"].is_null() || now["oid"].is_null() || now["file"] != was["file"])
+    }
+
     /// Marks the files `paths` of the pull request with node id `pull` viewed, many in one
     /// request: those marked, and why the others are not.
     pub fn view_all(&mut self, pull: &str, paths: &[String]) -> (Vec<String>, Option<String>) {
@@ -4057,7 +4129,7 @@ impl Client {
             Err(error) => {
                 let _ = self.discard_review(&review);
                 return Err(match unreached(&error) {
-                    true => format!("the connection was lost while it was posted: {error}"),
+                    true => format!("{LOST_MEANWHILE}: {error}"),
                     false => error,
                 });
             }
@@ -6967,6 +7039,11 @@ mod tests {
             ureq::Error::Io(Error::other(
                 "failed to lookup address information: Temporary failure in name resolution",
             )),
+            // Another server answers in GitHub's place.
+            ureq::Error::Io(Error::new(
+                ErrorKind::InvalidData,
+                rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer),
+            )),
         ] {
             assert!(unreached(&lost(&error)), "{error}");
         }
@@ -6974,8 +7051,12 @@ mod tests {
             ureq::Error::Timeout(ureq::Timeout::Global),
             ureq::Error::Timeout(ureq::Timeout::RecvResponse),
             io(ErrorKind::ConnectionReset),
+            ureq::Error::Io(Error::new(
+                ErrorKind::InvalidData,
+                rustls::Error::DecryptError,
+            )),
         ] {
-            assert!(!unreached(&lost(&error)), "{error}");
+            assert_eq!(Failure::of(&lost(&error)), Failure::Unknown, "{error}");
         }
 
         // Of a comment posted at once, the review may be there when the rest is lost.
@@ -6995,10 +7076,60 @@ mod tests {
             body: "why?".into(),
         };
         let error = Client::new(Box::new(answer)).comment("PR", None, &new);
-        assert!(!unreached(&error.unwrap_err()));
+        assert_eq!(Failure::of(&error.unwrap_err()), Failure::Unknown);
         let none = |_| Err("could not reach GitHub: no route".into());
         let error = Client::new(Box::new(none)).comment("PR", None, &new);
         assert!(unreached(&error.unwrap_err()));
+    }
+
+    #[test]
+    fn a_write_that_failed_was_refused_or_may_be_sent_again() {
+        for (error, failure) in [
+            ("could not reach GitHub: no route", Failure::Unreached),
+            (
+                "GitHub answered 401 Unauthorized: Bad credentials",
+                Failure::NotNow,
+            ),
+            (
+                "GitHub answered 403 Forbidden: slow down; rate limited, try again in 1 minute",
+                Failure::NotNow,
+            ),
+            (
+                "GitHub answered 502 Bad Gateway: no message",
+                Failure::Unknown,
+            ),
+            (
+                "GitHub answered 200 OK with no JSON: expected value",
+                Failure::Unknown,
+            ),
+            ("GitHub did not answer: timeout: global", Failure::Unknown),
+            (
+                "Something went wrong while executing your query. This may be the result of a timeout",
+                Failure::Unknown,
+            ),
+            ("GitHub answered 403 Forbidden: no access", Failure::Refused),
+            ("the pull request is locked", Failure::Refused),
+        ] {
+            assert_eq!(Failure::of(error), failure, "{error}");
+        }
+    }
+
+    #[test]
+    fn a_file_changed_since_a_commit_when_it_differs_or_the_commit_is_gone() {
+        let commit = |oid: &str, file: Value| json!({"oid": oid, "file": file});
+        let blob = |oid: &str| json!({"oid": oid});
+        for (now, was, changed) in [
+            (commit("b", blob("1")), commit("a", blob("1")), false),
+            (commit("b", Value::Null), commit("a", Value::Null), false),
+            (commit("b", blob("2")), commit("a", blob("1")), true),
+            (commit("b", Value::Null), commit("a", blob("1")), true),
+            (commit("b", blob("1")), Value::Null, true),
+        ] {
+            let answer = json!({"data": {"node": {
+                "commits": {"nodes": [{"commit": now}]}, "repository": {"was": was}}}});
+            let mut client = Client::new(Box::new(move |_| Ok(answer.clone())));
+            assert_eq!(client.changed_since("PR", "a.rs", "a"), Ok(changed));
+        }
     }
 
     #[test]
