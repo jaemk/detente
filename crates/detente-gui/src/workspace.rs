@@ -454,6 +454,10 @@ pub struct Workspace {
     pub(crate) reopening: Option<gpui::Task<()>>,
     /// Messages the user sent the agent (AGENT-9), oldest first, until it reads them.
     pub messages: Vec<command::Message>,
+    /// The waits for them of agents, each while it is held.
+    pub(crate) listeners: Vec<std::rc::Weak<()>>,
+    /// Whether an agent was told of the messages, and has yet to read them.
+    pub(crate) told_of_messages: bool,
     /// The message being written, if one is.
     pub composing: Option<crate::messages::Composing>,
     /// The waiting message whose removal is being confirmed, by position and note.
@@ -660,6 +664,8 @@ impl Workspace {
             splits: HashMap::new(),
             reopening: None,
             messages: Vec::new(),
+            listeners: Vec::new(),
+            told_of_messages: false,
             composing: None,
             removing_message: None,
             question_shown: None,

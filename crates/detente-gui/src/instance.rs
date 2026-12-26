@@ -268,15 +268,71 @@ async fn settle(
     }
     let clock = cx.background_executor().clone();
     let deadline = clock.now() + Duration::from_millis(timeout_ms);
+    let listening = (check.command == Command::CountMessages)
+        .then(|| cx.update(|cx| listen(&check, cx)))
+        .flatten();
     loop {
         // Where the user is by now is not the awaited command's to change.
         let outcome = Box::pin(run_once(connection, check.clone(), false, cx)).await?;
         let left = deadline.saturating_duration_since(clock.now());
         if !outcome.pending() || left.is_zero() {
+            if let Some(listening) = listening.filter(|_| !outcome.pending()) {
+                listening.told(cx);
+            }
             return Ok(outcome);
         }
         clock.timer(AWAIT_EVERY.min(left)).await;
     }
+}
+
+/// How long an agent counts as listening after a wait for messages ended: it asks for the next.
+const LISTENS_ON: Duration = Duration::from_secs(2);
+
+/// An agent's wait for messages, which the windows whose messages it is told of show while it is
+/// kept, and [`LISTENS_ON`] longer.
+struct Listening {
+    held: Option<std::rc::Rc<()>>,
+    windows: Vec<gpui::WeakEntity<Workspace>>,
+    cx: AsyncApp,
+}
+
+impl Listening {
+    /// Ends as the agent is told that there are messages.
+    fn told(&self, cx: &mut AsyncApp) {
+        for window in &self.windows {
+            let _ = window.update(cx, |ws, cx| ws.told_of_messages(cx));
+        }
+    }
+}
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        let (held, windows) = (self.held.take(), std::mem::take(&mut self.windows));
+        self.cx
+            .spawn(async move |cx| {
+                cx.background_executor().timer(LISTENS_ON).await;
+                drop(held);
+                for window in windows {
+                    let _ = window.update(cx, |_, cx| cx.notify());
+                }
+            })
+            .detach();
+    }
+}
+
+/// Has the windows whose messages `check`, a [`Command::CountMessages`], counts show that an agent
+/// waits for them.
+fn listen(check: &Request, cx: &mut App) -> Option<Listening> {
+    let held = std::rc::Rc::new(());
+    let windows = message_windows(check.session.is_some(), check.target, cx).ok()?;
+    for window in &windows {
+        window.workspace.update(cx, |ws, cx| ws.listen(&held, cx));
+    }
+    Some(Listening {
+        held: Some(held),
+        windows: windows.iter().map(|w| w.workspace.downgrade()).collect(),
+        cx: cx.to_async(),
+    })
 }
 
 /// Opens a conflict tab for the repository at `root` unless one is open (AGENT-8): in
