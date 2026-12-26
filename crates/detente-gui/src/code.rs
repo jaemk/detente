@@ -1048,6 +1048,11 @@ impl CodeView {
         !self.choices.is_empty() || self.finding
     }
 
+    /// Whether the picker's or the peek's list has the keys, and no box.
+    pub(crate) fn lists_have_keys(&self, window: &Window) -> bool {
+        self.picker.is_focused(window) || self.peek_focus.is_focused(window)
+    }
+
     /// Lists `choices`, which are `what`, to pick one from, leaving the focus where it is.
     fn list_choices(&mut self, choices: Vec<Location>, what: &str, cx: &mut Context<Self>) {
         self.close_find();
@@ -3437,7 +3442,7 @@ impl Render for CodeView {
         let problem = self.problem_line(cx);
         let problems = self.problems_chip(cx);
         let server = self.server_chip(cx);
-        let contexts = self.key_contexts(cx);
+        let contexts = self.key_contexts(window, cx);
         let scratch = self.scratch;
         let view = crate::vim::handlers(v_flex(), cx)
             .size_full()
@@ -3513,7 +3518,7 @@ impl Render for CodeView {
                 let work_tree = !read_only && !scratch;
                 let tested =
                     !scratch && !outside && detente_core::test_here::may_have(&self.location.path);
-                move |menu, _, cx| {
+                move |menu, window, cx| {
                     let editor = editor.read(cx);
                     let can = editor.context_menu_capabilities();
                     let definition = match on_address(editor) {
@@ -3522,43 +3527,40 @@ impl Render for CodeView {
                     };
                     let edits = !can.is_disabled() && !can.is_readonly();
                     let (cut, copy) = (edits && can.is_copyable(), can.is_copyable());
-                    let menu = menu
-                        .menu_with_disabled(
-                            definition,
-                            can.is_disabled() || !can.has_definition(),
-                            Box::new(input::GoToDefinition),
-                        )
-                        .menu("Find References", Box::new(crate::FindReferences))
-                        .separator()
-                        .menu_with_disabled("Cut", !cut, Box::new(input::Cut))
-                        .menu_with_disabled("Copy", !copy, Box::new(input::Copy))
-                        .menu_with_disabled("Paste", !edits, Box::new(input::Paste))
-                        .menu("Select All", Box::new(input::SelectAll));
-                    let menu = match tested {
-                        true => {
-                            (menu.separator()).menu("Run Test Here", Box::new(crate::RunTestHere))
-                        }
-                        false => menu,
-                    };
-                    let menu = match work_tree {
-                        true => menu
-                            .separator()
-                            .menu("Rename Symbol...", Box::new(crate::Rename))
-                            .menu("Code Actions...", Box::new(crate::CodeActions))
-                            .menu("Format Document", Box::new(crate::FormatDocument)),
-                        false => menu,
-                    };
-                    match scratch || outside {
-                        true => menu,
-                        false => menu
-                            .separator()
-                            .menu("Blame", Box::new(crate::ToggleBlame))
-                            .menu("File History...", Box::new(crate::FileHistory))
-                            .menu("Pull Request of Line", Box::new(crate::PullOfLine))
-                            .menu("Open in Your Editor", Box::new(crate::OpenInEditor))
-                            .menu("Open in GitHub", Box::new(crate::OpenInGitHub))
-                            .menu("Copy GitHub Link", Box::new(crate::CopyGitHubLink)),
+                    let defined = !can.is_disabled() && can.has_definition();
+                    let mut groups: Vec<crate::chrome::MaybeItems> = vec![
+                        vec![
+                            (definition, defined, Box::new(input::GoToDefinition)),
+                            ("Find References", true, Box::new(crate::FindReferences)),
+                        ],
+                        vec![
+                            ("Cut", cut, Box::new(input::Cut)),
+                            ("Copy", copy, Box::new(input::Copy)),
+                            ("Paste", edits, Box::new(input::Paste)),
+                            ("Select All", true, Box::new(input::SelectAll)),
+                        ],
+                    ];
+                    if tested {
+                        groups.push(vec![("Run Test Here", true, Box::new(crate::RunTestHere))]);
                     }
+                    if work_tree {
+                        groups.push(vec![
+                            ("Rename Symbol...", true, Box::new(crate::Rename)),
+                            ("Code Actions...", true, Box::new(crate::CodeActions)),
+                            ("Format Document", true, Box::new(crate::FormatDocument)),
+                        ]);
+                    }
+                    if !scratch && !outside {
+                        groups.push(vec![
+                            ("Blame", true, Box::new(crate::ToggleBlame)),
+                            ("File History...", true, Box::new(crate::FileHistory)),
+                            ("Pull Request of Line", true, Box::new(crate::PullOfLine)),
+                            ("Open in Your Editor", true, Box::new(crate::OpenInEditor)),
+                            ("Open in GitHub", true, Box::new(crate::OpenInGitHub)),
+                            ("Copy GitHub Link", true, Box::new(crate::CopyGitHubLink)),
+                        ]);
+                    }
+                    crate::chrome::fill_menu(menu, groups, window, cx)
                 }
             });
         let view = view.when(self.marks_changes(), |d| {
@@ -3724,6 +3726,7 @@ impl CodeView {
                     }),
                 )
             })
+            .on_action(crate::chrome::do_named)
             .on_action(cx.listener(|this, _: &FindEverywhere, window, cx| {
                 this.find_start(window, cx);
             }))

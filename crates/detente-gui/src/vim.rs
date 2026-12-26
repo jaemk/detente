@@ -61,6 +61,8 @@ pub const PENDING_CONTEXT: &str = "VimPending";
 const PENDING_EDITOR_CONTEXT: &str = "VimPending > Input";
 /// The key context of a code view while a search is being typed.
 pub const SEARCH_CONTEXT: &str = "VimSearch";
+/// Key context of a code view while a list of places over it has the keys.
+pub const PICKER_CONTEXT: &str = "VimPicker";
 /// The box a search, an ex command, a line, or a new name is typed in.
 const SEARCH_BOX_CONTEXT: &str = "VimSearch > Input";
 /// The key context of a code view in insert mode.
@@ -390,13 +392,21 @@ actions!(
         Normal,
         /// Start or extend the count of the next motion (`1` to `9`).
         Count1,
+        /// 2, in a count.
         Count2,
+        /// 3, in a count.
         Count3,
+        /// 4, in a count.
         Count4,
+        /// 5, in a count.
         Count5,
+        /// 6, in a count.
         Count6,
+        /// 7, in a count.
         Count7,
+        /// 8, in a count.
         Count8,
+        /// 9, in a count.
         Count9,
     ]
 );
@@ -538,6 +548,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("g g", FileStart, Some(TREE_CONTEXT)),
         KeyBinding::new("shift-g", FileEnd, Some(TREE_CONTEXT)),
         // The pull request and issue list.
+        KeyBinding::new("j", crate::SelectNext, Some(PICKER_CONTEXT)),
+        KeyBinding::new("k", crate::SelectPrevious, Some(PICKER_CONTEXT)),
         KeyBinding::new("j", crate::SelectNext, Some(LIST_CONTEXT)),
         KeyBinding::new("k", crate::SelectPrevious, Some(LIST_CONTEXT)),
         KeyBinding::new("o", crate::Confirm, Some(LIST_CONTEXT)),
@@ -1077,11 +1089,20 @@ impl CodeView {
     }
 
     /// The view's key contexts.
-    pub(crate) fn key_contexts(&self, cx: &App) -> String {
+    pub(crate) fn key_contexts(&self, window: &Window, cx: &App) -> String {
+        let typing = self.vim.typing.is_some() || self.going_to_line || self.renaming;
+        let editor = gpui::Focusable::focus_handle(self.editor.read(cx), cx);
+        let elsewhere = (window.focused(cx)).is_some_and(|focused| focused != editor);
+        if self.vim_on(cx) && elsewhere && !typing {
+            // Keys typed in the finder's boxes and in the editor's find bar are text too.
+            return match self.lists_have_keys(window) {
+                true => format!("{} {PICKER_CONTEXT}", crate::CODE_CONTEXT),
+                false => crate::CODE_CONTEXT.to_owned(),
+            };
+        }
         if self.vim_on(cx) && self.vim.pending.is_some() {
             return format!("{} {PENDING_CONTEXT}", crate::CODE_CONTEXT);
         }
-        let typing = self.vim.typing.is_some() || self.going_to_line || self.renaming;
         let mode = match (self.vim_on(cx), self.vim.insert, typing) {
             (false, ..) => return crate::CODE_CONTEXT.to_owned(),
             // Keys typed in the search box or the line box are text, not commands.

@@ -5346,7 +5346,7 @@ fn the_start_of_a_key_sequence_lists_what_can_follow(cx: &mut TestAppContext) {
             .map(|(_, title)| title.clone())
     };
     assert_eq!(next("t").as_deref(), Some("Next Tab"));
-    assert_eq!(next("d").as_deref(), Some("Editor: Go to Definition"));
+    assert_eq!(next("d").as_deref(), Some("Go to Definition"));
 
     // The sequence's end clears it.
     vcx.simulate_keystrokes("g");

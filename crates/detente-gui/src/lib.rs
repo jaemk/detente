@@ -467,7 +467,8 @@ actions!(
         ExtendDown,
         /// Move a diff's cursor up a line, selecting the lines it passes.
         ExtendUp,
-        /// Open the box for a new comment on a pull request's selected lines (REVIEW-6).
+        /// Open the box for a new comment on a diff's selected lines: a pull request's (REVIEW-6),
+        /// else one for the agent.
         NewComment,
         /// Open the box submitting or discarding the pull request review (REVIEW-6).
         FinishReview,
@@ -867,6 +868,14 @@ pub struct AllFiles {
     pub write: bool,
     pub quit: bool,
     pub force: bool,
+}
+
+/// Do the action of this name: an item of a right-click menu that says its keys itself
+/// (`chrome::fill_menu`).
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct DoNamed {
+    pub name: &'static str,
 }
 
 /// Put `text` on the clipboard: a path bar's Copy Path and Copy Relative Path.
@@ -1624,6 +1633,8 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Go to Line...", GoToLine),
                 MenuItem::action("Go to Symbol...", GoToSymbol),
                 MenuItem::action("Go to Highlight...", GoToHighlight),
+                MenuItem::separator(),
+                MenuItem::action("Go to Definition", GoToDefinition),
                 MenuItem::action("Peek Definition", PeekDefinition),
                 MenuItem::action("Find References", FindReferences),
                 MenuItem::action("Go to Implementation", GoToImplementation),
@@ -1637,17 +1648,24 @@ fn unmarked_menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Previous Problem", PreviousProblem),
                 MenuItem::action("Next Result", NextResult),
                 MenuItem::action("Previous Result", PreviousResult),
-                MenuItem::action("Other End of Moved Code", FollowMove),
-                MenuItem::action("Changed Declarations...", ChangedDeclarations),
-                MenuItem::action("Next Changed Declaration", NextDeclaration),
-                MenuItem::action("Previous Changed Declaration", PreviousDeclaration),
-                MenuItem::action("Next File", NextFile),
-                MenuItem::action("Previous File", PreviousFile),
-                MenuItem::action("Filter Files", FilterFiles),
-                MenuItem::action("Next Comment", NextComment),
-                MenuItem::action("Previous Comment", PreviousComment),
-                MenuItem::action("Next Commit", NextCommit),
-                MenuItem::action("Previous Commit", PreviousCommit),
+                MenuItem::submenu(menu(
+                    "In a Diff",
+                    vec![
+                        MenuItem::action("Next File", NextFile),
+                        MenuItem::action("Previous File", PreviousFile),
+                        MenuItem::action("Filter Files", FilterFiles),
+                        MenuItem::separator(),
+                        MenuItem::action("Next Comment", NextComment),
+                        MenuItem::action("Previous Comment", PreviousComment),
+                        MenuItem::action("Next Commit", NextCommit),
+                        MenuItem::action("Previous Commit", PreviousCommit),
+                        MenuItem::separator(),
+                        MenuItem::action("Changed Declarations...", ChangedDeclarations),
+                        MenuItem::action("Next Changed Declaration", NextDeclaration),
+                        MenuItem::action("Previous Changed Declaration", PreviousDeclaration),
+                        MenuItem::action("Other End of Moved Code", FollowMove),
+                    ],
+                )),
                 MenuItem::separator(),
                 MenuItem::action("Open in Code", OpenInCode),
                 MenuItem::action("Open in GitHub", OpenInGitHub),

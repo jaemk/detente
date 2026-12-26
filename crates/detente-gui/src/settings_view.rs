@@ -221,7 +221,7 @@ impl SettingsView {
                 Flag::WrapLines,
                 "settings-wrap",
                 "Wrap lines",
-                "Off: long lines of code scroll sideways.",
+                "Long lines of code go on below instead of scrolling sideways.",
                 cx,
             ),
             tab_width(settings, cx),
@@ -413,7 +413,7 @@ impl SettingsView {
             Flag::LanguageServers,
             "settings-lsp",
             "Start servers",
-            "Off: definitions and references are searched for by name.",
+            "They find definitions and references, which are else searched for by name.",
             cx,
         )];
         rows.extend(self.servers(settings, cx));
