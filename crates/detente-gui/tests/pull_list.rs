@@ -1693,6 +1693,19 @@ fn issue_comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
     reread(vcx);
     vcx.run_until_parked();
     edit(vcx, Some("IC_3"));
+    // What is typed for it is not lost to editing another, nor to editing it again.
+    type_edit(vcx, "Typed");
+    github.lock().unwrap().0[0].2 = true;
+    reread(vcx);
+    vcx.run_until_parked();
+    let typed = (Some("IC_3".into()), "Typed".into(), None);
+    for id in ["IC_1", "IC_3"] {
+        edit(vcx, Some(id));
+        assert_eq!(open(vcx), typed, "{id}");
+        let told = vcx.update(|_, cx| ws.update(cx, |ws, _| ws.notice.take()));
+        let other = "the edit of another comment is not saved: save or cancel that first";
+        assert_eq!(told.as_deref(), (id == "IC_1").then_some(other));
+    }
     github.lock().unwrap().0.pop();
     reread(vcx);
     vcx.run_until_parked();

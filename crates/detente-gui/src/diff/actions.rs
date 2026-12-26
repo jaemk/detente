@@ -712,10 +712,9 @@ impl DiffView {
                         }
                     }
                     Err(error) => {
-                        // Some of them may have started. Before the error, which it clears.
-                        if action == PullAction::RerunFailed {
-                            let _ = this.refresh_pull(window, cx);
-                        }
+                        // What it is of may not be as shown: pushed to or merged meanwhile, or
+                        // some of it done. Before the error, which this clears.
+                        let _ = this.refresh_pull(window, cx);
                         this.pr.sync_error = Some(format!("could not {}: {error}", action.verb()));
                     }
                 }

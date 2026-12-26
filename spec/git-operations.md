@@ -54,7 +54,8 @@ alt-m, goes to it; secondary-enter in it commits, escape goes back to the diff),
 and, when it cannot, why. Amend gives the last commit's message to edit when none is written. The
 commit runs `git commit --file=-` off the UI thread, so hooks and signing run as configured; what
 git or a hook says when it fails shows over the message, which is kept. A first line over 72
-characters is counted. A message not committed counts as unsent when the tab is closed.
+characters is counted. A message not committed counts as unsent when the tab is closed, but not the
+one of the commit to amend as it was given.
 
 During a merge, cherry-pick, or revert the box holds the message git prepared
 (`Repo::prepared_message`), unless something is written there. It is put there once, is not unsent

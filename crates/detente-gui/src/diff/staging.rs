@@ -59,6 +59,8 @@ pub struct StagingState {
     prepared: Option<String>,
     /// Whether the commit replaces the last one.
     pub amend: bool,
+    /// The message of the commit to amend, once read.
+    amended: Option<String>,
     pub signoff: bool,
     /// Whether the index or the work tree is being changed, or a commit made.
     pub working: bool,
@@ -103,6 +105,7 @@ impl StagingState {
             message,
             prepared: None,
             amend: false,
+            amended: None,
             signoff: false,
             working: false,
             turn: 0,
@@ -273,6 +276,13 @@ impl DiffView {
         let written = self.staging.message.read(cx).value();
         let written = written.trim();
         !written.is_empty() && self.staging.prepared.as_deref() != Some(written)
+    }
+
+    /// Whether closing would lose the commit message: the user's own, or the last commit's as
+    /// they changed it to amend that.
+    pub(super) fn message_unsent(&self, cx: &App) -> bool {
+        let last = self.staging.amended.as_deref().map(str::trim);
+        self.message_written(cx) && (last != Some(self.staging.message.read(cx).value().trim()))
     }
 
     /// How much of file `index` is staged.
@@ -552,6 +562,7 @@ impl DiffView {
     /// written, and taken away again.
     pub fn set_amend(&mut self, amend: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.staging.amend = amend;
+        self.staging.amended = None;
         cx.notify();
         let repo = self.repo.clone();
         let reading = cx.background_spawn(async move { repo.last_message() });
@@ -559,6 +570,7 @@ impl DiffView {
             let last = reading.await.unwrap_or_default();
             let _ = this.update_in(cx, |this, window, cx| {
                 let written = this.staging.message.read(cx).value().to_string();
+                this.staging.amended = this.staging.amend.then(|| last.clone());
                 let text = match this.staging.amend {
                     true if written.trim().is_empty() => last,
                     false if written == last => String::new(),

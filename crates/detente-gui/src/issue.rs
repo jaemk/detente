@@ -1371,7 +1371,8 @@ impl Workspace {
     }
 
     /// Opens the box editing the shown issue's comment `id`, holding its text; `None` closes
-    /// it.
+    /// it. Not while it holds another comment's text, changed and not saved; for the comment it
+    /// is open on, it gets the keys.
     pub fn edit_issue_comment(
         &mut self,
         id: Option<&str>,
@@ -1392,6 +1393,14 @@ impl Workspace {
         let Some(body) = (shown.comment(id).filter(|c| c.can_edit)).map(|c| c.body.clone()) else {
             return;
         };
+        if let Some((open, _)) = shown.unsaved_edit(cx) {
+            if open == id {
+                return shown.edit.update(cx, |state, cx| state.focus(window, cx));
+            }
+            if shown.comment(&open).is_some() {
+                return self.tell(crate::diff::OTHER_EDIT, cx);
+            }
+        }
         shown.editing = Some(id.to_owned());
         shown.edit.update(cx, |state, cx| {
             state.set_value(body, window, cx);
