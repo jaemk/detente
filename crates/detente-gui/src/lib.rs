@@ -878,7 +878,8 @@ pub struct CopyText {
 pub struct QuoteInNewIssue {
     /// The work tree the issue is written for.
     pub root: std::path::PathBuf,
-    /// The login of who wrote the comment; `None` for a deleted account.
+    /// Who wrote the comment, their name after the login when they gave one; `None` for a
+    /// deleted account.
     pub author: Option<String>,
     /// The comment's own address.
     pub url: String,

@@ -2205,6 +2205,12 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
         id: "U_cy".into(),
         login: "cy".into(),
     }];
+    pull.reviewers = vec![Reviewer {
+        name: "ann (Ann Lee)".into(),
+        state: None,
+        user_id: Some("U_ann".into()),
+        still_against: false,
+    }];
     run(
         cx,
         Command::OpenPr {
@@ -2233,6 +2239,10 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
             body["variables"].clone(),
         )
     };
+
+    // GitHub takes the login alone of one who gave a name.
+    click(vcx, "unrequest-U_ann");
+    assert_eq!(last(&sent).1, json!({"reviewers": ["ann"]}));
 
     // The author is not offered as a reviewer, and those GitHub suggests are first; typing asks
     // GitHub for those who match.
@@ -6628,7 +6638,7 @@ fn a_comment_is_linked_to_and_quoted_in_a_new_issue(cx: &mut TestAppContext) {
     let said = "https://github.com/o/n/pull/1#issuecomment-3";
     pull.timeline = vec![TimelineItem {
         at: "2026-12-01T00:00:00Z".into(),
-        actor: Some("ann".into()),
+        actor: Some("ann (Ann Lee)".into()),
         event: Event::Comment {
             id: "IC_1".into(),
             body: "It fails\n\ntwice".into(),
@@ -6684,7 +6694,7 @@ fn a_comment_is_linked_to_and_quoted_in_a_new_issue(cx: &mut TestAppContext) {
     menu(vcx, "comment-0-0", "down enter");
     assert_eq!(copied(vcx).as_deref(), Some(asked));
 
-    // The new issue quotes it, and its title has the keys.
+    // The new issue quotes it over the login of who wrote it, and its title has the keys.
     menu(vcx, "timeline-item-0", "down down enter");
     let quoted = format!("> It fails\n>\n> twice\n\n_Originally posted by @ann in {said}_\n");
     vcx.simulate_input("Twice");

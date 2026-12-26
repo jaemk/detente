@@ -227,7 +227,10 @@ impl PeopleChange {
                 number,
             } => {
                 let named = user.id.contains('/') || user.id.ends_with("[bot]");
-                let login = if named { &user.id } else { &user.name };
+                let login = match named {
+                    true => user.id.as_str(),
+                    false => crate::chrome::login(&user.name),
+                };
                 client.unrequest_review(&repository, number, login)
             }
         }
