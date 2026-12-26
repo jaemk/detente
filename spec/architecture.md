@@ -137,7 +137,7 @@ another host. Data residency hosts (`*.ghe.com`), whose API is on `api.HOST`, ar
   is none (`crates/detente-core/src/lsp/tests.rs`).
 - The code view's status bar names the shown work tree file's server and its state
   (`Servers::state`): starting, busy with the oldest `$/progress` work it has not ended
-  (`Client::busy`), ready, or failed with why. Clicking it opens Restart
+  (`Client::busy`), ready, or failed or stopped with why. Clicking it opens Restart
   (`RestartLanguageServer`, also View > Restart Language Server) and Show Problems. Restart
   forgets the server (`Servers::remove`), which ends its process, and starts another; views give
   it their text again (`crates/detente-gui/tests/lsp.rs`).

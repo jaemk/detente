@@ -29,7 +29,7 @@ impl CodeView {
     /// Gives the file's language server the shown text when it changed, and shows the
     /// diagnostics it last published for the file when they are new (NAVIGA-10).
     pub fn check_diagnostics(&mut self, cx: &mut Context<Self>) {
-        self.read_server_state(cx);
+        let changed = self.read_server_state(cx);
         // A library's problems are not the user's, and its server has it once it is asked about
         // a symbol there.
         if self.unreadable.is_some() || self.outside().is_some() {
@@ -45,11 +45,16 @@ impl CodeView {
             return;
         };
         let Some(client) = crate::lsp::running(&root, &path, cx) else {
-            // A server that ran for the file stopped: it starts again, and is given the text
-            // once it runs. One that stops before it publishes is not started again.
             if self.diagnostics_shown.take().is_some() {
-                self.lsp_synced = false;
-                crate::lsp::start(&root, &path, cx);
+                self.show_diagnostics(Vec::new(), cx);
+            }
+            // The next one is given the text once it runs.
+            self.lsp_synced = false;
+            if let Some((again, said)) = crate::lsp::revive(&root, &path, cx)
+                && (again || changed)
+            {
+                self.status = said;
+                cx.notify();
             }
             return;
         };

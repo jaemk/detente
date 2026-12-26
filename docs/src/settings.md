@@ -168,7 +168,7 @@ k = "LineUp"
 
 ## Language servers
 
-Showing a work tree file starts its language's server (see [Code and diff views](views.md#language-servers)). `[lsp.servers]` replaces a language's default command, by the language's name; an empty list starts none. A language name it does not know is an error like an unknown key. A server that fails to start is not tried again until Restart Language Server or the next start of the app; one that stops is started again with the next file shown. Changes apply to servers started after them.
+Showing a work tree file starts its language's server (see [Code and diff views](views.md#language-servers)). `[lsp.servers]` replaces a language's default command, by the language's name; an empty list starts none. A language name it does not know is an error like an unknown key. A server that fails to start is logged and not tried again until Restart Language Server or the next start of the app; one that stops is started again, at most 3 times in 5 minutes. Changes apply to servers started after them.
 
 `[lsp.settings.NAME]` configures the server of a language, in the names its documentation uses, e.g. `rust-analyzer.check.command = "clippy"` under `[lsp.settings.rust]`. The table is sent as JSON when the server starts and answers its `workspace/configuration` requests by section. Restart Language Server applies a change to a running server. Settings... beside a language in the settings tab edits its table.
 

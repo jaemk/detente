@@ -44,7 +44,14 @@ const DISK_CHECK: Duration = Duration::from_secs(3);
 /// on disk.
 pub fn init(cx: &mut App) {
     let settings = crate::settings::settings(cx).lsp;
-    cx.set_global(LanguageServers(Arc::new(Servers::new(settings))));
+    let servers = Arc::new(Servers::new(settings));
+    cx.set_global(LanguageServers(servers.clone()));
+    // A server ends with its input, unless it hangs.
+    cx.on_app_quit(move |_| {
+        servers.kill_all();
+        async {}
+    })
+    .detach();
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(DISK_CHECK).await;
@@ -128,11 +135,12 @@ pub fn servers(cx: &App) -> Option<Arc<Servers>> {
 }
 
 /// Starts the server for `path` in the work tree at `root` in the background, unless it is
-/// running, starting, or did not start; a failure is logged. A server whose program is not on
-/// `PATH` is listed in [`MissingServers`] for the windows to offer to install.
-pub fn start(root: &Path, path: &Path, cx: &mut App) {
+/// running, starting, did not start, or stops too often; a failure is logged. A server whose
+/// program is not on `PATH` is listed in [`MissingServers`] for the windows to offer to install.
+/// Returns whether it starts one.
+pub fn start(root: &Path, path: &Path, cx: &mut App) -> bool {
     let Some(servers) = servers(cx) else {
-        return;
+        return false;
     };
     let started = servers.start(root, path, |started| {
         if let Err(error) = started {
@@ -146,6 +154,25 @@ pub fn start(root: &Path, path: &Path, cx: &mut App) {
         // What the server will have read, to tell it what changes from here.
         check_root(root, servers, cx);
     }
+    started
+}
+
+/// Starts the server for `path` in the work tree at `root` again when it stopped, unless it does
+/// so too often. Returns whether it starts it, and what to say, when it stopped.
+pub(crate) fn revive(root: &Path, path: &Path, cx: &mut App) -> Option<(bool, String)> {
+    let (program, State::Stopped(logged)) = state(root, path, cx)? else {
+        return None;
+    };
+    let why = match logged.is_empty() {
+        true => String::new(),
+        false => format!(": {logged}"),
+    };
+    let again = start(root, path, cx);
+    let said = match again {
+        true => format!("restarting {program}, which stopped{why}"),
+        false => format!("{program} stopped{why}"),
+    };
+    Some((again, said))
 }
 
 /// A language server that is not installed, offered to be installed (ARCH-4).
@@ -494,8 +521,11 @@ pub(crate) fn stop_root(root: &Path, cx: &mut App) -> gpui::Task<()> {
     forget_shown(root, cx);
     cx.default_global::<Watched>().0.remove(root);
     let clients = servers(cx).map(|servers| servers.remove_root(root));
-    // Dropping one asks it to shut down and waits.
-    cx.background_spawn(async move { drop(clients) })
+    cx.background_spawn(async move {
+        for client in clients.into_iter().flatten() {
+            client.stop();
+        }
+    })
 }
 
 /// The running server for `path` in the work tree at `root`.

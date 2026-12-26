@@ -2647,10 +2647,12 @@ impl DiffView {
             return;
         };
         let Some(client) = crate::lsp::running(&root, &path, cx) else {
-            // A server that ran for the file stopped: it starts again. One that stops before
-            // it publishes is not started again.
-            if self.problems_from.take().is_some() {
-                crate::lsp::start(&root, &path, cx);
+            let ran = self.problems_from.take().is_some();
+            if let Some((again, said)) = crate::lsp::revive(&root, &path, cx)
+                && (again || ran)
+            {
+                self.status = Some(said);
+                cx.notify();
             }
             return;
         };
