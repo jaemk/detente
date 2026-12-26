@@ -251,7 +251,10 @@ impl DiffView {
             false => "Reading it from GitHub...",
         };
         let number = self.pull.as_ref().map_or(0, |pull| pull.number);
-        let far = crate::busy::progress(&super::pull::fetching(number), cx);
+        let fetching = super::pull::fetching(number);
+        let far = crate::busy::progress(&fetching, cx);
+        let reading = self.pull.as_ref().map(super::pull::reading);
+        let of_it = [Some(fetching), reading].into_iter().flatten().collect();
         let seconds = opening.since.elapsed().as_secs();
         let seconds = (seconds > 1).then(|| format!("{seconds} s"));
         let said: Vec<String> = far.into_iter().chain(seconds).collect();
@@ -260,7 +263,7 @@ impl DiffView {
                 .child(doing)
                 // The line is there from the start, so nothing moves when the time shows.
                 .child(div().h(px(18.)).text_xs().child(said.join(", ")))
-                .children(crate::busy::cancel_button("opening-cancel", cx))
+                .children(crate::busy::cancel_button("opening-cancel", of_it, cx))
                 .into_any_element(),
         )
     }

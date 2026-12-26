@@ -464,15 +464,16 @@ impl Workspace {
                 let far = crate::busy::progress(&label, cx);
                 let text = match far {
                     Some(far) => format!("{label} {far}"),
-                    None => label,
+                    None => label.clone(),
                 };
+                let cancel = crate::busy::cancel_button("update-cancel", vec![label], cx);
                 body.child(versions(release.version)).child(
                     h_flex()
                         .gap_2()
                         .text_color(muted)
                         .child(Spinner::new().small())
                         .child(text)
-                        .children(crate::busy::cancel_button("update-cancel", cx)),
+                        .children(cancel),
                 )
             }
             Step::Installed(version) => body

@@ -74,15 +74,17 @@ fn a_slow_wait_says_for_how_long_and_can_be_cancelled(cx: &mut TestAppContext) {
     assert_eq!(label(cx).as_deref(), Some("Reading #7... 5 s"));
     pass(cx, 1_000);
     assert_eq!(label(cx).as_deref(), Some("Reading #7... 6 s"));
-    // A comment being sent is not given up on: it may have been posted.
+    // Another does not come over its Cancel.
     let sent = cx.update(|cx| busy::spawn("Posting comment...", cx, sent));
     pass(cx, 6_000);
-    assert_eq!(label(cx).as_deref(), Some("Posting comment... 6 s"));
+    assert_eq!(label(cx).as_deref(), Some("Reading #7... 12 s"));
     assert!(cx.update(|cx| busy::can_cancel(cx)));
     cx.update(|cx| busy::cancel(cx));
     pass(cx, 100);
     let read = cx.foreground_executor().block_test(read);
     assert_eq!(read, Err("cancelled".to_string()));
+    // A comment being sent is not given up on: it may have been posted.
+    assert_eq!(label(cx).as_deref(), Some("Posting comment... 6 s"));
     assert!(!cx.update(|cx| busy::can_cancel(cx)));
     pass(cx, 24_000);
     assert_eq!(
@@ -92,4 +94,32 @@ fn a_slow_wait_says_for_how_long_and_can_be_cancelled(cx: &mut TestAppContext) {
     drop(sent);
     pass(cx, 400);
     assert_eq!(label(cx), None);
+}
+
+#[gpui::test]
+fn cancel_ends_the_wait_beside_it_alone(cx: &mut TestAppContext) {
+    cx.update(busy::init);
+    // As a git command that puts things back first when it is told to stop.
+    let git = |cx: &mut TestAppContext, label: &'static str| {
+        cx.update(|cx| busy::transfer(label, cx, std::future::pending::<()>()))
+    };
+    let fetch = git(cx, "Fetching...");
+    let push = git(cx, "Pushing...");
+    pass(cx, 5_100);
+    assert_eq!(label(cx).as_deref(), Some("Pushing... 5 s"));
+    cx.update(|cx| busy::cancel(cx));
+    pass(cx, 100);
+    assert_eq!(label(cx).as_deref(), Some("Fetching... 5 s"), "the other");
+    let of = |label: &str, cx: &mut TestAppContext| {
+        cx.update(|cx| busy::text_of(label, cx).map(|text| text.to_string()))
+    };
+    assert_eq!(of("Push", cx).as_deref(), Some("Pushing... stopping, 5 s"));
+    assert_eq!(of("Fetching", cx).as_deref(), Some("Fetching... 5 s"));
+    assert_eq!(of("Pulling", cx), None);
+    cx.update(|cx| busy::cancel(cx));
+    pass(cx, 100);
+    let said = label(cx);
+    assert_eq!(said.as_deref(), Some("Pushing... stopping, 5 s"));
+    assert!(!cx.update(|cx| busy::can_cancel(cx)));
+    drop((fetch, push));
 }

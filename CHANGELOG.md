@@ -409,6 +409,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   merges or rebases what it fetched, it finishes.
 - Cancel ends git as ctrl-c does, so that a hook can clean up after itself, and shows what the hook said. It
   killed them.
+- Cancel ends the wait it is beside. It ended every slow one, and a newer wait took its place over it.
 - A `git` or `ssh` that wants a passphrase asks in its window, or fails saying to run `ssh-add`, also when
   detente was started from a terminal. It asked in the terminal, unseen, and the push or fetch went on waiting.
 - The arrows beside a branch checked out from a fork's pull request push to the fork and pull from it, as
