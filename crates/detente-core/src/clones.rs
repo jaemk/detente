@@ -7,6 +7,34 @@ use crate::git::{self, Repo};
 use crate::github::{self, Repository};
 use crate::settings::{Clones, Settings};
 
+/// What github.com has pages of its own under, which no account can be named.
+const NOT_OWNERS: [&str; 24] = [
+    "about",
+    "account",
+    "apps",
+    "codespaces",
+    "collections",
+    "copilot",
+    "customer-stories",
+    "enterprise",
+    "enterprises",
+    "features",
+    "login",
+    "marketplace",
+    "notifications",
+    "organizations",
+    "orgs",
+    "resources",
+    "search",
+    "security",
+    "settings",
+    "solutions",
+    "sponsors",
+    "stars",
+    "topics",
+    "users",
+];
+
 /// The repository `arg` names: `OWNER/NAME`, `HOST/OWNER/NAME`, or its URL or one below it.
 pub fn parse_repository(arg: &str) -> Option<Repository> {
     let arg = arg.trim();
@@ -32,7 +60,8 @@ pub fn parse_repository(arg: &str) -> Option<Repository> {
         owner: owner.to_owned(),
         name: name.strip_suffix(".git").unwrap_or(name).to_owned(),
     };
-    (host.contains('.') && is_plain(&repository)).then_some(repository)
+    let page = repository.host == github::GITHUB && NOT_OWNERS.contains(&owner);
+    (host.contains('.') && is_plain(&repository) && !page).then_some(repository)
 }
 
 /// Whether each part of `repository`'s name is one GitHub gives, so that it can be part of a

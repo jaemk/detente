@@ -125,13 +125,14 @@ fn link_prints_what_the_setting_says() {
         cmd
     };
     let pull = "https://github.com/o/n/pull/12";
-    let release = "https://github.com/o/n/releases/tag/v1";
+    let wiki = "https://github.com/o/n/wiki";
     // Without a file, GitHub's.
     link(&[pull]).assert().success().stdout(format!("{pull}\n"));
     std::fs::write(&path, "[agent]\nlinks = \"web\"\n").unwrap();
-    link(&[pull, release]).assert().success().stdout(format!(
-        "https://detente.kominick.com/pr/o/n/12\n{release}\n"
-    ));
+    link(&[pull, wiki])
+        .assert()
+        .success()
+        .stdout(format!("https://detente.kominick.com/pr/o/n/12\n{wiki}\n"));
     link(&["--to", "desktop", pull])
         .assert()
         .success()

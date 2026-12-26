@@ -251,6 +251,13 @@ fn is_rev(rev: &str) -> bool {
         && !(rev.chars()).any(|c| c.is_whitespace() || c.is_control() || ":^~?*[\\{".contains(c))
 }
 
+/// Whether `rev`, the start of the path that an address at GitHub has after `blob/`, is surely all
+/// of the revision: a branch's name can go on after a `/`, where the file's path is too.
+pub(crate) fn is_whole_rev(rev: &str) -> bool {
+    let commit = rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit());
+    commit || ["main", "master", "HEAD"].contains(&rev)
+}
+
 /// Lines `12`, `12-20`, or GitHub's `L12`, `L12-L20`, `L12C3-L20C8`.
 fn parse_lines(text: &str) -> Option<Lines> {
     let line = |text: &str| {
@@ -350,11 +357,7 @@ impl Link {
             Link::Repository(_) => format!("{SCHEME}open?repo={repository}"),
             Link::File { places, lines, .. } => {
                 let (rev, path) = places.first()?;
-                let commit =
-                    |rev: &str| rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit());
-                let plain =
-                    |rev: &String| ["main", "master", "HEAD"].contains(&&**rev) || commit(rev);
-                if places.len() > 1 && !rev.as_ref().is_some_and(plain) {
+                if places.len() > 1 && !rev.as_deref().is_some_and(is_whole_rev) {
                     return None;
                 }
                 let path = github::percent_encoded(path.as_os_str().as_encoded_bytes());
@@ -924,7 +927,8 @@ mod tests {
                 Some("run/o/n/9"),
                 Some("run/o/n/9".into()),
             ),
-            ("/issues", None, None),
+            ("/issues", Some("issues/o/n"), None),
+            ("/issues?q=label%3Abug", None, None),
             (
                 "/commit/abcd",
                 Some("commit/o/n/abcd"),
@@ -935,20 +939,20 @@ mod tests {
                 Some("compare/o/n/a/b...c"),
                 Some("open?repo=o/n&compare=a/b...c".into()),
             ),
-            ("", None, Some("open?repo=o/n".into())),
+            ("", Some("code/o/n"), Some("open?repo=o/n".into())),
             (
                 "/blob/main/src/a%20b.rs#L3-L9",
-                None,
+                Some("code/o/n?ref=main&path=src/a%20b.rs#L3-L9"),
                 Some("open?repo=o/n&path=src/a%20b.rs&rev=main&line=3-9".into()),
             ),
             (
                 &format!("/blob/{sha}/src/a.rs#L3"),
-                None,
+                Some(&format!("code/o/n?ref={sha}&path=src/a.rs#L3")),
                 Some(format!("open?repo=o/n&path=src/a.rs&rev={sha}&line=3")),
             ),
             // The branch may be `fix/x`.
             ("/blob/fix/x/a.rs", None, None),
-            ("/releases/tag/v1", None, None),
+            ("/releases/tag/v1", Some("releases/o/n?tag=v1"), None),
         ] {
             let url = on(url);
             assert_eq!(given(&url, &github), url);
@@ -959,6 +963,16 @@ mod tests {
                 assert_eq!(same.repository(), parse(&url).unwrap().repository());
             }
             assert_eq!(given(&url, &desktop), own.unwrap_or(url));
+        }
+        // A page that only looks like a repository's is neither's.
+        for url in [
+            "https://github.com/settings/tokens",
+            "https://github.com/login/device",
+        ] {
+            assert_eq!(
+                (given(url, &web), given(url, &desktop)),
+                (url.into(), url.into())
+            );
         }
         // Another host is not on the site, and in the app.
         let other = "https://ghe.example.com/o/n/pull/3";

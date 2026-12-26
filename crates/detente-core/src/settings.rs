@@ -191,7 +191,9 @@ impl Default for Web {
 impl Web {
     /// The page of the site for the page at `url` on github.com, when there is a site and it
     /// shows such pages: a pull request, an issue, an Actions run, a commit, a comparison, or a
-    /// repository's pull requests. A place in the page (`#issuecomment-1`) is kept.
+    /// repository, its files, commits, branches, and releases, and the lists of those. A place in
+    /// the page (`#issuecomment-1`, `#L12`) is kept. A list that is filtered has no page, nor does
+    /// what is at a branch whose name may go on in the path ([`crate::links::is_whole_rev`]).
     pub fn link(&self, url: &str) -> Option<String> {
         let site = self.url.trim().trim_end_matches('/');
         let rest = url.strip_prefix("https://github.com/")?;
@@ -199,15 +201,47 @@ impl Web {
             Some(at) => rest.split_at(at),
             None => (rest, ""),
         };
-        let path = rest.split('?').next().unwrap_or(rest).trim_end_matches('/');
+        crate::clones::parse_repository(url)?;
+        let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let path = path.trim_end_matches('/');
         let parts: Vec<&str> = path.split('/').collect();
         let [owner, name, what @ ..] = &parts[..] else {
             return None;
         };
+        let name = name.strip_suffix(".git").unwrap_or(name);
         let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+        // A part of a path as a query has it: escaped already, but for what only a query reads.
+        let given = |parts: &[&str]| parts.join("/").replace('&', "%26").replace('+', "%2B");
+        let at = |page: &str, rev: &str, path: &[&str]| {
+            let path = match path {
+                [] => String::new(),
+                path => format!("&path={}", given(path)),
+            };
+            format!("{page}/{owner}/{name}?ref={}{path}", given(&[rev]))
+        };
         let page = match what {
+            [] => format!("code/{owner}/{name}"),
+            ["tree", rev] => at("code", rev, &[]),
+            ["tree" | "blob", rev, path @ ..] if crate::links::is_whole_rev(rev) => {
+                at("code", rev, path)
+            }
+            ["commits", rev] => at("commits", rev, &[]),
+            ["commits", rev, path @ ..] if crate::links::is_whole_rev(rev) => {
+                at("commits", rev, path)
+            }
+            ["releases", "tag", tag @ ..] if !tag.is_empty() => {
+                format!("releases/{owner}/{name}?tag={}", given(tag))
+            }
+            [list] if query.is_empty() => {
+                let page = match *list {
+                    "pulls" => "pr",
+                    "actions" => "runs",
+                    "issues" | "commits" | "branches" | "releases" => list,
+                    _ => return None,
+                };
+                format!("{page}/{owner}/{name}")
+            }
             ["pull", n, ..] if number(n) => format!("pr/{owner}/{name}/{n}"),
-            ["pulls"] => format!("pr/{owner}/{name}"),
             ["issues", n] if number(n) => format!("issue/{owner}/{name}/{n}"),
             ["actions", "runs", id, ..] if number(id) => format!("run/{owner}/{name}/{id}"),
             ["commit", sha] if !sha.is_empty() => format!("commit/{owner}/{name}/{sha}"),
@@ -216,8 +250,7 @@ impl Web {
             }
             _ => return None,
         };
-        let named = !owner.is_empty() && !name.is_empty();
-        (!site.is_empty() && named).then(|| format!("{site}/{page}{place}"))
+        (!site.is_empty()).then(|| format!("{site}/{page}{place}"))
     }
 }
 
@@ -1713,6 +1746,45 @@ mod tests {
         // No site, another host, or a page it does not have: no link.
         let none = Settings::parse("[web]\nurl = \"\"\n").unwrap();
         assert_eq!(none.web.link("https://github.com/o/r/pull/12"), None);
+        let page = |url: &str| web.link(&format!("https://github.com/o/r{url}"));
+        for (url, on_site) in [
+            ("", "code/o/r"),
+            (".git", "code/o/r"),
+            ("/?tab=readme-ov-file#install", "code/o/r#install"),
+            ("/tree/v1.2", "code/o/r?ref=v1.2"),
+            ("/tree/main/a/b", "code/o/r?ref=main&path=a/b"),
+            (
+                "/blob/main/a%20b/c+d&e.rs?plain=1#L3-L9",
+                "code/o/r?ref=main&path=a%20b/c%2Bd%26e.rs#L3-L9",
+            ),
+            ("/commits", "commits/o/r"),
+            ("/commits/v1.2/", "commits/o/r?ref=v1.2"),
+            ("/commits/main/a.rs", "commits/o/r?ref=main&path=a.rs"),
+            ("/branches", "branches/o/r"),
+            ("/pulls", "pr/o/r"),
+            ("/issues", "issues/o/r"),
+            ("/actions", "runs/o/r"),
+            ("/releases", "releases/o/r"),
+            ("/releases/tag/a/v1", "releases/o/r?tag=a/v1"),
+        ] {
+            let on_site = format!("https://detente.kominick.com/{on_site}");
+            assert_eq!(page(url), Some(on_site), "{url}");
+        }
+        for url in [
+            // The branch may be `fix/x`, and the site does not filter as GitHub does.
+            "/blob/fix/x/a.rs",
+            "/tree/fix/x",
+            "/commits/fix/x",
+            "/issues?q=is%3Aopen",
+            "/pulls?q=is%3Aopen",
+            "/actions?query=branch%3Amain",
+            "/releases/latest",
+            "/releases/tag",
+            "/issues/new",
+            "/wiki",
+        ] {
+            assert_eq!(page(url), None, "{url}");
+        }
         for url in [
             "https://ghe.example.com/o/r/pull/12",
             "https://github.com/o/r/pull/",
@@ -1720,8 +1792,9 @@ mod tests {
             "https://github.com/o/r/pull/x",
             "https://github.com/o/r/commit",
             "https://github.com/o/r/compare",
-            "https://github.com/o/r",
             "https://github.com/o",
+            "https://github.com/settings/tokens",
+            "https://github.com/orgs/o/repositories",
         ] {
             assert_eq!(web.link(url), None, "{url}");
         }

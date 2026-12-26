@@ -371,8 +371,9 @@ Built: `[agent] links` is where the links to GitHub that agents give the user le
 they are), `web` (the site `[web] url` names), or `desktop` (`detente://`). `detente link URL...`
 (CLI-16) prints them so, the skill has the agent run it before giving a link, and the MCP
 instructions say the same for the setting as it is when the session starts. A page the site or
-the app does not show keeps its link, as does a file at a branch whose name may go on in the path
-(`links::given`, `Web::link`, `Link::own`).
+the app does not show keeps its link, as do a file at a branch whose name may go on in the path
+and, on the site, a list that is filtered (`links::given`, `Web::link`, `Link::own`). The site shows
+repositories, their files, and their lists too, not only what is reviewed.
 
 The tool `open_link` (command `follow`) shows what a link is to in the session's window: an issue, a
 run (REVIEW-14), a commit, a comparison, or a file, and a pull request as `open_pr` does.

@@ -253,6 +253,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `detente link` gives the web app's pages for a repository, its files, commits, branches, issues,
+  runs, and releases, where it kept GitHub's links. GitHub's own pages, as
+  `github.com/settings/tokens`, are not taken for a repository.
 - Showing one commit of a pull request, or the changes since a review, does not hold up the window, a
   commit that changed nothing shows as that, and a comment being written is kept.
 - A pull request opens in a shallow clone (`git clone --depth 1`), which is given the history it needs.
