@@ -13,6 +13,7 @@ use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::git::{Error, NOT_TEXT, Repo};
 use detente_core::matching::{Matcher, Matching};
 use detente_core::navigate::{Declared, Location, word_at};
+use detente_core::replace::keep_crlf;
 use detente_core::within::Within;
 
 use gpui::base::input::RopeExt;
@@ -3104,26 +3105,6 @@ pub fn offset_at(text: &str, line: usize, column: usize) -> usize {
             .map_or(end, |(i, _)| i)
 }
 
-/// `text` with the line breaks of `saved`: when every `\n` there follows a `\r`, each lone `\n`
-/// of `text`, as Enter types one, becomes `\r\n`. A file with mixed endings, or none, is left as
-/// typed.
-fn keep_crlf(saved: &str, text: String) -> String {
-    let crlf = saved.matches("\r\n").count();
-    if crlf == 0 || crlf != saved.matches('\n').count() {
-        return text;
-    }
-    let mut kept = String::with_capacity(text.len());
-    let mut previous = None;
-    for c in text.chars() {
-        if c == '\n' && previous != Some('\r') {
-            kept.push('\r');
-        }
-        kept.push(c);
-        previous = Some(c);
-    }
-    kept
-}
-
 /// Puts `editor`'s cursor at `at` without moving the focus, which
 /// `InputState::set_cursor_position` takes: a box the user is typing in, or the picker, keeps
 /// it.
@@ -3794,17 +3775,7 @@ pub fn open_choices(
 
 #[cfg(test)]
 mod tests {
-    use super::{Path, PathBuf, block_char, keep_crlf, path_of, uri};
-
-    #[test]
-    fn crlf_files_keep_their_line_breaks() {
-        let kept = |saved: &str, text: &str| keep_crlf(saved, text.to_owned());
-        assert_eq!(kept("a\r\nb\r\n", "a\r\nx\nb\r\n"), "a\r\nx\r\nb\r\n");
-        assert_eq!(kept("a\r\n", "\n\n"), "\r\n\r\n");
-        assert_eq!(kept("a\nb\n", "a\nx\nb\n"), "a\nx\nb\n", "LF stays");
-        assert_eq!(kept("a\r\nb\n", "a\nb\n"), "a\nb\n", "mixed is left alone");
-        assert_eq!(kept("a", "a\nb"), "a\nb", "no line break to follow");
-    }
+    use super::{Path, PathBuf, block_char, path_of, uri};
 
     #[test]
     fn uris_keep_any_path() {

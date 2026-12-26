@@ -226,8 +226,6 @@ fn new_windows_and_window_ids(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| cx.global::<Instance>().windows.len()), 2);
 }
 
-}
-
 #[gpui::test]
 fn window_ids_continue_from_the_last_run(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);

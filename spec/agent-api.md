@@ -204,7 +204,8 @@ return the ids of the findings being sent and, in `refused`, why others are not.
 
 `propose_patch` shows a unified diff as a diff view without applying it. In place of a diff the
 agent can give `edits`, each a `path`, an `old` text, and the `new` one, made one after the other;
-an old text that the file does not have exactly once is refused with how often it has it
+an old text that the file does not have exactly once is refused with how often it has it, and
+line ends take the form the file's have
 (`Repo::edited` in `crates/detente-core/src/replace.rs`). The user accepts,
 rejects, or edits it; an accepted patch is applied with `git apply`, or only the files of it the
 user chose. Waiting works as in
