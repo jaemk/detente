@@ -21,7 +21,8 @@ const EVERY: Duration = Duration::from_secs(1);
 /// A file as the lines held in it are of it.
 #[derive(Clone)]
 struct Seen {
-    /// Its size and modification time.
+    /// Its size and modification time. None for one whose conflicts a view shows, where the lines are
+    /// those of the result.
     stamp: Option<(u64, SystemTime)>,
     text: Version,
 }
@@ -102,15 +103,25 @@ struct Again {
 }
 
 impl Again {
-    /// Reads `file`, `seen` before. `None` when it is as it was, or can not be read.
-    fn read(file: PathBuf, seen: Option<Seen>) -> Option<Again> {
-        let meta = std::fs::metadata(&file).ok()?;
-        let stamp = meta.modified().ok().map(|at| (meta.len(), at));
-        let same = |seen: &Seen| stamp.is_some() && seen.stamp == stamp;
-        if seen.as_ref().is_some_and(same) {
+    /// Reads `file`, `seen` before, or takes `shown`, the result of its conflicts. `None` when it is
+    /// as it was, or can not be read.
+    fn read(file: PathBuf, seen: Option<Seen>, shown: Option<String>) -> Option<Again> {
+        let (stamp, text) = match shown {
+            Some(text) => (None, text),
+            None => {
+                let meta = std::fs::metadata(&file).ok()?;
+                let stamp = meta.modified().ok().map(|at| (meta.len(), at));
+                let same = |seen: &Seen| stamp.is_some() && seen.stamp == stamp;
+                if seen.as_ref().is_some_and(same) {
+                    return None;
+                }
+                (stamp, std::fs::read_to_string(&file).ok()?)
+            }
+        };
+        let text = Version::of(text);
+        if stamp.is_none() && seen.as_ref().is_some_and(|seen| seen.text == text) {
             return None;
         }
-        let text = Version::of(std::fs::read_to_string(&file).ok()?);
         let before = seen.map(|seen| {
             let shift = seen.text.shift_to(&text);
             (seen.text, shift)
@@ -136,11 +147,15 @@ impl Workspace {
         if files.is_empty() {
             return Task::ready(());
         }
-        let seen = |file: PathBuf| (self.followed.files.get(&file).cloned(), file);
+        let seen = |file: PathBuf| {
+            let shown = crate::conflicts::text_shown(&file, cx);
+            (self.followed.files.get(&file).cloned(), shown, file)
+        };
         let files: Vec<_> = files.into_iter().map(seen).collect();
         let reading = cx.background_spawn(async move {
             let files = files.into_iter();
-            (files.filter_map(|(seen, file)| Again::read(file, seen))).collect::<Vec<_>>()
+            (files.filter_map(|(seen, shown, file)| Again::read(file, seen, shown)))
+                .collect::<Vec<_>>()
         });
         cx.spawn(async move |this, cx| {
             let read = reading.await;

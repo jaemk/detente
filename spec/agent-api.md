@@ -362,8 +362,11 @@ window (WORKSP-7), and its tab comes to the front of its pane, but not for a com
 (`by`), and `resolve_conflict` refuses one the user settled unless given `replace`. Its `note`, why
 the conflict is settled so, is shown under the result and read with `get_conflicts`. When the user
 settles otherwise what an agent did, or undoes it, the agent's messages have a note that says what it
-is now, once for each state it is read in (`conflicts::take_overruled`). A place of an option, a tour
-step, or a finding in a work tree file with conflicts opens the conflict tab at the conflict its first
+is now, once for each state it is read in (`conflicts::take_overruled`), also when it reads them after
+the operation ended or the tab closed (`conflicts::agent::keep_untold`). The note goes to the agent
+that settled it, by its session, or by its window when it has none (`By`). A place of an option, a tour
+step, or a finding in a work tree file with conflicts follows the lines of the result (with our side
+of the open conflicts), and opens the conflict tab at the conflict its first
 line is in, in the numbering of `get_conflicts`, unless another window has that tab; so does
 `scroll`. It reads the index again before each of these commands (CONFLI-1). Neither is listed in a window's activity list (`crates/detente-gui/tests/conflicts.rs`,
 `crates/detente-core/src/mcp.rs`). `mark_resolved` marks a file resolved there as

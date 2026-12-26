@@ -32,8 +32,9 @@ mod rows;
 mod stage;
 mod stash;
 mod watch;
+pub use agent::By;
 pub use agent::view_of;
-pub(crate) use agent::{overruled, take_overruled};
+pub(crate) use agent::{overruled, take_overruled, text_shown};
 use cell::Cell;
 pub use cell::{Gutter, identifiers};
 pub use display::{COLLAPSE_LINES, ROW_LINES, Show, display, display_numbers, display_styles};
@@ -322,7 +323,7 @@ impl ConflictView {
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        agent::register(cx.entity().downgrade(), cx);
+        agent::register(cx);
         let cursor = session.next_open(None);
         let file = cursor.map_or(0, |c| c.file);
         let operation = repo.as_ref().and_then(Repo::operation);
@@ -1357,7 +1358,7 @@ impl ConflictView {
         cx.spawn(async move |this, cx| {
             let (done, was, now) = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.stepped(op, step, done, was, now);
+                this.stepped(op, step, done, was, now, cx);
                 cx.emit(Stepped);
                 cx.notify();
             });
@@ -1373,12 +1374,13 @@ impl ConflictView {
         done: Result<(), git::Error>,
         was: Option<String>,
         reading: watch::Reading,
+        cx: &mut App,
     ) {
         self.busy = false;
         // On to another commit: what stopped it are that one's conflicts.
         let moved = self.commits.1 != reading.commits.1;
         let now = reading.operation;
-        let Some(conflicts) = self.take_in(reading) else {
+        let Some(conflicts) = self.take_in(reading, cx) else {
             return;
         };
         let was = was.as_deref().map(|oid| oid.get(..8).unwrap_or(oid));
@@ -1438,7 +1440,7 @@ impl ConflictView {
 
     /// Shows what was read in place of what is shown, and returns whether files conflict. `None`
     /// when they could not be read, which the status then says.
-    fn take_in(&mut self, reading: watch::Reading) -> Option<bool> {
+    fn take_in(&mut self, reading: watch::Reading, cx: &mut App) -> Option<bool> {
         self.operation = reading.operation;
         self.stash = reading.stash;
         self.sides = reading.sides;
@@ -1446,7 +1448,7 @@ impl ConflictView {
         match reading.session {
             Ok(session) => {
                 let conflicts = !session.files.is_empty() || !session.other.is_empty();
-                self.replace(session);
+                self.replace(session, cx);
                 Some(conflicts)
             }
             Err(error) => {
@@ -1457,7 +1459,8 @@ impl ConflictView {
     }
 
     /// Shows `session` in place of the one shown.
-    fn replace(&mut self, session: Session) {
+    fn replace(&mut self, session: Session, cx: &mut App) {
+        self.keep_untold(None, cx);
         self.session = session;
         self.columns.clear();
         self.changes.clear();
@@ -1469,7 +1472,6 @@ impl ConflictView {
         self.message = None;
         self.nothing_left = false;
         self.ended = None;
-        self.by_agent.clear();
         self.undo.clear();
         let cursor = self.session.next_open(None);
         self.file = usize::MAX;

@@ -185,7 +185,7 @@ async fn run_once(
     }
     let result = cx.update(|cx| match connection {
         Some(connection) => execute_read_on(connection, request, read, cx),
-        None => execute_read(request, read, cx),
+        None => execute_read(request, read, None, cx),
     });
     drop(turn);
     if let (
@@ -581,7 +581,7 @@ fn execute_read_on(
             .collect(),
         _ => Vec::new(),
     };
-    let result = execute_read(request, read, cx);
+    let result = execute_read(request, read, Some(link), cx);
     // A request that reached the window the user focused (e.g. reading the selection before
     // the session made a window) leaves it to the user.
     let claims = !matches!(target, Target::Focused);
@@ -695,7 +695,7 @@ fn find_window(id: u64, cx: &App) -> Option<WorkspaceWindow> {
 /// Runs `request`'s command in the window it targets.
 pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
     let read = read(&request.command)?;
-    execute_read(request, read, cx)
+    execute_read(request, read, None, cx)
 }
 
 /// What a command reads from git before it runs: [`run`] reads it off the UI thread.
@@ -884,8 +884,14 @@ fn mark_reviewed(repo: &Path) -> Result<Outcome, String> {
     Ok(Outcome::Snapshot { commit, previous })
 }
 
-/// [`execute`], with what the command reads from git read already.
-fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, String> {
+/// [`execute`], with what the command reads from git read already, for a session that reaches the
+/// app over `link`.
+fn execute_read(
+    request: Request,
+    read: Read,
+    link: Option<Link>,
+    cx: &mut App,
+) -> Result<Outcome, String> {
     let by_agent = request.session.is_some();
     // A command whose places were checked runs as checked.
     let (command, read) = match read {
@@ -1360,9 +1366,12 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 view.read(cx).check_not_users(&path, conflict)?;
             }
             let stay = busy_with(&view, cx);
-            let of = match request.target {
-                Target::Window(id) => Some(id),
-                _ => None,
+            let of = crate::conflicts::By {
+                window: match request.target {
+                    Target::Window(id) => Some(id),
+                    _ => None,
+                },
+                session: request.session.zip(link),
             };
             view.update(cx, |view, cx| {
                 view.take(&path, conflict, take, text, stay, cx)?;
@@ -1617,8 +1626,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .flat_map(|w| w.workspace.update(cx, |ws, cx| ws.take_messages(cx)))
                 .collect();
             for w in &windows {
-                let window = w.workspace.read(cx).id;
-                let overruled = crate::conflicts::take_overruled(window, cx).into_iter();
+                let overruled = crate::conflicts::take_overruled(&w.workspace, cx).into_iter();
                 messages.extend(overruled.map(|note| detente_core::command::Message {
                     note,
                     selection: None,
@@ -1642,7 +1650,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 window: windows[0].workspace.read(cx).id,
                 count: (windows.iter())
                     .map(|w| w.workspace.read(cx))
-                    .map(|ws| ws.messages.len() + crate::conflicts::overruled(ws.id, cx).len())
+                    .map(|ws| ws.messages.len() + crate::conflicts::overruled(ws, cx).len())
                     .sum(),
             })
         }

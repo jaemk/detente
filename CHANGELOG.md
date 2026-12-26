@@ -178,7 +178,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `get_visible`, `get_selection`, `get_status`).
 - What the agent settled in the conflict view says so (`agent: ours`), as does a file of the list with
   such conflicts. The agent can say why (`note` of `resolve_conflict`), which is under the result.
-- An agent that waits for messages is told when you settle a conflict otherwise than it did.
+- An agent that waits for messages is told when you settle a conflict otherwise than it did, also once the
+  merge is over.
 - Lines an agent names in a file with conflicts, in an option, a tour step, or a finding, open the
   conflict there.
 - `get_conflicts` says whether you or the agent settled a conflict, and `get_layout` whether a tab

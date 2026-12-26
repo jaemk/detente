@@ -872,7 +872,7 @@ fn an_edit_keeps_a_crlf_file_s_line_breaks(cx: &mut TestAppContext) {
     view.update(cx, |v, cx| {
         let taken = v.take(Path::new("one"), 1, None, Some("r\ns".into()), false, cx);
         assert_eq!(taken, Ok(()));
-        v.credit(Path::new("one"), 1, None, None, cx);
+        v.credit(Path::new("one"), 1, conflicts::By::default(), None, cx);
     });
     assert_eq!(result(cx), "p\r\nq\r\nkeep\r\nr\r\ns\r\n");
     // Which is still the agent's, to be changed by it.
@@ -3747,6 +3747,123 @@ fn an_agent_is_told_what_the_user_made_of_a_conflict_it_settled(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn an_agent_is_told_what_became_of_its_conflicts_once_the_view_is_past_them(
+    cx: &mut TestAppContext,
+) {
+    use detente_core::command::{Command as Cmd, OperationStep, Outcome, Target};
+
+    cx.update(detente_gui::init);
+    let messages = |cx: &mut TestAppContext| match run_in(cx, Target::Window(1), Cmd::GetMessages) {
+        Ok(Outcome::Messages { messages, .. }) => {
+            (messages.into_iter().map(|m| m.note)).collect::<Vec<String>>()
+        }
+        other => panic!("{other:?}"),
+    };
+    let ended = [
+        "The user changed conflict 1 of file, which you settled with ours: it ended as \
+                  theirs.",
+    ];
+    let dir = wand_then_conflict();
+    let d = dir.path();
+    let users = |cx: &mut TestAppContext| {
+        let view = agent_takes_ours(d, None, cx);
+        view.update(cx, |v, _| {
+            v.select_region(2);
+            v.set(State::Chosen(Choice::Theirs));
+        });
+        view
+    };
+    let _ = users(cx);
+    let step = Cmd::StepOperation {
+        repo: d.to_path_buf(),
+        step: OperationStep::Abort,
+    };
+    run_in(cx, Target::Window(1), step).unwrap();
+    assert_eq!(messages(cx), ended);
+    assert_eq!(messages(cx), [""; 0], "told once");
+
+    // The tab closed.
+    git(d, &["merge", "-q", "topic"]);
+    let view = users(cx).downgrade();
+    let handle = cx.windows()[0];
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    let ws = workspace(vcx);
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            let id = ws.tabs().find(|t| t.view.conflicts().is_some()).unwrap().id;
+            ws.close_asking(vec![id], window, cx);
+        })
+    });
+    vcx.run_until_parked();
+    vcx.simulate_prompt_answer("Discard");
+    vcx.run_until_parked();
+    assert!(view.upgrade().is_none());
+    assert_eq!(messages(cx), ended);
+}
+
+#[gpui::test]
+fn an_agent_without_a_window_is_told_in_the_one_it_opens(cx: &mut TestAppContext) {
+    use detente_core::command::{Command as Cmd, Outcome, Request, Target};
+
+    cx.update(detente_gui::init);
+    let dir = wand_then_conflict();
+    let repo = dir.path().to_path_buf();
+    // The user has the conflicts open.
+    run(cx, Cmd::GetConflicts { repo: repo.clone() }).unwrap();
+    let send = |cx: &mut TestAppContext, connection, target, command| {
+        let request = Request {
+            id: 1,
+            target,
+            session: Some("repo".into()),
+            named: false,
+            command,
+        };
+        let running = cx.update(|cx| {
+            cx.spawn(async move |cx| {
+                detente_gui::instance::run(Some(connection), request, cx).await
+            })
+        });
+        let result = cx.foreground_executor().block_test(running);
+        cx.run_until_parked();
+        result.unwrap()
+    };
+    let resolve = Cmd::ResolveConflict {
+        repo: repo.clone(),
+        path: "file".into(),
+        conflict: 1,
+        take: Some(Take::Ours),
+        text: None,
+        replace: false,
+        note: None,
+    };
+    let settled = send(cx, 1, Target::New, resolve);
+    assert_eq!(settled.window(), None, "it is in the user's window");
+    let root = Repo::discover(&repo).unwrap().root().to_path_buf();
+    let view = cx.update(|cx| conflicts::view_of(&root, cx)).unwrap();
+    view.update(cx, |v, _| {
+        v.select_region(2);
+        v.set(State::Chosen(Choice::Theirs));
+    });
+
+    // Another session of the same name is not told.
+    let mut told = |connection| {
+        let open = Cmd::Open {
+            repo: repo.clone(),
+            path: "file".into(),
+            rev: Some("HEAD".into()),
+            lines: None,
+            pane: None,
+        };
+        let window = send(cx, connection, Target::New, open).window().unwrap();
+        match send(cx, connection, Target::Window(window), Cmd::GetMessages) {
+            Outcome::Messages { messages, .. } => messages.len(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!((told(2), told(1)), (0, 1));
+}
+
+#[gpui::test]
 fn a_place_in_a_file_with_conflicts_opens_the_conflict_there(cx: &mut TestAppContext) {
     use detente_core::command::{Command as Cmd, Finding, Lines, Place, Severity};
 
@@ -3889,4 +4006,87 @@ fn a_narrow_view_gives_its_columns_some_of_the_files_room(cx: &mut TestAppContex
     let (wide, narrow) = (files(1400.), files(720.));
     assert!(narrow < wide, "{narrow:?} of {wide:?}");
     assert_eq!(files(1400.), wide);
+}
+
+#[gpui::test]
+fn a_place_stays_on_its_conflict_as_those_before_it_are_settled(cx: &mut TestAppContext) {
+    use detente_core::command::{Command as Cmd, Finding, Lines, Outcome, Place, Severity};
+
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let write = |a: &str, b: &str| {
+        let text = format!("1\n2\n3\na {a}\n5\n6\n7\nb {b}\n9\n");
+        std::fs::write(d.join("file"), text).unwrap();
+        git(d, &["add", "file"]);
+        git(d, &["commit", "-qm", a]);
+    };
+    git(d, &["init", "-q"]);
+    write("base", "base");
+    git(d, &["checkout", "-qb", "topic"]);
+    write("theirs", "theirs");
+    git(d, &["checkout", "-q", "main"]);
+    write("ours", "ours");
+    git(d, &["merge", "-q", "topic"]);
+
+    let repo = d.to_path_buf();
+    let read = run(cx, Cmd::GetConflicts { repo: repo.clone() }).unwrap();
+    let Outcome::Conflicts { files, .. } = read else {
+        panic!("{read:?}");
+    };
+    let lines: Vec<usize> = files[0].conflicts.iter().map(|c| c.line).collect();
+    assert_eq!(lines, [4, 8]);
+    let finding = Finding {
+        severity: Severity::High,
+        title: "here".into(),
+        body: String::new(),
+        place: Place {
+            repo: repo.clone(),
+            path: "file".into(),
+            rev: None,
+            lines: Some(Lines { start: 8, end: 8 }),
+            diff: false,
+            base: None,
+            pull: None,
+        },
+    };
+    let findings = vec![finding];
+    run(cx, Cmd::AddFindings { findings }).unwrap();
+    let root = Repo::discover(d).unwrap().root().to_path_buf();
+    let view = cx.update(|cx| conflicts::view_of(&root, cx)).unwrap();
+    let at = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+        let Ok(Outcome::Findings { findings, .. }) = run(cx, Cmd::ListFindings) else {
+            panic!("no findings");
+        };
+        findings[0].finding.place.lines.unwrap().start
+    };
+    assert_eq!(at(cx), 8);
+    let choose = |cx: &mut TestAppContext, region, choice| {
+        view.update(cx, |v, cx| {
+            v.select_region(region);
+            v.set(State::Chosen(choice));
+            cx.notify();
+        });
+    };
+    choose(cx, 1, Choice::OursThenTheirs);
+    assert_eq!(at(cx), 9);
+    let vcx = VisualTestContext::from_window(cx.windows()[0], cx).into_mut();
+    let ws = workspace(vcx);
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.select_finding(1, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let cursor = view.read_with(vcx, |v, _| v.cursor);
+    assert_eq!(cursor, Some(Cursor { file: 0, region: 3 }));
+
+    // Written to disk, which had both conflicts' markers, it is where it was.
+    choose(cx, 3, Choice::Ours);
+    let path = "file".into();
+    run(cx, Cmd::MarkResolved { repo, path }).unwrap();
+    assert_eq!(at(cx), 9);
+    git(d, &["commit", "-qm", "merged"]);
+    let text = std::fs::read_to_string(d.join("file")).unwrap();
+    assert_eq!(text.lines().nth(at(cx) - 1), Some("b ours"));
 }

@@ -9,7 +9,7 @@ use detente_core::git::{self, Repo};
 use detente_core::operation::Operation;
 use detente_core::resolution::{Cursor, Session};
 use detente_core::stash_out::StashApplied;
-use gpui::{AppContext, Context, Task};
+use gpui::{App, AppContext, Context, Task};
 
 use super::{ConflictView, Undo};
 
@@ -94,7 +94,7 @@ impl ConflictView {
         Some(cx.spawn(async move |this, cx| {
             let reading = reading.await;
             let _ = this.update(cx, |this, cx| {
-                this.reread(reading);
+                this.reread(reading, cx);
                 cx.notify();
             });
         }))
@@ -105,7 +105,7 @@ impl ConflictView {
     /// settled unless its versions changed; one no longer unmerged was added with git and leaves
     /// the list, unless the view staged it, and what it staged still is; new ones are added at
     /// the end. A file whose result is being edited is left for a later check.
-    fn reread(&mut self, reading: Reading) {
+    fn reread(&mut self, reading: Reading, cx: &mut App) {
         // Checked again once what started meanwhile is done.
         if self.busy {
             self.index_stamp = None;
@@ -133,7 +133,7 @@ impl ConflictView {
             let was = self.operation;
             self.operation = operation;
             self.commits = commits;
-            self.replace(session);
+            self.replace(session, cx);
             self.status = match (was, operation) {
                 (Some(op), None) => {
                     self.ended_with(op, "ended outside the view");
@@ -149,7 +149,8 @@ impl ConflictView {
         }
         let editing = self.editing.as_ref().map(|edit| edit.at.file);
         let (mut changed, mut gone) = (Vec::new(), Vec::new());
-        for (i, file) in self.session.files.iter_mut().enumerate() {
+        for i in 0..self.session.files.len() {
+            let file = &self.session.files[i];
             let fresh = session.files.iter().find(|f| f.path == file.path);
             let differs = fresh.is_none_or(|fresh| !fresh.same_versions(file));
             if differs && editing == Some(i) {
@@ -163,11 +164,15 @@ impl ConflictView {
                     let ours = (self.written.get(&i))
                         .is_some_and(|written| written.is_staged(staged.get(&file.path)));
                     if !ours && !self.staged.contains(&i) {
+                        let path = file.path.clone();
+                        self.keep_untold(Some(&path), cx);
                         gone.push(i);
                     }
                 }
                 Some(fresh) if differs => {
-                    *file = fresh.clone();
+                    let (path, fresh) = (file.path.clone(), fresh.clone());
+                    self.keep_untold(Some(&path), cx);
+                    self.session.files[i] = fresh;
                     changed.push(i);
                 }
                 _ => {}
@@ -177,10 +182,6 @@ impl ConflictView {
             self.ended = None;
         }
         self.forget_undo(|file| changed.contains(&file));
-        for i in &changed {
-            let path = &self.session.files[*i].path;
-            self.by_agent.retain(|(of, _), _| of != path);
-        }
         if !changed.is_empty() {
             self.changes.clear();
         }

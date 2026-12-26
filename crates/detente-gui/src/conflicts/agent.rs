@@ -11,28 +11,72 @@ use detente_core::git::Keep;
 use detente_core::resolution::{Choice, Cursor, Region, State};
 use gpui::{App, Context, Entity, Global, Task, WeakEntity};
 
+use crate::workspace::{Link, Workspace};
+
 use super::{Asked, ConflictView, ResultEdit, Step, settled_by};
 
 /// The conflict views made, to find a repository's.
 #[derive(Default)]
-struct ConflictViews(Vec<WeakEntity<ConflictView>>);
+struct ConflictViews {
+    views: Vec<WeakEntity<ConflictView>>,
+    /// What users made of conflicts that are in no view anymore, for the agent of each.
+    untold: Vec<(By, String)>,
+}
 
 impl Global for ConflictViews {}
 
-/// Records `view` among the conflict views, dropping those gone.
-pub(super) fn register(view: WeakEntity<ConflictView>, cx: &mut App) {
-    let views = &mut cx.default_global::<ConflictViews>().0;
+/// Records the view made in `cx` among the conflict views, dropping those gone.
+pub(super) fn register(cx: &mut Context<ConflictView>) {
+    let view = cx.entity().downgrade();
+    let views = &mut cx.default_global::<ConflictViews>().views;
     views.retain(|view| view.upgrade().is_some());
     views.push(view);
+    cx.on_release(|view, cx| view.keep_untold(None, cx))
+        .detach();
 }
 
 /// The open conflict view of the repository whose root is `root`.
 pub fn view_of(root: &Path, cx: &App) -> Option<Entity<ConflictView>> {
-    let views = &cx.try_global::<ConflictViews>()?.0;
+    let views = &cx.try_global::<ConflictViews>()?.views;
     views.iter().filter_map(WeakEntity::upgrade).find(|view| {
         let repo = view.read(cx).repo.as_ref();
         repo.is_some_and(|repo| repo.root() == root)
     })
+}
+
+/// The text whose lines the places in `file` are of while a view has its conflicts: the result, with
+/// our side of an open conflict.
+pub(crate) fn text_shown(file: &Path, cx: &App) -> Option<String> {
+    let views = &cx.try_global::<ConflictViews>()?.views;
+    let mut views = views.iter().filter_map(WeakEntity::upgrade);
+    views.find_map(|view| {
+        let view = view.read(cx);
+        let path = file.strip_prefix(view.repo.as_ref()?.root()).ok()?;
+        let shown = view.session.files.iter().find(|file| file.path == path)?;
+        let texts = shown.regions.iter().map(|region| match region.result() {
+            Some(result) => result,
+            None => region.ours().to_owned(),
+        });
+        Some(texts.collect())
+    })
+}
+
+/// The agent that settled a conflict, which is told when the user settles it otherwise.
+#[derive(Debug, Clone, Default)]
+pub struct By {
+    /// The window of its session, when it had one.
+    pub window: Option<u64>,
+    /// What its session is called and how it reaches the app: the window it opens later.
+    pub session: Option<(String, Link)>,
+}
+
+impl By {
+    /// Whether window `ws` is the agent's.
+    fn is_of(&self, ws: &Workspace) -> bool {
+        let held = ws.session.as_ref().map(|held| (&held.name, held.link));
+        let session = self.session.as_ref().map(|(name, link)| (name, *link));
+        self.window == Some(ws.id) || session.is_some() && session == held
+    }
 }
 
 /// What an agent settled a conflict with.
@@ -40,45 +84,60 @@ pub(super) struct AgentChoice {
     pub(super) state: State,
     /// Why, shown under the result.
     pub(super) note: Option<String>,
-    /// The window of its session, which is told when the user settles the conflict otherwise.
-    window: Option<u64>,
+    by: By,
     /// Whether the user settled the conflict since, also with the same.
     pub(super) users: bool,
     /// What the agent was last told the conflict is now.
     told: Option<State>,
 }
 
-/// What the user made of the conflicts an agent of window `window` settled, as far as it was not
+/// What the user made of a conflict an agent settled, as far as it was not told.
+struct Overruled {
+    /// The file and the number of the conflict in it.
+    key: (PathBuf, usize),
+    by: By,
+    now: State,
+    said: String,
+}
+
+/// What the user made of the conflicts that the agent of window `ws` settled, as far as it was not
 /// told: a sentence for each.
-pub(crate) fn overruled(window: u64, cx: &App) -> Vec<String> {
-    let views = cx.try_global::<ConflictViews>();
-    let views = views.into_iter().flat_map(|views| views.0.iter());
-    (views.filter_map(WeakEntity::upgrade))
-        .flat_map(|view| view.read(cx).overruled(window))
-        .map(|(_, _, said)| said)
+pub(crate) fn overruled(ws: &Workspace, cx: &App) -> Vec<String> {
+    let Some(ConflictViews { views, untold }) = cx.try_global() else {
+        return Vec::new();
+    };
+    let shown = (views.iter().filter_map(WeakEntity::upgrade))
+        .flat_map(|view| view.read(cx).overruled(false))
+        .map(|changed| (changed.by, changed.said));
+    (untold.iter().cloned().chain(shown))
+        .filter_map(|(by, said)| by.is_of(ws).then_some(said))
         .collect()
 }
 
 /// [`overruled`], which the agent is told with this.
-pub(crate) fn take_overruled(window: u64, cx: &mut App) -> Vec<String> {
-    let views = cx.try_global::<ConflictViews>();
-    let views: Vec<_> = (views.into_iter())
-        .flat_map(|views| views.0.iter().filter_map(WeakEntity::upgrade))
-        .collect();
-    (views.into_iter())
-        .flat_map(|view| {
-            view.update(cx, |view, _| {
-                let overruled = view.overruled(window).into_iter();
-                let told = overruled.map(|(key, now, said)| {
-                    if let Some(choice) = view.by_agent.get_mut(&key) {
-                        choice.told = Some(now);
-                    }
-                    said
-                });
-                told.collect::<Vec<_>>()
-            })
-        })
-        .collect()
+pub(crate) fn take_overruled(ws: &Entity<Workspace>, cx: &mut App) -> Vec<String> {
+    let said = overruled(ws.read(cx), cx);
+    if said.is_empty() {
+        return said;
+    }
+    let untold = std::mem::take(&mut cx.default_global::<ConflictViews>().untold);
+    let left = (untold.into_iter()).filter(|(by, _)| !by.is_of(ws.read(cx)));
+    let left = left.collect();
+    let all = cx.default_global::<ConflictViews>();
+    all.untold = left;
+    let views: Vec<_> = (all.views.iter()).filter_map(WeakEntity::upgrade).collect();
+    for view in views {
+        let mut told = view.read(cx).overruled(false);
+        told.retain(|changed| changed.by.is_of(ws.read(cx)));
+        view.update(cx, |view, _| {
+            for changed in told {
+                if let Some(choice) = view.by_agent.get_mut(&changed.key) {
+                    choice.told = Some(changed.now);
+                }
+            }
+        });
+    }
+    said
 }
 
 /// What an agent that settled a conflict with `state` did, as the result's label says it and as
@@ -250,10 +309,28 @@ impl ConflictView {
         listed.then_some(State::Open)
     }
 
-    /// The conflicts [`overruled`] tells of: where each is, what it is now, and what to say.
-    fn overruled(&self, window: u64) -> Vec<((PathBuf, usize), State, String)> {
-        let of_window = (self.by_agent.iter()).filter(|(_, choice)| choice.window == Some(window));
-        let mut changed: Vec<_> = of_window
+    /// Drops what agents settled in `path`, or everywhere, as its conflicts are gone from the view,
+    /// and keeps what the user made of it for each agent not told yet.
+    pub(super) fn keep_untold(&mut self, path: Option<&Path>, cx: &mut App) {
+        if self.by_agent.is_empty() {
+            return;
+        }
+        let of = |key: &(PathBuf, usize)| path.is_none_or(|path| key.0 == path);
+        let mut changed = self.overruled(true);
+        changed.retain(|changed| of(&changed.key));
+        self.by_agent.retain(|key, _| !of(key));
+        if !changed.is_empty() {
+            let changed = changed
+                .into_iter()
+                .map(|changed| (changed.by, changed.said));
+            cx.default_global::<ConflictViews>().untold.extend(changed);
+        }
+    }
+
+    /// What the user made of what agents settled, as far as they were not told, `ended` saying that
+    /// it is not to change anymore.
+    fn overruled(&self, ended: bool) -> Vec<Overruled> {
+        let mut changed: Vec<_> = (self.by_agent.iter())
             .filter_map(|(key, choice)| {
                 let (path, number) = key;
                 let now = self.state_of(path, *number)?;
@@ -261,26 +338,30 @@ impl ConflictView {
                     return None;
                 }
                 let said = format!(
-                    "The user changed conflict {number} of {}, which you settled with {}: it is \
-                     now {}.",
+                    "The user changed conflict {number} of {}, which you settled with {}: it {} {}.",
                     path.display(),
                     in_words(&choice.state, "your text"),
+                    if ended { "ended as" } else { "is now" },
                     in_words(&now, "text they wrote"),
                 );
-                Some((key.clone(), now, said))
+                Some(Overruled {
+                    key: key.clone(),
+                    by: choice.by.clone(),
+                    now,
+                    said,
+                })
             })
             .collect();
-        changed.sort_by(|a, b| a.0.cmp(&b.0));
+        changed.sort_by(|a, b| a.key.cmp(&b.key));
         changed
     }
 
-    /// Notes that an agent of window `window` settled conflict `number` of `path` as it is now,
-    /// and `note`, why.
+    /// Notes that agent `by` settled conflict `number` of `path` as it is now, and `note`, why.
     pub fn credit(
         &mut self,
         path: &Path,
         number: usize,
-        window: Option<u64>,
+        by: By,
         note: Option<String>,
         cx: &mut Context<Self>,
     ) {
@@ -293,7 +374,7 @@ impl ConflictView {
                 let choice = AgentChoice {
                     state,
                     note,
-                    window,
+                    by,
                     users: false,
                     told: None,
                 };
