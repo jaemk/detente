@@ -287,6 +287,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   answered them, and clicks went through to what was under them.
 - Compare With gives each commit's date and author.
 - `detente help` lists the commands in the order they are used, a line each, and ends with examples.
+- `detente --help` says that a repository opens on the tabs it had, and `detente help review` that it
+  lists the pull requests opened lately too. The help ends with a link to the docs.
 - `detente review` and `detente issues` print the author's login alone, and commas between what they say
   of each.
 - Compare With, History, and the lists of branches and stashes open at once, saying they are read, and
