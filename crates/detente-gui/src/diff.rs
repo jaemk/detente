@@ -5217,7 +5217,7 @@ impl DiffView {
         let unviewed_only = self.pr.unviewed_only;
         let stages = self.stages();
         let stage_all = stages.then(|| {
-            let boxed = self.stage_box("stage-all", self.listed(cx), cx);
+            let boxed = self.stage_box("stage-all", self.staged_together(self.listed(cx)), cx);
             boxed.debug_selector(|| "stage-all".into())
         });
         let progress = v_flex()

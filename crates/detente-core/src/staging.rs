@@ -246,9 +246,10 @@ impl Repo {
 
     /// Stages the changed files at `paths` or in the directories there, or with `stage` false
     /// takes them out of the index. A path with nothing changed is refused, before any is
-    /// staged.
+    /// staged. A submodule at an older commit than the one recorded is only staged by its own path.
     pub fn stage_paths(&self, paths: &[PathBuf], stage: bool) -> Result<(), String> {
-        let changed = self.staged().map_err(|e| e.to_string())?;
+        let (changed, submodules) = self.staged_and_submodules().map_err(|e| e.to_string())?;
+        let left_out = |path: &PathBuf| stage && submodules.get(path) == Some(&true);
         let mut files = BTreeSet::new();
         for path in paths {
             let before = files.len();
@@ -258,6 +259,9 @@ impl Repo {
                 if *staged == Staged::Conflict {
                     let file = file.display();
                     return Err(format!("{file} has a conflict to resolve first"));
+                }
+                if file != path && left_out(file) {
+                    continue;
                 }
                 files.insert(file.clone());
             }
@@ -322,19 +326,63 @@ impl Repo {
     /// How much of each changed file is staged. A renamed file git finds only by comparing is
     /// here as two, its old path and its new one ([`staged_of`]).
     pub fn staged(&self) -> Result<BTreeMap<PathBuf, Staged>, Error> {
-        let status = ["status", "--porcelain=v1", "--no-renames", "-z"];
+        let entries = self.index_entries()?.into_iter();
+        Ok(entries.map(|entry| (entry.path, entry.staged)).collect())
+    }
+
+    /// [`Self::staged`], and the submodules at another commit than `HEAD` has for them, with
+    /// whether staging one takes its commit back: the index has a later one, as after a pull.
+    pub fn staged_and_submodules(&self) -> Result<StagedAndSubmodules, Error> {
+        let entries = self.index_entries()?;
+        let submodules = (entries.iter())
+            .filter_map(|entry| {
+                let moved = entry.submodule.as_ref()?;
+                let back = moved.differs && self.goes_back(&entry.path, &moved.recorded);
+                Some((entry.path.clone(), back))
+            })
+            .collect();
+        let staged = entries.into_iter().map(|e| (e.path, e.staged)).collect();
+        Ok((staged, submodules))
+    }
+
+    fn index_entries(&self) -> Result<Vec<IndexEntry>, Error> {
+        let status = ["status", "--porcelain=v2", "--no-renames", "-z"];
         let out = self.git(&[&status[..], &["--untracked-files=all"]].concat())?;
-        let entries = out.split(|b| *b == 0).filter_map(|entry| {
-            let path = String::from_utf8_lossy(entry.get(3..)?).into_owned();
-            let staged = match (entry[0], entry[1]) {
-                (b'U', _) | (_, b'U') | (b'A', b'A') | (b'D', b'D') => Staged::Conflict,
-                (b' ' | b'?', _) => Staged::No,
-                (_, b' ') => Staged::All,
-                _ => Staged::Part,
-            };
-            Some((PathBuf::from(path), staged))
-        });
-        Ok(entries.collect())
+        let out = String::from_utf8_lossy(&out);
+        Ok(out.split_terminator('\0').filter_map(index_entry).collect())
+    }
+
+    /// Whether submodule `path` is at a commit before `recorded`, or does not have that yet.
+    fn goes_back(&self, path: &Path, recorded: &str) -> bool {
+        let at = self.root().join(path);
+        let at = at.to_string_lossy();
+        let before = ["merge-base", "--is-ancestor", "HEAD", recorded];
+        self.git(&[&["-C", &at], &before[..]].concat()).is_ok()
+            || (self.git(&["-C", &at, "cat-file", "-e", recorded])).is_err()
+    }
+
+    /// Checks out in submodule `path` the commit `HEAD` has for it, fetched from where the
+    /// submodule is when it is not here. git refuses when changes in the submodule are in the
+    /// way.
+    pub fn update_submodule(&self, path: &Path) -> Result<String, String> {
+        let shown = path.display().to_string();
+        let failed = |e: Error| format!("could not update {shown}: {}", e.message.trim());
+        let root = self.root().join(path).to_string_lossy().into_owned();
+        let at = || {
+            let at = self.git(&["-C", &root, "rev-parse", "HEAD"])?;
+            Ok(String::from_utf8_lossy(at.get(..7).unwrap_or(&at)).into_owned())
+        };
+        let was = at().map_err(failed)?;
+        let file = ChangedPath {
+            path: path.to_path_buf(),
+            old: None,
+        };
+        // It is the commit of the index that is checked out.
+        self.unstage(&[file]).map_err(failed)?;
+        let update = ["submodule", "update", "--quiet", "--init", "--", &shown];
+        self.git_transfer(&update).map_err(failed)?;
+        let now = at().map_err(failed)?;
+        Ok(format!("updated {shown} to {now}, it was at {was}"))
     }
 
     /// Stages all that changed in `files`.
@@ -797,6 +845,65 @@ pub fn staged_of(staged: &BTreeMap<PathBuf, Staged>, file: &ChangedPath) -> Stag
     })
 }
 
+/// What [`Repo::staged_and_submodules`] reads.
+pub type StagedAndSubmodules = (BTreeMap<PathBuf, Staged>, BTreeMap<PathBuf, bool>);
+
+/// A line of `git status --porcelain=v2`.
+struct IndexEntry {
+    path: PathBuf,
+    staged: Staged,
+    /// For a submodule at another commit than `HEAD` has for it.
+    submodule: Option<MovedSubmodule>,
+}
+
+struct MovedSubmodule {
+    /// The commit the index has.
+    recorded: String,
+    /// Whether another one is checked out.
+    differs: bool,
+}
+
+fn index_entry(line: &str) -> Option<IndexEntry> {
+    // The path is the last, and can have spaces.
+    let (kind, rest) = line.split_once(' ')?;
+    let fields = match kind {
+        "1" => 7,
+        "u" => 9,
+        _ => 0,
+    };
+    let mut parts = rest.splitn(fields + 1, ' ');
+    let of: Vec<&str> = parts.by_ref().take(fields).collect();
+    let path = PathBuf::from(parts.next()?);
+    let staged = match (kind, of.first().map(|xy| xy.as_bytes())) {
+        ("1", Some([b'.', _])) | ("?", _) => Staged::No,
+        ("1", Some([_, b'.'])) => Staged::All,
+        ("1", _) => Staged::Part,
+        ("u", _) => Staged::Conflict,
+        _ => return None,
+    };
+    // `XY SUB MODE_HEAD MODE_INDEX MODE_WORK_TREE HEAD INDEX`
+    let submodule = match of[..] {
+        [_, sub, SUBMODULE, _, _, head, index] if sub.starts_with('S') => {
+            let differs = sub.as_bytes().get(1) == Some(&b'C');
+            // `HEAD` has no commit for a new one.
+            let new = head.bytes().all(|b| b == b'0');
+            (!new && (differs || head != index)).then(|| MovedSubmodule {
+                recorded: index.to_owned(),
+                differs,
+            })
+        }
+        _ => None,
+    };
+    Some(IndexEntry {
+        path,
+        staged,
+        submodule,
+    })
+}
+
+/// The mode git has for a submodule.
+const SUBMODULE: &str = "160000";
+
 /// `paths` as git reads a list of them.
 pub(crate) fn ended_by_nul<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<u8> {
     let mut list = Vec::new();
@@ -1197,6 +1304,78 @@ mod tests {
         std::fs::remove_file(d.join("e")).unwrap();
         repo.discard_lines(&at("e/f"), &lines(&[1], &[])).unwrap();
         assert_eq!(read("e/f").unwrap(), "a\n");
+    }
+
+    #[test]
+    fn a_submodule_left_behind_is_updated_and_not_staged_with_the_rest() {
+        let (dir, repo) = repo(&[("a", "1\n")]);
+        let d = dir.path();
+        // Two, one with a space in its name.
+        let sub = |name: &str| d.join(name);
+        for name in ["sub", "a sub"] {
+            std::fs::create_dir(sub(name)).unwrap();
+            git(&sub(name), &["init", "-q", "-b", "main"]);
+            git(&sub(name), &["config", "user.name", "t"]);
+            git(&sub(name), &["config", "user.email", "t@example.com"]);
+            let url = format!("submodule.{name}.url");
+            let path = format!("submodule.{name}.path");
+            for (key, value) in [(&url, "./gone"), (&path, name)] {
+                git(d, &["config", "-f", ".gitmodules", key, value]);
+            }
+        }
+        let commit = |name: &str, text: &str| {
+            std::fs::write(sub(name).join("s"), text).unwrap();
+            git(&sub(name), &["add", "."]);
+            git(&sub(name), &["commit", "-qm", text]);
+            git(&sub(name), &["rev-parse", "HEAD"]).trim().to_owned()
+        };
+        let (old, _) = (commit("sub", "one"), commit("a sub", "one"));
+        git(d, &["-c", "advice.addEmbeddedRepo=false", "add", "."]);
+        git(d, &["commit", "-qm", "one"]);
+        let new = commit("sub", "two");
+        git(d, &["commit", "-qam", "two"]);
+        assert_eq!(repo.staged_and_submodules().unwrap(), Default::default());
+
+        // As after a pull, and one with a commit of its own.
+        git(&sub("sub"), &["checkout", "-q", &old]);
+        commit("a sub", "mine");
+        std::fs::write(d.join("a"), "2\n").unwrap();
+        let (sub_at, own) = (PathBuf::from("sub"), PathBuf::from("a sub"));
+        let read = || repo.staged_and_submodules().unwrap();
+        let moved = [(own.clone(), false), (sub_at.clone(), true)];
+        assert_eq!(read().1, BTreeMap::from(moved));
+        repo.stage_paths(&[PathBuf::new()], true).unwrap();
+        let staged = read().0;
+        assert_eq!(staged[&sub_at], Staged::No);
+        assert_eq!(
+            (staged[&own], staged[Path::new("a")]),
+            (Staged::All, Staged::All)
+        );
+
+        // Asked for by name it is staged, and updating takes it out again.
+        repo.stage_paths(std::slice::from_ref(&sub_at), true)
+            .unwrap();
+        assert_eq!(read().0[&sub_at], Staged::All);
+        assert!(!read().1[&sub_at]);
+        let said = format!("updated sub to {}, it was at {}", &new[..7], &old[..7]);
+        assert_eq!(repo.update_submodule(&sub_at), Ok(said));
+        assert!(!read().0.contains_key(&sub_at));
+
+        // A change in it that is in the way stays.
+        git(&sub("sub"), &["checkout", "-q", &old]);
+        std::fs::write(sub("sub").join("s"), "mine").unwrap();
+        assert!(repo.update_submodule(&sub_at).is_err());
+        assert_eq!(std::fs::read(sub("sub").join("s")).unwrap(), b"mine");
+
+        // One that is new has no commit to go back to.
+        std::fs::create_dir(sub("new")).unwrap();
+        git(&sub("new"), &["init", "-q"]);
+        git(&sub("new"), &["config", "user.name", "t"]);
+        git(&sub("new"), &["config", "user.email", "t@example.com"]);
+        commit("new", "one");
+        git(d, &["-c", "advice.addEmbeddedRepo=false", "add", "new"]);
+        assert_eq!(read().0[Path::new("new")], Staged::All);
+        assert!(!read().1.contains_key(Path::new("new")));
     }
 
     #[test]
