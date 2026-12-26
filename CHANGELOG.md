@@ -158,6 +158,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   request are cancelled, not failed, when none of them failed.
 - A pull request's checks are counted beside their heading, e.g. `12 passed, 11 skipped`. Those skipped come
   last, and more than 2 of them are left out until Show N skipped is clicked.
+- Checks of the same name show their workflow and what started it, `CI / build (push)`, also to agents, and a
+  check's or a job's name that is cut off shows whole on hover.
 - The texts of a status bar are as large as its buttons.
 - Force-pushes one after the other are one entry of a pull request's timeline, which opens what they changed
   together, and what happened names people by their login alone.

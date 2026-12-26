@@ -6620,6 +6620,20 @@ mod tests {
                 ("test", "stale"),
             ]
         );
+        // Those that share a name are told apart by their workflow and event.
+        let shown: Vec<&str> = checks.iter().map(Check::shown).collect();
+        assert_eq!(
+            shown,
+            [
+                "lint",
+                "ci / test (pull_request)",
+                "ci / test (pull_request)",
+                "ci / test (push)",
+                "docs / test (pull_request)",
+                "test",
+                "test",
+            ]
+        );
     }
 
     #[test]

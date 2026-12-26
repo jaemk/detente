@@ -915,8 +915,8 @@ impl<'a> Server<'a> {
         };
         let mut client = (self.github)(&github::pull_host(&dir, &pull)?)?;
         let pull = github::read_pull(&dir, &pull, &mut client)?.pull;
-        // Two workflows may name a job the same: the failed one is the one asked about.
-        let named = || pull.checks.iter().filter(|c| c.name == name);
+        // By a name several have, the failed one is the one asked about.
+        let named = || (pull.checks.iter()).filter(|c| c.shown() == name || c.name == name);
         let check = (named().find(|c| c.state == "failure"))
             .or_else(|| named().next())
             .ok_or_else(|| format!("{name}: no such check on pull request #{}", pull.number))?;
@@ -925,7 +925,7 @@ impl<'a> Server<'a> {
         })?;
         let log = JobLog::new(&client.check_log(&pull.repository, job)?);
         Ok(json!({
-            "name": check.name,
+            "name": check.shown(),
             "state": check.state,
             "url": check.url,
             "total_lines": log.text.lines().count(),
@@ -2081,7 +2081,7 @@ pub fn tools() -> Value {
     let get_checks = json!({
         "name": "get_checks",
         "title": "Read a pull request's checks",
-        "description": "Read the checks and commit statuses of a pull request's head commit: the combined state (success, failure, pending, ...) and each check's name, state, and URL of its details; none when the token may not read them (`checks_unread`). Also whether an open one can be merged (`merge_state`): clean, unstable (checks that are not required fail or have not finished), behind (it needs the base branch's commits first), blocked (a required review or check is missing: `missing` says which, when known), conflicts, or unknown while GitHub works it out; ask again for that. Opens nothing.",
+        "description": "Read the checks and commit statuses of a pull request's head commit: the combined state (success, failure, pending, ...) and each check's name, state, and URL of its details, and for those that share a name a `label` with their workflow and event, `CI / build (push)`; none when the token may not read them (`checks_unread`). Also whether an open one can be merged (`merge_state`): clean, unstable (checks that are not required fail or have not finished), behind (it needs the base branch's commits first), blocked (a required review or check is missing: `missing` says which, when known), conflicts, or unknown while GitHub works it out; ask again for that. Opens nothing.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2099,7 +2099,7 @@ pub fn tools() -> Value {
             "type": "object",
             "properties": {
                 "pull": { "type": ["integer", "string"], "description": "Number (of the repository's GitHub remote, upstream first), OWNER/NAME#N, or URL." },
-                "check": { "type": "string", "description": "The check's name, as get_checks gives it." },
+                "check": { "type": "string", "description": "The check's name or label, as get_checks gives it. By a name several have, one that failed." },
                 "lines": { "type": "integer", "minimum": 1, "description": "The most lines of the log to return; 200 when omitted." },
                 "repo": in_repo,
             },
@@ -4003,10 +4003,13 @@ mod tests {
         let run = json!({"__typename": "CheckRun", "name": "test", "conclusion": "FAILURE",
             "status": "COMPLETED", "detailsUrl": "d", "databaseId": 41,
             "checkSuite": {"workflowRun": {"workflow": {"name": "ci"}}}});
+        let mut pushed = run.clone();
+        pushed["databaseId"] = 42.into();
+        pushed["checkSuite"]["workflowRun"]["event"] = "push".into();
         let status = json!({"__typename": "StatusContext", "context": "other",
             "state": "FAILURE", "targetUrl": "t"});
         node["commits"] = json!({"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE",
-            "contexts": {"nodes": [run, status]}}}}]});
+            "contexts": {"nodes": [run, status, pushed]}}}}]});
         let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let asks = asked.clone();
         let sent = RefCell::new(Vec::new());
@@ -4047,6 +4050,15 @@ mod tests {
             assert_eq!(refused["isError"], true, "{refused}");
         }
         assert_eq!(asked.lock().unwrap().len(), 1, "no log to ask for");
+
+        // Another of its name is asked for by its label.
+        let checks = call(&mut server, 4, "get_checks", json!({"pull": "o/n#2"}));
+        let label = &checks["structuredContent"]["checks"][2]["label"];
+        assert_eq!(label, "ci / test (push)");
+        let args = json!({"pull": "o/n#2", "check": label});
+        let read = call(&mut server, 5, "get_check_log", args);
+        assert_eq!(read["structuredContent"]["name"], *label);
+        assert_eq!(asked.lock().unwrap()[1], "/repos/o/n/actions/jobs/42/logs");
         assert!(sent.borrow().is_empty(), "nothing is opened");
     }
 

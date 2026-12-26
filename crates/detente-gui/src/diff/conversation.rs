@@ -1289,7 +1289,7 @@ impl DiffView {
                             root: self.repo().root().to_path_buf(),
                             repository: pull.repository.clone(),
                             job,
-                            name: check.name.clone(),
+                            name: check.shown().to_owned(),
                             step: None,
                             failed: false,
                         };
@@ -1327,13 +1327,7 @@ impl DiffView {
                                 .small()
                                 .text_color(color),
                         )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(check.name.clone()),
-                        )
+                        .child(crate::chrome::one_line(check.shown(), cx))
                         .children(pull.requires_check(&check.name).then(|| {
                             div()
                                 .debug_selector(move || format!("check-required-{i}"))
@@ -1708,6 +1702,7 @@ mod tests {
         let checks = |states: &[&str]| -> Vec<Check> {
             let check = |state: &&str| Check {
                 name: "test".into(),
+                label: None,
                 state: (*state).to_owned(),
                 url: None,
                 job: None,

@@ -252,6 +252,7 @@ mod tests {
         };
         let check = |name: &str, state: &str| Check {
             name: name.into(),
+            label: None,
             state: state.into(),
             url: None,
             job: None,

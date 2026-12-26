@@ -256,6 +256,16 @@ pub fn file_name(name: &str, cx: &App) -> gpui::Div {
     whole_on_hover(name.to_owned(), line, cx)
 }
 
+/// `text` on one line, taking the room there is. Cut short, it shows whole on hover.
+pub(crate) fn one_line(text: &str, cx: &App) -> gpui::Div {
+    let shown = SharedString::from(text.to_owned());
+    whole_on_hover(
+        text.to_owned(),
+        move |_| div().truncate().child(shown.clone()),
+        cx,
+    )
+}
+
 /// What `line` makes, on one line taking the room there is. When it needs more, `whole` shows on
 /// hover.
 pub(crate) fn whole_on_hover(

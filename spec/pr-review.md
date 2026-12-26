@@ -348,9 +348,10 @@ tooltip; an approval or request for changes stands when its reviewer only commen
 `diff::checkout_branch`), and icon buttons with tooltips:
 Threads (unresolved / all), Conversation (its event count), refresh, and GitHub, then Actions
 (REVIEW-1) and Review. A check with a page opens it in the browser when clicked (its run and
-logs). A failed check of GitHub Actions also has Show Log, which opens its log as text in a tab at
-its first error (`Client::check_log`; `ShowCheckLog`). A log reads as GitHub's page shows it, without
-the marks Actions gives a line (`detente_core::job_log`): a group's title, an error (Actions' or a
+logs). One that shares its name with another shows its workflow and event, `CI / build (push)`, which
+is also its `label` in `get_checks` and names it in `get_check_log` (`Check::shown`). A failed check of
+GitHub Actions also has Show Log, which opens its log as text in a tab at its first error
+(`Client::check_log`; `ShowCheckLog`). A log reads as GitHub's page shows it, without the marks Actions gives a line (`detente_core::job_log`): a group's title, an error (Actions' or a
 tool's, `results::tone`), and a warning fill their line instead, and NextProblem, Problems, the status bar, and the marks
 beside the scrollbar take the errors and warnings for a file's (`crates/detente-gui/src/code/job_log.rs`).
 The first error is the first line that is one in the step Actions says failed. Agents read it with

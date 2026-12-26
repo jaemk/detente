@@ -668,7 +668,7 @@ impl RunTab {
                     .small()
                     .text_color(state_color(&job.state, cx)),
             )
-            .child(div().flex_1().min_w_0().truncate().child(job.name.clone()))
+            .child(crate::chrome::one_line(&job.name, cx))
             .children(job_took(job).map(|took| div().text_xs().text_color(muted).child(took)))
             .child(
                 div()
