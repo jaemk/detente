@@ -881,7 +881,7 @@ impl Workspace {
             .pull_view(cx)
             .map_or(0, |diff| self.reviewable(&diff, cx).len());
         let order = self.listed();
-        let open = order.iter().filter(|f| f.status == Triage::Open).count();
+        let open = (order.iter()).any(|f| f.status == Triage::Open && !f.sent);
         let chosen = self.chosen(cx).len();
         let dismissed = order.iter().any(|f| f.status == Triage::Dismissed);
         // What can be done with those chosen, open, and dismissed, under the list.
@@ -907,7 +907,7 @@ impl Workspace {
                 .debug_selector(|| "review-findings".into())
                 .on_click(cx.listener(|this, _, window, cx| this.send_findings(window, cx)))
         });
-        let tour = (open > 0 && !touring).then(|| {
+        let tour = (open && !touring).then(|| {
             Button::new("tour-findings")
                 .outline()
                 .small()

@@ -90,7 +90,8 @@ Waits for the user to answer question `ID`, finish tour `ID`, or accept or rejec
 `ID` in window `W`, checking every 200 ms, then prints the result as JSON (what `get_answer`,
 `get_tour`, or `get_proposal` gives). For an agent to run in the background after `ask`, `tour`,
 or `propose_patch` (AGENT-4). When the window was closed, or the app quit while it waited, it prints
-the result as `cancelled`, with the `reason`. Exits 0 when it is settled, 1 when `--timeout` passes first (the
+the result as `cancelled`, with the `reason`. A patch that was accepted and could not be applied
+ends it as `failed`. Exits 0 when it is settled, 1 when `--timeout` passes first (the
 pending result is printed), 2 when the app refuses or no app answers. A question, tour, or patch
 needs its `ID` and window.
 
@@ -100,7 +101,7 @@ it) and prints `N messages waiting; read them with get_messages`. It counts them
 A closed window has no result: it exits 2, saying so
 (`crates/detente/tests/wait.rs`).
 
-## CLI-9 `detente config [show | edit | path | check | socket]`
+## CLI-9 `detente config [show | edit | path | check | socket | keys]`
 
 Works on the settings file (WORKSP-12): `DETENTE_CONFIG`, else
 `$XDG_CONFIG_HOME/detente/config.toml`, else `~/.config/detente/config.toml`. `show` (the

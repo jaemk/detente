@@ -125,6 +125,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A pull request can be checked out in a folder of its own beside the repository (Actions > In a new
   folder, a `git worktree`), which opens in a window. Switch Branch goes to the folder of a branch that has
   one, and deleting such a branch removes the folder, once asked.
+- An agent can propose a patch as edits, a text of a file and what it becomes, in place of a diff.
+- Findings an agent adds to a window that is not in front are notified about, as its questions are.
 
 ### Changed
 
@@ -502,6 +504,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An agent connected before an upgrade can still start the app and wait for you afterwards: it looked for
   `detente (deleted)`. When the app and a command or an agent's server do not understand each other, the
   error says which of them is older and what to restart.
+- A tour of the open findings leaves out those you asked the agent to fix, and `/detente fix` fixes them.
+  It found none, as sending them unticks them.
+- An agent waiting for you to decide on a patch is told when it could not be applied, and why. It went on
+  waiting while only the window showed the error.
 
 ## [0.16.0] - 2026-12-24
 

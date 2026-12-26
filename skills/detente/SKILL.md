@@ -20,11 +20,13 @@ of the task in progress (else start one), then report briefly:
   `await_tour`, or `await_patch` and `"timeout_seconds": 0`, which returns at once (still
   `pending` when the user has not decided), and `list_findings`. Act on what they answered,
   sent, ticked, or noted.
-- `fix`: fix the findings the user ticked (`accepted` in `list_findings` and not yet in the review),
-  taking their `comment` notes into account, and leave the rest alone.
-- `review [BASE | #PULL]`: review the changes (the work tree against BASE, default `main`, or the
-  pull request with `open_pr`), add what you find with `add_findings`, and tell the user to tick
-  the ones to act on.
+- `fix`: fix the findings the user ticked (`accepted` in `list_findings` and not yet in the review)
+  or sent to you with "Ask the agent to fix" (`sent`) and you have not fixed yet, taking their
+  `comment` notes into account, and leave the rest alone.
+- `review [BASE | #PULL]`: review what changed since the branch left BASE (default `main`), shown
+  with `open_diff` and what `git merge-base BASE HEAD` prints as its `base`, or the pull request
+  with `open_pr`. Add what you find with `add_findings`, and tell the user to tick the ones to act
+  on.
 - `show PATH[:LINES]`: open it in the window.
 - `end`: end the session.
 
@@ -37,7 +39,7 @@ detente agent --session S await_answer '{"question": 1, "timeout_seconds": 0}'
 
 - Check it is installed with `detente --version`. If it is not, tell the user and stop; it
   installs with `curl -fsSL https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh |
-  sh`, `cargo install detente`, or `brew`: see
+  sh`, `cargo install --locked detente`, or `brew`: see
   https://jaemk.github.io/detente/guide/install.html. Do not install it without asking.
 - Pass `--session NAME` on every call, with one name for the whole task (e.g.
   `--session review-auth`). Calls with the same name share one window. Without it the name is
@@ -90,18 +92,18 @@ detente agent --session S open '{"path": "src/auth.rs", "start_line": 40, "end_l
 
 Keep the `view` id: later calls name it.
 
-- `open_diff`: `{"base": "main"}` shows the work tree against main, `{"rev": "HEAD"}` the last
-  commit, `{"base": "reviewed"}` what changed since `mark_reviewed`. Add `path` to limit it.
+- `open_diff`: `{"base": "main"}` shows the work tree against `main` as it is now, `{"rev":
+  "HEAD"}` the last commit, `{"base": "reviewed"}` what changed since `mark_reviewed`. Add `path`
+  to limit it.
 - `open_pr`: `{"pull": 123}` shows a GitHub pull request and the files it changes.
 - `open_link`: `{"url": "https://github.com/OWNER/NAME/actions/runs/ID"}` shows a GitHub Actions run,
-  an issue, or a commit. When a release or a deployment waits for approval, open its run: the user
-  approves it there. Do not approve it yourself.
+  an issue, a commit, a comparison, or a file. When a release or a deployment waits for approval,
+  open its run: the user approves it there. Do not approve it yourself.
 - `highlight`: `{"view": 1, "start_line": 44, "end_line": 46, "style": "warning"}`. Styles:
   focus, info, warning, error, added, removed.
 - `annotate`: `{"view": 1, "start_line": 44, "note": "This retries forever."}` (Markdown).
 - `clear`: `{"owner": "agent"}` removes your highlights and leaves the user's.
 - `layout`, `focus`, `scroll`, `close`, `raise` arrange the window.
-
 - `get_status` reads the branch and what is changed and staged.
 - `stage`: `{"paths": ["src/auth.rs"], "start_line": 40, "end_line": 52}` stages only the changes
   at those lines. Without lines it stages whole files and directories.
@@ -184,19 +186,25 @@ The pending result repeats this in its `next` field.
   10}]}` walks the user through places; with `"diff": true` a step shows the file's changes. The
   result has the user's reaction to each step. The user can end a tour early: `step` is the one
   shown when it ended, and a step without a reaction may not have been seen.
-- `propose_patch`: a unified diff against the work tree, as `git diff` prints it. The user
-  accepts (detente applies it), edits, or rejects it. Do not apply it yourself as well. `files`
-  in the result means they applied only those, and `note` says why they rejected it. They
-  can take an accepted one back; a `get_messages` note then says its changes are gone.
+- `propose_patch`: `{"title": "Handle the empty list", "edits": [{"path": "src/list.rs", "old":
+  "items[0]", "new": "items.first()"}]}` shows changes to files, those of one file made in turn.
+  The file must have `old` exactly once: give more of what is around it otherwise. To make,
+  delete, or rename a file, pass a unified diff against the work tree in `patch` instead, as
+  `git diff` prints it. The user accepts (detente applies it), edits, or rejects it. Do not apply
+  it yourself as well. `files` in the result means they applied only those, and `note` says why
+  they rejected it. `"status": "failed"` means they accepted it and it could not be applied, as
+  `error` says: withdraw it with `cancel_patch` and propose one that fits the files as they are
+  now. They can take an accepted one back; a `get_messages` note then says its changes are gone.
 
 ## Findings and pull request reviews
 
 - `add_findings`: `{"findings": [{"severity": "high", "title": "...", "body": "...", "path":
-  "src/auth.rs", "start_line": 44}]}`. Severities: high, medium, low.
+  "src/auth.rs", "start_line": 44}]}`. Severities: high, medium (when left out), low. It answers
+  with their ids.
 - `list_findings` reads the user's triage: `accepted` is a finding the user ticked to act on,
   `dismissed` one they marked not an issue, and `comment` their note to you about it.
-  `tour_findings` walks the user through the open ones. `sent` marks those the user asked you to
-  fix.
+  `sent` marks those the user asked you to fix. `tour_findings` walks the user through the other
+  open ones.
 - `update_finding`: `{"finding": 1, "severity": "low"}` changes a finding; the user's triage stays.
 - `remove_findings`: `{"ids": [1, 2]}` takes fixed or withdrawn findings off the list.
 - The panel's "Ask the agent to fix N" sends a `get_messages` note starting "Fix these

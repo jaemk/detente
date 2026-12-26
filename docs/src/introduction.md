@@ -20,7 +20,7 @@ It is early development. The pages here describe what is built; `spec/` in the r
 1. Add the MCP server to the agent: `claude mcp add detente -- detente mcp` for Claude Code, others in [Working with an agent](agents.md).
 2. Ask the agent to review a branch or a pull request. It opens the diff in its window and lists findings, or tours the change step by step.
 3. Tick the findings you agree with, note the ones you don't, and answer its questions in the side panel. Select lines and send them to it with `secondary-alt-m`.
-4. Ask it to fix the ticked findings (`/detente fix` with the skill), or add them to the pull request's pending review and submit it.
+4. Have it fix the ticked findings with "Ask the agent to fix N" under them (or `/detente fix` with the skill), or add them to the pull request's pending review and submit it.
 
 ## One app, many windows
 

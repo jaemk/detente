@@ -49,7 +49,8 @@ Examples:
 )]
 struct Cli {
     /// A directory or file in the repository to open: a file is shown when there are no
-    /// conflicts. Or a link: `detente://...`, or GitHub's to a pull request, file, or repository.
+    /// conflicts. Or a link: `detente://...`, or GitHub's to a pull request, issue, Actions run,
+    /// commit, comparison, file, or repository.
     path: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
@@ -192,11 +193,12 @@ enum Command {
     },
     /// Print the link to give someone for a page on GitHub: GitHub's, the site's, or the app's.
     ///
-    /// The setting `[agent] links` says which. `github` (the default) prints it as it is, `web` its page on the site `[web] url` names,
-    /// and `desktop` a `detente://` link, which opens it in the app. A page the site or the app
-    /// does not show keeps its GitHub link. Agents run it before giving the user a link.
+    /// The setting `[agent] links` says which. `github` (the default) prints it as it is, `web`
+    /// its page on the site `[web] url` names, and `desktop` a `detente://` link, which opens it
+    /// in the app. A page the site or the app does not show keeps its GitHub link. Agents run it
+    /// before giving the user a link.
     Link {
-        /// Links to pull requests, issues, commits, files, or runs on GitHub.
+        /// Links to pull requests, issues, commits, comparisons, files, or runs on GitHub.
         #[arg(required = true)]
         urls: Vec<String>,
         /// Where they lead, whatever the setting says.
@@ -223,9 +225,9 @@ enum Command {
     },
     /// Serve the agent tools over MCP, on standard input and output.
     ///
-    /// Each server is one agent session with its own window, opened on its first `open`.
-    /// Connects to the app on the first tool call, starting it when it is not running. Set
-    /// up Claude Code with `claude mcp add detente -- detente mcp`.
+    /// Each server is one agent session with its own window, opened by its first tool call that
+    /// shows something. Connects to the app on the first tool call, starting it when it is not
+    /// running. Set up Claude Code with `claude mcp add detente -- detente mcp`.
     Mcp,
     /// Wait for an answer to an agent's question, tour, or patch, or for a message.
     ///

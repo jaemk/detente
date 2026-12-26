@@ -187,7 +187,7 @@ place, title, and note (`Workspace::ask_to_fix`). Those named are unticked and m
 note. A selected finding has Remove, and the list has Remove all dismissed, each confirmed
 first; `remove_findings` (the command and the MCP tool) does the same, all of the ids or none,
 and a tour of a removed finding goes on. `tour_findings` (the command and the MCP tool, and the panel's "Tour the
-open findings" button) starts a tour with a step per open finding, most severe first: agreeing
+open findings" button) starts a tour with a step per open finding not sent to the agent, most severe first: agreeing
 with a step accepts its finding, dismissing it dismisses the finding, and the comment written
 on the step becomes the finding's comment (`crates/detente-gui/src/tours.rs`). With a pull
 request shown (the focused pane's, else the first), the panel's "Add N chosen to the review"
@@ -201,7 +201,10 @@ return the ids of the findings being sent and, in `refused`, why others are not.
 
 ## AGENT-7 Proposed patches
 
-`propose_patch` shows a unified diff as a diff view without applying it. The user accepts,
+`propose_patch` shows a unified diff as a diff view without applying it. In place of a diff the
+agent can give `edits`, each a `path`, an `old` text, and the `new` one, made one after the other;
+an old text that the file does not have exactly once is refused with how often it has it
+(`Repo::edited` in `crates/detente-core/src/replace.rs`). The user accepts,
 rejects, or edits it; an accepted patch is applied with `git apply`, or only the files of it the
 user chose. Waiting works as in
 AGENT-4; the result is the outcome and the patch as applied.
@@ -213,7 +216,8 @@ written through a temporary index, so nothing changes) in a tab named after the 
 The side panel shows one pending patch, the one whose diff was in front last, with buttons
 stepping to the others and their diffs when several are pending: its title, how many files it
 changes, and Accept, Reject, and Show; Accept applies it, and if that fails it stays pending with
-the error. While no pane shows its diff, Accept is disabled and Show is the button to press. Once
+the error, which `get_proposal` tells the agent once as `failed`, ending a wait for the decision;
+after that the status is `pending` again, as the user can accept it once more. While no pane shows its diff, Accept is disabled and Show is the button to press. Once
 it is decided, the next one's diff takes its place, and one proposed while the user writes about
 another opens behind it. A patch of several files
 lists them with checkboxes, all ticked, and All and None over them; Accept applies the ticked ones

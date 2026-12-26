@@ -2100,6 +2100,7 @@ impl Workspace {
                 self.choose_proposal(id, window, cx);
                 SideTab::Patch
             }
+            Subject::Findings => SideTab::Findings,
             Subject::Pull(number) => {
                 let shows = |view: &View, cx: &gpui::App| {
                     let pull = view.diff().and_then(|v| v.read(cx).pull.as_ref());

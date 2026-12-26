@@ -33,7 +33,7 @@ code_family = ""     # the code's font; "": the system's monospace font
 code_size = 13
 
 [notify]             # desktop notifications
-agent = true         # a question, tour, or patch from the agent
+agent = true         # a question, tour, patch, or findings from the agent
 checks = true        # the checks of the pull request in front, or tests you ran, finished
 reviews = true       # your review is asked for, someone replied in a thread of yours or mentioned
                      # you, or reviewed or commented on your pull request
@@ -139,9 +139,9 @@ View > Zoom In (`secondary-=`) and Zoom Out (`secondary--`) add or take a point 
 
 ## Key bindings
 
-`[keys.CONTEXT]` maps keystrokes, including multi-key sequences such as `g g` and `] a`, to actions. The contexts are `Workspace`, `FileTree`, `Code`, `Conflicts`, `ResultEditor`, `Diff`, `DiffRows`, `DiffFind`, `Picker`, `Question`, `PullList`, `PullSearch`, `CommitGraph`, `Rebase`, `TestRun`, `Update`, `VimNormal`, `VimVisual`, `VimOperator`, `VimComment`, `VimInsert`, `VimReplace`, `VimPending`, `VimSearch`, `VimDiff`, `VimList`, `VimTree`, and `VimConflicts`, or `global`. `<leader>` in the keys stands for the `leader` setting (`\` by default, as in vim).
+`[keys.CONTEXT]` maps keystrokes, including multi-key sequences such as `g g` and `] a`, to actions. The contexts are `Workspace`, `FileTree`, `Code`, `Conflicts`, `ResultEditor`, `Diff`, `DiffRows`, `DiffFind`, `Picker`, `Question`, `PullList`, `PullSearch`, `Inbox`, `CommitGraph`, `Rebase`, `TestRun`, `Settings`, `Update`, `VimNormal`, `VimVisual`, `VimOperator`, `VimComment`, `VimInsert`, `VimReplace`, `VimPending`, `VimSearch`, `VimDiff`, `VimList`, `VimTree`, and `VimConflicts`, or `global`. `<leader>` in the keys stands for the `leader` setting (`\` by default, as in vim).
 
-[Key bindings](keys.md) lists every default, and `detente config keys` prints them for this platform. The command palette (`secondary-shift-p`) shows each action's title and current key. An action is a name from `actions!` in `crates/detente-gui/src/lib.rs`, or `namespace::Name` for others (`vim::NextWord`). An empty string removes the bindings of a key. File bindings take precedence over the defaults in the same context. A binding that cannot be made (an unknown action or keystroke, or a context that does not parse) is skipped, the others apply, and a bar over the window says which, with a button to open the file. It also says when a context has a name that is none of those above.
+[Key bindings](keys.md) lists every default, and `detente config keys` prints them for this platform. The command palette (`secondary-shift-p`) shows each action's title and current key. An action goes by its name there, e.g. `FindEverywhere` or `vim::NextWord`; those without a default key are in `actions!` in `crates/detente-gui/src/lib.rs`. An empty string removes the bindings of a key. File bindings take precedence over the defaults in the same context. A binding that cannot be made (an unknown action or keystroke, or a context that does not parse) is skipped, the others apply, and a bar over the window says which, with a button to open the file. It also says when a context has a name that is none of those above.
 
 The settings tab lists the file's bindings, and finds the others by what is typed over them: an action, keys, or a context. Change takes the keys you press until Stop or Save (or type them), and Add Keys gives an action more. Unbind has a default binding do nothing, and Remove takes out what the file says, which gives a default back.
 
@@ -178,9 +178,9 @@ Showing a work tree file starts its language's server (see [Code and diff views]
 
 ## Notifications
 
-A window that is not active sends a desktop notification when the agent asks a question, starts a tour, or proposes a patch in it, and when the checks of the pull request in front, or tests you ran, pass or fail. Clicking one activates the window and shows what it is about.
+A window that is not active sends a desktop notification when the agent asks a question, starts a tour, proposes a patch, or adds findings in it, and when the checks of the pull request in front, or tests you ran, pass or fail. Clicking one activates the window and shows what it is about.
 
-While the app runs it also asks GitHub every 3 minutes what others did, and sends a notification when a pull request asks for your review, when someone replies in a thread you wrote in, and when a pull request of yours is approved or has changes asked for. Clicking one opens the pull request, at the thread for a reply. Nothing is sent for the pull request you are looking at, nor for what happened before the app started. GitHub is the host of the repository in front, else github.com.
+While the app runs it also asks GitHub every 3 minutes what others did, and sends a notification when a pull request asks for your review, when someone replies in a thread you wrote in or mentions you, and when a pull request of yours is reviewed or commented on. Clicking one opens the pull request, at what was written. Nothing is sent for the pull request you are looking at, nor for what happened before the app started. GitHub is the host of the repository in front, else github.com.
 
 `[notify]` turns each kind off.
 

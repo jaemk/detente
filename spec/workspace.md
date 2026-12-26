@@ -311,8 +311,11 @@ of the next commit a step stops on replace those shown.
 A window that is not active sends a desktop notification for an agent's `ask`, `tour`, or
 `propose_patch` in it (`notify.agent`), titled "detente: the agent asks" with the first line of
 the question, the tour's first note, or the patch's title, and when the checks of the pull request
-in front finish (`notify.checks`, REVIEW-1). Its tag is `window-ID/question-ID`, `tour-ID`,
-`patch-ID`, or `pull-NUMBER`; clicking it activates the window and shows that side panel section,
+in front finish (`notify.checks`, REVIEW-1). One for `add_findings` is titled "detente: findings
+from the agent", with the first one's title and how many more there are; the window is not raised
+for them (`crates/detente-gui/tests/findings.rs`). Its tag is `window-ID/question-ID`, `tour-ID`,
+`patch-ID`, `findings-0` (a later one takes its place), or `pull-NUMBER`; clicking it activates the
+window and shows that side panel section,
 at the question or patch it was about, or the pull request. On macOS they are sent only from an app bundle
 (`crates/detente-gui/tests/questions.rs`).
 

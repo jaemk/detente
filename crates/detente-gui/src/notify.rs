@@ -1,7 +1,7 @@
 //! Desktop notifications (WORKSP-7): sent about a window that is not active, for a question,
-//! tour, or patch from the agent, and when the checks of its pull request or the tests it runs
-//! finish. Clicking one activates the window and shows what it is about. What others did on GitHub is in
-//! [`crate::news`].
+//! tour, patch, or findings from the agent, and when the checks of its pull request or the tests
+//! it runs finish. Clicking one activates the window and shows what it is about. What others did
+//! on GitHub is in [`crate::news`].
 
 use gpui::{App, Global, SystemNotification};
 
@@ -14,6 +14,8 @@ pub(crate) enum Subject {
     Question(u64),
     Tour(u64),
     Patch(u64),
+    /// The window's findings.
+    Findings,
     /// A pull request, by number.
     Pull(u64),
     /// A run of tests, by its tab's id.
@@ -26,6 +28,7 @@ impl Subject {
             Subject::Question(id) => ("question", id),
             Subject::Tour(id) => ("tour", id),
             Subject::Patch(id) => ("patch", id),
+            Subject::Findings => ("findings", 0),
             Subject::Pull(number) => ("pull", number),
             Subject::Tests(view) => ("tests", view),
         }
@@ -47,6 +50,7 @@ fn parse(tag: &str) -> Option<(u64, Subject)> {
         "question" => Subject::Question(id),
         "tour" => Subject::Tour(id),
         "patch" => Subject::Patch(id),
+        "findings" => Subject::Findings,
         "pull" => Subject::Pull(id),
         "tests" => Subject::Tests(id),
         _ => return None,
@@ -129,6 +133,7 @@ mod tests {
             Subject::Question(1),
             Subject::Tour(2),
             Subject::Patch(3),
+            Subject::Findings,
             Subject::Pull(4),
             Subject::Tests(5),
         ] {

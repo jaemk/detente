@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use detente_core::command::{
-    Command, OperationStep, Outcome, Place, ProposalStatus, Request, Style, Target,
+    Command, FindingState, OperationStep, Outcome, Place, ProposalStatus, Request, Style, Target,
 };
 use detente_core::git::Repo;
 use gpui::{AnyWindowHandle, App, AsyncApp, Entity, Global, Window};
@@ -1121,14 +1121,20 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         Command::AddFindings { findings } => {
             let target = window(request.target, true, cx)?;
             let workspace = target.workspace.clone();
-            let findings = target
+            let (in_front, findings) = target
                 .handle
                 .update(cx, |_, window, cx| {
-                    workspace.update(cx, |ws, cx| ws.add_findings(findings, window, cx))
+                    let added =
+                        workspace.update(cx, |ws, cx| ws.add_findings(findings, window, cx));
+                    added.map(|added| (window.is_window_active(), added))
                 })
                 .map_err(|e| e.to_string())??;
+            let id = target.workspace.read(cx).id;
+            // Not raised: they need no answer, and may come one by one.
+            let (title, text) = ("detente: findings from the agent", named(&findings));
+            notify(in_front, id, Subject::Findings, title, &text, cx);
             Ok(Outcome::Findings {
-                window: target.workspace.read(cx).id,
+                window: id,
                 findings,
             })
         }
@@ -1284,7 +1290,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         }
         Command::GetProposal { proposal } => {
             let target = window(request.target, false, cx)?;
-            target.workspace.read(cx).proposal(proposal)
+            (target.workspace).update(cx, |ws, _| ws.told_proposal(proposal))
         }
         Command::CancelProposal { proposal } => {
             let target = window(request.target, false, cx)?;
@@ -1431,6 +1437,15 @@ fn agent_asks(in_front: bool, window: u64, subject: Subject, text: &str, cx: &mu
         text,
         cx,
     );
+}
+
+/// What a notification of `findings` says: the title of the first, and how many more there are.
+fn named(findings: &[FindingState]) -> String {
+    let first = findings.first().map_or("", |f| f.finding.title.as_str());
+    match findings.len() {
+        0 | 1 => first_line(first),
+        n => format!("{} (and {} more)", first_line(first), n - 1),
+    }
 }
 
 /// Brings `window` to the foreground and returns true, or, when the settings turn raising off,

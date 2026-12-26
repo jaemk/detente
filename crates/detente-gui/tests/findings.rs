@@ -7,6 +7,7 @@ use detente_core::command::{
     Command, Finding, FindingState, Lines, Outcome, Place, Request, Severity, Target, Triage,
 };
 use detente_gui::instance::Instance;
+use detente_gui::workspace::SideTab;
 use gpui::{Focusable, TestAppContext, VisualTestContext};
 
 fn git(dir: &Path, args: &[&str]) {
@@ -292,6 +293,18 @@ fn findings_are_chosen_and_sent_to_the_agent_to_fix(cx: &mut TestAppContext) {
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.choose_all(true, None, cx)));
     assert_eq!(triage(vcx), [Triage::Open, Triage::Open, Triage::Dismissed]);
     assert_eq!(sent(vcx), [true, true, false]);
+    // Nor does a tour go through them.
+    assert_eq!(
+        run(vcx, Command::TourFindings),
+        Err("every open finding was sent to the agent to fix".into())
+    );
+    let more = vec![finding(d, Severity::Low, "a.rs", 1, false)];
+    run(vcx, Command::AddFindings { findings: more }).unwrap();
+    run(vcx, Command::TourFindings).unwrap();
+    let toured = vcx.update(|_, cx| ws.read(cx).tours[0].findings.clone());
+    assert_eq!(toured, [4]);
+    run(vcx, Command::CancelTour { tour: 1 }).unwrap();
+    run(vcx, Command::RemoveFindings { ids: vec![4] }).unwrap();
     // Rewriting the selected one's note, or triaging one, takes the mark off.
     vcx.update(|window, cx| {
         let comment = ws.read(cx).finding_comment.clone().unwrap();
@@ -330,21 +343,76 @@ fn findings_are_chosen_and_sent_to_the_agent_to_fix(cx: &mut TestAppContext) {
     run(vcx, Command::AddFindings { findings }).unwrap();
     run(vcx, Command::TourFindings).unwrap();
     assert_eq!(
-        run(vcx, Command::RemoveFindings { ids: vec![4, 9] }),
+        run(vcx, Command::RemoveFindings { ids: vec![5, 9] }),
         Err("no finding 9".into())
     );
-    assert_eq!(ids(vcx), [4, 5]);
-    run(vcx, Command::RemoveFindings { ids: vec![4] }).unwrap();
-    assert_eq!(ids(vcx), [5]);
+    assert_eq!(ids(vcx), [5, 6]);
+    run(vcx, Command::RemoveFindings { ids: vec![5] }).unwrap();
+    assert_eq!(ids(vcx), [6]);
     vcx.update(|window, cx| {
         ws.update(cx, |ws, cx| {
-            ws.judge(1, detente_core::command::Verdict::Agree, cx)
+            ws.judge(2, detente_core::command::Verdict::Agree, cx)
                 .unwrap();
             ws.step_tour(1, window, cx);
-            ws.finish_tour(1, cx).unwrap();
+            ws.finish_tour(2, cx).unwrap();
         })
     });
     assert_eq!(triage(vcx), [Triage::Open]);
+}
+
+#[gpui::test]
+fn findings_added_to_a_window_not_in_front_are_notified(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let add = |cx: &mut TestAppContext, n: usize| {
+        let findings = vec![finding(d, Severity::High, "b.rs", 1, false); n];
+        run(cx, Command::AddFindings { findings }).unwrap();
+    };
+    add(cx, 1);
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let shown = |vcx: &mut VisualTestContext| vcx.cx.shown_system_notifications();
+    let before = shown(vcx).len();
+
+    vcx.deactivate_window();
+    add(vcx, 3);
+    assert!(
+        !vcx.update(|window, _| window.is_window_active()),
+        "the window is not raised for them"
+    );
+    let all = shown(vcx);
+    assert_eq!(all.len(), before + 1);
+    let last = all.last().unwrap();
+    assert_eq!(last.tag, "window-1/findings-0");
+    assert_eq!(last.title, "detente: findings from the agent");
+    assert_eq!(last.body, "about b.rs (and 2 more)");
+
+    // Clicking it brings the window and the findings forward.
+    vcx.update(|_, cx| {
+        w.workspace.update(cx, |ws, cx| {
+            ws.show_side_tab(SideTab::Activity, cx);
+            ws.toggle_side_panel(cx);
+        })
+    });
+    vcx.cx
+        .simulate_system_notification_response(gpui::SystemNotificationResponse {
+            tag: last.tag.clone(),
+            action_id: None,
+        });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        assert!(window.is_window_active());
+        let ws = w.workspace.read(cx);
+        assert!(!ws.side_panel_hidden());
+        assert_eq!(ws.side_front(), Some(SideTab::Findings));
+    });
+
+    // In front, nothing is sent.
+    let count = shown(vcx).len();
+    add(vcx, 1);
+    assert_eq!(shown(vcx).len(), count);
 }
 
 #[gpui::test]
