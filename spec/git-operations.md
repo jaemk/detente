@@ -244,7 +244,9 @@ continue, go on at once with the message as it is. Skip and Abort ask first, wit
 the toolbar in place of the button, and run when confirmed or pressed again, when nothing else was
 done in between (anything else drops the question). Closing the
 tab or its window, or quitting, while a conflict is settled in a file not yet written and staged, or the
-result editor is open, asks before discarding it (as NAVIGA-9 does for edits). The command runs off the UI thread, then the view reads the unmerged files again: a
+result editor is open, asks before discarding it (as NAVIGA-9 does for edits). The question counts the
+settled conflicts by file (`Loss::conflicts`, "3 settled conflicts in price.rs are not written."); they
+are kept nowhere else, so the next time the files are opened all their conflicts are open. The command runs off the UI thread, then the view reads the unmerged files again: a
 rebase or sequence that stops on a later commit shows its conflicts, otherwise the status says
 the operation finished or was aborted, and shows any conflicts of the changes git had stashed for it.
 

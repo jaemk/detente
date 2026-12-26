@@ -316,7 +316,9 @@ fn closing_over_unwritten_resolutions_asks_first(cx: &mut TestAppContext) {
     cx.dispatch_action(AcceptOurs);
     view2.read_with(cx, |v, _| assert!(v.has_unwritten()));
     assert!(!cx.simulate_close(), "held back");
-    assert!(cx.has_pending_prompt());
+    let (title, detail) = cx.pending_prompt().expect("a question");
+    assert_eq!(title, "Discard the settled conflicts?");
+    assert_eq!(detail, "1 settled conflict in one is not written.");
     cx.simulate_prompt_answer("Cancel");
     cx.run_until_parked();
     view2.read_with(cx, |v, _| {
