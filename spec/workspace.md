@@ -498,7 +498,8 @@ versions (`detente_core::diff`, patience line diff) as virtualized rows: each ro
 in the old and new version, removed lines filled red and added lines green with a bar at their
 edge, syntax highlighting, the counts of removed and added lines, and the cursor's row outlined
 (moved by keys or a click) with its line numbers in each version below. Selected rows (the cursor's when none are) copy to the clipboard as text. A strip beside
-the rows marks each run of removed or added rows and the cursor, in proportion to the file, or level
+the rows marks each run of removed or added rows, the rows with an error or a warning
+(`DiffView::problem_marks`), and the cursor, in proportion to the file, or level
 with the rows of one shorter than the view;
 clicking a mark goes to its rows. Dragging over rows' text selects the text from where the button went down to the mouse, within a line or across rows, filled in the selection color; it copies, and reads in `get_selection`, in place of the rows, and moving the cursor or selecting rows ends it. A file missing on one side diffs as
 empty there; one that is not text shows why. A submodule diffs as the commit it was at and the

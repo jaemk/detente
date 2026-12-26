@@ -1,7 +1,7 @@
 //! Language servers in the code view, with a fake server in the test's process (ARCH-4,
 //! NAVIGA-1, NAVIGA-2, NAVIGA-7, NAVIGA-8, NAVIGA-10).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command as Std;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,7 +26,7 @@ use detente_gui::instance::Instance;
 use detente_gui::lsp::{Ask, LanguageServers};
 use gpui::base::input::DiagnosticSeverity;
 use gpui::component::input::GoToDefinition;
-use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+use gpui::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 fn git(dir: &Path, args: &[&str]) {
@@ -2042,6 +2042,21 @@ fn work_tree_diffs_show_diagnostics_on_their_rows(cx: &mut TestAppContext) {
             (row(2), 4..13, "spans".to_owned()),
             (row(3), 5..11, "no `hélper`".to_owned()),
         ]
+    );
+
+    // The strip beside the rows marks them, and a click on a mark goes there.
+    let marks = vcx.update(|_, cx| view.read(cx).problem_marks());
+    let severe = [
+        (row(2), Some(lsp_types::DiagnosticSeverity::WARNING)),
+        (row(3), Some(lsp_types::DiagnosticSeverity::ERROR)),
+    ];
+    assert_eq!(marks, BTreeMap::from(severe));
+    let marked: &str = format!("problem-mark-{}", row(3)).leak();
+    let mark = vcx.debug_bounds(marked).unwrap();
+    vcx.simulate_click(mark.center(), Modifiers::none());
+    assert_eq!(
+        vcx.update(|_, cx| view.read(cx).cursor_row()),
+        Some(rows[row(3)])
     );
 
     // Off any of them, a row names its most severe.

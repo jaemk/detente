@@ -98,8 +98,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The lists of commits (History, Compare With, a pull request's) find one by its author, date, or hash too.
 - `f8` and `shift-f8` in a file (Go > Next Problem, Previous Problem) go through the errors and warnings of
   the language servers, across files. `alt-f8` and `alt-shift-f8` go through those of a diff's file.
-- Errors and warnings are marked beside a file's scrollbar. A click on their counts in the status bar lists
-  them all.
+- Errors and warnings are marked beside a file's scrollbar, and beside a diff's rows. A click on their counts
+  in the status bar lists them all.
 - The file tree and a diff's changed files count the errors of each file, or its warnings when it has no
   errors.
 - The lines changed since the last commit are marked beside a file's scrollbar too.

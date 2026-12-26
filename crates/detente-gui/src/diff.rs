@@ -3,7 +3,7 @@
 //! new line numbers, syntax highlighting, and removed and added lines filled, and a pull
 //! request's review threads under the lines they are on (REVIEW-4).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -3103,9 +3103,22 @@ impl DiffView {
             .collect()
     }
 
-    /// A strip beside the rows marking where the changes, the review threads, and the cursor
-    /// are, in proportion to the file, or beside them in a file shorter than the view; clicking
-    /// a change or a thread goes to it.
+    /// The rows with an error or a warning, in order, each with its most severe.
+    pub fn problem_marks(&self) -> BTreeMap<usize, Option<lsp_types::DiagnosticSeverity>> {
+        let rank = crate::lsp::severity_rank;
+        let mut marks = BTreeMap::new();
+        for problem in self.problems.iter().filter(|p| rank(p.severity) <= 1) {
+            let mark = marks.entry(problem.row).or_insert(problem.severity);
+            if rank(problem.severity) < rank(*mark) {
+                *mark = problem.severity;
+            }
+        }
+        marks
+    }
+
+    /// A strip beside the rows marking where the changes, the review threads, the errors and
+    /// warnings, and the cursor are, in proportion to the file, or beside them in a file shorter
+    /// than the view; clicking a change, a thread, or a problem goes to it.
     fn ruler(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (open, resolved, behind) = (theme.warning, theme.muted_foreground, theme.background);
@@ -3164,6 +3177,26 @@ impl DiffView {
                     .into_any_element()
             })
             .collect();
+        let problems: Vec<AnyElement> = (self.problem_marks().into_iter())
+            .map(|(row, severity)| {
+                // Beside the change on its row, at the strip's right.
+                mark(&(row..row + 1))
+                    .left_auto()
+                    .right_0()
+                    .w(px(4.))
+                    .h(px(3.))
+                    .id(("problem-mark", row))
+                    .debug_selector(move || format!("problem-mark-{row}"))
+                    .cursor_pointer()
+                    .bg(crate::lsp::severity_color(severity, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.move_to(row, window, cx);
+                        window.focus(&this.focus, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
         let cursor = self.cursor;
         // As tall as the rows are drawn, at most the view.
         let row = (theme.mono_font_size * std::f32::consts::GOLDEN_RATIO).round();
@@ -3174,6 +3207,7 @@ impl DiffView {
             .max_h_full()
             .children(changes)
             .child(mark(&(cursor..cursor + 1)).h(px(2.)).bg(info))
+            .children(problems)
             .children(threads);
         div()
             .w(px(8.))
