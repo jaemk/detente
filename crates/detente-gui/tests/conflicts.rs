@@ -1500,8 +1500,13 @@ fn what_counts_as_a_match_is_chosen_in_conflicts(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("secondary-f");
     cx.simulate_input("line [12]0");
     assert_eq!(place(cx), "1 of 2");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(place(cx), "2 of 2");
     cx.simulate_input("(");
     assert_eq!(place(cx), "not a regular expression: unclosed group");
+    // Finished, it goes on from where it was.
+    cx.simulate_input("|x)");
+    assert_eq!(place(cx), "2 of 2");
 }
 
 #[gpui::test]

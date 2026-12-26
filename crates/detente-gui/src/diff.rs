@@ -5059,7 +5059,7 @@ impl Render for DiffView {
                 for _ in 0..this.times() {
                     this.next_change(window, cx);
                     // Its changes are not known yet, to count on through them.
-                    if this.loading.is_some() {
+                    if this.loading.is_some_and(|file| file != this.selected) {
                         break;
                     }
                 }
@@ -5074,7 +5074,7 @@ impl Render for DiffView {
                 for _ in 0..this.times() {
                     this.previous_change(window, cx);
                     // Its changes are not known yet, to count on through them.
-                    if this.loading.is_some() {
+                    if this.loading.is_some_and(|file| file != this.selected) {
                         break;
                     }
                 }

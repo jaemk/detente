@@ -658,6 +658,32 @@ fn a_count_of_changes_ends_at_a_file_not_read_yet(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_count_of_changes_goes_on_while_the_file_shown_is_read_again(cx: &mut TestAppContext) {
+    let mut s = changed(cx, VIM);
+    let d = s.dir.path().to_owned();
+    assert!(git(&d, &["commit", "-qam", "second"]));
+    let text = std::fs::read_to_string(d.join("a.rs")).unwrap();
+    let edited = (text.replace("line 7 end", "seven"))
+        .replace("line 21 end", "then")
+        .replace("line 34 end", "last");
+    std::fs::write(d.join("a.rs"), edited).unwrap();
+    s.vcx.dispatch_action(detente_gui::ShowChanges);
+    s.vcx.run_until_parked();
+    s.keys("g g ] c");
+    let next = s.row();
+    s.keys("g g 2 ] c");
+    let after = s.row();
+    assert_ne!(after, next);
+    s.keys("g g");
+    let diff = s.diff();
+    s.vcx.update(|_, cx| {
+        diff.update(cx, |diff, _| diff.loading = Some(diff.selected));
+    });
+    s.keys("2 ] c");
+    assert_eq!(s.row(), after);
+}
+
+#[gpui::test]
 fn the_words_of_a_diff_are_gone_through_and_found(cx: &mut TestAppContext) {
     let mut s = changed(cx, VIM);
     let place = |s: &mut Shown| {

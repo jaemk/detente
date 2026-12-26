@@ -122,6 +122,13 @@ pub(crate) fn commits(count: usize) -> String {
     }
 }
 
+/// What `error` of a cancelled push to `to` says when something went there: `to` may have it all.
+pub(crate) fn cancelled_late(error: &Error, to: &str) -> Option<String> {
+    let sent = Wait::current().is_some_and(|wait| wait.sent());
+    let maybe = format!("{CANCELLED}, but {to} may have it");
+    (error.cancelled() && sent).then(|| error.message.replacen(CANCELLED, &maybe, 1))
+}
+
 /// What `error` says of git's, without the lines that are advice, name the remote's URL, or say
 /// what git set out to do, and with what to do when git would have asked for a password.
 fn said(error: &Error) -> String {
@@ -539,7 +546,6 @@ impl Repo {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         // The commit pushed is `at`, not one that was made meanwhile.
         let done = self.git_transfer(&args);
-        let sent = Wait::current().is_some_and(|wait| wait.progress().is_some());
         let tracked = self.tracks(&place);
         if let Err(error) = done {
             let has = match error.keeps() {
@@ -548,12 +554,10 @@ impl Repo {
                     Kept::Older
                 }
                 Some(has) => has,
-                None if error.cancelled() && sent => {
-                    let maybe = format!("{CANCELLED}, but {} may have it", place.to);
-                    let error = error.message.replacen(CANCELLED, &maybe, 1);
-                    return Err(failed(error));
+                None => {
+                    let maybe = cancelled_late(&error, &place.to);
+                    return Err(failed(maybe.unwrap_or_else(|| said(&error))));
                 }
-                None => return Err(failed(said(&error))),
             };
             return Ok(Pushed::Refused {
                 branch: place.branch,
@@ -737,7 +741,7 @@ impl Error {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::operation::STASH_CONFLICTS;
     use std::path::Path;
@@ -1188,6 +1192,14 @@ mod tests {
         let error = pushed.unwrap_err();
         let said = "could not push: cancelled, but origin/main may have it";
         assert!(error.starts_with(said), "{error}");
+
+        // Also when the remote had all of its commits.
+        std::fs::remove_file(&begun).unwrap();
+        git(d, &["switch", "-q", "-c", "next"]);
+        let (pushed, _) = cancelled(&begun, || ours.push_branch(Push::New));
+        let error = pushed.unwrap_err();
+        let said = "could not push: cancelled, but origin/next may have it";
+        assert!(error.starts_with(said), "{error}");
     }
 
     #[test]
@@ -1311,7 +1323,7 @@ mod tests {
 
     /// What `work` comes to when it is cancelled once `begun` is there, and how long it took.
     #[cfg(unix)]
-    fn cancelled<R>(begun: &Path, work: impl FnOnce() -> R) -> (R, std::time::Duration) {
+    pub(crate) fn cancelled<R>(begun: &Path, work: impl FnOnce() -> R) -> (R, std::time::Duration) {
         let wait = crate::wait::Wait::default();
         let started = std::time::Instant::now();
         std::thread::scope(|scope| {
@@ -1326,7 +1338,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn script(at: &Path, text: &str) {
+    pub(crate) fn script(at: &Path, text: &str) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::write(at, format!("#!/bin/sh\n{text}\n")).unwrap();
         std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o755)).unwrap();

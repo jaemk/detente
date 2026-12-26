@@ -405,24 +405,26 @@ impl GraphView {
             }
         }
         items.push(None);
+        // The menu names it, or shows its commits.
+        let on = self.branch().map(str::to_owned);
         if let (Some(branch), Some(false)) = (self.branch(), has) {
             let rev = named.unwrap_or_else(|| hash.clone());
             let shown = crate::short_rev(&rev);
             items.push(choice(
                 format!("Merge {shown} into {branch}"),
-                Choice::Start(Operation::Merge, rev.clone()),
+                Choice::Start(Operation::Merge, rev.clone(), Some(on.clone())),
             ));
             items.push(choice(
                 format!("Rebase {branch} onto {shown}"),
-                Choice::Start(Operation::Rebase, rev),
+                Choice::Start(Operation::Rebase, rev, Some(on.clone())),
             ));
         }
         if has != Some(true) {
-            let pick = Choice::Start(Operation::CherryPick, hash.clone());
+            let pick = Choice::Start(Operation::CherryPick, hash.clone(), Some(on.clone()));
             items.push(choice("Cherry-Pick".into(), pick));
         }
         if has != Some(false) {
-            let revert = Choice::Start(Operation::Revert, hash.clone());
+            let revert = Choice::Start(Operation::Revert, hash.clone(), Some(on.clone()));
             items.push(choice("Revert".into(), revert));
             let edit = Choice::Edit(hash.clone());
             items.push(choice("Interactive Rebase from Here...".into(), edit));

@@ -470,10 +470,14 @@ impl GraphView {
         let theme = cx.theme();
         let (muted, danger, border) = (theme.muted_foreground, theme.danger, theme.border);
         let steps = &planning.plan.steps;
-        let what = format!(
-            "Rebase {}, oldest first",
-            crate::remotes::commits(steps.len())
-        );
+        let commits = crate::remotes::commits(steps.len());
+        let what = match &planning.plan.branch {
+            Some(branch) => {
+                let branch = crate::truncate(branch, 40);
+                format!("Rebase {commits} of {branch}, oldest first")
+            }
+            None => format!("Rebase {commits}, oldest first"),
+        };
         let hint = match steps.iter().any(|step| step.pushed) {
             true => "Some are pushed: the branch then has to be pushed with force.",
             false => {

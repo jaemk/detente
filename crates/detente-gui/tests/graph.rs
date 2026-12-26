@@ -592,6 +592,44 @@ fn commits_are_edited_and_rebased(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_merge_or_rebase_is_of_the_branch_the_menu_names(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    let (ws, graph, vcx) = open(cx, d);
+    vcx.dispatch_action(detente_gui::ShowGraph);
+    vcx.run_until_parked();
+    let choices: Vec<GitChoice> = vcx.update(|_, cx| {
+        let graph = graph.read(cx);
+        let commit = graph.commits.iter().find(|c| c.subject == "aside");
+        let items = graph.menu(commit.expect("the other branch's")).into_iter();
+        let begins = ["Merge ", "Rebase ", "Cherry-Pick"];
+        let started = (items.flatten())
+            .filter(|(title, _)| begins.iter().any(|begin| title.starts_with(begin)));
+        started
+            .map(|(_, action)| {
+                let choice = action.as_any().downcast_ref::<GitChoice>().unwrap();
+                GitChoice(choice.0.clone(), choice.1.clone())
+            })
+            .collect()
+    });
+    assert_eq!(choices.len(), 3);
+    git(d, &["switch", "-q", "-c", "other"]);
+    let refs = || git(d, &["for-each-ref"]);
+    let before = refs();
+    for GitChoice(choice, repo) in choices {
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.notice = None;
+                ws.git_choice(choice, repo, window, cx)
+            });
+        });
+        vcx.run_until_parked();
+        assert_eq!(notice(vcx, &ws), "main is not checked out any more");
+    }
+    assert_eq!(refs(), before);
+}
+
+#[gpui::test]
 fn a_rebase_that_conflicts_shows_the_conflicts(cx: &mut TestAppContext) {
     let dir = repo();
     let d = dir.path();

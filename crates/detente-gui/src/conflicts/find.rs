@@ -227,7 +227,10 @@ impl ConflictView {
         self.find_again(cx);
         let sought = self.find.of.as_ref().map(|of| &of.0);
         let Some(sought) = sought.filter(|sought| sought.matcher().is_some()) else {
-            self.find.here = None;
+            // An expression half typed goes on from there.
+            if self.find.input.read(cx).value().is_empty() {
+                self.find.here = None;
+            }
             self.status = sought.map_or_else(String::new, |sought| sought.not_found(""));
             return;
         };

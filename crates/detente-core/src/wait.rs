@@ -20,6 +20,7 @@ pub struct Wait(Arc<Inner>);
 #[derive(Default)]
 struct Inner {
     progress: Mutex<Option<String>>,
+    sent: AtomicBool,
     cancelled: AtomicBool,
 }
 
@@ -49,6 +50,15 @@ impl Wait {
 
     pub(crate) fn say(&self, progress: String) {
         *self.said() = Some(progress);
+    }
+
+    /// Whether a push it runs may have reached the other side.
+    pub(crate) fn sent(&self) -> bool {
+        self.0.sent.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn sending(&self) {
+        self.0.sent.store(true, Ordering::Relaxed);
     }
 
     fn said(&self) -> std::sync::MutexGuard<'_, Option<String>> {
@@ -98,6 +108,12 @@ pub(crate) fn transferred(line: &str) -> Option<String> {
         Some(format!(", {amount:.0} {}", unit.trim_end_matches(',')))
     });
     Some(format!("{percent}%{}", size.unwrap_or_default()))
+}
+
+/// Whether progress line `line` says that a push sends its objects, or did: one without any the
+/// other side lacks has only the total.
+pub(crate) fn sends(line: &str) -> bool {
+    line.starts_with("Writing objects: ") || line.starts_with("Total ")
 }
 
 #[cfg(test)]

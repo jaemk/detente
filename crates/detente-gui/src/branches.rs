@@ -26,8 +26,8 @@ pub enum Choice {
     /// Ask for a new name for this branch.
     AskRename(String),
     Rename(String, String),
-    /// Delete this branch, also with commits no other has when `true`.
-    Delete(String, bool),
+    /// Delete this branch, also with this many commits that no other has.
+    Delete(String, usize),
     /// Remove the folder this branch is checked out in, then delete it.
     DeleteWithFolder(String, PathBuf, usize),
     /// Ask for the name of a branch to make at this revision.
@@ -36,16 +36,17 @@ pub enum Choice {
     AskReset(String, String),
     /// Move it there, keeping what the commits left behind changed when `true`, if it is as it was.
     Reset(String, bool, Left),
-    /// Take back this commit, the last one, keeping what it changed.
-    UndoCommit(String),
+    /// Take back this commit, the last one of this branch, or of none, keeping what it changed.
+    UndoCommit(String, Option<String>),
     /// Ask for the name of a tag to make at this revision.
     TagAt(String),
     Tag(String, String),
     DeleteTag(String),
     /// Check out this commit, and no branch.
     Detach(String),
-    /// Start this operation with this branch or commit (GITOPS-5).
-    Start(Operation, String),
+    /// Start this operation with this branch or commit (GITOPS-5), if this branch, or none, is still
+    /// what is checked out, when that was said.
+    Start(Operation, String, Option<Option<String>>),
     /// [`Choice::Start`] with the changes in its way set aside, and put back after it, if this
     /// branch, or none, is still what is checked out.
     StashAndStart(Operation, String, Option<String>),
@@ -61,6 +62,14 @@ pub enum Choice {
     /// Make its changes again, dropping it then when `true`.
     ApplyStash(Stash, bool),
     DropStash(Stash),
+}
+
+/// What an operation is started on.
+struct On {
+    /// The branch, or none, that has to be what is checked out still, when that matters.
+    still: Option<Option<String>>,
+    /// Whether the changes in its way are set aside.
+    stash: bool,
 }
 
 /// The entry that makes `choice` in `repo`.
@@ -299,9 +308,9 @@ impl Workspace {
                         let choice = match pick {
                             Pick::Switch => Choice::Switch(b),
                             Pick::Rename => Choice::AskRename(b.name),
-                            Pick::Delete => Choice::Delete(b.name, false),
-                            Pick::Merge => Choice::Start(Operation::Merge, b.rev()),
-                            Pick::Rebase => Choice::Start(Operation::Rebase, b.rev()),
+                            Pick::Delete => Choice::Delete(b.name, 0),
+                            Pick::Merge => Choice::Start(Operation::Merge, b.rev(), None),
+                            Pick::Rebase => Choice::Start(Operation::Rebase, b.rev(), None),
                         };
                         entry(&repo, choice, rev, doc)
                     })
@@ -483,9 +492,9 @@ impl Workspace {
                 let work = move |repo: &Repo| repo.rename_branch(&from, &to);
                 self.with_repo(repo, "Renaming the branch...", window, cx, work, Self::did);
             }
-            Choice::Delete(name, force) => {
+            Choice::Delete(name, alone) => {
                 let of = name.clone();
-                let work = move |repo: &Repo| repo.delete_branch(&of, force);
+                let work = move |repo: &Repo| repo.delete_branch(&of, alone);
                 self.with_repo(
                     repo,
                     "Deleting the branch...",
@@ -497,14 +506,7 @@ impl Workspace {
             }
             Choice::DeleteWithFolder(name, folder, alone) => {
                 let of = name.clone();
-                let work = move |repo: &Repo| {
-                    repo.remove_folder(&folder)?;
-                    match repo.delete_branch(&of, false)? {
-                        // Those its question told of.
-                        Deleted::Unmerged(count) if count == alone => repo.delete_branch(&of, true),
-                        done => Ok(done),
-                    }
-                };
+                let work = move |repo: &Repo| repo.delete_with_folder(&of, &folder, alone);
                 self.with_repo(
                     repo,
                     "Removing the folder...",
@@ -537,8 +539,9 @@ impl Workspace {
                 let work = move |repo: &Repo| repo.reset_to(&rev, keep, &left);
                 self.with_repo(repo, "Resetting...", window, cx, work, Self::did);
             }
-            Choice::UndoCommit(oid) => {
+            Choice::UndoCommit(oid, on) => {
                 let work = move |repo: &Repo| {
+                    repo.still_on(on.as_deref())?;
                     let undone = repo.undo_commit(&oid)?;
                     // There are none when it changed nothing.
                     let changes = crate::diff::Read::new(repo, "HEAD", None, None).ok();
@@ -586,8 +589,17 @@ impl Workspace {
                     |this, done, repo, window, cx| this.switched(done, choice, repo, window, cx),
                 );
             }
-            Choice::Start(op, rev) => self.start(op, rev, None, repo, window, cx),
-            Choice::StashAndStart(op, rev, on) => self.start(op, rev, Some(on), repo, window, cx),
+            Choice::Start(op, rev, on) => {
+                let on = On {
+                    still: on,
+                    stash: false,
+                };
+                self.start(op, rev, on, repo, window, cx)
+            }
+            Choice::StashAndStart(op, rev, on) => {
+                let still = Some(on);
+                self.start(op, rev, On { still, stash: true }, repo, window, cx)
+            }
             Choice::Edit(from) => self.edit_commits(Some(from), window, cx),
             Choice::Stash(message) => self.stash(message, None, repo, window, cx),
             Choice::StashThen(message, next) => self.stash(message, Some(*next), repo, window, cx),
@@ -651,14 +663,14 @@ impl Workspace {
         let read = |repo: &Repo| {
             let (oid, message) = repo.last_commit().ok_or("there is no commit to undo")?;
             let subject = message.lines().next().unwrap_or_default().to_owned();
-            Ok((oid, subject, repo.is_pushed()))
+            let undo = Choice::UndoCommit(oid, repo.checked_out().ok());
+            Ok((undo, subject, repo.is_pushed()))
         };
         let ask = |this: &mut Self,
-                   (oid, subject, pushed): (String, String, bool),
+                   (choice, subject, pushed): (Choice, String, bool),
                    repo,
                    window: &mut Window,
                    cx: &mut Context<_>| {
-            let choice = Choice::UndoCommit(oid);
             if !pushed {
                 return this.git_choice(choice, repo, window, cx);
             }
@@ -717,7 +729,7 @@ impl Workspace {
             Deleted::Unmerged(count) => {
                 let commits = crate::remotes::commits(count);
                 let detail = format!("It has {commits} no other branch has.");
-                let choice = Choice::Delete(name.clone(), true);
+                let choice = Choice::Delete(name.clone(), count);
                 (format!("Delete {name}?"), detail, "Delete", choice)
             }
             Deleted::InFolder(folder, alone) => {
@@ -806,13 +818,13 @@ impl Workspace {
         self.with_repo(repo, STASHING, window, cx, work, done)
     }
 
-    /// Starts `op` with `rev`, asking whether to set changes in its way aside, or doing so when that
-    /// was the answer, `stash_on` what was checked out then.
+    /// Starts `op` with `rev` `on` what it was asked for, asking whether to set changes in its way
+    /// aside, or doing so when that was the answer.
     fn start(
         &mut self,
         op: Operation,
         rev: String,
-        stash_on: Option<Option<String>>,
+        on: On,
         repo: Repo,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -827,21 +839,24 @@ impl Workspace {
         let of = rev.clone();
         self.forget_failure();
         let start = move |repo: &Repo| repo.start_operation(op, &of);
-        let working = match stash_on {
-            Some(on) => {
-                let work = async move {
-                    let done = (repo.still_on(on.as_deref()))
-                        .and_then(|()| repo.with_changes_aside(op.command(), start));
-                    (done.map(|done| (done, on)), repo)
-                };
-                crate::busy::steps(label, false, cx, work, |(done, _)| {
-                    matches!(done, Ok((Started::Done(_), _)))
-                })
-            }
-            None => crate::busy::spawn(label, cx, async move {
-                let on = repo.checked_out().ok();
-                (start(&repo).map(|done| (done, on)), repo)
+        let stash = on.stash;
+        let work = async move {
+            let checked = match &on.still {
+                Some(branch) => repo.still_on(branch.as_deref()),
+                None => Ok(()),
+            };
+            let now = repo.checked_out().ok();
+            let done = checked.and_then(|()| match stash {
+                true => repo.with_changes_aside(op.command(), start),
+                false => start(&repo),
+            });
+            (done.map(|done| (done, now)), repo)
+        };
+        let working = match stash {
+            true => crate::busy::steps(label, false, cx, work, |(done, _)| {
+                matches!(done, Ok((Started::Done(_), _)))
             }),
+            false => crate::busy::spawn(label, cx, work),
         };
         self.once_worked(
             working,

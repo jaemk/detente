@@ -10,7 +10,7 @@ use std::sync::mpsc::Receiver;
 
 use crate::branches::Switched;
 use crate::remotes::commits;
-use crate::wait::{CANCELLED, Wait, is_progress, transferred};
+use crate::wait::{CANCELLED, Wait, is_progress, sends, transferred};
 
 /// A failed `git` command, or a file that was not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1334,6 +1334,9 @@ fn read_progress(stderr: impl Read, wait: &Wait) -> String {
         let text = text.trim_end_matches("\u{1b}[K").trim_end();
         if let Some(progress) = transferred(text) {
             wait.say(progress);
+        }
+        if sends(text) {
+            wait.sending();
         }
         if !text.is_empty() && !is_progress(text) {
             rest.push_str(text);

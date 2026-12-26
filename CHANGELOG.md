@@ -408,6 +408,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Merge, Rebase, Cherry-Pick, and Revert in the commit graph's menu, an interactive rebase, and Undo Last Commit are
+  refused once another branch is checked out than when you chose them. They were done to that one.
+- Deleting a branch asks again when it got more commits than the question told of.
 - The file tree went on showing a rebase and its changed files after Continue, Skip, or Abort ended it in the
   conflict view, and changed files after a commit, until something else drew the window.
 - The magic wand made a version neither side wrote: `0.2.1` of `0.1.1` and `0.2.0`. A version, or a date, is

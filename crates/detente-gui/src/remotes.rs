@@ -219,8 +219,13 @@ impl Workspace {
                 Ok(()) => what.run(&repo),
                 Err(why) => Err(why),
             };
-            // As a pull that makes it the upstream left it.
-            let from = repo.head().ok().and_then(|head| head.upstream);
+            // What is asked about next, as a pull that makes it the upstream left it.
+            let asks = matches!(
+                done,
+                Ok(Synced::Started(Started::WouldLose | Started::Apart { .. }))
+            );
+            let head = asks.then(|| repo.head().ok()).flatten();
+            let from = head.and_then(|head| head.upstream);
             let of = Of {
                 branch,
                 to: None,

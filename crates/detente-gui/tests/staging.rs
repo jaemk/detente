@@ -720,6 +720,16 @@ fn the_last_commit_is_undone_with_its_message(cx: &mut TestAppContext) {
         assert_eq!(subjects(), left);
     }
     undone(vcx);
+
+    // Another branch at the same commit keeps it.
+    click(vcx, "commit");
+    git(d, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    vcx.dispatch_action(detente_gui::UndoCommit);
+    vcx.run_until_parked();
+    git(d, &["switch", "-q", "-c", "other"]);
+    vcx.simulate_prompt_answer("Undo Commit");
+    vcx.run_until_parked();
+    assert_eq!(subjects(), "change\none\n");
 }
 
 #[gpui::test]

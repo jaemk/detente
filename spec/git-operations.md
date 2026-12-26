@@ -164,7 +164,7 @@ list in the palette (WORKSP-12):
   name typed in SwitchBranch and of a tag's.
 - DeleteBranch lists the local branches that are not checked out. One whose commits are all on
   another branch, a remote's, a tag, or `HEAD` is deleted at once, saying the commit it was at. For
-  one with commits of its own it asks, saying how many.
+  one with commits of its own it asks, saying how many, and again when it has more by the answer.
 - A branch checked out in another folder (`git worktree`, as REVIEW-8 makes) is listed with it. Switching
   to it, here or in the commit graph, shows that folder in a window. Deleting it asks once, naming the folder and
   how many commits are lost with it, then removes the folder first (`Repo::remove_folder`), which is kept, as
@@ -189,7 +189,7 @@ reorder, pick, reword, squash, fixup, drop.
 Built (`Repo::start_operation` in `crates/detente-core/src/operation.rs`): MergeBranch and
 RebaseBranch (Git menu) list the branches that are not checked out, a remote's that is at another commit
 than the local one of its name after that, and a commit's menu in the graph (GITOPS-8) starts any of the
-four with it. Each runs off the UI thread. One that stops for
+four with it, if the branch the graph showed as checked out still is. Each runs off the UI thread. One that stops for
 conflicts opens the conflict view (GITOPS-6). One that fails for another reason, e.g. a
 cherry-pick that changes nothing, is aborted, so nothing is left in progress, and none starts
 while another is. Of a merge commit, cherry-pick and revert take what it changed in the branch it
@@ -229,7 +229,7 @@ place of the graph, oldest first. Commits with a merge among them are refused.
   copies it), with each new message in a file of `.git/detente/rebase/`, read by an `exec` after
   the commit's `pick`, which does nothing when that commit was skipped at a conflict. When the pick
   conflicts, Continue (GITOPS-6) shows the message in that file and writes the edited one to it.
-- It is refused when the branch moved since the commits were listed. When it stops for conflicts
+- It is refused when the branch moved since the commits were listed, or another is checked out. When it stops for conflicts
   the conflict view opens. When it fails otherwise, e.g. a hook refuses a message, the branch is as
   it was, and the edited list stays with the error over it. The notice of one that is done says the
   commit the branch was at.

@@ -309,8 +309,9 @@ impl Repo {
     }
 
     /// Deletes local branch `name`. One with commits no other branch has, a remote's included,
-    /// is deleted only with `force`, and one with a folder of its own only once that is gone.
-    pub fn delete_branch(&self, name: &str, force: bool) -> Result<Deleted, String> {
+    /// is deleted only when they are the `known` ones, a count, and one with a folder of its own
+    /// only once that is gone.
+    pub fn delete_branch(&self, name: &str, known: usize) -> Result<Deleted, String> {
         let failed = |e: Error| format!("could not delete {name}: {}", plain(e));
         let full = format!("refs/heads/{name}");
         let alone = || {
@@ -343,11 +344,9 @@ impl Repo {
             ])
             .map_err(failed)?,
         );
-        if !force {
-            let alone = alone()?;
-            if alone > 0 {
-                return Ok(Deleted::Unmerged(alone));
-            }
+        let alone = alone()?;
+        if alone > known {
+            return Ok(Deleted::Unmerged(alone));
         }
         // git's own check is against the upstream and `HEAD` alone.
         self.git(&["branch", "--delete", "--force", "--quiet", "--", name])
@@ -356,6 +355,24 @@ impl Repo {
         Ok(Deleted::Done(format!(
             "deleted branch {name}, which was at {at}"
         )))
+    }
+
+    /// [`Self::delete_branch`] with `folder`, the work tree it is checked out in, removed first.
+    /// Nothing is removed when it is checked out elsewhere by now, or has more than `known`
+    /// commits that no other branch has.
+    pub fn delete_with_folder(
+        &self,
+        name: &str,
+        folder: &Path,
+        known: usize,
+    ) -> Result<Deleted, String> {
+        match self.delete_branch(name, known)? {
+            Deleted::InFolder(now, alone) if now == folder && alone <= known => {
+                self.remove_folder(folder)?;
+                self.delete_branch(name, known)
+            }
+            other => Ok(other),
+        }
     }
 
     /// What the branch checked out leaves behind when moved to commit `rev`.
@@ -951,20 +968,25 @@ mod tests {
             "renamed fix to f/2"
         );
         commit(d, "two\n");
-        assert!(repo.delete_branch("f/2", true).is_err(), "checked out");
+        assert!(repo.delete_branch("f/2", 1).is_err(), "checked out");
         git(d, &["switch", "-q", "main"]);
-        assert_eq!(repo.delete_branch("f/2", false), Ok(Deleted::Unmerged(1)));
+        assert_eq!(repo.delete_branch("f/2", 0), Ok(Deleted::Unmerged(1)));
         // On a remote too, nothing is lost.
         git(d, &["update-ref", "refs/remotes/up/f/2", "f/2"]);
         let at = git(d, &["rev-parse", "--short", "f/2"]);
         let said = format!("deleted branch f/2, which was at {at}");
-        assert_eq!(repo.delete_branch("f/2", false), Ok(Deleted::Done(said)));
+        assert_eq!(repo.delete_branch("f/2", 0), Ok(Deleted::Done(said)));
 
         git(d, &["branch", "gone", "up/f/2"]);
         git(d, &["update-ref", "-d", "refs/remotes/up/f/2"]);
-        assert_eq!(repo.delete_branch("gone", false), Ok(Deleted::Unmerged(1)));
+        assert_eq!(repo.delete_branch("gone", 0), Ok(Deleted::Unmerged(1)));
+        // One made since it was asked about is asked about too.
+        git(d, &["switch", "-q", "gone"]);
+        commit(d, "three\n");
+        git(d, &["switch", "-q", "main"]);
+        assert_eq!(repo.delete_branch("gone", 1), Ok(Deleted::Unmerged(2)));
         assert!(matches!(
-            repo.delete_branch("gone", true),
+            repo.delete_branch("gone", 2),
             Ok(Deleted::Done(_))
         ));
     }

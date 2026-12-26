@@ -57,20 +57,28 @@ impl Matcher {
             true => query.to_owned(),
             false => regex::escape(query),
         };
-        let regex = regex::RegexBuilder::new(&source)
-            .case_insensitive(!matching.case)
-            .multi_line(true)
-            .crlf(true)
-            .build()
-            .map_err(|error| {
-                let said = error.to_string();
-                // The rest draws where it is, over several lines.
-                let why = said.rsplit("error: ").next().unwrap_or(&said).trim();
-                Error {
-                    command: String::new(),
-                    message: format!("not a regular expression: {why}"),
-                }
-            })?;
+        let build = |source: &str| {
+            regex::RegexBuilder::new(source)
+                .case_insensitive(!matching.case)
+                .multi_line(true)
+                .crlf(true)
+                .build()
+        };
+        let regex = build(&source).map_err(|error| {
+            let said = error.to_string();
+            // The rest draws where it is, over several lines.
+            let why = said.rsplit("error: ").next().unwrap_or(&said).trim();
+            Error {
+                command: String::new(),
+                message: format!("not a regular expression: {why}"),
+            }
+        })?;
+        // So that of `run|running` the one that is a whole word is taken. An expression that ends
+        // in a comment keeps the first.
+        let whole = (matching.word && matching.regex)
+            .then(|| build(&format!(r"\b{{start-half}}(?:{source})\b{{end-half}}")).ok())
+            .flatten();
+        let regex = whole.unwrap_or(regex);
         Ok(Some(Matcher {
             query: query.to_owned(),
             matching,
@@ -290,12 +298,21 @@ mod tests {
             ..REGEX
         };
         assert_eq!(places("fn_a fn b", "f\\w", word), [(5, 7)]);
+        // The first way to read it that is a whole word.
+        assert_eq!(places("a running", "run|running", word), [(2, 9)]);
+        assert_eq!(places("rerun run", "run|rerun", word), [(0, 5), (6, 9)]);
+        assert_eq!(places("run", "(?x)run # all", word), [(0, 3)]);
     }
 
     #[test]
     fn an_expression_that_is_none_says_why() {
         let error = Matcher::new("(a", REGEX).unwrap_err().to_string();
         assert_eq!(error, "not a regular expression: unclosed group");
+        let word = Matching {
+            word: true,
+            ..REGEX
+        };
+        assert!(Matcher::new("a)(b", word).is_err());
         assert!(Matcher::new("(a", ANY).unwrap().is_some());
         assert!(Matcher::new("", REGEX).unwrap().is_none());
     }
