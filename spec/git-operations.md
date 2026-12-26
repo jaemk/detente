@@ -83,6 +83,11 @@ which the push makes again.
 - A push of a branch without an upstream, or made from another branch's (`fix` from
   `origin/main`), goes to a branch of its own name, which becomes its upstream. The remote is git's
   configured one, `origin`, or the only one. With `push.default` set, git decides.
+- A pull request's branch (REVIEW-8) is fetched and pulled from, and pushed to, the branch it is from,
+  whatever its name is here. A push of one whose fork may not be pushed to says so. Of one that was set up
+  elsewhere (`gh pr checkout`), how far it is from the fork's is not known until it is fetched or pushed:
+  the up arrow has no count. A branch made at a pull request's head with nothing set, as detente did
+  before, is asked about before it becomes a new branch of the remote (`Pushed::OfPull`).
 - Push with Force asks first, naming the branch and the repository, and uses `--force-with-lease --force-if-includes`: it is refused
   when the remote has commits not seen here.
 - git never prompts. Missing credentials fail with what to run.

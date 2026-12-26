@@ -737,16 +737,27 @@ tree's file asks its language server first (NAVIGA-8), at its place in the file 
 showing such a file starts the server (`crates/detente-gui/tests/lsp.rs`). Actions > Start language
 server has one on the pull request's head (NAVIGA-8). Actions > Check out
 (REVIEW-1) switches the work tree to the pull request's head branch, named after the fork's
-owner when it is from a fork (`checkout_branch`): it makes the branch at the head when there is
-none, switches to it when it is at the head, and refuses when it is elsewhere, leaving it
-alone; changes in the work tree carry over as `git switch` carries them, and it refuses when
-they would be lost (`Repo::check_out`). No upstream is set.
+owner when it is from a fork (`checkout_branch`, `Repo::check_out_pull`): it makes the branch at the
+head when there is none, and moves one that is behind the head forward to it, saying the commit it was
+at, also the one checked out (a fast-forward merge). One with commits over the head is switched to as it
+is. One that has commits of its own and lacks some of the head's is left alone and refused, saying how
+many of each. Changes in the work tree carry over. When that would lose some, it offers to stash them
+first, as SwitchBranch does (GITOPS-4), and moves nothing until then.
+
+The branch follows the one it is from, as `gh pr checkout` sets it (`branch.NAME.remote`, `pushRemote`,
+and `merge`, unless it follows something already): that of the remote here that names its repository, else
+of the repository's URL, reached as the other remotes are (ssh or https). A fork the viewer may not push to
+(`PullRequest::can_push`) is followed as `refs/pull/N/head` of the base repository, which can be pulled
+from and not pushed to. For what git keeps no tracking branch of, detente has the commit it was last seen
+at in `refs/detente/upstream/BRANCH` (`crates/detente-core/src/github/upstream.rs`), set when it is
+checked out, fetched, pulled, and pushed, and renamed and deleted with the branch. GITOPS-3 has how it is
+pushed.
 
 In a new folder, beside it (`CheckOutPullBeside`), leaves the work tree alone: the branch is checked out
-in a work tree of its own (`Repo::check_out_beside`, `git worktree add`), `NAME-BRANCH` beside the
+in a work tree of its own (`Repo::check_out_pull_beside`, `git worktree add`), `NAME-BRANCH` beside the
 repository's first one, or `BRANCH` beside the shown one when the repository is bare. That opens in a
 window (`start::show_folder`), or in the one that shows it already, as it does when the branch has a
-folder. GITOPS-4 has how it goes away again.
+folder, where it is moved forward as above. GITOPS-4 has how it goes away again.
 
 ## REVIEW-9 Opening a new pull request
 
@@ -804,7 +815,7 @@ Merge its base into its branch in the work tree, settle the conflicts (CONFLI-1)
 
 Built: when the pull request conflicts with its base, the header's Actions (REVIEW-1) has Resolve
 conflicts. Off the UI thread it fetches the base branch, checks the pull request's branch out as
-Check out does (REVIEW-8), or as it is when it has commits over the head, and merges the base
+Check out does (REVIEW-8), and merges the base
 into it (`Repo::merge_pull_base`, `crates/detente-core/src/github/resolve.rs`). The conflicts show
 in a tab, where Continue commits the merge (GITOPS-6). It is refused with changes not committed
 to tracked files, which Abort could lose, and during another operation; a merge stopped on the

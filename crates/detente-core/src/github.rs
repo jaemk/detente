@@ -25,6 +25,7 @@ mod stack;
 mod suggestions;
 mod tasks;
 mod timeline;
+mod upstream;
 
 pub use about::{About, Deleted, HIDE_REASONS, Hiding, Linked, Milestone, Subscription};
 pub use actions::{
@@ -43,6 +44,7 @@ pub use tasks::{Described, Task, task_at};
 pub use timeline::{
     Check, Event, Label, Person, Reviewer, TimelineItem, row_labels, row_pushed, row_summary, rows,
 };
+pub(crate) use upstream::Upstream;
 
 /// The host of GitHub itself.
 pub const GITHUB: &str = "github.com";
@@ -662,9 +664,27 @@ impl Repo {
         }
     }
 
+    /// A pull request fetched here ([`Self::keep_pull`]) whose head has `commit`, when no
+    /// remote's branch does: `OWNER/NAME#N`.
+    pub(crate) fn pull_with(&self, commit: &str) -> Option<String> {
+        let with = |refs: &str| {
+            let args = ["for-each-ref", "--contains", commit, "--format=%(refname)"];
+            let out = self.git(&[&args[..], &[refs]].concat());
+            String::from_utf8_lossy(&out.unwrap_or_default()).into_owned()
+        };
+        if !with("refs/remotes").is_empty() {
+            return None;
+        }
+        let heads = with(PULL_REFS);
+        let head = heads.lines().find(|name| name.ends_with("/head"))?;
+        let (repository, number) = kept_pull(head)?;
+        Some(format!("{repository}#{number}"))
+    }
+
     /// Removes the refs [`Self::fetch_pull`] keeps of the pull requests `stale` says are no
     /// longer of use, leaving their commits to `git gc`. Returns how many pull requests'.
     pub fn prune_pulls(&self, stale: impl Fn(&Repository, u64) -> bool) -> usize {
+        self.prune_seen();
         let listed = self.git(&["for-each-ref", "--format=%(refname)", PULL_REFS]);
         let listed = String::from_utf8_lossy(&listed.unwrap_or_default()).into_owned();
         let mut pruned = std::collections::BTreeSet::new();
@@ -2571,6 +2591,11 @@ fn triages(permission: &str) -> bool {
     matches!(permission, "triage" | "write" | "maintain" | "admin")
 }
 
+/// Whether `permission` in a repository is enough to push to it.
+fn writes(permission: &str) -> bool {
+    matches!(permission, "write" | "maintain" | "admin")
+}
+
 /// A template an issue can be written from.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IssueTemplate {
@@ -2725,6 +2750,9 @@ pub struct PullRequest {
     /// How many commits it has; 0 when it is not known.
     #[serde(default)]
     pub commits: u64,
+    /// Whether the viewer may push to its branch, when that is known.
+    #[serde(default)]
+    pub can_push: Option<bool>,
 }
 
 /// A merge GitHub is to make once a pull request's requirements are met.
@@ -2830,6 +2858,7 @@ impl PullRequest {
             permission: String::new(),
             viewer: None,
             commits: 0,
+            can_push: None,
         }
     }
 }
@@ -3204,7 +3233,8 @@ fn pull_query(talk: &str) -> String {
       viewerCanEnableAutoMerge viewerCanDisableAutoMerge viewerCanUpdate
       author {{ login ... on User {{ name }} }}
       baseRefName headRefName baseRefOid headRefOid
-      headRepository {{ nameWithOwner }} viewerCanDeleteHeadRef headRef {{ id }}
+      headRepository {{ nameWithOwner viewerPermission }} maintainerCanModify
+      viewerCanDeleteHeadRef headRef {{ id }}
       mergeTitle: viewerMergeHeadlineText(mergeType: MERGE)
       mergeBody: viewerMergeBodyText(mergeType: MERGE)
       squashTitle: viewerMergeHeadlineText(mergeType: SQUASH)
@@ -3434,6 +3464,7 @@ impl Client {
         pull.merge_methods = merge_methods(&data["repository"]);
         let permission = data["repository"]["viewerPermission"].as_str();
         pull.permission = permission.unwrap_or_default().to_lowercase();
+        pull.can_push = can_push(&node, &pull.permission);
         pull.viewer = timeline::person(&data["viewer"]);
         pull.pending_review = node["reviews"]["nodes"][0]["id"]
             .as_str()
@@ -4869,6 +4900,7 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         permission: String::new(),
         viewer: None,
         commits: node["commits"]["totalCount"].as_u64().unwrap_or(0),
+        can_push: None,
     })
 }
 
@@ -4887,6 +4919,14 @@ fn merge_message(node: &Value, headline: &str, body: &str) -> Option<MergeMessag
         headline: node[headline].as_str()?.to_owned(),
         body: node[body].as_str()?.to_owned(),
     })
+}
+
+/// Whether the viewer, with `permission` in the pull request's repository, may push to its branch:
+/// they may write to the repository it is in, or its author lets those who may write to this one.
+fn can_push(node: &Value, permission: &str) -> Option<bool> {
+    let there = node["headRepository"]["viewerPermission"].as_str()?;
+    let shared = node["maintainerCanModify"].as_bool() == Some(true);
+    Some(writes(&there.to_lowercase()) || shared && writes(permission))
 }
 
 /// The head branch's node id, when the viewer can delete it and it is in `repository`.
@@ -7909,7 +7949,22 @@ mod tests {
             permission: String::new(),
             viewer: None,
             commits: 0,
+            can_push: None,
         }
+    }
+
+    #[test]
+    fn a_branch_is_pushed_to_by_those_who_may_write_there_or_are_let_to() {
+        let may = |there: Value, shared: bool, here: &str| {
+            let node = json!({"headRepository": {"viewerPermission": there},
+                "maintainerCanModify": shared});
+            can_push(&node, here)
+        };
+        assert_eq!(may(json!("ADMIN"), false, "read"), Some(true), "their own");
+        assert_eq!(may(json!("READ"), true, "write"), Some(true));
+        assert_eq!(may(json!("READ"), false, "admin"), Some(false));
+        assert_eq!(may(json!("READ"), true, "read"), Some(false));
+        assert_eq!(may(Value::Null, true, "write"), None);
     }
 
     #[test]

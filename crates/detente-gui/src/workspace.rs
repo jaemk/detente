@@ -10,6 +10,7 @@ use detente_core::git::Repo;
 use detente_core::github::{PullRequest, Repository, Viewed};
 use detente_core::job_log::JobLog;
 use detente_core::navigate::Location;
+use detente_core::remotes::Push;
 use gpui::assets::IconName;
 use gpui::component::Icon;
 use gpui::component::button::{Button, ButtonVariants};
@@ -6018,7 +6019,7 @@ impl Render for Workspace {
                 this.sync(Sync::Pull, window, cx)
             }))
             .on_action(cx.listener(|this, _: &crate::PushBranch, window, cx| {
-                this.sync(Sync::Push, window, cx)
+                this.sync(Sync::Push(Push::Plain), window, cx)
             }))
             .on_action(
                 cx.listener(|this, _: &crate::ForcePush, window, cx| {

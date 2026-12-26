@@ -74,7 +74,7 @@ fn counted(n: usize, thing: &str) -> String {
 impl PullRequest {
     /// Whether the viewer can write to its repository, which dismissing a review takes.
     pub fn can_write(&self) -> bool {
-        matches!(&*self.permission, "write" | "maintain" | "admin")
+        super::writes(&self.permission)
     }
 
     /// Whether the viewer may merge it. Yes when what they may do is not known: GitHub refuses

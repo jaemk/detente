@@ -208,6 +208,7 @@ impl Repo {
         }
         self.git(&["branch", "--move", "--", from, to])
             .map_err(|e| failed(plain(e)))?;
+        self.seen_renamed(from, to);
         Ok(format!("renamed {from} to {to}"))
     }
 
@@ -252,6 +253,7 @@ impl Repo {
         // git's own check is against the upstream and `HEAD` alone.
         self.git(&["branch", "--delete", "--force", "--quiet", "--", name])
             .map_err(failed)?;
+        self.prune_seen();
         Ok(Deleted::Done(format!(
             "deleted branch {name}, which was at {at}"
         )))
