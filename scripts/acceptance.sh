@@ -378,33 +378,33 @@ scenario_pull() {
   check "the pull request diffs from the merge base" "$r" \
     ".views[0].base == \"$fork\" and .views[0].rev == \"$head\""
   reaches "the conversation is beside it" '.side.section == "conversation" and (.side.hidden | not)'
-  shot overview "header: 'open #7 Fix f3 and f20, add new', with an 'open' chip, a green chip with a check, an avatar, and 'ann', and a red one with a cross, an avatar, and 'reviewer', then a red 'conflicts' chip with a warning sign before the number, then under it 'someone', chips 'fix' -> 'main', '1 commit', '2 files +5 -2', and on the right icon buttons (threads '2/3' with up and down arrows, conversation '5' shown as selected, refresh, GitHub) and a filled Review; the diff starts right under the header; the side panel on the right has tabs Conversation (selected) and Activity, and the conversation leads with a Description card (bold and a list) above Checks; NOTES.md not listed; over the file list '1 / 2 viewed' and a bar a bit over half filled; lib.rs (src) with a yellow comment icon and 2, +2 -2, and a green check, new.rs (src) +3 with a dot for changed since viewed; Viewed with a green check at the right of the diff's heading; on the ruler right of the rows a yellow dot by the first change and a grey one by the second; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
+  shot overview "header: an 'open' chip, a green chip with a check, an avatar, and 'ann', a red one with a cross, an avatar, and 'reviewer', a red 'conflicts' chip with a warning sign, then '#7' and the title in bold; under it 'someone', chips 'fix' -> 'main', '1 commit', '2 files +5 -2', and on the right threads '2/3' with up and down arrows, conversation '5' shown as selected, refresh, GitHub, Actions, and a filled Review; the diff starts right under the header; the side panel on the right has tabs Conversation (selected) and Activity, with cards: Description (bold and a list), Checks ('failed' in red, '1 failed, 1 passed', then test failed and lint passed), Reviewers and Labels as two rows of one, Details with 'no GitHub token' in red, Sign In to GitHub..., and Try Again, Threads, and Timeline over a comment box; NOTES.md not listed; over the file list '1 / 2 viewed' and a bar half filled; lib.rs (src) with a yellow comment icon and 2, +2 -2, and a green check, new.rs (src) +3 with a dot for changed since viewed; Viewed with a green check at the right of the diff's heading; on the ruler right of the rows a yellow mark by the first change and a grey one by the second; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
   # The docs' picture is without the Details card's error, as nothing reaches GitHub here.
   click 1194 419
   shot docs "as overview, with the Details card folded to its heading, no red text in it, and the Timeline's first events under Threads"
   click 1194 419
   click 775 440
   sleep 0.5
-  shot thread "clicking the thread put the cursor on the added line 'x * 3' (status 'line 12 added', the number green; row outlined), and the thread is outlined and filled: a 'line 12' heading, each comment under an avatar, bold name, and muted date (2026-11-30, 2026-12-01), a rule between them, and Reply and Resolve with icons"
+  shot thread "clicking the thread put the cursor on the added line 'x * 3' (the status bar's 'Ln 12, Col 1 (added)' in green; row outlined), and the thread is outlined and filled: a 'line 12' heading, each comment under an avatar, bold name, and muted age, a rule between them, and Reply and Resolve with icons"
   click 476 541
   sleep 0.5
   typed "Scaling is the point."
   sleep 0.5
-  shot reply "the thread's Reply opened a box under its comments holding 'Scaling is the point.', with Reply now (primary), Add to review, Cancel, and Resolve"
+  shot reply "the thread's Reply opened a box under its comments holding 'Scaling is the point.', with Write and Preview over it and Reply now (primary), Add to review, Suggest, Cancel, and Resolve under it"
   click 482 648
   sleep 1
-  shot reply-refused "Send failed offline: the box still holds the text and the header shows 'could not reply: no GitHub token' in red with a Sign In button"
+  shot reply-refused "Send failed offline: the box still holds the text, and a red notice over the foot of the diff says 'could not reply: no GitHub token' with Sign In to GitHub... and an x"
   # The added line 12, which gives the diff the keys.
   click 680 344
   key alt+v
   sleep 1
-  shot refused "src/lib.rs checked again (GitHub refused), header shows 'src/lib.rs: no GitHub token' in red with a Sign In button (the reply box still open)"
+  shot refused "src/lib.rs checked again (GitHub refused); the notice now says 'could not mark the file not viewed: no GitHub token' (the reply box still open)"
   key shift+Up
   key alt+c
   sleep 0.5
   typed "Is 3 right?"
   sleep 0.5
-  shot draft "shift-up selected the removed and added line 12 (both rows filled with the selection color); alt-c opened a box under the line 12 thread: 'new comment on line 12', holding 'Is 3 right?', with Comment now (primary), Start a review, Suggest, and Cancel; status bar has a Comment button with an icon, and up and down buttons around 'file 1 of 2'"
+  shot draft "shift-up selected the removed and added line 12 (both rows filled with the selection color); alt-c opened a box under the line 12 thread: 'new comment on line 12', holding 'Is 3 right?', with Comment now (primary), Start a review, Suggest, and Cancel; the status bar has a Comment button with an icon, and up and down buttons around 'file 1 of 2'"
   click 1104 168
   sleep 0.5
   typed "Mostly fine."
@@ -412,37 +412,34 @@ scenario_pull() {
   shot review "the header's Review opened a panel under the header: a summary box holding 'Mostly fine.', then Comment (primary), Approve, Request changes, and Cancel (no Discard: nothing is pending)"
   click 635 289
   sleep 0.3
-  shot conversation "the conversation, open since the pull request opened, in the side panel (tabs Conversation, selected, and Activity), from its left edge to its right (no strip with a hide button): the Description card, then Checks with 'failure' in a red chip, then test (a red x icon, 'failure') and lint (a green check icon, 'success'); Reviewers, each with an avatar: reviewer 'changes requested' (red chip), ann 'approved' (green chip), and core 'requested' (gray chip); Labels bug (red) and needs review (green); Details with 'no GitHub token' in red, Sign In to GitHub..., and Try Again; Threads '2 open of 3' with Unresolved only, then src/lib.rs:12 ('2 comments', 'open' in a green chip; an R avatar then 'Why multiply here?', without the Markdown stars), src/lib.rs:80 ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in a yellow chip; a G avatar then 'Typo.'); the heading Timeline below them; a comment box with Comment at the bottom"
+  shot conversation "both boxes are still open under line 12, with their text; the conversation in the side panel has Threads with All (3) (selected) and Open (2), then src/lib.rs:12 ('2 comments', 'open' in a green chip; an R avatar then 'Why multiply here?', without the Markdown stars), src/lib.rs:80 ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in a yellow chip; a G avatar then 'Typo.')"
   # Line 12 in the diff, clear of the conversation panel.
   click 680 344
   key F7
   sleep 0.5
   shot resolved "F7 moved to the f20 change (old lines 79-80); under it the resolved thread is one dimmed line: 'old lines 79-80', 'resolved', 'reviewer', '1 comment' (cut short with ... when narrow), and a show button on the right"
-  # The card over the threads, folded so that the timeline is in view.
-  click 1190 520
-  sleep 0.3
-  click 1230 625
+  click 1230 601
   sleep 0.5
   shot thread-link "clicking the resolved src/lib.rs:80 thread in the conversation's Threads opened it there in a card: 'src/lib.rs:80', '1 comment', 'resolved', then 'reviewer 2026-12-01', 'Overflows.', Go to code, Reply, and Unresolve; the diff did not move (the thread under line 80 is still one line with Show)"
-  click 1203 717
+  click 1196 677
   sleep 0.5
   shot thread-go "Go to code put the cursor on line 79 and expanded the thread under it in full (with a hide button, and Unresolve)"
-  click 1440 562
+  click 1299 521
   sleep 0.5
-  shot thread-filter "Unresolved only (now Show all) left src/lib.rs:12 (open) and src/lib.rs:5 (outdated, 'Typo.' after a G avatar) in Threads, still '2 open of 3'"
+  shot thread-filter "Open (2), now selected, left src/lib.rs:12 (open) and src/lib.rs:5 (outdated, 'Typo.' after a G avatar) in Threads"
   click 311 131
   sleep 0.5
   shot unviewed "with Unviewed checked (the crossed eye over the 'Filter: path, *.rs, !test' box in the left column) the file list holds only src/new.rs; src/lib.rs (viewed) is left out but still shown"
-  click 1300 710
+  click 1258 669
   sleep 0.5
-  shot commit "clicking the timeline's commit limited the diff to it: the header shows 'commit 1 of 1: <oid> fix f3 and f20, add new' in amber with All changes, the commit (the author's avatar, 'fix f3 and f20, add new', its hash, and '23d ago' or older, in a line) is marked in the Timeline, over 'someone requested a review from reviewer' led by an icon; as it is the newest commit the thread under new line 12 still shows, with Comment and Comment on file, and the resolved one on old lines 79-80 does not"
+  shot commit "clicking the timeline's commit limited the diff to it: the header shows 'commit 1 of 1: <oid> fix f3 and f20, add new' in amber with All changes, the commit (the author's avatar, 'fix f3 and f20, add new', its hash, and '23d ago' or older, in a line) is marked in the Timeline, over 'someone requested a review from reviewer' led by an icon; as it is the newest commit the thread under new line 12 still shows, with its reply box, and the resolved one on old lines 79-80 does not; a grey notice says that the new comment is kept"
   # The header's Threads button, left of Conversation (which is open and takes its place).
   click 865 168
   reaches "the header's button shows the threads" '.side.section == "threads"'
-  shot threads "the header's threads button (now selected) replaced the conversation in the side panel (its tabs now Threads, selected, and Activity) with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Resolve outdated, Show all (the filter is still on), then under a 'src/lib.rs 2' heading src/lib.rs:12 (open) and src/lib.rs:5 (outdated, so last); no checks, reviewers, or timeline"
+  shot threads "the header's threads button (now selected) replaced the conversation in the side panel (its tabs now Threads, selected, and Activity) with only the threads: a bold 'Threads', All (3), Open (2) (still selected), and Resolve outdated, then under a 'src/lib.rs' heading with a 2 'line 12' (open) and 'line 5' (outdated, so last); no checks, reviewers, or timeline"
   click 1045 168
   sleep 0.5
-  shot actions "the header's Actions opened a panel under it: a line with how it stands, the last part a red cross and 'conflicts with main', and an x at the right; then a row named Merge with Resolve conflicts (filled), Rebase 1 commit and merge and Squash 1 commit and merge (both greyed out, no Merge 1 commit), one named Pull request ending in Close, and one named Local with Check out fix, Start language server, and Run tests"
+  shot actions "the header's Actions opened a panel under it: a line with how it stands (red crosses before 'reviewer requested changes', '1 of 2 checks failed', and 'conflicts with main') and an x at the right; then a row named Merge with Resolve conflicts (filled), Rebase 1 commit and merge and Squash 1 commit and merge (both greyed out, no Merge 1 commit), one named Pull request ending in Close, and one named Local with Check out fix, In a new folder, Start language server, and Run tests"
   # A line of the diff, which gives it the keys.
   click 680 420
   key a
