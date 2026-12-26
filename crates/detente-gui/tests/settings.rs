@@ -1020,6 +1020,31 @@ fn texts_are_typed_in_the_settings_tab_and_written_to_the_file(cx: &mut TestAppC
     assert!(vcx.debug_bounds("palette").is_some());
     press(vcx, "escape");
 
+    // So are the pages of another tracker's tickets.
+    put(vcx, "settings-new-ticket", "AB-");
+    put(vcx, "settings-new-page", "https://a.example/AB");
+    enter(vcx);
+    assert!(refused(vcx), "nowhere for the number");
+    put(vcx, "settings-new-page", "https://a.example/<num>");
+    click(vcx, "settings-add-tickets");
+    assert!(!refused(vcx));
+    let tickets = |vcx: &mut VisualTestContext| {
+        let tickets = vcx.update(|_, cx| settings::settings(cx).tickets);
+        tickets.into_iter().collect::<Vec<_>>()
+    };
+    assert_eq!(
+        tickets(vcx),
+        [("AB-".into(), "https://a.example/<num>".into())]
+    );
+    put(vcx, "settings-ticket-AB-", "https://b.example/<num>");
+    enter(vcx);
+    assert_eq!(
+        tickets(vcx),
+        [("AB-".into(), "https://b.example/<num>".into())]
+    );
+    click(vcx, "settings-ticket-AB--remove");
+    assert_eq!(tickets(vcx), []);
+
     // A host's token is from a variable once that is named.
     put(vcx, "settings-new-host", "ghe.example.com");
     enter(vcx);

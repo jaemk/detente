@@ -134,6 +134,7 @@ mod tests {
 
     use super::super::{fold_details, link_references};
     use super::*;
+    use crate::tickets::Tickets;
 
     const TEXT: &str = "Fixes #3\n\n- [ ] one #4\n- [x] two\n  1. [X] three\n\n\
                         ```md\n- [ ] code\n```\n\n<details>\n\n- [ ] folded\n\n</details>\n\n\
@@ -171,7 +172,7 @@ mod tests {
     #[test]
     fn a_box_drawn_is_found_in_the_description() {
         let page = "https://github.com/o/n/pull/1";
-        let drawn = link_references(&fold_details(TEXT, page), page);
+        let drawn = link_references(&fold_details(TEXT, page), page, &Tickets::default());
         assert_ne!(drawn, TEXT);
         for (nth, item) in ["[ ] one", "[x] two", "[X] three", "[ ] four"]
             .iter()

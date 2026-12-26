@@ -63,6 +63,9 @@ command = ""         # run by your shell at the repository's root; "": by its fi
 [tests.repositories] # a repository's own, by its name on GitHub or its directory's
 "owner/name" = "make test"
 
+[tickets]            # links to another tracker's tickets: what one starts with, and its page
+"PROJ-" = "https://example.atlassian.net/browse/PROJ-<num>"
+
 [github]
 token = "auto"       # or "gh", "env", "keychain"; see "GitHub token"
 token_env = "GITHUB_TOKEN"

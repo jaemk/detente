@@ -3750,11 +3750,13 @@ fn addresses_and_references_open_their_pages(cx: &mut TestAppContext) {
     let dir = repo();
     let d = dir.path();
     git(d, &["remote", "add", "origin", "git@github.com:o/n.git"]);
-    std::fs::write(d.join("a.rs"), "\thttps://example.com/a\n").unwrap();
-    git(
-        d,
-        &["commit", "-qam", "#12 is done\n\nhttps://example.com/b"],
-    );
+    let mut settings = detente_core::settings::Settings::default();
+    let page = "https://example.com/t/<num>".to_owned();
+    settings.tickets.insert("AB-".into(), page);
+    cx.update(|cx| detente_gui::settings::set(settings, cx));
+    std::fs::write(d.join("a.rs"), "\thttps://example.com/a AB-3\n").unwrap();
+    let message = "#12 is done\n\nhttps://example.com/b\n\nAB-4";
+    git(d, &["commit", "-qam", message]);
     let shown = diff(d, "a.rs", Some("HEAD~1"), Some("HEAD"));
     assert_eq!(run(cx, shown), opened(1));
     let w = window(cx);
@@ -3779,6 +3781,11 @@ fn addresses_and_references_open_their_pages(cx: &mut TestAppContext) {
     let labels = vcx.update(|_, cx| view.read(cx).menu_items());
     let labels: Vec<_> = labels.iter().flatten().map(|(label, _)| *label).collect();
     assert!(labels.contains(&"Open Link") && !labels.contains(&"Go to Definition"));
+    // A ticket is as its page's address.
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.set_caret(row, 25, window, cx)));
+    vcx.dispatch_action(detente_gui::OpenInCode);
+    vcx.run_until_parked();
+    assert_eq!(vcx.opened_url().as_deref(), Some("https://example.com/t/3"));
     let held = vcx.update(|_, cx| gpui::Modifiers::secondary_key(cx));
     vcx.update(|_, cx| cx.open_url("https://example.com/other"));
     let name: &'static str = format!("row-{row}").leak();
@@ -3796,8 +3803,18 @@ fn addresses_and_references_open_their_pages(cx: &mut TestAppContext) {
         vcx.run_until_parked();
     };
     click(vcx, "commit-subject", 10.);
-    click(vcx, "message-body", 10.);
-    assert_eq!(vcx.opened_url().as_deref(), Some("https://example.com/b"));
+    // The body is an address, an empty line, and a ticket.
+    for (line, page) in [
+        (0., "https://example.com/b"),
+        (2., "https://example.com/t/4"),
+    ] {
+        let body = vcx.debug_bounds("message-body").unwrap();
+        let y = body.top() + body.size.height * ((line + 0.5) / 3.);
+        let at = gpui::point(body.left() + gpui::px(10.), y);
+        vcx.simulate_click(at, gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert_eq!(vcx.opened_url().as_deref(), Some(page));
+    }
     let bounds = vcx.debug_bounds("message-subject").unwrap();
     let at = gpui::point(bounds.left() + gpui::px(5.), bounds.center().y);
     vcx.simulate_click(at, held);

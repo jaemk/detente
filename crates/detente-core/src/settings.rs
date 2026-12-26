@@ -429,6 +429,9 @@ pub struct Settings {
     pub agent: Agent,
     /// Running a repository's tests.
     pub tests: Tests,
+    /// The tickets of other trackers that are links where text names them (REVIEW-16): what one
+    /// starts with, to the address of its page ([`crate::tickets::Tickets`]).
+    pub tickets: BTreeMap<String, String>,
     /// The window's and the code's fonts (WORKSP-11).
     pub font: Font,
     /// Colors in place of the light and dark themes' own (WORKSP-11).
@@ -470,6 +473,7 @@ impl Default for Settings {
             clone: Clones::default(),
             agent: Agent::default(),
             tests: Tests::default(),
+            tickets: BTreeMap::new(),
             font: Font::default(),
             colors: Colors::default(),
             leader: "\\".into(),
@@ -737,6 +741,9 @@ impl Settings {
         settings.lsp.check()?;
         settings.font.check()?;
         settings.github.check()?;
+        for (start, address) in &settings.tickets {
+            crate::tickets::check(start, address)?;
+        }
         if !TAB_WIDTHS.contains(&settings.tab_width) {
             return Err(format!(
                 "tab_width: {} is not from {} to {}",
@@ -1055,6 +1062,9 @@ pub enum Choice {
     Text(Text, String),
     /// [`Tests::repositories`]: a repository's name and its command, `None` to take it out.
     RepositoryTests(String, Option<String>),
+    /// [`Settings::tickets`]: what tickets start with and the address of their pages, `None` to
+    /// take it out.
+    Ticket(String, Option<String>),
     /// [`Settings::keys`]: `keys` in `context` and the action they are bound to, empty to remove
     /// their bindings, `None` to take what the file says of them out.
     Key {
@@ -1222,6 +1232,9 @@ pub fn write_choice(path: &Path, choice: &Choice) -> Result<(), String> {
             }
             let command = command.as_ref().map(toml_edit::value);
             (&["tests", "repositories"], name, command)
+        }
+        Choice::Ticket(start, address) => {
+            (&["tickets"], start, address.as_ref().map(toml_edit::value))
         }
         Choice::Key {
             context,
@@ -1618,6 +1631,17 @@ mod tests {
         assert!(write_choice(&path, &tests(" ", Some("make"))).is_err());
         assert!(write_choice(&path, &tests("o/n", Some(" "))).is_err());
 
+        let ticket = |address: Option<&str>| Choice::Ticket("AB-".into(), address.map(Into::into));
+        std::fs::write(&path, "vim = true\n").unwrap();
+        write_choice(&path, &ticket(Some("https://a.b/<num>"))).unwrap();
+        assert_eq!(
+            read(),
+            "vim = true\n\n[tickets]\nAB- = \"https://a.b/<num>\"\n"
+        );
+        assert!(write_choice(&path, &ticket(Some("a.b"))).is_err());
+        write_choice(&path, &ticket(None)).unwrap();
+        assert!(Settings::load(&path).unwrap().tickets.is_empty());
+
         let host = |token, token_env: Option<&str>| {
             let token_env = token_env.map(Into::into);
             Choice::Host("ghe.example.com".into(), Some(Host { token, token_env }))
@@ -1842,6 +1866,7 @@ mod tests {
                     settings: BTreeMap::new(),
                     ..all.lsp.clone()
                 },
+                tickets: BTreeMap::new(),
                 ..all.clone()
             },
             defaults

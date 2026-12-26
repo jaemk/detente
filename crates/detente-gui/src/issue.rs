@@ -1918,6 +1918,7 @@ impl Workspace {
                 .border_color(border)
                 .children(about)
                 .children(labels)
+                .children(crate::links::tickets_row(&[&issue.title], cx))
             });
             let over = match wide {
                 true => {

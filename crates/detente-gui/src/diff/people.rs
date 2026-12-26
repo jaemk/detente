@@ -127,9 +127,9 @@ impl DiffView {
         Ok(())
     }
 
-    /// Who reviews the pull request, who it is assigned to, and its labels, a row each, with what
-    /// can be added to one under it while that is listed. Rows with nothing in them are for a
-    /// viewer who may add to them.
+    /// Who reviews the pull request, who it is assigned to, its labels, and the tickets its title and
+    /// branch name, a row each, with what can be added to one under it while that is listed. Rows with
+    /// nothing in them are for a viewer who may add to them.
     pub(super) fn people_rows(&self, pull: &PullRequest, cx: &Context<Self>) -> Vec<AnyElement> {
         let row = |of: Pick, name: &'static str, mut shown: Vec<AnyElement>| {
             let add = self.add_button(of, cx);
@@ -155,7 +155,8 @@ impl DiffView {
         let reviewers = row(Pick::Reviewer, "Reviewers", self.reviewers(pull, cx));
         let assignees = row(Pick::Assignee, "Assignees", self.assignee_pills(pull, cx));
         let labels = row(Pick::Label, "Labels", self.label_pills(pull, cx));
-        [reviewers, assignees, labels]
+        let tickets = crate::links::tickets_row(&[&pull.title, &pull.head_ref], cx);
+        [reviewers, assignees, labels, tickets]
             .into_iter()
             .flatten()
             .collect()

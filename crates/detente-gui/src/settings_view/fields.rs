@@ -20,6 +20,8 @@ pub(super) enum What {
     Text(Text),
     /// The command of a repository's tests, by its name.
     Tests(String),
+    /// The page of another tracker's tickets, by what one starts with.
+    Ticket(String),
     /// The environment variable of a GitHub Enterprise host's token, by the host's name.
     Variable(String),
     /// The command of a language's server.
@@ -47,9 +49,11 @@ impl What {
     /// All that `settings` has, the syntax colors with `syntax`.
     fn all(settings: &Settings, syntax: bool) -> Vec<What> {
         let repositories = settings.tests.repositories.keys().cloned();
+        let tickets = settings.tickets.keys().cloned();
         let hosts = settings.github.hosts.keys().cloned();
         (TEXTS.into_iter().map(What::Text))
             .chain(repositories.map(What::Tests))
+            .chain(tickets.map(What::Ticket))
             .chain(hosts.map(What::Variable))
             .chain(LANGUAGES.iter().map(What::Server))
             .chain(super::colors::all(syntax))
@@ -62,6 +66,7 @@ impl What {
             What::Tests(name) => {
                 (settings.tests.repositories.get(name).cloned()).unwrap_or_default()
             }
+            What::Ticket(start) => settings.tickets.get(start).cloned().unwrap_or_default(),
             What::Variable(host) => (settings.github.hosts.get(host))
                 .and_then(|host| host.token_env.clone())
                 .unwrap_or_default(),
@@ -90,6 +95,7 @@ impl What {
             }
             What::Text(text) => Choice::Text(*text, typed),
             What::Tests(name) => Choice::RepositoryTests(name.clone(), Some(typed)),
+            What::Ticket(start) => Choice::Ticket(start.clone(), Some(typed)),
             What::Variable(name) => {
                 let host = settings.github.hosts.get(name);
                 let token = host.map_or(TokenSource::Auto, |host| host.token);
@@ -118,6 +124,7 @@ impl What {
         match self {
             What::Text(text) => format!("settings-{text:?}").to_lowercase(),
             What::Tests(name) => format!("settings-tests-{name}"),
+            What::Ticket(start) => format!("settings-ticket-{start}"),
             What::Variable(host) => format!("settings-variable-{host}"),
             What::Server(language) => format!("settings-server-{}", language.name),
             What::Color { dark, color } => {
@@ -152,10 +159,17 @@ pub(super) struct Field {
     pub(super) picker: Option<Entity<ColorPickerState>>,
 }
 
+/// What is typed in `boxes`.
+fn typed<const N: usize>(boxes: &[Entity<InputState>; N], cx: &App) -> [String; N] {
+    (boxes.each_ref()).map(|input| input.read(cx).value().trim().to_owned())
+}
+
 /// The boxes of what is added, and why the last was not.
 pub(super) struct Adding {
     repository: Entity<InputState>,
     command: Entity<InputState>,
+    ticket: Entity<InputState>,
+    page: Entity<InputState>,
     host: Entity<InputState>,
     refused: Option<(&'static str, String)>,
 }
@@ -164,6 +178,7 @@ pub(super) struct Adding {
 type Do = fn(&mut SettingsView, &mut Window, &mut Context<SettingsView>);
 
 const TESTS: &str = "settings-add-tests";
+const TICKETS: &str = "settings-add-tickets";
 const HOST: &str = "settings-add-host";
 
 impl Adding {
@@ -181,6 +196,11 @@ impl Adding {
         Adding {
             repository: input("owner/name", SettingsView::add_tests),
             command: input("The command that runs its tests", SettingsView::add_tests),
+            ticket: input("PROJ-", SettingsView::add_tickets),
+            page: input(
+                "https://example.atlassian.net/browse/PROJ-<num>",
+                SettingsView::add_tickets,
+            ),
             host: input("ghe.example.com", SettingsView::add_host),
             refused: None,
         }
@@ -285,14 +305,24 @@ impl SettingsView {
 
     fn add_tests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let boxes = [self.adding.repository.clone(), self.adding.command.clone()];
-        let typed = |input: &Entity<InputState>| input.read(cx).value().trim().to_owned();
-        let [name, command] = boxes.each_ref().map(typed);
+        let [name, command] = typed(&boxes, cx);
         let known = crate::settings::settings(cx).tests.repositories;
         let done = match known.contains_key(&name) {
             true => Err(format!("{name} has a command already")),
             false => Self::make(Choice::RepositoryTests(name, Some(command)), window, cx),
         };
         self.added(TESTS, done, &boxes, window, cx);
+    }
+
+    fn add_tickets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let boxes = [self.adding.ticket.clone(), self.adding.page.clone()];
+        let [start, page] = typed(&boxes, cx);
+        let known = crate::settings::settings(cx).tickets;
+        let done = match known.contains_key(&start) {
+            true => Err(format!("{start} has a page already")),
+            false => Self::make(Choice::Ticket(start, Some(page)), window, cx),
+        };
+        self.added(TICKETS, done, &boxes, window, cx);
     }
 
     fn add_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -450,13 +480,8 @@ impl SettingsView {
                 continue;
             };
             let remove = Choice::RepositoryTests(name.clone(), None);
-            let row = h_flex()
-                .gap_2()
-                .child(Self::label(name.clone()))
-                .child(Self::boxed(&field.input, field.what.id(), BOX))
-                .child(self.take_out(&field.what, remove, cx));
-            let row = Self::with_error(row, field.error.as_ref(), cx);
-            rows.push(Row::new(&format!("test command {name}"), true, row));
+            let words = format!("test command {name}");
+            rows.push(self.named(field, name, remove, &words, cx));
         }
         let (repository, command) = (&self.adding.repository, &self.adding.command);
         let row = h_flex()
@@ -469,6 +494,49 @@ impl SettingsView {
             .child(Self::boxed(command, "settings-new-command".into(), BOX));
         let words = "add a repository's test command tests.repositories";
         rows.push(self.adding(TESTS, row, Self::add_tests, words, cx));
+        rows
+    }
+
+    /// The row of `field`, of the entry `name`, which `remove` takes out.
+    fn named(
+        &self,
+        field: &Field,
+        name: &str,
+        remove: Choice,
+        words: &str,
+        cx: &mut Context<Self>,
+    ) -> Row {
+        let row = h_flex()
+            .gap_2()
+            .child(Self::label(name.to_owned()))
+            .child(Self::boxed(&field.input, field.what.id(), BOX))
+            .child(self.take_out(&field.what, remove, cx));
+        let row = Self::with_error(row, field.error.as_ref(), cx);
+        Row::new(words, true, row)
+    }
+
+    /// The tickets of other trackers that are links, and the boxes that add some.
+    pub(super) fn tickets(&self, cx: &mut Context<Self>) -> Vec<Row> {
+        let mut rows = Vec::new();
+        for field in &self.fields {
+            let What::Ticket(start) = &field.what else {
+                continue;
+            };
+            let remove = Choice::Ticket(start.clone(), None);
+            let words = format!("ticket links {start}");
+            rows.push(self.named(field, start, remove, &words, cx));
+        }
+        let (ticket, page) = (&self.adding.ticket, &self.adding.page);
+        let row = h_flex()
+            .gap_2()
+            .child(Self::boxed(
+                ticket,
+                "settings-new-ticket".into(),
+                LABEL - 8.,
+            ))
+            .child(Self::boxed(page, "settings-new-page".into(), BOX));
+        let words = "add ticket links to another tracker jira linear tickets";
+        rows.push(self.adding(TICKETS, row, Self::add_tickets, words, cx));
         rows
     }
 

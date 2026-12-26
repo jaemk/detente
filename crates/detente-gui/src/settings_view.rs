@@ -367,6 +367,12 @@ impl SettingsView {
             Row::note("Repositories with a test command of their own:", cx),
         ];
         rows.extend(self.repositories(cx));
+        rows.push(Row::note(
+            "Tickets of another tracker that are links: what one starts with, and its page, \
+             <num> in place of the number.",
+            cx,
+        ));
+        rows.extend(self.tickets(cx));
         rows
     }
 

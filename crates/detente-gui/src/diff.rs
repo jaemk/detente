@@ -2844,10 +2844,11 @@ impl DiffView {
         detente_core::navigate::word_at(line, at).map(|(_, word)| word.to_owned())
     }
 
-    /// The web address at the caret.
+    /// The web address at the caret, or that of the ticket there.
     fn caret_address(&self) -> Option<String> {
         let (line, at) = self.caret()?;
-        detente_core::links::address_at(line, at).map(|range| line[range].to_owned())
+        let found = detente_core::links::page_at(line, at, &crate::links::tickets());
+        found.map(|(_, page)| page)
     }
 
     /// Asks for the definitions of the identifier at the caret (REVIEW-8), or, with the caret
@@ -3992,7 +3993,9 @@ impl DiffView {
         let styles = crate::chrome::fill_over(styles, caret.into_iter().collect());
         let chosen = (chosen.filter(|chosen| !chosen.is_empty())).map(|c| (c, theme.selection));
         let styles = crate::chrome::fill_over(styles, chosen.into_iter().collect());
-        let addresses = detente_core::links::addresses(&text);
+        let tickets = crate::links::tickets();
+        let pages = detente_core::github::plain_links(&text, None, &tickets);
+        let (addresses, pages): (Vec<_>, Vec<_>) = pages.into_iter().unzip();
         let mut ranges = crate::conflicts::identifiers(&text);
         ranges.retain(|r| {
             !(addresses.iter()).any(|address| address.start < r.end && r.start < address.end)
@@ -4003,7 +4006,10 @@ impl DiffView {
         let starts: Vec<usize> = (ranges.iter())
             .map(|r| tab_stops::source(line, r.start, self.tab_width))
             .collect();
-        let names: Vec<String> = ranges.iter().map(|r| text[r.clone()].to_owned()).collect();
+        let names = ranges[..names_end]
+            .iter()
+            .map(|r| text[r.clone()].to_owned());
+        let names: Vec<String> = names.chain(pages).collect();
         let view = cx.entity().downgrade();
         let deepest = match id {
             "row-text" => drawn::DEEPEST,

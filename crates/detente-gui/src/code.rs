@@ -115,9 +115,10 @@ impl DefinitionProvider for Definitions {
     ) -> Task<anyhow::Result<Vec<LocationLink>>> {
         let rope = text;
         let text = text.to_string();
-        // An address leads to its page.
-        if let Some(range) = detente_core::links::address_at(&text, offset) {
-            let link = Uri::from_str(&text[range.clone()]).map(|target_uri| LocationLink {
+        // An address, or a ticket, leads to its page.
+        let tickets = crate::links::tickets();
+        if let Some((range, page)) = detente_core::links::page_at(&text, offset, &tickets) {
+            let link = Uri::from_str(&page).map(|target_uri| LocationLink {
                 origin_selection_range: Some(Range::new(
                     rope.offset_to_position(range.start),
                     rope.offset_to_position(range.end),
@@ -3092,13 +3093,13 @@ fn place_cursor(editor: &Entity<EditorState>, at: Position, cx: &mut App) {
     });
 }
 
-/// Whether the cursor of `editor` is on a web address.
+/// Whether the cursor of `editor` is on a web address or a ticket.
 fn on_address(editor: &EditorState) -> bool {
     let (rope, cursor) = (editor.text(), editor.cursor());
     let row = rope.offset_to_point(cursor).row;
     let start = rope.line_start_offset(row);
     let line = rope.slice(start..rope.line_end_offset(row)).to_string();
-    detente_core::links::address_at(&line, cursor - start).is_some()
+    detente_core::links::page_at(&line, cursor - start, &crate::links::tickets()).is_some()
 }
 
 /// Shows a definition the editor follows, or a picker when `found` has several: in `view`,

@@ -640,7 +640,20 @@ fn an_issue_says_what_happened_between_its_comments(cx: &mut TestAppContext) {
 fn an_issue_of_nobody_is_taken_in_a_click(cx: &mut TestAppContext) {
     let hub = Arc::new(Hub::default());
     *hub.permission.lock().unwrap() = Some("TRIAGE");
+    let title = json!("AB-7: it fails, as AB-6 and AB-7 did");
+    *hub.issue.lock().unwrap() = vec![("title", title)];
+    let mut settings = detente_core::settings::Settings::default();
+    let page = "https://example.com/<num>".to_owned();
+    settings.tickets.insert("AB-".into(), page);
     let (_dir, ws, vcx) = show_issue(cx, &hub);
+    // The tickets its title names, once each, as soon as the settings have their page.
+    assert!(vcx.debug_bounds("ticket-0").is_none());
+    vcx.update(|_, cx| detente_gui::settings::set(settings, cx));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("ticket-2").is_none());
+    click(vcx, "ticket-1");
+    assert_eq!(vcx.opened_url().as_deref(), Some("https://example.com/6"));
+
     let assignees = json!({"nodes": [{"id": "U_me", "login": "me"}]});
     *hub.issue.lock().unwrap() = vec![("assignees", assignees)];
     click(vcx, "assign-yourself");

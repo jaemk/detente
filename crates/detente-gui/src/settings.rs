@@ -82,6 +82,7 @@ pub fn set(settings: Settings, cx: &mut App) {
     if let Some(servers) = crate::lsp::servers(cx) {
         servers.set_settings(settings.lsp.clone());
     }
+    crate::links::set_tickets(&settings);
     let state = cx.default_global::<AppSettings>();
     let another_token = state.settings.github != settings.github;
     state.settings = settings;
