@@ -8,11 +8,11 @@ use gpui::component::button::Button;
 use gpui::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui::component::{ActiveTheme as _, Colorize as _, Selectable as _, Sizable as _, h_flex};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Hsla, Task, Window, div, px};
+use gpui::{AnyElement, Context, Hsla, Task, Window, div};
 
 use super::fields::{Field, What};
 use super::rows::Row;
-use super::{LABEL, SettingsView};
+use super::{LABEL, SettingsView, wide};
 use crate::settings::{color_in, theme_of};
 
 /// How long a picker is left alone before its color is written: a drag along one of its sliders
@@ -126,7 +126,7 @@ impl SettingsView {
                 .child(ColorPicker::new(picker).small())
         });
         h_flex()
-            .w(px(THEME))
+            .w(wide(THEME))
             .gap_2()
             .child(div().debug_selector(move || id).children(picker))
             .child(Self::boxed(&field.input, field.what.id(), 120.))
@@ -137,10 +137,10 @@ impl SettingsView {
     /// The colors of both themes, a row for each.
     pub(super) fn colors(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let muted = cx.theme().muted_foreground;
-        let theme = |name: &'static str| div().w(px(THEME)).text_color(muted).child(name);
+        let theme = |name: &'static str| div().w(wide(THEME)).text_color(muted).child(name);
         let head = h_flex()
             .gap_2()
-            .child(div().w(px(LABEL - 8.)))
+            .child(div().w(wide(LABEL - 8.)))
             .child(theme("Light"))
             .child(theme("Dark"));
         let about =

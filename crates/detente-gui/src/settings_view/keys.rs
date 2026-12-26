@@ -7,10 +7,10 @@ use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::input::{InputEvent, InputState};
 use gpui::component::{ActiveTheme as _, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
+use gpui::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div};
 
 use super::rows::{BOX, Row};
-use super::{LABEL, SettingsView};
+use super::{LABEL, SettingsView, wide};
 use crate::keys::Bound;
 
 /// How many bindings are listed at most: typing more finds the others.
@@ -300,7 +300,7 @@ impl SettingsView {
             .gap_2()
             .child(
                 div()
-                    .w(px(LABEL - 8.))
+                    .w(wide(LABEL - 8.))
                     .truncate()
                     .child(title(&changing.from.action)),
             )
@@ -330,7 +330,7 @@ impl SettingsView {
                 .to_owned(),
         };
         let said = div()
-            .pl(px(LABEL))
+            .pl(wide(LABEL))
             .text_sm()
             .text_color(muted)
             .debug_selector(|| "settings-keys-said".into())
@@ -366,9 +366,9 @@ impl SettingsView {
         });
         h_flex()
             .gap_2()
-            .child(div().w(px(ACTION)).truncate().child(title(&bound.action)))
-            .child((div().w(px(KEYS)).truncate().font_family(mono)).child(bound.keys.clone()))
-            .child((div().w(px(KEYS)).truncate().text_color(muted)).child(bound.context.clone()))
+            .child(div().w(wide(ACTION)).truncate().child(title(&bound.action)))
+            .child((div().w(wide(KEYS)).truncate().font_family(mono)).child(bound.keys.clone()))
+            .child((div().w(wide(KEYS)).truncate().text_color(muted)).child(bound.context.clone()))
             .children(change)
             .children(add)
             .children(remove)

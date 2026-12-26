@@ -315,6 +315,9 @@ fn fonts_are_the_settings_or_the_code_font(cx: &mut TestAppContext) {
         fonts(cx),
         ("Sans Test".into(), px(15.), "Mono Test".into(), px(16.))
     );
+    // Code in Markdown is drawn with the kit's own copy.
+    let code = cx.update(|cx| (gpui::base::Theme::global(cx).tokens.typography.mono).to_string());
+    assert_eq!(code, "Mono Test");
     let error = cx.update(|cx| cx.global::<settings::AppSettings>().error());
     assert!(
         error.is_some_and(|e| e.contains("font.code_family: `Mono Test` is not installed")),
@@ -1162,6 +1165,34 @@ fn a_narrow_settings_tab_leaves_out_its_sections_list(cx: &mut TestAppContext) {
         [shown(1400.), shown(720.), shown(1400.)],
         [true, false, true]
     );
+}
+
+#[gpui::test]
+fn what_holds_text_grows_with_the_font(cx: &mut TestAppContext) {
+    let (_dir, path, vcx) = settings_tab("", cx);
+    vcx.simulate_resize(gpui::size(gpui::px(2400.), gpui::px(4000.)));
+    // The height of a row of the tree and of what a command does, and the width of the sections'
+    // list and of the settings' names.
+    let mut sizes = |text: &str, seconds: u64| {
+        write(&path, text, seconds);
+        vcx.update(|_, cx| settings::load(path.clone(), cx));
+        vcx.dispatch_action(detente_gui::CommandPalette);
+        vcx.run_until_parked();
+        let mut of = |id: &'static str| vcx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
+        let sizes = [
+            of("tree-a.rs").size.height,
+            of("palette-doc").size.height,
+            of("settings-to-Colors").size.width,
+            of("settings-vim").left() - of("settings-to-Colors").right(),
+        ];
+        vcx.simulate_keystrokes("escape");
+        sizes.map(f32::from)
+    };
+    let usual = sizes("", 2);
+    let large = sizes("[font]\nsize = 26\n", 3);
+    for (usual, large) in usual.into_iter().zip(large) {
+        assert!((large - 2. * usual).abs() <= 4., "{usual} {large}");
+    }
 }
 
 #[gpui::test]

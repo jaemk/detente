@@ -120,7 +120,10 @@ pub(crate) fn styled(view: TextView) -> TextView {
     // Without a padding the box behind code is measured by the font's capitals, whose height
     // some fonts do not give (DejaVu Sans Mono): it then covers the lower half of the text.
     let code = StyleRefinement::default().pt(px(0.)).pb(px(0.));
+    // In a block it is as large as in text, not as in the files, which has a setting of its own.
+    let block = StyleRefinement::default().text_size(rems(0.875));
     view.inline_code_style(code)
+        .style(TextViewStyle::default().code_block(block))
         .code_block_actions(|block, _, cx| {
             // In place of the language the block names in this corner.
             let lang = block.lang().filter(|lang| !lang.is_empty());
@@ -258,7 +261,35 @@ fn details(node: &MarkdownNode, _: &mut Window, cx: &mut App) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use gpui::AssetSource as _;
+    use gpui::prelude::*;
+    use gpui::{AssetSource as _, TestAppContext, Window, div, px};
+
+    struct Shown;
+
+    impl Render for Shown {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let text = super::text("text", "Text\n\n```\na\nb\nc\n```\n");
+            div().child(div().debug_selector(|| "text".into()).child(text))
+        }
+    }
+
+    #[gpui::test]
+    fn a_code_block_is_as_large_as_its_text_and_not_as_code_in_files(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|_, _| Shown);
+        let mut height = |settings: &str| {
+            let settings = detente_core::settings::Settings::parse(settings).unwrap();
+            cx.update(|window, cx| {
+                crate::settings::set(settings, cx);
+                window.refresh();
+            });
+            cx.run_until_parked();
+            cx.debug_bounds("text").unwrap().size.height
+        };
+        let of_default = height("");
+        assert!(of_default > px(40.), "{of_default:?}");
+        assert_eq!(height("[font]\ncode_size = 40\n"), of_default);
+    }
 
     #[test]
     fn the_icons_of_alerts_load() {

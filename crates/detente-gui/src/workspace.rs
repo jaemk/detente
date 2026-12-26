@@ -4843,7 +4843,7 @@ impl Workspace {
             theme.foreground,
             theme.info,
         );
-        let marked = pane.id == self.focused && matches!(self.root, Node::Split { .. });
+        let split = matches!(self.root, Node::Split { .. });
         let id = pane.id;
         let (tab_bar, tab_bg, tab_fg) = (theme.tab_bar, theme.background, theme.tab_foreground);
         // Code views of files with the same name show their directories, and repositories.
@@ -5117,7 +5117,12 @@ impl Workspace {
                     this.tell(error, cx);
                 }
             }))
-            .when(marked, |d| d.child(div().h(px(2.)).bg(primary)))
+            .when(split, |d| {
+                // As high over every pane, or their text would move as the focus does.
+                let focused = pane.id == self.focused;
+                let color = if focused { primary } else { tab_bar };
+                d.child(div().flex_none().h(px(2.)).bg(color))
+            })
             .when(!pane.tabs.is_empty(), |d| {
                 d.child(
                     h_flex()
