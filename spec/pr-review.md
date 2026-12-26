@@ -120,8 +120,10 @@ and closing the list stops it. `[github] read_ahead = false` (WORKSP-12) turns i
 
 An avatar is the picture of the account on github.com, asked for without a token
 (`https://github.com/LOGIN.png`) as it is first drawn, 4 at a time off the UI thread, and kept for a
-week in `avatars` beside the recently viewed's file, at most 500 (`detente_core::avatars`). It is a
-letter in a color of the name while it is read, when the account has none, for a team or a git author,
+week in `avatars` beside the recently viewed's file, at most 500 (`detente_core::avatars`). A name that
+leads to no picture there may be an app's (`github-actions`): its `avatar_url` is asked for at
+`https://api.github.com/users/LOGIN[bot]`. It is a letter in a color of the name while it is read, when
+the account has none, for a team or a git author,
 and for an account on another host, whose name is not sent to github.com
 (`crates/detente-gui/src/avatars.rs`, `crates/detente-gui/tests/pulls.rs`). `[github] avatars =
 false` (WORKSP-12) shows letters only.

@@ -108,15 +108,52 @@ fn keep(dir: &Path, login: &str, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Asks github.com for `login`'s picture, without a token.
+/// Asks github.com for the picture at `login`'s name, or that of the app of the name, whose own name
+/// leads to no picture. Without a token.
 fn fetch(agent: &ureq::Agent, login: &str) -> Result<Option<Vec<u8>>, String> {
+    picture_of(login, |url| get(agent, url))
+}
+
+/// The picture of `login`, by what `get` answers for an address: `None` for one with nothing there.
+fn picture_of(
+    login: &str,
+    get: impl Fn(&str) -> Result<Option<Vec<u8>>, String>,
+) -> Result<Option<Vec<u8>>, String> {
+    // Copilot is assigned by a name that no account has, and writes by one that is a user's.
+    let copilot = matches!(login, "copilot" | "copilot-swe-agent");
+    if !copilot {
+        let of_account = get(&format!("https://github.com/{login}.png?size=40"))?;
+        if of_account.is_some() {
+            return Ok(of_account);
+        }
+    }
+    let app = if copilot { "copilot-swe-agent" } else { login };
+    let app = get(&format!("https://api.github.com/users/{app}%5Bbot%5D"))?;
+    let app: serde_json::Value = match app {
+        Some(app) => serde_json::from_slice(&app).map_err(|e| format!("not an account: {e}"))?,
+        None => return Ok(None),
+    };
+    match app["avatar_url"].as_str() {
+        Some(url) if url.starts_with("https://avatars.githubusercontent.com/") => {
+            let more = if url.contains('?') { '&' } else { '?' };
+            get(&format!("{url}{more}s=40"))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// What is at `url` of GitHub's; `None` for nothing, or a web page: that of a product, for some
+/// names.
+fn get(agent: &ureq::Agent, url: &str) -> Result<Option<Vec<u8>>, String> {
     let mut response = agent
-        .get(format!("https://github.com/{login}.png?size=40"))
+        .get(url)
         .header("User-Agent", concat!("detente/", env!("CARGO_PKG_VERSION")))
         .call()
         .map_err(|e| format!("could not reach GitHub: {e}"))?;
     let status = response.status();
-    if status == 404 {
+    let page = (response.headers().get("content-type"))
+        .is_some_and(|kind| kind.as_bytes().starts_with(b"text/html"));
+    if status == 404 || status.is_success() && page {
         return Ok(None);
     }
     if !status.is_success() {
@@ -182,6 +219,49 @@ mod tests {
         avatars.read("ann").unwrap();
         avatars.read("ann").unwrap();
         assert_eq!(asked.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn an_app_without_an_account_of_its_name_has_its_own_picture() {
+        let user = |url: &str| format!(r#"{{"login": "ci[bot]", "avatar_url": "{url}"}}"#);
+        let at = |login: &str, url: &str| {
+            let asked = std::cell::RefCell::new(Vec::new());
+            let found = picture_of(login, |address| {
+                asked.borrow_mut().push(address.to_owned());
+                Ok(match address {
+                    "https://github.com/ann.png?size=40" => Some(PNG.to_vec()),
+                    "https://api.github.com/users/ci%5Bbot%5D"
+                    | "https://api.github.com/users/copilot-swe-agent%5Bbot%5D" => {
+                        Some(user(url).into_bytes())
+                    }
+                    a if a.starts_with("https://avatars.") => Some(PNG.to_vec()),
+                    _ => None,
+                })
+            });
+            (found.unwrap().is_some(), asked.into_inner())
+        };
+        let app = "https://avatars.githubusercontent.com/in/7?v=4";
+        assert_eq!(at("ann", app).1.len(), 1);
+        let (found, asked) = at("ci", app);
+        assert!(found);
+        assert_eq!(asked[2..], [format!("{app}&s=40")]);
+        assert_eq!(
+            at("copilot", app),
+            (
+                true,
+                vec![
+                    "https://api.github.com/users/copilot-swe-agent%5Bbot%5D".to_owned(),
+                    format!("{app}&s=40"),
+                ]
+            )
+        );
+        // Neither, and an address that is not GitHub's.
+        let (found, asked) = at("nobody", app);
+        assert!(!found && asked.len() == 2);
+        let (found, asked) = at("ci", "https://example.com/7");
+        assert!(!found && asked.len() == 2);
+        let limited = picture_of("ci", |_| Err("GitHub answered 403".into()));
+        assert!(limited.is_err());
     }
 
     #[test]
