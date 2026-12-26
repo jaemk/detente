@@ -1,6 +1,7 @@
 //! Making, moving, copying, and trashing files of a work tree (WORKSP-18). Paths are from its
 //! root; nothing is staged, and nothing there already is written over.
 
+use std::io::{Seek as _, SeekFrom, Write as _};
 use std::path::{Component, Path, PathBuf};
 
 /// The path typed as `text`, from the root of the work tree, or why it cannot be one.
@@ -69,6 +70,26 @@ pub fn create_file(root: &Path, path: &Path) -> Result<(), String> {
 pub fn create_folder(root: &Path, path: &Path) -> Result<(), String> {
     refuse_taken(root, path)?;
     std::fs::create_dir_all(root.join(path)).map_err(|e| failed("make", path, e))
+}
+
+/// Writes `text` over the file at `path`, or makes it. What reads the file meanwhile never finds
+/// it empty, and when there is no room for what `text` has more it stays as it was.
+pub fn write_over(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    let mut file = (options.write(true).create(true).truncate(false)).open(path)?;
+    let was = file.metadata()?.len();
+    let (start, more) = match usize::try_from(was) {
+        Ok(was) if was < text.len() => text.as_bytes().split_at(was),
+        _ => (text.as_bytes(), &[][..]),
+    };
+    let grown = (file.seek(SeekFrom::Start(start.len() as u64))).and_then(|_| file.write_all(more));
+    if let Err(error) = grown {
+        file.set_len(was)?;
+        return Err(error);
+    }
+    file.rewind()?;
+    file.write_all(start)?;
+    file.set_len(text.len() as u64)
 }
 
 /// Moves the file or directory at `from` to `to`, making the directories it is then in.
@@ -250,6 +271,23 @@ mod tests {
         }
         assert!(typed_path("sub/.Git/config").is_err());
         assert!(typed_path(".github/a.yml").is_ok());
+    }
+
+    #[test]
+    fn a_file_written_over_stays_the_one_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let [file, linked] = ["a.rs", "linked"].map(|name| dir.path().join(name));
+        for text in ["one\ntwo\n", "one\ntwo and three\n", "one\n", "", "one\n"] {
+            write_over(&file, text).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+            // Another name of the same file has the text too.
+            if text.starts_with("one\ntwo\n") {
+                std::fs::hard_link(&file, &linked).unwrap();
+            }
+            assert_eq!(std::fs::read_to_string(&linked).unwrap(), text);
+        }
+        assert!(write_over(dir.path(), "a").is_err());
+        assert!(write_over(&dir.path().join("none/a.rs"), "a").is_err());
     }
 
     #[test]
