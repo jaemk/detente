@@ -2,6 +2,10 @@
 
 The `detente` binary (`crates/detente/src/main.rs`). Tests: `crates/detente/tests/`.
 
+Control characters in what it prints, as in a title or a path, are written as JSON escapes
+(`\u001b`), so that no text of others drives the terminal (`crates/detente/src/say.rs`). A reader that is
+gone (`| head`) is no error; stdout that can not be written to is one, with exit status 2.
+
 ## CLI-1 `detente [PATH]`
 
 Opens the GUI on the repository containing PATH (the current directory by default; a file

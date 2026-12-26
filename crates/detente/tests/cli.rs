@@ -18,6 +18,45 @@ fn conflicts_lists_hunks_and_exits_1() {
         .stdout(predicate::str::ends_with("a.txt:2-6: HEAD <-> topic\n"));
 }
 
+/// A merged branch's name comes from others, and could move a terminal's cursor.
+#[test]
+fn escapes_of_a_terminal_are_printed_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.txt");
+    std::fs::write(
+        &path,
+        "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> \u{1b}[2Jtopic\n",
+    )
+    .unwrap();
+    detente()
+        .arg("conflicts")
+        .arg(&path)
+        .assert()
+        .code(1)
+        .stdout(predicate::str::ends_with(
+            "a.txt:1-5: HEAD <-> \\u001b[2Jtopic\n",
+        ));
+}
+
+/// As with `| head`.
+#[test]
+fn a_reader_that_is_gone_is_no_error() {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.txt");
+    std::fs::write(&path, "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> topic\n").unwrap();
+    let ran = std::process::Command::new(env!("CARGO_BIN_EXE_detente"))
+        .arg("conflicts")
+        .arg(&path)
+        .stdout(writer)
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(ran.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&ran.stderr), "");
+}
+
 #[test]
 fn conflicts_clean_file_exits_0() {
     let dir = tempfile::tempdir().unwrap();
