@@ -308,8 +308,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let what = tab.read(cx).what.clone();
+        // One deleted is shown for the edits a crash left of it.
+        let edited = matches!(&what, Reopen::Code { root, rev: None, path, .. }
+            if crate::unsent::has_file(root, path, cx));
         let reading = cx.background_spawn(async move {
-            match gone(&what) {
+            match !edited && gone(&what) {
                 true => None,
                 false => Some(Reading::new(what)),
             }

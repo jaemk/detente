@@ -1,6 +1,6 @@
-//! Text written and not sent, kept on disk as it is typed and given back after a crash (ARCH-5):
-//! each view and window says what its boxes hold, and a new one asks for what was left where it
-//! is. A window closed or an app quit as usual leaves nothing: it asked first.
+//! Text written and not sent or saved, kept on disk as it is typed and given back after a crash
+//! (ARCH-5): each view and window says what its boxes hold, and a new one asks for what was left
+//! where it is. A window closed or an app quit as usual leaves nothing: it asked first.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -51,11 +51,13 @@ pub fn init(cx: &mut App) {
 
 /// Keeps texts in the file at `path`; the last run's panics are in the file at `log`.
 pub fn init_at(path: PathBuf, log: Option<PathBuf>, cx: &mut App) {
-    let left = unsent::load(&path);
+    let mut left = unsent::load(&path);
+    left.retain(|unsent| !unsent.is_saved());
     let crashed = log.filter(|log| detente_core::crash::ended(log));
     let kept = (!left.is_empty()).then(|| {
         format!(
-            "What you had not sent is kept for {}, and is back when you open it.",
+            "What you had not {} is kept for {}, and is back when you open it.",
+            unsent::undone(&left),
             unsent::places(&left)
         )
     });
@@ -203,6 +205,29 @@ pub(crate) fn take_pull(repository: &Repository, number: u64, cx: &mut App) -> O
         },
         cx,
     )
+}
+
+/// The edits left of file `path` in the work tree `root`: its text as it was read, and as edited.
+pub(crate) fn take_file(root: &Path, path: &Path, cx: &mut App) -> Option<(String, String)> {
+    take(|unsent| edits(unsent, root, path), cx)
+}
+
+/// Whether there are edits left of file `path` in the work tree `root`.
+pub(crate) fn has_file(root: &Path, path: &Path, cx: &App) -> bool {
+    (cx.try_global::<Texts>())
+        .is_some_and(|texts| texts.left.iter().any(|u| edits(u, root, path).is_some()))
+}
+
+fn edits(unsent: &Unsent, root: &Path, path: &Path) -> Option<(String, String)> {
+    match unsent {
+        Unsent::File {
+            root: r,
+            path: p,
+            read,
+            text,
+        } if r == root && p == path => Some((read.clone(), text.clone())),
+        _ => None,
+    }
 }
 
 /// The messages left for the agent in a window on `root`, or on no repository, and the one that

@@ -14,6 +14,7 @@ use detente_core::git::{Error, NOT_TEXT, Repo};
 use detente_core::matching::{Matcher, Matching};
 use detente_core::navigate::{Declared, Location, word_at};
 use detente_core::replace::keep_crlf;
+use detente_core::unsent::Unsent;
 use detente_core::within::Within;
 
 use gpui::base::input::RopeExt;
@@ -360,6 +361,11 @@ pub(crate) fn follow_paths(root: &Path, from: &Path, to: &Path, cx: &mut App) {
 
 /// What the status says of a file deleted on disk.
 const DELETED: &str = "deleted on disk; saving writes it again";
+
+/// What is said of the edits a crash left of a file, and of those of one changed on disk since.
+const BACK: &str = "your edits from before detente quit are back, not saved";
+const BACK_TO_CHANGED: &str =
+    "your edits from before detente quit are back, not saved; the file changed on disk since";
 
 /// The last search everywhere, which the next one starts with when nothing is selected.
 struct LastFind(String, Matching);
@@ -799,9 +805,11 @@ impl CodeView {
         views.push(this);
         // The server reads the view's files from disk again once the view is gone. A scratch
         // view never gave the server its file.
-        cx.on_release(|this: &mut Self, cx| {
+        let owner = cx.entity_id();
+        cx.on_release(move |this: &mut Self, cx| {
             this.release_pictures(cx);
             this.drop_unsaved(cx);
+            crate::unsent::hold(owner, Vec::new(), cx);
             if !this.scratch
                 && this.unreadable.is_none()
                 && let Some(root) = this.server_root(cx)
@@ -1003,6 +1011,7 @@ impl CodeView {
                 loop {
                     cx.background_executor().timer(DISK_POLL).await;
                     let alive = this.update_in(cx, |this, window, cx| {
+                        this.keep_unsaved(cx);
                         if this.in_front.get() {
                             this.check_disk(window, cx);
                             this.settle_bookmarks(cx);
@@ -2387,6 +2396,38 @@ impl CodeView {
         left
     }
 
+    /// Has the texts [`CodeView::has_unsaved`] is about kept until they are saved or dropped, for a
+    /// crash not to take them (ARCH-5).
+    fn keep_unsaved(&self, cx: &mut Context<Self>) {
+        let texts = (self.all_unsaved(cx).into_iter()).filter_map(|path| {
+            let read = match self.unsaved.get(&path) {
+                Some((read, _)) => read,
+                None => &self.saved,
+            };
+            Unsent::file(self.repo.root(), &path, read, &self.text_of(&path, cx)?)
+        });
+        let texts = texts.collect();
+        crate::unsent::hold(cx.entity_id(), texts, cx);
+    }
+
+    /// Makes the edits a crash left of `path` unsaved ones again, as those of a file navigated away
+    /// from, and returns what to say of them.
+    fn take_back(&mut self, path: &Path, cx: &mut App) -> Option<&'static str> {
+        if self.rev.is_some() || self.unsaved.contains_key(path) {
+            return None;
+        }
+        let edits = crate::unsent::take_file(self.repo.root(), path, cx)?;
+        let disk = self.repo.read(None, path).ok();
+        let says = match &disk {
+            Some(disk) if *disk == edits.1 => return None,
+            Some(disk) if *disk != edits.0 => BACK_TO_CHANGED,
+            _ => BACK,
+        };
+        self.stale = disk.filter(|disk| *disk != edits.0);
+        self.unsaved.insert(path.to_owned(), edits);
+        Some(says)
+    }
+
     /// Writes the shown file to the work tree (NAVIGA-9). A file changed on disk since it was
     /// read is only overwritten by saving a second time.
     pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2741,10 +2782,12 @@ impl CodeView {
             self.status = "the result editor has no other files".into();
             return false;
         }
+        let mut back = None;
         if !same_file {
             // Unsaved edits are restored with the text they were made to, so saving them
             // notices a change made on disk since.
             let read_ahead = self.read_ahead.take().filter(|(path, _)| *path == to.path);
+            back = self.take_back(&to.path, cx);
             // A file read from disk now is not read again by the next disk check: restored
             // edits were made to text that may be older.
             let restored = self.unsaved.contains_key(&to.path);
@@ -2804,7 +2847,7 @@ impl CodeView {
                     let root = self.server_root(cx);
                     if let Some(root) = root.as_ref().filter(|_| was != to.path || unread) {
                         // One left with unsaved edits stayed open there.
-                        if !restored {
+                        if !restored || back.is_some() {
                             crate::lsp::showing(root, &to.path, cx);
                         }
                         // A file not shown was never given to the server.
@@ -2847,6 +2890,11 @@ impl CodeView {
         self.status.clear();
         if self.gone && !same_file {
             self.status = DELETED.into();
+        }
+        if let Some(back) = back {
+            self.status = back.into();
+            // Now, as they are written without those taken back shortly.
+            self.keep_unsaved(cx);
         }
         if !self.scratch {
             window.set_window_title(&self.title());
