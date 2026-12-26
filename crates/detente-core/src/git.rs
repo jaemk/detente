@@ -112,6 +112,71 @@ pub enum Keep {
     Theirs,
 }
 
+/// A path of the work tree as [`Repo::read_unmerged`] found it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Tree {
+    Absent,
+    File {
+        bytes: Vec<u8>,
+        executable: bool,
+    },
+    Link(PathBuf),
+    /// A directory, as a submodule's is: it is left as it is.
+    Directory,
+}
+
+/// An unmerged path as it was: what [`Repo::restore_unmerged`] puts back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unmerged {
+    path: PathBuf,
+    /// The mode, object, and stage of each entry the index had.
+    entries: Vec<(String, String, u8)>,
+    tree: Tree,
+}
+
+fn is_executable(meta: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+fn set_executable(at: &Path, executable: bool) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(at)?.permissions().mode();
+        let mode = if executable {
+            mode | 0o111
+        } else {
+            mode & !0o111
+        };
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (at, executable);
+        Ok(())
+    }
+}
+
+fn make_link(target: &Path, at: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, at)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(at, target.to_string_lossy().as_bytes())
+    }
+}
+
 /// What is checked out, as [`Repo::status_and_head`] reads it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Head {
@@ -788,6 +853,73 @@ impl Repo {
                 self.git(&["--literal-pathspecs", "rm", "-q", "-f", "--", &path])?;
                 Ok(false)
             }
+        }
+    }
+
+    /// Reads unmerged `path` as it is, its index entries and its file in the work tree or that it
+    /// has none, for [`Self::restore_unmerged`] to put back after [`Self::keep`].
+    pub fn read_unmerged(&self, path: &Path) -> Result<Unmerged, Error> {
+        let entries = self.entries(&path.to_string_lossy())?;
+        let at = self.root.join(path);
+        let failed = |e: std::io::Error| Error {
+            command: format!("read {}", path.display()),
+            message: e.to_string(),
+        };
+        let tree = match std::fs::symlink_metadata(&at) {
+            Err(_) => Tree::Absent,
+            Ok(meta) if meta.is_dir() => Tree::Directory,
+            Ok(meta) if meta.is_symlink() => Tree::Link(std::fs::read_link(&at).map_err(failed)?),
+            Ok(meta) => Tree::File {
+                bytes: std::fs::read(&at).map_err(failed)?,
+                executable: is_executable(&meta),
+            },
+        };
+        Ok(Unmerged {
+            path: path.to_owned(),
+            entries,
+            tree,
+        })
+    }
+
+    /// Puts `was` back: every stage it had in the index in place of what is there, and its file
+    /// in the work tree, or no file when it had none.
+    pub fn restore_unmerged(&self, was: &Unmerged) -> Result<(), Error> {
+        let path = was.path.to_string_lossy();
+        // A mode of 0 takes the path out first, as an entry of a stage above 0 needs.
+        let width = was
+            .entries
+            .first()
+            .map_or(40, |(_, object, _)| object.len());
+        let mut info = format!("0 {}\t{path}\0", "0".repeat(width));
+        for (mode, object, stage) in &was.entries {
+            info.push_str(&format!("{mode} {object} {stage}\t{path}\0"));
+        }
+        self.git_with(
+            &["update-index", "-z", "--index-info"],
+            &[],
+            info.as_bytes(),
+        )?;
+        let at = self.root.join(&was.path);
+        let failed = |e: std::io::Error| Error {
+            command: format!("restore {path}"),
+            message: e.to_string(),
+        };
+        if was.tree == Tree::Directory {
+            return Ok(());
+        }
+        if at.symlink_metadata().is_ok_and(|meta| !meta.is_dir()) {
+            std::fs::remove_file(&at).map_err(failed)?;
+        }
+        if let Some(dir) = at.parent() {
+            std::fs::create_dir_all(dir).map_err(failed)?;
+        }
+        match &was.tree {
+            Tree::Absent | Tree::Directory => Ok(()),
+            Tree::File { bytes, executable } => {
+                std::fs::write(&at, bytes).map_err(failed)?;
+                set_executable(&at, *executable).map_err(failed)
+            }
+            Tree::Link(target) => make_link(target, &at).map_err(failed),
         }
     }
 
@@ -1562,6 +1694,63 @@ mod tests {
         );
         let refused = repo.keep(Path::new("gone"), Keep::Ours).unwrap_err();
         assert_eq!(refused.message, "not an unmerged file");
+    }
+
+    #[test]
+    fn a_side_kept_of_a_non_text_conflict_is_put_back_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .current_dir(d)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::create_dir(d.join("dir")).unwrap();
+        std::fs::write(d.join("dir/gone"), "base\n").unwrap();
+        std::fs::write(d.join("kept"), "base\n").unwrap();
+        std::fs::write(d.join("bin"), "x\0base\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "base"]);
+        git(&["checkout", "-qb", "topic"]);
+        std::fs::write(d.join("dir/gone"), "topic\n").unwrap();
+        std::fs::remove_file(d.join("kept")).unwrap();
+        std::fs::write(d.join("bin"), "x\0topic\n").unwrap();
+        git(&["commit", "-qam", "topic"]);
+        git(&["checkout", "-q", "main"]);
+        std::fs::remove_file(d.join("dir/gone")).unwrap();
+        std::fs::write(d.join("kept"), "main\n").unwrap();
+        std::fs::write(d.join("bin"), "x\0main\n").unwrap();
+        git(&["commit", "-qam", "main"]);
+        git(&["merge", "-q", "topic"]);
+        let repo = Repo::at(d);
+
+        let unmerged = git(&["ls-files", "-u"]);
+        let status = git(&["status", "--porcelain"]);
+        for (path, side) in [
+            ("dir/gone", Keep::Theirs),
+            ("kept", Keep::Theirs),
+            ("bin", Keep::Ours),
+        ] {
+            let path = Path::new(path);
+            let work_tree = std::fs::read(d.join(path)).ok();
+            let was = repo.read_unmerged(path).unwrap();
+            repo.keep(path, side).unwrap();
+            assert!(!repo.unmerged().unwrap().contains(&path.to_path_buf()));
+
+            repo.restore_unmerged(&was).unwrap();
+            assert_eq!(std::fs::read(d.join(path)).ok(), work_tree, "{path:?}");
+            assert_eq!(repo.read_unmerged(path).unwrap(), was, "{path:?}");
+        }
+        assert_eq!(git(&["ls-files", "-u"]), unmerged);
+        assert_eq!(git(&["status", "--porcelain"]), status);
+        assert_eq!(repo.unmerged().unwrap().len(), 3);
     }
 
     #[test]

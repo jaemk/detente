@@ -2173,6 +2173,55 @@ fn non_text_conflicts_keep_a_side(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_side_kept_of_a_non_text_conflict_can_be_undone_in_place(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["checkout", "-qb", "gone", "main~1"]);
+    git(d, &["rm", "-q", "f", "g"]);
+    git(d, &["commit", "-qm", "gone"]);
+    git(d, &["checkout", "-q", "topic"]);
+    git(d, &["merge", "-q", "gone"]);
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    let stages = git(d, &["ls-files", "-s", "f"]);
+    assert!(
+        stages.contains("\t") && stages.lines().count() >= 2,
+        "{stages}"
+    );
+
+    view.update(cx, |v, cx| {
+        let kept = v.keep_side(0, Keep::Ours);
+        cx.notify();
+        kept
+    })
+    .unwrap();
+    cx.run_until_parked();
+    // Its row stays first, marked, and the other one is still open.
+    assert!(cx.debug_bounds("conflict-kept-0").is_some());
+    let kept = cx.debug_bounds("conflict-kept-0").unwrap();
+    let open = cx.debug_bounds("conflict-other-0").unwrap();
+    assert!(kept.origin.y < open.origin.y);
+    assert_eq!(git(d, &["ls-files", "-s", "f"]).lines().count(), 1);
+
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(status(&view, cx), "put f back as it was");
+    assert_eq!(git(d, &["ls-files", "-s", "f"]), stages);
+    assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "topic\n");
+    view.read_with(cx, |v, _| {
+        let paths: Vec<&Path> = v.session.other.iter().map(|(p, _)| p.as_path()).collect();
+        assert_eq!(paths, [Path::new("f"), Path::new("g")]);
+    });
+    assert!(cx.debug_bounds("conflict-kept-0").is_none());
+
+    // Deleting one, then taking it back, puts the file's absence back too.
+    view.update(cx, |v, _| v.keep_side(1, Keep::Theirs))
+        .unwrap();
+    assert!(!d.join("g").exists());
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(git(d, &["ls-files", "-s", "g"]).lines().count(), 2);
+}
+
+#[gpui::test]
 fn agents_keep_a_side_of_non_text_conflicts(cx: &mut TestAppContext) {
     use detente_core::command::{Command as Do, Take};
     let dir = two_conflicting_commits();

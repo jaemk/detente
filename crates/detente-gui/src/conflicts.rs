@@ -247,6 +247,22 @@ enum Undo {
     States(Vec<(Cursor, State)>),
     /// The regions a file had before its whole result was edited.
     Regions(usize, Vec<Region>),
+    /// A side kept of a file that is not a text merge: the row stays in its place, marked
+    /// settled, until this is taken back or the list is read again.
+    Kept(KeptSide),
+}
+
+/// A file that is not a text merge, resolved with one side's version or deletion.
+struct KeptSide {
+    path: PathBuf,
+    error: git::Error,
+    /// Where its row was in the whole list, settled rows included.
+    at: usize,
+    /// Which side was kept, and whether its file was kept rather than deleted.
+    side: Keep,
+    kept: bool,
+    /// What the index and the work tree held before.
+    before: git::Unmerged,
 }
 
 /// The result editor open on a conflict, or on a whole file.
@@ -584,8 +600,31 @@ impl ConflictView {
                 self.show(file);
                 self.go(None);
             }
+            Undo::Kept(kept) => {
+                let Some(repo) = &self.repo else {
+                    return;
+                };
+                if let Err(error) = repo.restore_unmerged(&kept.before) {
+                    self.status = error.to_string();
+                    self.undo.push(Undo::Kept(kept));
+                    return;
+                }
+                let before = self.kept_rows().filter(|k| k.at < kept.at).count();
+                let at = kept.at.saturating_sub(before).min(self.session.other.len());
+                self.status = format!("put {} back as it was", kept.path.display());
+                self.session.other.insert(at, (kept.path, kept.error));
+                return;
+            }
         }
         self.status = self.summary();
+    }
+
+    /// The files kept a side of that are shown settled, by the place of their rows.
+    fn kept_rows(&self) -> impl Iterator<Item = &KeptSide> {
+        self.undo.iter().filter_map(|u| match u {
+            Undo::Kept(kept) => Some(kept),
+            _ => None,
+        })
     }
 
     /// Whether the whole result of file `file`, or of any, is being edited: its conflicts are
@@ -1001,9 +1040,28 @@ impl ConflictView {
             Keep::Ours => ("our", "our side"),
             Keep::Theirs => ("their", "their side"),
         };
-        match repo.keep(path, side) {
-            Ok(kept) => {
-                self.session.other.remove(i);
+        let result = repo
+            .read_unmerged(path)
+            .and_then(|before| repo.keep(path, side).map(|kept| (before, kept)));
+        match result {
+            Ok((before, kept)) => {
+                let mut at = i;
+                let mut places: Vec<usize> = self.kept_rows().map(|k| k.at).collect();
+                places.sort_unstable();
+                for place in places {
+                    if place <= at {
+                        at += 1;
+                    }
+                }
+                let (path, error) = self.session.other.remove(i);
+                self.undo.push(Undo::Kept(KeptSide {
+                    path,
+                    error,
+                    at,
+                    side,
+                    kept,
+                    before,
+                }));
                 self.status = match kept {
                     true => format!("kept {whose} version of {shown}"),
                     false => format!("deleted {shown}, as {as_it} did"),
@@ -1682,7 +1740,7 @@ impl ConflictView {
                     cx.notify();
                 }))
         });
-        let other = self
+        let mut other: Vec<AnyElement> = self
             .session
             .other
             .iter()
@@ -1708,6 +1766,7 @@ impl ConflictView {
                         }))
                 };
                 row(("other", i).into(), path, IconName::TriangleAlert)
+                    .debug_selector(move || format!("conflict-other-{i}"))
                     .text_color(muted)
                     .child(keep(Keep::Ours))
                     .child(keep(Keep::Theirs))
@@ -1722,7 +1781,31 @@ impl ConflictView {
                             gpui::component::tooltip::Tooltip::new(error.clone()).build(window, cx)
                         }
                     })
-            });
+                    .into_any_element()
+            })
+            .collect();
+        // Rows of files kept a side of stay where they were, marked settled.
+        let mut kept: Vec<&KeptSide> = self.kept_rows().collect();
+        kept.sort_by_key(|k| k.at);
+        for k in kept {
+            let said = match (k.kept, k.side) {
+                (true, Keep::Ours) => "kept ours",
+                (true, Keep::Theirs) => "kept theirs",
+                (false, _) => "deleted",
+            };
+            let at = k.at;
+            let tip = format!("{}: {said}", k.path.display());
+            let element = row(("kept", at).into(), &k.path, IconName::Check)
+                .text_color(muted)
+                .debug_selector(move || format!("conflict-kept-{at}"))
+                .child(div().flex_none().text_xs().child(said))
+                .child(Icon::new(IconName::Check).xsmall().text_color(success))
+                .tooltip(move |window, cx| {
+                    gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                })
+                .into_any_element();
+            other.insert(at.min(other.len()), element);
+        }
         let header = h_flex()
             .justify_between()
             .px_2()
