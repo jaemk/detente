@@ -2866,6 +2866,8 @@ pub enum CommentKind {
     Review,
     /// A top-level comment on a pull request or issue.
     Issue,
+    /// What a submitted review says as a whole. GitHub deletes only reviews not submitted.
+    Summary,
 }
 
 /// A review thread to start: a comment on lines of a file, or on the whole file.
@@ -4190,6 +4192,10 @@ impl Client {
                 "mutation($id: ID!, $body: String!) { \
                  updateIssueComment(input: {id: $id, body: $body}) { clientMutationId } }"
             }
+            CommentKind::Summary => {
+                "mutation($id: ID!, $body: String!) { updatePullRequestReview(input: \
+                 {pullRequestReviewId: $id, body: $body}) { clientMutationId } }"
+            }
         };
         self.graphql(query, json!({ "id": id, "body": body }))
             .map(drop)
@@ -4200,6 +4206,7 @@ impl Client {
         let mutation = match kind {
             CommentKind::Review => "deletePullRequestReviewComment",
             CommentKind::Issue => "deleteIssueComment",
+            CommentKind::Summary => return Err("a submitted review cannot be deleted".into()),
         };
         let query = format!(
             "mutation($id: ID!) {{ {mutation}(input: {{id: $id}}) {{ clientMutationId }} }}"
@@ -5710,6 +5717,7 @@ mod tests {
             done("addReaction"),
             done("removeReaction"),
             json!({"errors": [{"message": "Resource not accessible"}]}),
+            done("updatePullRequestReview"),
         ];
         let mut client = Client::new(transport(pages, sent.clone()));
         assert_eq!(
@@ -5733,6 +5741,14 @@ mod tests {
             client.delete_comment(CommentKind::Issue, "IC_2"),
             Err("Resource not accessible".into())
         );
+        assert_eq!(
+            client.edit_comment(CommentKind::Summary, "R_1", "new"),
+            Ok(())
+        );
+        assert_eq!(
+            client.delete_comment(CommentKind::Summary, "R_1"),
+            Err("a submitted review cannot be deleted".into())
+        );
         let sent = sent.lock().unwrap();
         let query = |i: usize| sent[i]["query"].as_str().unwrap().to_owned();
         assert!(query(0).contains("updatePullRequestReviewComment(input"));
@@ -5747,7 +5763,9 @@ mod tests {
             json!({"subject": "C_1", "content": "THUMBS_UP"})
         );
         assert!(query(5).contains("removeReaction(input"));
-        assert_eq!(sent.len(), 7);
+        assert!(query(7).contains("updatePullRequestReview(input: {pullRequestReviewId: $id"));
+        assert_eq!(sent[7]["variables"], json!({"id": "R_1", "body": "new"}));
+        assert_eq!(sent.len(), 8);
     }
 
     #[test]
@@ -6191,7 +6209,10 @@ mod tests {
                 {"__typename": "HeadRefForcePushedEvent", "createdAt": at, "actor": actor,
                     "beforeCommit": {"oid": "c1"}, "afterCommit": {"oid": "c2"}},
                 {"__typename": "PullRequestReview", "id": "R1", "submittedAt": at, "createdAt": at,
-                    "author": {"login": "bob"}, "state": "CHANGES_REQUESTED", "body": "no", "url": "r"},
+                    "author": {"login": "bob"}, "state": "CHANGES_REQUESTED", "body": "no", "url": "r",
+                    "viewerCanUpdate": true, "isMinimized": true, "minimizedReason": "resolved",
+                    "viewerCanMinimize": true, "reactionGroups": [{"content": "HEART",
+                        "viewerHasReacted": true, "reactors": {"totalCount": 2}}]},
                 {"__typename": "PullRequestReview", "id": "R2", "submittedAt": null, "createdAt": at,
                     "author": {"login": "me"}, "state": "PENDING", "body": "", "url": "r"},
                 {"__typename": "SomethingNew", "createdAt": at},
@@ -6284,7 +6305,17 @@ mod tests {
                         id: "R1".into(),
                         state: "changes_requested".into(),
                         body: "no".into(),
-                        url: "r".into()
+                        url: "r".into(),
+                        can_edit: true,
+                        hiding: Hiding {
+                            allowed: true,
+                            hidden: Some("resolved".into()),
+                        },
+                        reactions: vec![Reaction {
+                            content: "heart".into(),
+                            count: 2,
+                            viewer: true,
+                        }],
                     }
                 ),
                 (

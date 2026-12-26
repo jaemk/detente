@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::diff::Row;
 use detente_core::github::{
-    AutoMerge, Check, Client, Event, Label, MergeMessage, MergeMethod, MergeState, NewThread,
-    Person, PullFile, PullRequest, PullState, PullStatus, Reaction, Repository, RestMethod,
-    ReviewComment, ReviewEvent, ReviewThread, Reviewer, Side, TimelineItem, Viewed,
+    AutoMerge, Check, Client, Event, Hiding, Label, MergeMessage, MergeMethod, MergeState,
+    NewThread, Person, PullFile, PullRequest, PullState, PullStatus, Reaction, Repository,
+    RestMethod, ReviewComment, ReviewEvent, ReviewThread, Reviewer, Side, TimelineItem, Viewed,
 };
 use detente_core::resolution::{Choice, State};
 use detente_core::settings::Settings;
@@ -3860,6 +3860,9 @@ fn a_review_is_dismissed_with_a_reason_by_those_who_can_write(cx: &mut TestAppCo
             state: state.into(),
             body: String::new(),
             url: String::new(),
+            can_edit: false,
+            hiding: Hiding::default(),
+            reactions: Vec::new(),
         },
     };
     pull.timeline = vec![

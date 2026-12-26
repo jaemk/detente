@@ -1333,23 +1333,9 @@ impl DiffView {
                 _ => None,
             };
             let limited = commit.as_ref().is_some_and(|c| shown.contains(c));
-            let comment = match &item.event {
-                Event::Comment {
-                    id,
-                    can_edit,
-                    can_delete,
-                    hiding,
-                    reactions,
-                    ..
-                } => Some(Said {
-                    id,
-                    can_edit: *can_edit,
-                    can_delete: *can_delete,
-                    hiding,
-                    reactions,
-                }),
-                _ => None,
-            };
+            // A review that says nothing as a whole is a line, with nothing to react to.
+            let comment =
+                Said::of(item).filter(|_| carded || matches!(item.event, Event::Comment { .. }));
             let pushed = detente_core::github::row_pushed(row);
             let pushed = pushed.map(|(before, after)| (before.to_owned(), after.to_owned()));
             let mentioned = item.leads_to().map(str::to_owned);
@@ -1473,18 +1459,15 @@ impl DiffView {
                     };
                     div().pl(px(26.)).child(shown)
                 }))
-                // A comment's Quote is with its other buttons.
                 .map(|d| match comment {
                     Some(said) => {
-                        let footer = self.comment_footer(&said, true, quote, cx);
+                        let extra = quote.into_iter().chain(dismiss);
+                        let footer = self.comment_footer(&said, true, extra, cx);
                         d.child(div().pl(px(26.)).child(footer))
                     }
-                    None => {
-                        let any = quote.is_some() || dismiss.is_some();
-                        let buttons = h_flex().pl(px(20.)).children(quote).children(dismiss);
-                        d.children(any.then_some(buttons)).children(why)
-                    }
-                });
+                    None => d.children(dismiss.map(|dismiss| h_flex().pl(px(20.)).child(dismiss))),
+                })
+                .children(why);
             match kept {
                 true => drawn.into_any_element(),
                 false => crate::in_view::in_view(("in-view", i), height, drawn).into_any_element(),

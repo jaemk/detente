@@ -115,7 +115,9 @@ impl DiffView {
         let mut bodies = reviews
             .map(|c| (&c.id, &c.body))
             .chain(pull.timeline.iter().filter_map(|item| match &item.event {
-                Event::Comment { id, body, .. } => Some((id, body)),
+                Event::Comment { id, body, .. } | Event::Review { id, body, .. } => {
+                    Some((id, body))
+                }
                 _ => None,
             }));
         let text = self.edit_text(cx);
@@ -543,12 +545,12 @@ impl DiffView {
     }
 
     /// Comment `said`'s reactions and the buttons to react, edit, hide, and delete it, then
-    /// `extra`.
+    /// those of `extra`.
     pub(super) fn comment_footer(
         &self,
         said: &Said,
         panel: bool,
-        extra: Option<Button>,
+        extra: impl IntoIterator<Item = Button>,
         cx: &Context<Self>,
     ) -> AnyElement {
         comments::footer(&self.open_comments(), said, panel, extra, cx)

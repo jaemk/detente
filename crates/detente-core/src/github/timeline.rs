@@ -99,6 +99,13 @@ pub enum Event {
         state: String,
         body: String,
         url: String,
+        /// Whether the viewer may edit its body.
+        #[serde(default)]
+        can_edit: bool,
+        #[serde(default)]
+        hiding: Hiding,
+        #[serde(default)]
+        reactions: Vec<Reaction>,
     },
     Comment {
         id: String,
@@ -560,7 +567,9 @@ const TIMELINE_FIELDS: &str = "
             author { name user { login name } } } }
           ... on HeadRefForcePushedEvent { createdAt actor { login ... on User { name } }
             beforeCommit { oid } afterCommit { oid } }
-          ... on PullRequestReview { id submittedAt createdAt author { login ... on User { name } } state body url }
+          ... on PullRequestReview { id submittedAt createdAt author { login ... on User { name } } state body url
+            viewerCanUpdate isMinimized minimizedReason viewerCanMinimize
+            reactionGroups { content viewerHasReacted reactors { totalCount } } }
           ... on IssueComment { id createdAt author { login ... on User { name } } body url
             viewerCanUpdate viewerCanDelete isMinimized minimizedReason viewerCanMinimize
             reactionGroups { content viewerHasReacted reactors { totalCount } } }
@@ -859,6 +868,9 @@ pub(super) fn item(node: &Value) -> Result<Option<TimelineItem>, String> {
                 state: lower(&node["state"]).unwrap_or_default(),
                 body: text(node, "body").unwrap_or_default(),
                 url: text(node, "url").unwrap_or_default(),
+                can_edit: node["viewerCanUpdate"].as_bool().unwrap_or(false),
+                hiding: hiding(node),
+                reactions: reactions(node),
             };
             let at = text(node, "submittedAt").or_else(|_| at())?;
             (at, handle(&node["author"]), event)
@@ -1104,6 +1116,9 @@ mod tests {
                         state: "changes_requested".into(),
                         body: "no".into(),
                         url: "u".into(),
+                        can_edit: false,
+                        hiding: Default::default(),
+                        reactions: vec![],
                     },
                 ),
                 "ghost requested changes",
