@@ -392,7 +392,11 @@ impl Commenting {
                 return (format!("{indent}{before} {rest}{space}{after}"), columns);
             }
             let indent = &line[..line.len() - line.trim_start().len()];
-            let text = line.trim();
+            // Blanks after a comment to the line's end are of its text.
+            let text = match after.is_empty() {
+                true => line.trim_start(),
+                false => line.trim(),
+            };
             let inner = &text[before.len()..text.len() - after.len()];
             let shorter = inner.strip_prefix(' ').unwrap_or(inner);
             let columns = Columns {
@@ -577,6 +581,8 @@ mod tests {
         let commented = toggle_comment(text, rust);
         assert_eq!(commented, "    // a\n\n    //   b\n");
         assert_eq!(toggle_comment(&commented, rust), text);
+        // Blanks at a line's end stay.
+        assert_eq!(toggle_comment("// a  \r\n", rust), "a  \r\n");
         // Some commented, some not: all are commented.
         assert_eq!(toggle_comment("// a\nb\n", rust), "// // a\n// b\n");
         assert_eq!(toggle_comment("  \n\n", rust), "  \n\n");

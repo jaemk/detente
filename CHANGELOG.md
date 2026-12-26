@@ -413,6 +413,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Cancel ends the wait it is beside. It ended every slow one, and a newer wait took its place over it.
 - A `git` or `ssh` that wants a passphrase asks in its window, or fails saying to run `ssh-add`, also when
   detente was started from a terminal. It asked in the terminal, unseen, and the push or fetch went on waiting.
+- Toggle Comment keeps the blanks at the end of a line it uncomments.
 - The arrows beside a branch checked out from a fork's pull request push to the fork and pull from it, as
   after `gh pr checkout`. The up arrow made a branch `OWNER/BRANCH` in the base repository and said that it
   was pushed. It asks first for a branch an earlier version checked out, and says so where you may not push.

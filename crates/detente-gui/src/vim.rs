@@ -1359,6 +1359,8 @@ impl CodeView {
     ) {
         let visual = self.vim.visual.zip(anchor);
         self.vim.visual = visual.map(|(visual, anchor)| Selecting { anchor, ..visual });
+        // Not on a line break, which the cursor may be at while it types.
+        let to = to.min(vim::apply(text, to, Motion::LineEnd, None));
         self.vim_go(text, to, window, cx);
         self.vim_edited(cx);
     }
