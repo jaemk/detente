@@ -11,6 +11,7 @@ use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*};
 
+use crate::QuoteInNewIssue;
 use crate::diff::GitHub;
 use crate::new_pull::differs;
 use crate::picker::{self, Choice, Choose, Chosen, Pick, Picking, Toggle};
@@ -106,6 +107,40 @@ impl Workspace {
             title.update(cx, |title, cx| title.focus(window, cx));
         }
         self.read_new_issue(cx);
+        Ok(())
+    }
+
+    /// Shows the form for an issue of the repository a comment is of, as it was left, with the
+    /// comment quoted at the end of its description over who wrote it where.
+    pub fn quote_in_new_issue(
+        &mut self,
+        comment: &QuoteInNewIssue,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let QuoteInNewIssue {
+            root,
+            author,
+            url,
+            body,
+        } = comment;
+        if (self.new_issues.get(root)).is_some_and(|form| form.sending) {
+            return Err("an issue is being opened".into());
+        }
+        let list = self.pull_list.as_ref();
+        if !list.is_some_and(|list| list.repo.root() == root) {
+            self.list_pulls_of(Repo::at(root), cx);
+        }
+        self.start_new_issue(window, cx)?;
+        let form = self.new_issues.get(root).ok_or("no issue is written")?;
+        form.body.clone().update(cx, |state, cx| {
+            let by = author
+                .as_ref()
+                .map_or(String::new(), |by| format!(" by @{by}"));
+            let quoted = crate::comments::quoting(&state.value(), body);
+            let text = format!("{quoted}_Originally posted{by} in {url}_\n");
+            state.set_value(text, window, cx);
+        });
         Ok(())
     }
 

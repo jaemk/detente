@@ -4896,6 +4896,16 @@ impl Render for DiffView {
                     let result = this.resolve_at_cursor(cx);
                     this.report(result, cx);
                 }))
+                .on_action(cx.listener(|this, _: &crate::CopyCommentLink, _, cx| {
+                    let result = this.copy_comment_link(cx);
+                    this.report(result, cx);
+                }))
+                .on_action(
+                    cx.listener(|this, _: &crate::NewIssueFromComment, window, cx| {
+                        let result = this.new_issue_from_comment(window, cx);
+                        this.report(result, cx);
+                    }),
+                )
                 .on_action(
                     cx.listener(|this, _: &crate::ShowConversation, window, cx| {
                         this.show_conversation(true, window, cx)

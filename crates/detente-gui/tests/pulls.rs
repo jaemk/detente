@@ -6515,6 +6515,95 @@ fn many_resolved_threads_are_listed_when_asked_for(cx: &mut TestAppContext) {
     assert!(waiting.is_none(), "none waits, so it is not offered");
 }
 
+// On macOS the menu is the system's, which needs a real window.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn a_comment_is_linked_to_and_quoted_in_a_new_issue(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    cx.update(|cx| cx.set_global(GitHub(Arc::new(|_: &str| Err("offline".into())))));
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    let mut asked = thread("a.rs", Side::Right, Some(1), "why?");
+    asked.comments[0].url = "https://github.com/o/n/pull/1#discussion_r2".into();
+    // One not sent yet has no address.
+    let mut unsent = asked.comments[0].clone();
+    (unsent.id, unsent.url) = ("not-sent-1".into(), String::new());
+    asked.comments.push(unsent);
+    pull.threads = vec![asked];
+    let said = "https://github.com/o/n/pull/1#issuecomment-3";
+    pull.timeline = vec![TimelineItem {
+        at: "2026-12-01T00:00:00Z".into(),
+        actor: Some("ann".into()),
+        event: Event::Comment {
+            id: "IC_1".into(),
+            body: "It fails\n\ntwice".into(),
+            url: said.into(),
+            can_edit: false,
+            can_delete: false,
+            hiding: Default::default(),
+            reactions: Vec::new(),
+        },
+    }];
+    let open = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: fork,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let copied =
+        |vcx: &mut VisualTestContext| vcx.read_from_clipboard().and_then(|item| item.text());
+    // Chooses what is `keys` down a comment's right-click menu.
+    let menu = |vcx: &mut VisualTestContext, comment: &'static str, keys: &str| {
+        let at = vcx.debug_bounds(comment).unwrap().center();
+        vcx.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
+        vcx.simulate_mouse_up(at, gpui::MouseButton::Right, Modifiers::none());
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+    };
+    let written = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let forms = &w.workspace.read(cx).new_issues;
+            let form = forms.values().next().expect("a new issue");
+            let (title, body) = (form.title.read(cx).value(), form.body.read(cx).value());
+            (title.to_string(), body.to_string())
+        })
+    };
+
+    // The command is for the comment at the cursor.
+    vcx.update(|window, cx| diff.read(cx).focus_handle(cx).focus(window, cx));
+    vcx.simulate_keystrokes("f6");
+    vcx.dispatch_action(detente_gui::CopyCommentLink);
+    let asked = "https://github.com/o/n/pull/1#discussion_r2";
+    assert_eq!(copied(vcx).as_deref(), Some(asked));
+    let notice = vcx.update(|_, cx| diff.read(cx).notice.clone());
+    assert_eq!(notice.as_deref(), Some("copied the link to what me wrote"));
+
+    menu(vcx, "timeline-item-0", "down enter");
+    assert_eq!(copied(vcx).as_deref(), Some(said));
+    menu(vcx, "comment-0-0", "down enter");
+    assert_eq!(copied(vcx).as_deref(), Some(asked));
+
+    // The new issue quotes it, and its title has the keys.
+    menu(vcx, "timeline-item-0", "down down enter");
+    let quoted = format!("> It fails\n>\n> twice\n\n_Originally posted by @ann in {said}_\n");
+    vcx.simulate_input("Twice");
+    assert_eq!(written(vcx), ("Twice".into(), quoted.clone()));
+    // Another is quoted after what is written.
+    vcx.update(|window, cx| diff.read(cx).focus_handle(cx).focus(window, cx));
+    vcx.dispatch_action(detente_gui::NewIssueFromComment);
+    vcx.run_until_parked();
+    let both = format!("{quoted}\n> why?\n\n_Originally posted by @me in {asked}_\n");
+    assert_eq!(written(vcx), ("Twice".into(), both));
+}
+
 #[gpui::test]
 fn threads_that_wait_for_the_user_are_listed_and_stepped_through(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);

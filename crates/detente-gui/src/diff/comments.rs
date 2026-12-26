@@ -1,7 +1,7 @@
 //! The user's comments on a pull request edited and deleted, and reactions to its comments: those
 //! of its review threads and its top-level ones (REVIEW-5).
 
-use detente_core::github::{CommentKind, Event, PullState, REACTIONS};
+use detente_core::github::{CommentKind, Event, PullState, REACTIONS, ReviewComment, TimelineItem};
 use detente_core::outbox::waiting_id;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::Input;
@@ -11,7 +11,8 @@ use gpui::{
 };
 
 use super::DiffView;
-use crate::comments::{self, Act, Comments, Found, Open, Said, flip};
+use crate::QuoteInNewIssue;
+use crate::comments::{self, Act, Comments, Found, LedTo, Open, Said, flip};
 use crate::outbox::shared;
 
 impl Comments for DiffView {
@@ -542,6 +543,65 @@ impl DiffView {
     fn takes_suggestion_in_edit(&self) -> bool {
         self.edited_thread()
             .is_some_and(|index| self.lines_to_suggest_on(index).is_ok())
+    }
+
+    /// What the right-click menu of review comment `comment` acts on. One not sent yet has none,
+    /// nor has one being edited, whose box has its own.
+    pub(super) fn review_comment_menu(&self, comment: &ReviewComment) -> Option<QuoteInNewIssue> {
+        let editing = self
+            .pr
+            .editing
+            .as_ref()
+            .is_some_and(|(e, _)| *e == comment.id);
+        (!editing && !comment.url.is_empty()).then(|| QuoteInNewIssue {
+            root: self.repo.root().to_path_buf(),
+            author: comment.author.clone(),
+            url: comment.url.clone(),
+            body: comment.body.clone(),
+        })
+    }
+
+    /// [`Self::review_comment_menu`] of the review or comment `item` of the timeline.
+    pub(super) fn timeline_menu(&self, item: &TimelineItem) -> Option<QuoteInNewIssue> {
+        let ((id, _), editing) = (item.said()?, self.pr.editing.as_ref());
+        let quoted = comments::quoted(self.repo.root(), item)?;
+        (!editing.is_some_and(|(e, _)| e == id)).then_some(quoted)
+    }
+
+    /// The comment the keys are at: the first of the thread at the cursor, else the one a link
+    /// led to.
+    fn comment_at_keys(&self) -> Result<QuoteInNewIssue, String> {
+        let pull = self.pull.as_ref().ok_or("no pull request is shown")?;
+        let at = (self.thread_at_cursor().ok())
+            .and_then(|index| pull.threads[index].comments.first())
+            .and_then(|comment| self.review_comment_menu(comment));
+        let led_to = || {
+            let led_to = self.pr.led_to.as_ref();
+            (pull.timeline.iter())
+                .find(|item| LedTo::is(led_to, item))
+                .and_then(|item| self.timeline_menu(item))
+        };
+        at.or_else(led_to)
+            .ok_or("no comment at the cursor: go to one first, or right-click it".into())
+    }
+
+    /// Copies the web address of the comment the keys are at.
+    pub(super) fn copy_comment_link(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let comment = self.comment_at_keys()?;
+        self.notice = Some(comments::copy_link(&comment, cx));
+        cx.notify();
+        Ok(())
+    }
+
+    /// Asks the window for an issue that quotes the comment the keys are at.
+    pub(super) fn new_issue_from_comment(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let comment = self.comment_at_keys()?;
+        window.dispatch_action(Box::new(comment), cx);
+        Ok(())
     }
 
     /// Comment `said`'s reactions and the buttons to react, edit, hide, and delete it, then

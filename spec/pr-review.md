@@ -358,7 +358,13 @@ description as Markdown in a card, with review and comment bodies as
 Markdown cards, and a box at its foot posts a top-level comment (`addComment`) that ends the
 timeline once GitHub has it. Each comment or review card has Quote (with a comment's other
 buttons), which adds its lines
-after `> ` to the box; clicking a force-push limits the diff to the heads before and after it
+after `> ` to the box. The right-click menu of a comment that was sent, in a thread, the timeline, or
+an issue, and of a description, has Copy Link (its `url`) and New Issue from This Comment
+(`QuoteInNewIssue`, `Workspace::quote_in_new_issue`), which shows the form for a new issue of the
+repository (REVIEW-1) with the comment quoted at the end of its description over `Originally posted by
+@LOGIN in URL`, and gives its title the keys (`comments::with_menu`). CopyCommentLink and
+NewIssueFromComment do the same, from the palette, for the first comment of the thread at the diff's
+cursor, else the one a link led to, and in an issue for that one, else its description. Clicking a force-push limits the diff to the heads before and after it
 (REVIEW-7). A review that approves or requests changes has Dismiss while the pull request is open
 and the viewer can write to its repository (`PullRequest::can_write`): a box asks why, which
 GitHub requires, enter or Dismiss review sends it (`Client::dismiss_review`), and the pull

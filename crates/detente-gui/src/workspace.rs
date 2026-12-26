@@ -5843,6 +5843,28 @@ impl Render for Workspace {
                     this.tell(error, cx);
                 }
             }))
+            .on_action(
+                cx.listener(|this, from: &crate::QuoteInNewIssue, window, cx| {
+                    if let Err(error) = this.quote_in_new_issue(from, window, cx) {
+                        this.tell(error, cx);
+                    }
+                }),
+            )
+            .when(self.reads_issue(), |root| {
+                root.on_action(cx.listener(|this, _: &crate::CopyCommentLink, _, cx| {
+                    if let Some(comment) = this.issue_comment() {
+                        let copied = crate::comments::copy_link(&comment, cx);
+                        this.tell_done(copied, cx);
+                    }
+                }))
+                .on_action(cx.listener(
+                    |this, _: &crate::NewIssueFromComment, window, cx| {
+                        if let Some(comment) = this.issue_comment() {
+                            window.dispatch_action(Box::new(comment), cx);
+                        }
+                    },
+                ))
+            })
             .on_action(cx.listener(|this, _: &crate::NewPull, window, cx| {
                 if let Err(error) = this.start_new_pull(window, cx) {
                     this.tell(error, cx);

@@ -489,7 +489,7 @@ impl DiffView {
 
     /// The thread the cursor is on: the first of those whose lines hold it, else the one last
     /// gone to while the cursor is still where that left it, as for one with no line.
-    fn thread_at_cursor(&self) -> Result<usize, String> {
+    pub(super) fn thread_at_cursor(&self) -> Result<usize, String> {
         let on_line = (self.threads().into_iter())
             .find(|(_, rows)| rows.as_ref().is_some_and(|r| r.contains(&self.cursor)))
             .map(|(index, _)| index);
@@ -695,7 +695,7 @@ impl DiffView {
         }
         let comments = thread.comments.iter().enumerate().map(|(j, comment)| {
             let author = comment.author.clone().unwrap_or("ghost".into());
-            v_flex()
+            crate::comments::with_menu(v_flex(), self.review_comment_menu(comment))
                 .gap_1()
                 .when(j > 0, |d| d.pt_2().border_t_1().border_color(border))
                 .child(
@@ -1125,7 +1125,13 @@ impl DiffView {
         let is_folded = |section: Section| crate::layout::folded(section, cx);
         let description_folded = is_folded(Section::Description) && !editing;
         let description = (editing || !pull.body.trim().is_empty()).then(|| {
-            let card = card(v_flex())
+            let said = (!editing).then(|| crate::QuoteInNewIssue {
+                root: self.repo.root().to_path_buf(),
+                author: pull.author.clone(),
+                url: pull.url.clone(),
+                body: pull.body.clone(),
+            });
+            let card = crate::comments::with_menu(card(v_flex()), said)
                 .id("pull-body")
                 .debug_selector(|| "pull-body".into())
                 .gap_1()
@@ -1450,8 +1456,9 @@ impl DiffView {
                         this.ask_dismiss(Some(&id), window, cx);
                     }))
             });
-            let drawn = v_flex()
+            let drawn = crate::comments::with_menu(v_flex(), self.timeline_menu(item))
                 .id(("timeline-item", i))
+                .debug_selector(move || format!("timeline-item-{i}"))
                 .gap_1()
                 .when(joined, |d| d.mt(px(-8.)))
                 .when(limited, |d| d.bg(active).rounded_md())

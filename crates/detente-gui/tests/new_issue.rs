@@ -97,10 +97,13 @@ fn writing_one<'a>(
                         {"id": "L_1", "name": "crash"}, {"id": "L_3", "name": "docs"}]}}}}));
                 }
                 if query.contains("issue(number: $number)") {
+                    let comment = json!({"__typename": "IssueComment", "id": "IC_1",
+                        "createdAt": "2026-12-21T00:00:00Z", "author": {"login": "ann"},
+                        "body": "And here.", "url": "https://github.com/o/n/issues/7#issuecomment-1"});
                     return Ok(json!({"data": {"repository": {"issue": {
                         "id": "I_7", "number": 7, "title": "bug: it fails", "body": "## Seen",
-                        "url": "u", "state": "OPEN", "createdAt": "2026-12-20T00:00:00Z",
-                        "comments": {"nodes": []}}}}}));
+                        "url": "https://github.com/o/n/issues/7", "state": "OPEN",
+                        "createdAt": "2026-12-20T00:00:00Z", "comments": {"nodes": [comment]}}}}}));
                 }
                 if query.contains("requested") {
                     return Ok(
@@ -291,6 +294,62 @@ fn an_issue_is_opened_from_a_template(cx: &mut TestAppContext) {
         issue.number
     });
     assert_eq!(number, 7);
+}
+
+#[gpui::test]
+fn an_issue_opened_over_the_form_shows_and_the_form_keeps_its_text(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (vcx, ws, _) = writing_one(dir.path(), "WRITE", cx);
+    vcx.simulate_input("It fails");
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_issue(7, window, cx)));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("issue-comment-0").is_some());
+
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_issue(window, cx)));
+    click(vcx, "list-new");
+    let title = vcx.update(|_, cx| form(&ws, cx).title.read(cx).value());
+    assert_eq!(&*title, "It fails");
+}
+
+// On macOS the menu is the system's, which needs a real window.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn an_issue_is_written_from_a_comment_of_another(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (vcx, ws, _) = writing_one(dir.path(), "WRITE", cx);
+    let copied =
+        |vcx: &mut VisualTestContext| vcx.read_from_clipboard().and_then(|item| item.text());
+    let menu = |vcx: &mut VisualTestContext, keys: &str| {
+        let at = vcx.debug_bounds("issue-comment-0").unwrap().center();
+        vcx.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
+        vcx.simulate_mouse_up(at, gpui::MouseButton::Right, Modifiers::none());
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+    };
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.leave_new_issue(window, cx);
+            ws.open_issue(7, window, cx);
+        })
+    });
+    vcx.run_until_parked();
+    // With no comment a link led to, the command is for the issue itself.
+    vcx.dispatch_action(detente_gui::CopyCommentLink);
+    let issue = "https://github.com/o/n/issues/7";
+    assert_eq!(copied(vcx).as_deref(), Some(issue));
+    menu(vcx, "down enter");
+    let comment = format!("{issue}#issuecomment-1");
+    assert_eq!(copied(vcx).as_deref(), Some(&*comment));
+
+    menu(vcx, "down down enter");
+    vcx.simulate_input("Here too");
+    let (title, body) = vcx.update(|_, cx| {
+        let form = form(&ws, cx);
+        (form.title.read(cx).value(), form.body.read(cx).value())
+    });
+    let quoted = format!("> And here.\n\n_Originally posted by @ann in {comment}_\n");
+    assert_eq!((&*title, &*body), ("Here too", &*quoted));
 }
 
 #[gpui::test]
