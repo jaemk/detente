@@ -135,8 +135,14 @@ impl ConflictView {
             self.commits = commits;
             self.replace(session);
             self.status = match (was, operation) {
-                (Some(op), None) => format!("the {op} ended outside the view"),
-                (_, Some(op)) => format!("the {op} moved on outside the view; {}", self.summary()),
+                (Some(op), None) => {
+                    self.ended_with(op, "ended outside the view");
+                    format!("the {op} ended outside the view")
+                }
+                (Some(_), Some(op)) => {
+                    format!("the {op} moved on outside the view; {}", self.summary())
+                }
+                (None, Some(op)) => format!("{}: {}", self.started(op), self.summary()),
                 (None, None) => self.summary(),
             };
             return;

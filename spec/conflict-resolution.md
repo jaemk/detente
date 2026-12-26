@@ -15,7 +15,11 @@ versions changed is read again and loses its choices; other files keep theirs, a
 at a side's commit is renamed or moved, which only names the side anew; new ones are added
 at the end. One the view staged stays, also when a conflict of it was opened again, until something
 else is staged for it. When the operation, or a side's commit, changed, the files are replaced and
-the status says the operation ended or moved on outside the view. A file whose result is being
+the status says the operation ended or moved on outside the view, or, when there was none
+before, names what was started (`merge of price-rework: 9 conflicts left`). An operation that
+ended (continued, skipped, aborted, or outside the view) with no file left to resolve replaces
+the columns, list, and toolbar with a page saying how, with Close tab and Commit Graph
+(`ConflictView::ended`). A file whose result is being
 edited is left until the edit ends (`crates/detente-gui/tests/conflicts.rs`).
 
 ## CONFLI-2 Three-way view
@@ -28,9 +32,11 @@ Built as three aligned columns of one scrolling list, a row per region (CONFLI-4
 of a changed one, so that only what is near the view is laid out (ARCH-5,
 `crates/detente-gui/src/conflicts/rows.rs`), with each
 conflict's result editable (EditResult). The ours and theirs headings name their side
-(`Repo::side_names`): the branch checked out, or the commit when detached as in a rebase; and
-the branch at the commit being merged, picked, reverted, or replayed, or else that commit's short
-id and subject; named again after each step. Each column is highlighted by the file's language as
+(`Repo::side_names`): the branch checked out, or the commit when detached; and the branch (local,
+else remote, as a pull's `origin/main`) at the commit being merged, picked, or reverted, or else
+that commit's short id and subject; `your stash: MESSAGE` for a stash applied. In a rebase ours is
+`onto NAME` and theirs `your commit 2 of 4: SUBJECT`. Named again after each step; a name too long
+for its heading is cut, and its tooltip has it whole. Each column is highlighted by the file's language as
 one text, an open conflict's result taking our side, so each cell is parsed in the context of
 the whole file (`ConflictView::highlight`, again only when the column's text or the theme
 changes; `conflicts::display_styles` keeps the styles of the lines collapsed unchanged text

@@ -1168,6 +1168,8 @@ fn side_definitions() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     git(d, &["init", "-q"]);
+    git(d, &["config", "user.name", "t"]);
+    git(d, &["config", "user.email", "t@example.com"]);
     std::fs::write(d.join("main.rs"), "x = helper();\n").unwrap();
     git(d, &["add", "."]);
     git(d, &["commit", "-qm", "base"]);
@@ -1535,6 +1537,31 @@ fn conflicts_open_in_a_workspace_tab_used_again(cx: &mut TestAppContext) {
     assert_eq!(cx.read(|cx| cx.windows().len()), 1);
 }
 
+#[gpui::test]
+fn coming_back_to_an_edited_result_gives_the_editor_the_keys(cx: &mut TestAppContext) {
+    let dir = side_definitions();
+    let (session, repo) = detente_gui::load(dir.path()).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.dispatch_action(EditWholeResult);
+    cx.run_until_parked();
+    cx.simulate_input("a");
+    assert!(edited_text(&view, cx).contains('a'));
+
+    let workspace = workspace(cx);
+    workspace
+        .update_in(cx, |ws, window, cx| {
+            let repo = Repo::discover(dir.path()).unwrap();
+            ws.open_repository(repo, Some("ours.rs".into()), window, cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(shown_code(cx).is_some(), "another tab in front");
+    workspace.update_in(cx, |ws, window, cx| ws.open_path(dir.path(), window, cx));
+    cx.run_until_parked();
+    cx.simulate_input("bbb");
+    assert!(edited_text(&view, cx).contains("bbb"));
+}
+
 /// The window's workspace.
 fn workspace(cx: &mut VisualTestContext) -> Entity<Workspace> {
     cx.update(|window, cx| {
@@ -1858,6 +1885,41 @@ fn continuing_shows_the_message_to_edit(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_pick_with_nothing_left_is_skipped_not_continued(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["cherry-pick", "topic~1"]);
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.simulate_keystrokes("alt-left");
+    cx.dispatch_action(ContinueOperation);
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert!(v.message.is_none(), "no message for a commit not made");
+        assert!(v.nothing_left);
+        assert_eq!(v.operation, Some(Operation::CherryPick));
+    });
+    assert_eq!(status(&view, cx), "nothing is left of this commit: skip it");
+
+    // Taking the other side leaves something to commit.
+    cx.simulate_keystrokes("alt-backspace alt-right");
+    view.read_with(cx, |v, _| assert!(!v.nothing_left));
+    cx.dispatch_action(ContinueOperation);
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| assert!(v.message.is_some() && !v.nothing_left));
+    cx.simulate_keystrokes("escape alt-backspace alt-left");
+    cx.dispatch_action(ContinueOperation);
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |v, _| v.nothing_left));
+
+    cx.dispatch_action(SkipOperation);
+    cx.dispatch_action(SkipOperation);
+    cx.run_until_parked();
+    assert_eq!(status(&view, cx), "cherry-pick finished");
+    assert_eq!(git(d, &["log", "-1", "--format=%s"]), "main\n");
+}
+
+#[gpui::test]
 fn rebase_continues_into_the_next_conflict(cx: &mut TestAppContext) {
     let dir = two_conflicting_commits();
     let d = dir.path();
@@ -1874,8 +1936,8 @@ fn rebase_continues_into_the_next_conflict(cx: &mut TestAppContext) {
     };
     view.read_with(cx, |v, _| assert_eq!(v.operation, Some(Operation::Rebase)));
     let (ours, theirs) = sides(&view, cx);
-    assert_eq!(ours, "main", "the rebase starts on main");
-    assert!(theirs.ends_with(" topic f"), "{theirs}");
+    assert_eq!(ours, "onto main", "the rebase starts on main");
+    assert_eq!(theirs, "your commit 1 of 2: topic f");
 
     cx.dispatch_action(ContinueOperation);
     assert_eq!(
@@ -1896,8 +1958,8 @@ fn rebase_continues_into_the_next_conflict(cx: &mut TestAppContext) {
         assert!(v.staged.is_empty());
     });
     let (ours, theirs) = sides(&view, cx);
-    assert!(ours.ends_with(" topic f"), "the replayed commit: {ours}");
-    assert_eq!(theirs, "topic", "the commit replayed is topic's last");
+    assert_eq!(ours, "onto main", "the commit replayed does not name it");
+    assert_eq!(theirs, "your commit 2 of 2: topic g");
     assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "topic\n");
 
     cx.simulate_keystrokes("alt-right");
@@ -2332,6 +2394,71 @@ fn an_operation_ended_outside_the_view_is_noticed(cx: &mut TestAppContext) {
     assert_eq!(status(&view, cx), "the merge ended outside the view");
     view.read_with(cx, |v, _| assert_eq!(v.operation, None));
     assert_eq!(paths(&view, cx), Vec::<String>::new());
+    assert_over(&view, "The merge ended outside the view.", cx);
+
+    // One started since is named for what it merges, and the page gives way to its files.
+    git(d, &["merge", "-q", "topic"]);
+    tick(cx);
+    assert_eq!(status(&view, cx), "merge of topic: 2 conflicts left");
+    assert!(cx.debug_bounds("conflicts-ended").is_none());
+    assert!(cx.debug_bounds("conflict-files").is_some());
+}
+
+/// Asserts that the view says `said` in place of its columns, with no toolbar.
+fn assert_over(view: &Entity<ConflictView>, said: &str, cx: &mut VisualTestContext) {
+    view.read_with(cx, |v, _| assert_eq!(v.ended.as_deref(), Some(said)));
+    assert!(cx.debug_bounds("conflicts-ended").is_some());
+    assert!(cx.debug_bounds("close-tab").is_some());
+    assert!(cx.debug_bounds("show-graph").is_some());
+    for gone in ["edit-result", "edit-whole", "conflict-files"] {
+        assert!(cx.debug_bounds(gone).is_none(), "{gone}");
+    }
+}
+
+#[gpui::test]
+fn an_aborted_operation_leaves_a_page_that_says_so(cx: &mut TestAppContext) {
+    let dir = side_definitions();
+    let (session, repo) = detente_gui::load(dir.path()).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    let workspace = workspace(cx);
+    cx.dispatch_action(AbortOperation);
+    cx.dispatch_action(AbortOperation);
+    cx.run_until_parked();
+    assert_eq!(status(&view, cx), "merge aborted");
+    assert_over(&view, "The merge was aborted.", cx);
+
+    let graph = cx.debug_bounds("show-graph").unwrap().center();
+    cx.simulate_click(graph, gpui::Modifiers::none());
+    cx.run_until_parked();
+    workspace.read_with(cx, |ws, _| {
+        assert!(matches!(ws.active_view(), Some(View::Graph(_))));
+    });
+}
+
+#[gpui::test]
+fn a_finished_operation_s_page_closes_its_tab(cx: &mut TestAppContext) {
+    let dir = side_definitions();
+    let (session, repo) = detente_gui::load(dir.path()).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    // Another tab is open besides, so the window stays when this one closes.
+    let workspace = workspace(cx);
+    workspace
+        .update_in(cx, |ws, window, cx| {
+            let repo = Repo::discover(dir.path()).unwrap();
+            ws.open_repository(repo, Some("ours.rs".into()), window, cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    workspace.update_in(cx, |ws, window, cx| ws.open_path(dir.path(), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("alt-left");
+    go_on(cx);
+    assert_over(&view, "The merge finished.", cx);
+    let tabs = workspace.read_with(cx, |ws, _| ws.tabs().count());
+    let close = cx.debug_bounds("close-tab").unwrap().center();
+    cx.simulate_click(close, gpui::Modifiers::none());
+    cx.run_until_parked();
+    workspace.read_with(cx, |ws, _| assert_eq!(ws.tabs().count(), tabs - 1));
 }
 
 #[gpui::test]
