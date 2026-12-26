@@ -27,9 +27,13 @@ pub(crate) type Save = Box<dyn FnOnce(&mut Window, &mut App) -> Result<(), Strin
 /// A window's [`Save`], which each close asked about may run.
 type SaveWindow = Rc<dyn Fn(&mut Window, &mut App) -> Result<(), String>>;
 
+/// Writes what needs no asking, before a window closes.
+type Leave = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// A window that can hold work a close would lose: what that is, and how to save its files.
 #[derive(Clone)]
 struct Guard {
+    leave: Leave,
     loss: Rc<dyn Fn(&App) -> Loss>,
     save: SaveWindow,
 }
@@ -57,14 +61,17 @@ struct Guards(Vec<(AnyWindowHandle, Guard)>);
 impl Global for Guards {}
 
 /// Asks before `window` closes while `loss` says it holds work that would be lost, and before
-/// the app quits (`quit`). `save` writes its unsaved files.
-pub fn watch(
+/// the app quits (`quit`), once `leave` wrote what needs no asking. `save` writes its unsaved
+/// files.
+pub(crate) fn watch(
     window: &mut Window,
     cx: &mut App,
+    leave: impl Fn(&mut Window, &mut App) + 'static,
     loss: impl Fn(&App) -> Loss + 'static,
     save: impl Fn(&mut Window, &mut App) -> Result<(), String> + 'static,
 ) {
     let guard = Guard {
+        leave: Rc::new(leave),
         loss: Rc::new(loss),
         save: Rc::new(save),
     };
@@ -73,6 +80,7 @@ pub fn watch(
         .0
         .push((handle, guard.clone()));
     window.on_window_should_close(cx, move |window, cx| {
+        (guard.leave)(window, cx);
         let loss = (guard.loss)(cx);
         if !loss.any() {
             return true;
@@ -88,7 +96,10 @@ pub(crate) fn close(window: &mut Window, cx: &mut App) {
     let guard = (cx.try_global::<Guards>())
         .and_then(|guards| guards.0.iter().find(|(watched, _)| *watched == handle))
         .map(|(_, guard)| guard.clone());
-    let asked = guard.map(|guard| ((guard.loss)(cx), guard));
+    let asked = guard.map(|guard| {
+        (guard.leave)(window, cx);
+        ((guard.loss)(cx), guard)
+    });
     match asked.filter(|(loss, _)| loss.any()) {
         Some((loss, guard)) => guard.ask(loss, window, cx, |window, _| window.remove_window()),
         None => window.remove_window(),
@@ -117,6 +128,7 @@ fn quit_asking(mut done: Vec<AnyWindowHandle>, end: Rc<dyn Fn(&mut App)>, cx: &m
         .into_iter()
         .filter(|(handle, _)| open.contains(handle) && !done.contains(handle))
         .find_map(|(handle, guard)| {
+            let _ = handle.update(cx, |_, window, cx| (guard.leave)(window, cx));
             let loss = (guard.loss)(cx);
             loss.any().then_some((handle, guard, loss))
         });

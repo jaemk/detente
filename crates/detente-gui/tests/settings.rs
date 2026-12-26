@@ -1163,3 +1163,54 @@ fn a_narrow_settings_tab_leaves_out_its_sections_list(cx: &mut TestAppContext) {
         [true, false, true]
     );
 }
+
+#[gpui::test]
+fn a_setting_typed_is_written_as_its_tab_or_window_closes(cx: &mut TestAppContext) {
+    let (_dir, path, vcx) = settings_tab("", cx);
+    let read = || std::fs::read_to_string(&path).unwrap();
+    let tabs = |vcx: &mut gpui::VisualTestContext| {
+        vcx.update(|_, cx| {
+            let window = &cx.global::<detente_gui::instance::Instance>().windows[0];
+            window.workspace.read(cx).tabs().count()
+        })
+    };
+    // The box still has the keys.
+    put(vcx, "settings-server-go", "gopls -x");
+    vcx.dispatch_action(detente_gui::CloseTab);
+    vcx.run_until_parked();
+    assert_eq!(tabs(vcx), 1);
+    assert!(
+        read().contains("go = \"gopls -x\"") || read().contains("\"-x\""),
+        "{}",
+        read()
+    );
+
+    // One that is refused, or is no TOML, is asked about.
+    vcx.dispatch_action(detente_gui::ShowSettings);
+    vcx.run_until_parked();
+    put(vcx, "settings-server-go", "gopls 'x");
+    vcx.dispatch_action(detente_gui::CloseTab);
+    vcx.run_until_parked();
+    assert!(vcx.has_pending_prompt());
+    vcx.simulate_prompt_answer("Cancel");
+    vcx.run_until_parked();
+    assert_eq!(tabs(vcx), 2);
+    put(vcx, "settings-server-go", "gopls");
+    click(vcx, "settings-server-rust-settings");
+    vcx.simulate_input("c =");
+    assert!(!vcx.simulate_close());
+    vcx.simulate_prompt_answer("Cancel");
+    vcx.run_until_parked();
+    assert!(refused(vcx), "it says why");
+    vcx.simulate_input(" 2");
+    assert!(vcx.simulate_close());
+    let written = read();
+    assert!(
+        written.contains("[lsp.settings.rust]\nc = 2\n"),
+        "{written}"
+    );
+    assert!(
+        !written.contains("gopls"),
+        "the default is not written: {written}"
+    );
+}

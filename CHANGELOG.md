@@ -563,6 +563,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the app where that helps, as in the forms for a new issue and a new pull request.
 - `secondary-enter` in the title or the description of an issue could save that of another one open in a tab.
 - What is typed after Quote goes after the quoted lines, not before them.
+- A setting typed was lost when its tab, its window, or detente closed before the box was left. Closing asks
+  about one that is refused, and about a language server's settings that are not TOML.
 
 ## [0.16.0] - 2026-12-24
 

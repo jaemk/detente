@@ -216,9 +216,9 @@ impl View {
             View::Code(v) => v.read(cx).has_unsaved(cx),
             View::Diff(v) => v.read(cx).has_unsent(cx),
             View::Conflicts(v) => v.read(cx).has_unwritten(),
+            View::Settings(v) => v.read(cx).has_unwritten(cx),
             // What is written on an issue is kept when its tab closes.
             View::Issue(_)
-            | View::Settings(_)
             | View::Graph(_)
             | View::TestRun(_)
             | View::Run(_)
@@ -1253,6 +1253,26 @@ impl Workspace {
                 .questions
                 .iter()
                 .any(|q| q.answer == Answer::Pending && q.text.as_ref().is_some_and(typed))
+    }
+
+    /// Writes what is typed in the settings tab `view`, or in any, which is about to close: the
+    /// box typed in writes it once it is left, and then it is gone.
+    pub(crate) fn write_settings(
+        &mut self,
+        view: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = self
+            .tabs()
+            .filter(|tab| view.is_none_or(|view| tab.id == view));
+        let settings = settings.filter_map(|tab| match &tab.view {
+            View::Settings(settings) => Some(settings.clone()),
+            _ => None,
+        });
+        for settings in settings.collect::<Vec<_>>() {
+            settings.update(cx, |settings, cx| settings.write_typed(window, cx));
+        }
     }
 
     /// Writes every file with unsaved edits, as [`CodeView::save_all`] does in each view, and
@@ -4018,6 +4038,7 @@ impl Workspace {
         let mut errors = Vec::new();
         let mut kept = Vec::new();
         for id in ids {
+            self.write_settings(Some(id), window, cx);
             let modified = self
                 .tabs()
                 .find(|t| t.id == id)
@@ -4078,6 +4099,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        if !discard {
+            self.write_settings(Some(view), window, cx);
+        }
         let (pane, index) = self
             .panes()
             .into_iter()
@@ -4095,7 +4119,9 @@ impl Workspace {
             return Err(match p.tabs[index].view {
                 // It is never modified.
                 View::Issue(_) => format!("view {view} shows an issue"),
-                View::Settings(_) => format!("view {view} shows the settings"),
+                View::Settings(_) => {
+                    format!("view {view} has settings that are not written; correct them first")
+                }
                 View::Graph(_) => format!("view {view} shows the commit graph"),
                 View::TestRun(_) => format!("view {view} shows a run of tests"),
                 View::Run(_) => format!("view {view} shows an Actions run"),

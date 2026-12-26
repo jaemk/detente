@@ -274,6 +274,24 @@ impl SettingsView {
         }
     }
 
+    /// Writes what is typed and not written yet, as going to another box does: the tab closes.
+    pub(crate) fn write_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = |field: &&Field| field.input.read(cx).value().trim() != field.known.trim();
+        let typed = self.fields.iter().filter(typed).map(|f| f.what.clone());
+        for what in typed.collect::<Vec<What>>() {
+            self.save(&what, window, cx);
+        }
+        self.write_servers(window, cx);
+    }
+
+    /// Whether something typed was refused, or is of a language server's settings and not saved.
+    pub(crate) fn has_unwritten(&self, cx: &App) -> bool {
+        let refused = |field: &Field| {
+            field.error.is_some() && field.input.read(cx).value().trim() != field.known.trim()
+        };
+        self.fields.iter().any(refused) || self.edits_servers(cx)
+    }
+
     /// Writes `choice` to the file.
     pub(super) fn make(
         choice: Choice,
