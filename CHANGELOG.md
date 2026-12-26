@@ -536,6 +536,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   It found none, as sending them unticks them.
 - An agent waiting for you to decide on a patch is told when it could not be applied, and why. It went on
   waiting while only the window showed the error.
+- In a file tab restored from the last run, Preview of Replace Everywhere and a click on a test's mark did
+  nothing.
+- Back and Forward go past places in files that are gone since, naming the file. They stopped at the first.
+- Find Everywhere, Replace Everywhere, Go to Symbol, and definitions and references found by name look in
+  files not in git yet, but for ignored ones. New files were left out until they were added.
+- Back and Forward show the text scrolled as it was. A definition, a reference, or a line found that is not
+  in view lands a third down it, not near its bottom edge, and one in view is gone to without scrolling.
 
 ## [0.16.0] - 2026-12-24
 

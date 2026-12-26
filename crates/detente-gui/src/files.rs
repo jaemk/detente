@@ -393,8 +393,8 @@ impl CodeView {
     /// was. Going back and forward finds it there too.
     fn follow(&mut self, from: &Path, to: &Path, window: &mut Window, cx: &mut Context<Self>) {
         for place in self.back.iter_mut().chain(&mut self.forward) {
-            if let Some(path) = files::moved(&place.path, from, to) {
-                place.path = path;
+            if let Some(path) = files::moved(&place.at.path, from, to) {
+                place.at.path = path;
             }
         }
         let here = self.here(cx);

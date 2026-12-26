@@ -127,6 +127,9 @@ impl Symbol {
 /// The most files parsed to answer one search by name; the rest are read by their lines.
 const PARSED: usize = 400;
 
+/// The most files named to one git command, whose arguments have a limit.
+const NAMED: usize = 500;
+
 /// Whether `text` is not parsed to answer a search by name: a bundle or generated, by its size
 /// or the length of its lines. One can take longer to parse than all the other files.
 fn bundled(text: &str) -> bool {
@@ -344,7 +347,7 @@ fn column_of(line: &str, name: &str) -> usize {
 
 impl Repo {
     /// The definitions of the identifier `name` in revision `rev` (any tree-ish, e.g. `HEAD`
-    /// or `MERGE_HEAD`), or in the tracked files of the work tree when `None`: the declarations
+    /// or `MERGE_HEAD`), or in the files of the work tree when `None`: the declarations
     /// of that name in the files holding it, and the lines a keyword declares it on.
     pub fn definitions(&self, rev: Option<&str>, name: &str) -> Result<Vec<Location>, Error> {
         if name.is_empty() || !name.chars().all(is_word) {
@@ -429,8 +432,8 @@ impl Repo {
         Ok(crate::threads::each(&read, parse).into_iter().collect())
     }
 
-    /// Every whole-word occurrence of the identifier `name` in revision `rev`, or in the
-    /// tracked files of the work tree when `None` (NAVIGA-2).
+    /// Every whole-word occurrence of the identifier `name` in revision `rev`, or in the files
+    /// of the work tree when `None` (NAVIGA-2).
     pub fn references(&self, rev: Option<&str>, name: &str) -> Result<Vec<Location>, Error> {
         if name.is_empty() || !name.chars().all(is_word) {
             return Ok(Vec::new());
@@ -596,15 +599,9 @@ impl Repo {
         within: &Within,
         mut each: impl FnMut(&str, usize, &str),
     ) -> Result<(), Error> {
-        // The output is parsed, so the user's `color.grep` and `grep.column` must not shape it.
-        let rev = rev.map(|rev| self.revision("grep", rev)).transpose()?;
-        let mut args = vec!["grep", "-n", "-I", "-z", "--no-color", "--no-column"];
-        args.extend(pattern_args);
-        args.extend(rev);
-        args.push("--");
-        let within = within.pathspecs();
-        args.extend(within.iter().map(String::as_str));
-        let out = self.grep(&args)?;
+        // The output is parsed, so the user's `grep.column` must not shape it.
+        let args = [&["-n", "--no-column"], pattern_args].concat();
+        let out = self.grep_in(rev, &args, within)?;
         let prefix = rev.map(|r| format!("{r}:"));
         for record in String::from_utf8_lossy(&out).lines() {
             let mut fields = record.splitn(3, '\0');
@@ -626,6 +623,49 @@ impl Repo {
             each(path, line, text);
         }
         Ok(())
+    }
+
+    /// The output of `git grep` with `args`, over the files of `within` in `rev`, or in the work
+    /// tree when `None`: those [`Repo::files`] lists, so also the ones not in git yet. Binary
+    /// files and submodules are passed over.
+    pub(crate) fn grep_in(
+        &self,
+        rev: Option<&str>,
+        args: &[&str],
+        within: &Within,
+    ) -> Result<Vec<u8>, Error> {
+        let rev = rev.map(|rev| self.revision("grep", rev)).transpose()?;
+        let grep = |untracked: bool, specs: &[String]| {
+            let mut all = vec!["grep", "-I", "-z", "--no-color", "--no-recurse-submodules"];
+            if untracked {
+                all.push("--untracked");
+            }
+            all.extend(args);
+            all.extend(rev);
+            all.push("--");
+            all.extend(specs.iter().map(String::as_str));
+            self.grep(&all)
+        };
+        let mut out = grep(rev.is_none(), &within.pathspecs())?;
+        if rev.is_some() {
+            return Ok(out);
+        }
+        // `--untracked` passes over all that is ignored, tracked files too.
+        let args = [
+            "ls-files",
+            "-z",
+            "--cached",
+            "--ignored",
+            "--exclude-standard",
+        ];
+        let specs: Vec<String> = (String::from_utf8_lossy(&self.git(&args)?).split('\0'))
+            .filter(|path| !path.is_empty() && within.holds(path))
+            .map(|path| format!(":(top,literal){path}"))
+            .collect();
+        for specs in specs.chunks(NAMED) {
+            out.extend(grep(false, specs)?);
+        }
+        Ok(out)
     }
 
     /// The ref holding "theirs" of the operation in progress: `MERGE_HEAD`, `CHERRY_PICK_HEAD`,
@@ -1314,6 +1354,43 @@ impl<F: Fn() -> u8> Run for F {}
         assert_eq!(repo.references(Some("HEAD"), "run").unwrap(), found);
         assert_eq!(repo.references(None, "run").unwrap().len(), 3);
         assert_eq!(repo.references(None, "a b").unwrap(), vec![]);
+    }
+
+    #[test]
+    fn files_not_in_git_yet_are_searched_but_ignored_ones_are_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q"]);
+        std::fs::write(d.join(".gitignore"), "*.gen.rs\n").unwrap();
+        for path in ["a.rs", "kept.gen.rs"] {
+            std::fs::write(d.join(path), "fn run() {}\n").unwrap();
+        }
+        git(d, &["add", "-f", "."]);
+        git(d, &["commit", "-qm", "one"]);
+        for path in ["new.rs", "left.gen.rs"] {
+            std::fs::write(d.join(path), "fn run() {}\n").unwrap();
+        }
+        // Git refuses to look in submodules and in files it does not have at once.
+        git(d, &["config", "submodule.recurse", "true"]);
+        let repo = Repo::discover(d).unwrap();
+        let everywhere = |rev, typed| {
+            let within = Within::read(typed);
+            (repo.find(rev, "run", Matching::default(), &within, 9)).unwrap()
+        };
+        let work_tree = ["a.rs", "kept.gen.rs", "new.rs"].map(|path| at(path, 0, 3));
+        assert_eq!(repo.definitions(None, "run").unwrap(), work_tree);
+        assert_eq!(repo.references(None, "run").unwrap(), work_tree);
+        assert_eq!(everywhere(None, "").text, work_tree);
+        assert_eq!(everywhere(None, "!*.gen.rs, !a.rs").text, work_tree[2..]);
+        let symbols = repo.symbols(None, "run", 9).unwrap();
+        let places: Vec<Location> = symbols.into_iter().map(|found| found.at).collect();
+        assert_eq!(places, work_tree);
+        // A commit has its own files.
+        assert_eq!(
+            repo.references(Some("HEAD"), "run").unwrap(),
+            work_tree[..2]
+        );
+        assert_eq!(everywhere(Some("HEAD"), "").text, work_tree[..2]);
     }
 
     #[test]

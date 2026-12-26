@@ -2477,13 +2477,7 @@ impl Workspace {
                     Some(text) => CodeView::with_text(repo, rev, location, text, window, cx),
                     None => CodeView::new(repo, rev, location, window, cx),
                 });
-                cx.observe(&view, |_, _, cx| cx.notify()).detach();
-                cx.subscribe_in(&view, window, Self::preview_replace)
-                    .detach();
-                cx.subscribe_in(&view, window, |this, _, at: &RunTestAt, window, cx| {
-                    this.run_test_here(Some(at.0), window, cx);
-                })
-                .detach();
+                self.follow_code(&view, window, cx);
                 self.add_tab(target, View::Code(view))?
             }
         };
@@ -3224,6 +3218,22 @@ impl Workspace {
             let shown = view.diff().and_then(|v| v.read(cx).pull.as_ref());
             shown.is_some_and(|p| p.repository.same(&pull.repository) && p.number == pull.number)
         })
+    }
+
+    /// Follows code view `view`: what it asks for.
+    pub(crate) fn follow_code(
+        &self,
+        view: &Entity<CodeView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.observe(view, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(view, window, Self::preview_replace)
+            .detach();
+        cx.subscribe_in(view, window, |this, _, at: &RunTestAt, window, cx| {
+            this.run_test_here(Some(at.0), window, cx);
+        })
+        .detach();
     }
 
     /// Follows diff view `view`: what it asks for, and what the user does in it.

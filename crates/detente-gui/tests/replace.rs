@@ -4,7 +4,9 @@ use std::path::Path;
 use std::process::Command as Std;
 
 use detente_core::command::{Command, Outcome, Request, Target};
-use detente_gui::code::CodeView;
+use detente_core::git::Repo;
+use detente_core::recent::{Reopen, SavedNode, SavedTab, SavedTabs, save_tabs};
+use detente_gui::code::{CodeView, RunTestAt};
 use detente_gui::instance::{self, Instance};
 use detente_gui::workspace::{View, Workspace};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
@@ -28,8 +30,7 @@ struct Shown<'a> {
     vcx: &'a mut VisualTestContext,
 }
 
-fn shown<'a>(cx: &'a mut TestAppContext, rev: Option<&str>) -> Shown<'a> {
-    cx.update(detente_gui::init);
+fn files() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     git(d, &["init", "-q", "-b", "main"]);
@@ -43,13 +44,19 @@ fn shown<'a>(cx: &'a mut TestAppContext, rev: Option<&str>) -> Shown<'a> {
     }
     git(d, &["add", "."]);
     git(d, &["commit", "-q", "-m", "first"]);
+    dir
+}
+
+fn shown<'a>(cx: &'a mut TestAppContext, rev: Option<&str>) -> Shown<'a> {
+    cx.update(detente_gui::init);
+    let dir = files();
     let request = Request {
         id: 1,
         target: Target::Focused,
         session: None,
         named: false,
         command: Command::Open {
-            repo: d.to_path_buf(),
+            repo: dir.path().to_path_buf(),
             path: "a.rs".into(),
             rev: rev.map(str::to_owned),
             lines: None,
@@ -59,6 +66,11 @@ fn shown<'a>(cx: &'a mut TestAppContext, rev: Option<&str>) -> Shown<'a> {
     let running = cx.update(|cx| cx.spawn(async move |cx| instance::run(None, request, cx).await));
     let done = cx.foreground_executor().block_test(running);
     assert!(matches!(done, Ok(Outcome::Opened { .. })), "{done:?}");
+    opened(cx, dir)
+}
+
+/// The window opened on the files in `dir`.
+fn opened(cx: &mut TestAppContext, dir: tempfile::TempDir) -> Shown<'_> {
     let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
     vcx.update(|window, _| window.activate_window());
@@ -195,6 +207,49 @@ fn text_is_replaced_in_the_files_chosen_and_taken_back_one_by_one(cx: &mut TestA
 }
 
 #[gpui::test]
+fn a_tab_shown_again_replaces_and_runs_tests(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let (kept, dir) = (tempfile::tempdir().unwrap(), files());
+    std::fs::write(dir.path().join("notes.txt"), "one\n").unwrap();
+    let repo = Repo::discover(dir.path()).unwrap();
+    let root = repo.root().to_path_buf();
+    let what = Reopen::Code {
+        root: root.clone(),
+        rev: None,
+        path: "notes.txt".into(),
+        line: 0,
+    };
+    let title = "notes.txt".to_owned();
+    let layout = SavedNode::Pane {
+        tabs: vec![SavedTab { what, title }],
+        active: 0,
+    };
+    let saved = SavedTabs {
+        root,
+        layout,
+        focused: 0,
+        expanded: Vec::new(),
+    };
+    save_tabs(kept.path(), &saved).unwrap();
+    let opening = cx.update(|cx| {
+        detente_gui::restore::init_at(kept.path().to_path_buf(), cx);
+        detente_gui::start::open_window(repo, None, cx)
+    });
+    cx.foreground_executor().block_test(opening).unwrap();
+
+    let mut s = opened(cx, dir);
+    let code = s.code();
+    s.vcx
+        .update(|_, cx| code.update(cx, |_, cx| cx.emit(RunTestAt(0))));
+    assert_eq!(s.notice(), "notes.txt has no tests to run by themselves");
+    s.replace("old", "new");
+    s.settle();
+    s.click("replace-preview");
+    let title = "\"old\" with \"new\"".to_string();
+    assert_eq!(s.pending(), Some((Some(title), Some(4))));
+}
+
+#[gpui::test]
 fn what_an_expression_matches_is_replaced(cx: &mut TestAppContext) {
     let mut s = shown(cx, None);
     s.replace("(o)ld (\\w+)", "$2 $1");
@@ -206,6 +261,20 @@ fn what_an_expression_matches_is_replaced(cx: &mut TestAppContext) {
     s.click("replace-preview");
     s.click("accept-patch");
     assert_eq!(s.read("a.rs"), "one o\nOld older\n");
+}
+
+#[gpui::test]
+fn a_file_not_in_git_yet_is_replaced_in_and_taken_back(cx: &mut TestAppContext) {
+    let mut s = shown(cx, None);
+    let new = s.dir.path().join("new.rs");
+    std::fs::write(&new, "newer old\n").unwrap();
+    s.replace("newer old", "done");
+    assert_eq!(s.listed().1, ["new.rs:1"]);
+    s.click("replace-preview");
+    s.click("accept-patch");
+    assert_eq!(s.read("new.rs"), "done\n");
+    s.click("undo-patch");
+    assert_eq!(s.read("new.rs"), "newer old\n");
 }
 
 #[gpui::test]

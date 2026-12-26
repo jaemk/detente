@@ -75,10 +75,15 @@ move through visited locations in the code view, then across the views a workspa
 showed: past the first location a code view visited, back shows the tab shown before it, in
 any pane, skipping closed ones (`crates/detente-gui/tests/workspace.rs`). A click into another pane
 counts as showing its view, and one on a tab there as showing that tab alone. Showing a tab drops
-the views gone back from. A code view opened from the conflict view (CONFLI-6) goes back, past
-its first location, to that window at the conflict it was opened from, and forward there
-(secondary-] or secondary-alt-right, mouse button 5) shows the code view again until another
-definition is opened (`crates/detente-gui/tests/conflicts.rs`).
+the views gone back from. Back and forward go past places whose file can not be read any more, which
+leave the history, and the status names the file (`CodeView::step_history`). A place in the history
+keeps how far the text was scrolled, by the cursor's row, or the first one in view when the cursor is
+not, so going back shows it as it was. Any other jump scrolls only when its line, or the last of the lines an
+agent shows, is not in view: the line then lands a third down the view, or down the part the picker does not
+cover (`crates/detente-gui/src/code/place.rs`, `crates/detente-gui/tests/code.rs`). A code view opened from
+the conflict view (CONFLI-6) goes back, past its first location, to that window at the conflict it was
+opened from, and forward there (secondary-] or secondary-alt-right, mouse button 5) shows the code view
+again until another definition is opened (`crates/detente-gui/tests/conflicts.rs`).
 
 Go to line (`GoToLine`: ctrl-g, Go > Go to Line..., or vim's `:`) asks for `LINE` or `LINE:COLUMN`
 in a box below the code view, from 1; past the last line it goes to the last. Going there is a
@@ -115,9 +120,8 @@ grouped by file with the preview of NAVIGA-2: those of the file it is searched f
 others in its folder, then of the folder that is in, and so on, each by path with what a dot hides last
 (`Within::near`). With lines below, the first 8 files are listed until Show all is clicked.
 Matching ignores case unless the query has an uppercase letter; one character matches paths
-only. It searches the view's revision, or the work tree's tracked files for lines and its
-tracked and untracked (not ignored) files for paths, with 500 results of each kind at most
-(`Repo::find`, `git grep -F`). Searching starts 150 ms after typing pauses, off the UI thread;
+only. It searches the view's revision, or the work tree's tracked and untracked (not ignored) files
+(`Repo::grep_in`), with 500 results of each kind at most (`Repo::find`, `git grep -F`). Searching starts 150 ms after typing pauses, off the UI thread;
 a search another replaced is dropped. Up and down choose, enter goes there and closes the
 picker, clicking a row goes there and keeps it open, escape or Close closes it. In a diff view
 the key first shows the cursor's line in a code view of the focused pane. Elsewhere (the file
@@ -203,7 +207,8 @@ Language servers run against the work tree, and a pull request's head when asked
 use the symbol index.
 
 `Repo::read(rev, path)` and `Repo::definitions(rev, name)` take any tree-ish, or `None` for the
-work tree's tracked files, and the code view keeps its revision while navigating.
+work tree, whose files not in git yet are searched too, but for ignored ones. The code view keeps its
+revision while navigating.
 
 Showing a work tree file of a language with a server starts it for the work tree, off the UI
 thread, unless it runs, is starting, or failed to start (`detente_core::lsp::Servers::start`):
@@ -395,7 +400,7 @@ Where there is none the diff says so, and stays.
 
 Built: secondary-shift-h (`ReplaceEverywhere`, Edit > Replace Everywhere...) opens the picker of
 NAVIGA-5 with a box more, "Replace with", from the same places, in the files its other box names. It lists the lines of the work
-tree's tracked files holding the text, 500 at most, matched and in order as there, but the same case at first.
+tree's tracked and untracked (not ignored) files holding the text, 500 at most, matched and in order as there, but the same case at first.
 Tab goes between the boxes; with text selected the keys start in the second. Other revisions say
 that replacing is for the work tree.
 

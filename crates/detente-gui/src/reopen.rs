@@ -371,7 +371,7 @@ impl Workspace {
                     Some(text) => CodeView::with_text(repo, rev, location, text, window, cx),
                     None => CodeView::new(repo, rev, location, window, cx),
                 });
-                cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                self.follow_code(&view, window, cx);
                 View::Code(view)
             }
             Reading::Diff {

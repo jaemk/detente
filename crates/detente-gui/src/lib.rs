@@ -187,8 +187,8 @@ actions!(
         RestartLanguageServer,
         /// Search the files and lines of the repository as one types, listing the results in a picker.
         FindEverywhere,
-        /// Replace text in the tracked files of the work tree: type both, then choose the files
-        /// in a diff of the changes (NAVIGA-13).
+        /// Replace text in the files of the work tree: type both, then choose the files in a diff
+        /// of the changes (NAVIGA-13).
         ReplaceEverywhere,
         /// Find Everywhere and Replace Everywhere match only the same case, or any again.
         MatchCase,
