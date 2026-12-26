@@ -232,10 +232,12 @@ impl DiffView {
 
     /// What to [`read`] of the index, when this diff's changes can be staged.
     pub(super) fn staging_wanted(&self) -> Option<Wanted> {
-        let shown = self.changed_path(self.selected).or_else(|| {
-            let (path, old) = (PathBuf::new(), None);
-            self.files.is_empty().then_some(ChangedPath { path, old })
-        })?;
+        // None is while nothing is changed, or until the one chosen shows.
+        let none = ChangedPath {
+            path: PathBuf::new(),
+            old: None,
+        };
+        let shown = self.changed_path(self.selected).unwrap_or(none);
         (self.stages()).then(|| Wanted {
             turn: self.staging.turn,
             shown,
@@ -305,6 +307,20 @@ impl DiffView {
         if !own {
             let text = self.staging.prepared.clone().unwrap_or_default();
             (self.staging.message).update(cx, |state, cx| state.set_value(text, window, cx));
+        }
+    }
+
+    /// Reads what is staged once the last commit was undone, and puts its `message` in the box,
+    /// unless something is written there.
+    pub(crate) fn commit_undone(
+        &mut self,
+        message: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.read_staging(window, cx);
+        if !self.message_written(cx) {
+            (self.staging.message).update(cx, |state, cx| state.set_value(message, window, cx));
         }
     }
 
@@ -757,17 +773,18 @@ impl DiffView {
         // A hook can take a while: the tests, a formatter. So can a window for a passphrase.
         let made = crate::busy::transfer("Committing...", cx, async move {
             put(&repo, &again, true).map_err(|error| (error, false))?;
+            let was = repo.head_id().filter(|_| how.amend);
             let made = repo.commit_staged(&sent, how).map_err(|error| {
                 let by_hook = repo.refused_by_hook(&error);
                 (error, by_hook)
             });
-            made.map(|commit| (repo.parent_or_empty(&commit), commit))
+            made.map(|commit| (repo.parent_or_empty(&commit), commit, was))
         });
         cx.spawn_in(window, async move |this, cx| {
             let made = made.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 match made {
-                    Ok((base, commit)) => {
+                    Ok((base, commit, was)) => {
                         this.staging.amend = false;
                         this.staging.skip_hooks = None;
                         this.staging.discarded.clear();
@@ -779,7 +796,11 @@ impl DiffView {
                         }
                         let short = commit.get(..8).unwrap_or(&commit);
                         let subject = message.trim().lines().next().unwrap_or_default();
-                        this.say_done(format!("committed {short} {subject}"), cx);
+                        let said = match was {
+                            Some(was) => format!("amended {short} {subject}, was {}", &was[..8]),
+                            None => format!("committed {short} {subject}"),
+                        };
+                        this.say_done(said, cx);
                         let did = crate::activity::Did::Committed {
                             base,
                             subject: subject.to_owned(),

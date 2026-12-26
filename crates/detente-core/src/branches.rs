@@ -329,6 +329,32 @@ impl Repo {
         Ok(format!("reset to {short}, was at {was}"))
     }
 
+    /// Takes back commit `oid`, the last one: the branch goes to the one before it, and what it
+    /// changed stays in the work tree, staged. Returns what is said, and its message.
+    pub fn undo_commit(&self, oid: &str) -> Result<(String, String), String> {
+        let short = oid.get(..8).unwrap_or(oid);
+        let failed = |why: &str| Err(format!("could not undo commit {short}: {why}"));
+        if let Some(op) = self.operation() {
+            return failed(&format!("a {op} is in progress"));
+        }
+        if self.head_id().as_deref() != Some(oid) {
+            return failed("it is not the last one any more");
+        }
+        if self.has_commit(&format!("{oid}^2")) {
+            return failed("it is a merge. Reset in the commit graph moves the branch before it");
+        }
+        let before = format!("{oid}^");
+        if !self.has_commit(&before) {
+            return failed("there is none before it. Amend replaces it");
+        }
+        let message = self.last_message().unwrap_or_default();
+        if let Err(error) = self.git(&["reset", "--quiet", "--soft", &before, "--"]) {
+            return failed(&plain(error));
+        }
+        let said = format!("undid the last commit, which was {short}: its changes are staged");
+        Ok((said, message))
+    }
+
     /// Makes tag `name` at commit `rev`.
     pub fn create_tag(&self, name: &str, rev: &str) -> Result<String, String> {
         let failed = |why: String| format!("could not make tag {name}: {why}");
@@ -800,6 +826,34 @@ mod tests {
         let empty = Repo::discover(dir.path()).unwrap();
         let why = "a stash is made on a commit, and there is none yet";
         assert_eq!(empty.stash(""), Err(format!("could not stash: {why}")));
+    }
+
+    #[test]
+    fn the_last_commit_is_undone() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        std::fs::write(d.join("new"), "n\n").unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "add new", "-m", "why"]);
+        let last = git(d, &["rev-parse", "HEAD"]);
+        // Changes that are not committed stay as they are.
+        std::fs::write(d.join("a"), "mine\n").unwrap();
+        let said = format!(
+            "undid the last commit, which was {}: its changes are staged",
+            &last[..8]
+        );
+        let undone = repo.undo_commit(&last);
+        assert_eq!(undone, Ok((said, "add new\n\nwhy".into())));
+        assert_eq!(git(d, &["status", "--porcelain"]), "M a\nA  new");
+        assert!(repo.undo_commit(&last).is_err(), "only the last one");
+
+        let refused = |repo: &Repo| repo.undo_commit(&repo.head_id().unwrap()).unwrap_err();
+        assert!(refused(&repo).ends_with("there is none before it. Amend replaces it"));
+        git(d, &["checkout", "-q", "-b", "side"]);
+        git(d, &["commit", "-qm", "new again"]);
+        git(d, &["checkout", "-q", "main"]);
+        git(d, &["merge", "-q", "--no-ff", "--no-edit", "side"]);
+        assert!(refused(&repo).contains("it is a merge"));
     }
 
     #[test]

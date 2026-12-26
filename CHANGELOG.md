@@ -149,6 +149,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   diff or the pull request says, and `!@` those without one. A file's tooltip names its owners.
 - `f4` and `shift-f4` (Go > Next Result, Previous Result; `] q` and `[ q` in vim mode) go through the
   references, definitions, callers, or lines last listed without the list, saying which of how many it is.
+- Git > Undo Last Commit: the changes of the commit stay, staged, and its message goes back into the box. It
+  asks first when the commit is pushed. Amend, merge, and rebase say the commit the branch was at.
 
 ### Changed
 

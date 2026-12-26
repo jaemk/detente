@@ -69,6 +69,12 @@ beside Sign off, for `--no-verify`, until a commit is made. A first line over 72
 characters is counted. A message not committed counts as unsent when the tab is closed, but not the
 one of the commit to amend as it was given.
 
+UndoCommit (Undo Last Commit, `Repo::undo_commit`) moves the branch to the commit before (`git reset
+--soft`), says the one it was, and shows the changes, staged, with its message in the box when nothing is
+written there. It asks first when a remote's branch has the commit. A merge and the first commit are refused.
+An amend says the commit it replaced, as a merge and a rebase (GITOPS-5) and a reset (GITOPS-4) say where the
+branch was.
+
 When a file of the commit has unsaved edits, in any window, Commit first asks: Save and Commit (and stage
 them, where the file was staged whole), Commit Without Them, or Back. A stash (GITOPS-7) asks the same
 about any file of the work tree.

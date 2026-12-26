@@ -6066,6 +6066,9 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &crate::StashChanges, window, cx| this.ask_stash(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &crate::UndoCommit, window, cx| {
+                this.ask_undo_commit(window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &crate::ListStashes, window, cx| {
                     this.list_stashes(window, cx)

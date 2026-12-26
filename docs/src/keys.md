@@ -803,4 +803,5 @@ These are in the menus or the command palette, and can be given keys.
 | `ToggleBlame` | Show beside the shown file's lines the date and author of the commit each last changed in, or stop showing them; clicking one shows that commit. |
 | `TogglePullServer` | Start a language server on the shown pull request's code, checked out beside the work tree, or stop it. |
 | `ToggleWaitingThreads` | List only the threads of a pull request that wait for your answer, or all of them again. |
+| `UndoCommit` | Take the last commit back, keeping its changes staged and its message to commit them with; asks when it is pushed. |
 | `vim::CommentLines` | Comment out the cursor's line and the count's after it, or back in (`gcc`). |
