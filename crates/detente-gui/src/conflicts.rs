@@ -230,6 +230,9 @@ pub struct ConflictView {
     pub busy: bool,
     /// The message of the commit continuing makes, shown to edit before the step runs.
     pub message: Option<Entity<TextareaState>>,
+    /// Whether Continue found nothing left to commit of the commit the step stopped on, which
+    /// makes Skip the button to press. Any choice made since drops it.
+    pub nothing_left: bool,
     /// The repository's index file, checked for changes made outside the view (CONFLI-1).
     index: Option<std::path::PathBuf>,
     /// The index file's size and time when last checked.
@@ -290,6 +293,7 @@ impl ConflictView {
             changes: HashMap::new(),
             busy: false,
             message: None,
+            nothing_left: false,
             file,
             session,
             repo,
@@ -555,6 +559,7 @@ impl ConflictView {
         };
         self.overwrite = None;
         self.markers = None;
+        self.nothing_left = false;
         match step {
             Undo::States(states) => {
                 for (c, state) in &states {
@@ -602,6 +607,7 @@ impl ConflictView {
             return;
         }
         self.confirming = None;
+        self.nothing_left = false;
         let open: Vec<Cursor> = (self.session.files.iter().enumerate())
             .flat_map(|(file, f)| f.open().map(move |region| Cursor { file, region }))
             .collect();
@@ -664,6 +670,7 @@ impl ConflictView {
         }
         self.session.files[at.file].set(at.region, state);
         self.confirming = None;
+        self.nothing_left = false;
         self.overwrite = None;
         self.markers = None;
         self.staged.remove(&at.file);
@@ -1087,12 +1094,18 @@ impl ConflictView {
             return;
         }
         self.busy = true;
-        let task = cx.background_spawn(async move { repo.operation_message(op) });
+        let task = cx
+            .background_spawn(async move { (repo.picks_nothing(op), repo.operation_message(op)) });
         cx.spawn_in(window, async move |this, cx| {
-            let message = task.await;
+            let (nothing, message) = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
+                this.nothing_left = nothing;
                 match message {
+                    // Git would refuse to commit it, and says to skip it.
+                    _ if nothing => {
+                        this.status = "nothing is left of this commit: skip it".into();
+                    }
                     Ok(Some(message)) => this.show_message(message, window, cx),
                     Ok(None) => this.step(Step::Continue, cx),
                     Err(error) => this.status = error.to_string(),
@@ -1250,6 +1263,7 @@ impl ConflictView {
         self.written.clear();
         self.editing = None;
         self.message = None;
+        self.nothing_left = false;
         self.undo.clear();
         let cursor = self.session.next_open(None);
         self.file = usize::MAX;
@@ -1493,8 +1507,9 @@ impl ConflictView {
                             },
                             Box::new(ContinueOperation),
                         )
-                        // The next step only once every conflict is settled.
-                        .when(open == 0, |b| b.primary())
+                        // The next step only once every conflict is settled, and not when
+                        // nothing is left of the commit.
+                        .when(open == 0 && !self.nothing_left, |b| b.primary())
                         .icon(IconName::Play)
                         .label("Continue"),
                     )
@@ -1502,6 +1517,7 @@ impl ConflictView {
                         bar.child(
                             self.asking(
                                 button("skip", "Skip this commit", Box::new(SkipOperation))
+                                    .when(self.nothing_left, |b| b.primary())
                                     .icon(IconName::SkipForward)
                                     .label("Skip"),
                                 self.confirming == Some(Asked::Step(Step::Skip)),

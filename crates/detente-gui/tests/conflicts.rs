@@ -1883,6 +1883,41 @@ fn continuing_shows_the_message_to_edit(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_pick_with_nothing_left_is_skipped_not_continued(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["cherry-pick", "topic~1"]);
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.simulate_keystrokes("alt-left");
+    cx.dispatch_action(ContinueOperation);
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert!(v.message.is_none(), "no message for a commit not made");
+        assert!(v.nothing_left);
+        assert_eq!(v.operation, Some(Operation::CherryPick));
+    });
+    assert_eq!(status(&view, cx), "nothing is left of this commit: skip it");
+
+    // Taking the other side leaves something to commit.
+    cx.simulate_keystrokes("alt-backspace alt-right");
+    view.read_with(cx, |v, _| assert!(!v.nothing_left));
+    cx.dispatch_action(ContinueOperation);
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| assert!(v.message.is_some() && !v.nothing_left));
+    cx.simulate_keystrokes("escape alt-backspace alt-left");
+    cx.dispatch_action(ContinueOperation);
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |v, _| v.nothing_left));
+
+    cx.dispatch_action(SkipOperation);
+    cx.dispatch_action(SkipOperation);
+    cx.run_until_parked();
+    assert_eq!(status(&view, cx), "cherry-pick finished");
+    assert_eq!(git(d, &["log", "-1", "--format=%s"]), "main\n");
+}
+
+#[gpui::test]
 fn rebase_continues_into_the_next_conflict(cx: &mut TestAppContext) {
     let dir = two_conflicting_commits();
     let d = dir.path();

@@ -217,9 +217,10 @@ impl Repo {
         self.has_unmerged() || error.resolved_as_before() && !self.picks_nothing(op)
     }
 
-    /// Whether the commit `op` stopped on changes nothing, which a cherry-pick or revert does not
-    /// go on with. Not one that could not be committed, as when signing it failed.
-    fn picks_nothing(&self, op: Operation) -> bool {
+    /// Whether the commit `op` stopped on changes nothing, as staged now, which a cherry-pick or
+    /// revert does not go on with: it is skipped. Not one that could not be committed, as when
+    /// signing it failed.
+    pub fn picks_nothing(&self, op: Operation) -> bool {
         matches!(op, Operation::CherryPick | Operation::Revert)
             && self.git(&["diff", "--cached", "--quiet"]).is_ok()
     }
@@ -1103,6 +1104,24 @@ mod tests {
         assert_eq!(repo.operation(), Some(Operation::Revert));
         repo.skip_operation(Operation::Revert).unwrap();
         assert_eq!(repo.operation(), None);
+    }
+
+    #[test]
+    fn a_pick_resolved_to_what_is_there_picks_nothing() {
+        let (dir, repo) = diverged();
+        let d = dir.path();
+        assert!(!try_git(d, &["cherry-pick", "topic~1"]));
+        let op = Operation::CherryPick;
+        std::fs::write(d.join("f"), "topic\n").unwrap();
+        repo.add(Path::new("f")).unwrap();
+        assert!(!repo.picks_nothing(op), "something is staged");
+        std::fs::write(d.join("f"), "main\n").unwrap();
+        repo.add(Path::new("f")).unwrap();
+        assert!(repo.picks_nothing(op));
+        assert!(
+            !repo.picks_nothing(Operation::Merge),
+            "a merge is committed as it is"
+        );
     }
 
     #[test]

@@ -711,6 +711,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The conflict view names the sides of a stash (`your stash: MESSAGE`), a rebase (`onto main`, `your
   commit 2 of 4: subject`), and a pull (`origin/main`). Ours was a commit of your own at a later stop of a
   rebase, and theirs the commit pulled. A name cut short has a tooltip.
+- Continue on a cherry-pick or revert with nothing left to commit says so and makes Skip the main button.
+  It asked for a message, then showed git's refusal.
 - Coming back to the conflict tab while its result is edited gives the editor the keys. Typing did nothing
   until a click.
 
