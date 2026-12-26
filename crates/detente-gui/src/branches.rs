@@ -29,7 +29,7 @@ pub enum Choice {
     /// Delete this branch, also with commits no other has when `true`.
     Delete(String, bool),
     /// Remove the folder this branch is checked out in, then delete it.
-    DeleteWithFolder(String, PathBuf),
+    DeleteWithFolder(String, PathBuf, usize),
     /// Ask for the name of a branch to make at this revision.
     NameAt(String),
     /// Say what moving the branch checked out (its name) to this revision leaves behind, and ask.
@@ -179,6 +179,7 @@ impl Workspace {
         work: impl FnOnce(&Repo) -> Result<T, String> + Send + 'static,
         done: impl FnOnce(&mut Self, T, Repo, &mut Window, &mut Context<Self>) + 'static,
     ) {
+        self.forget_failure();
         let working = crate::busy::spawn(label, cx, async move {
             let made = work(&repo);
             (made, repo)
@@ -387,7 +388,7 @@ impl Workspace {
                 self.palette_show(
                     Vec::new(),
                     "The branch's new name",
-                    "type a name",
+                    "type another name",
                     window,
                     cx,
                 );
@@ -414,11 +415,15 @@ impl Workspace {
                     |this, done, repo, window, cx| this.deleted(name, done, repo, window, cx),
                 );
             }
-            Choice::DeleteWithFolder(name, folder) => {
+            Choice::DeleteWithFolder(name, folder, alone) => {
                 let of = name.clone();
                 let work = move |repo: &Repo| {
                     repo.remove_folder(&folder)?;
-                    repo.delete_branch(&of, false)
+                    match repo.delete_branch(&of, false)? {
+                        // Those its question told of.
+                        Deleted::Unmerged(count) if count == alone => repo.delete_branch(&of, true),
+                        done => Ok(done),
+                    }
                 };
                 self.with_repo(
                     repo,
@@ -623,14 +628,21 @@ impl Workspace {
                 let choice = Choice::Delete(name.clone(), true);
                 (format!("Delete {name}?"), detail, "Delete", choice)
             }
-            Deleted::InFolder(folder) => {
+            Deleted::InFolder(folder, alone) => {
+                let lost = match alone {
+                    0 => String::new(),
+                    n => format!(
+                        "It has {} no other branch has. ",
+                        crate::remotes::commits(n)
+                    ),
+                };
                 let detail = format!(
-                    "It is checked out in {}. The files git ignores there go too. With changes that \
-                     are not committed, both are kept.",
+                    "{lost}It is checked out in {}. The files git ignores there go too. With \
+                     changes that are not committed, both are kept.",
                     crate::start::home_relative(&folder)
                 );
                 let title = format!("Delete {name} and its folder?");
-                let choice = Choice::DeleteWithFolder(name, folder);
+                let choice = Choice::DeleteWithFolder(name, folder, alone);
                 (title, detail, "Delete Both", choice)
             }
         };
@@ -765,6 +777,13 @@ impl Workspace {
             // Asked about where it was begun, or in its way again since.
             Started::WouldLose => {
                 self.tell_failed("changes that are not committed are in the way", cx)
+            }
+            // As above, of a pull with the changes set aside.
+            Started::Apart {
+                branch, upstream, ..
+            } => {
+                let why = format!("{branch} and {upstream} both have commits the other does not");
+                self.tell_failed(format!("could not pull: {why}"), cx)
             }
         }
     }

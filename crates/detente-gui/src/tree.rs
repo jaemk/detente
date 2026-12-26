@@ -1100,6 +1100,8 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, _, cx| this.list_all_files(true, cx))),
                 )
                 .child(div().flex_1())
+                // The header of the files has them too.
+                .when(!all, |d| d.children(self.sync_buttons(cx)))
                 .child(
                     Button::new("hide-changes")
                         .ghost()
@@ -1111,6 +1113,7 @@ impl Workspace {
                         ),
                 )
         });
+        let switched = switch.is_some();
         if let Some(diff) = diff.filter(|_| !self.tree.all_files) {
             let files = diff.update(cx, |diff, cx| diff.file_list(cx));
             return column
@@ -1313,16 +1316,19 @@ impl Workspace {
                                                 this.refresh_file_tree(cx)
                                             })),
                                     )
-                                    .child(
-                                        Button::new("hide-tree")
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::PanelLeftClose)
-                                            .tooltip("Hide the file tree")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.toggle_file_tree(window, cx)
-                                            })),
-                                    ),
+                                    // The row over it has one.
+                                    .when(!switched, |d| {
+                                        d.child(
+                                            Button::new("hide-tree")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::PanelLeftClose)
+                                                .tooltip("Hide the file tree")
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.toggle_file_tree(window, cx)
+                                                })),
+                                        )
+                                    }),
                             ),
                     )
                     .children(self.sync_buttons(cx)),

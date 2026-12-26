@@ -345,13 +345,21 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An agent's question takes plain strings as options.
 - An agent's patch that does not apply to its files any more says that, and that the agent was told, in place
   of git's words.
+- A pull into a branch that has commits of its own asks whether to merge or rebase, when git is not configured
+  for either. It said what to configure.
+- A push that is refused for commits the branch does not have offers the pull, the push with force, or the
+  fetch that it needs.
+- A push with force that would take commits of others from the remote's branch names their authors.
 - What the window and a diff have to say is over the foot of the panes, which no longer move as it comes and
   goes.
 - A commit being made says so in its box, with Cancel there.
 - Undoing several commits one after the other keeps all their messages. The box for the message is up to 10
   lines high.
+- Deleting a branch that is checked out in another folder asks once, saying how many commits are lost.
+- The counts that push and pull are beside Changes and Files too, when the file tree lists what changed.
 - Right-click menus show all the keys of an action that has two after each other.
 - The question before unsaved edits are lost names the files.
+- A failure stays in the notice only until other git work begins.
 
 ### Fixed
 
@@ -695,6 +703,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - With vim mode, letters typed in the finder's box or the find bar over a file were taken as commands.
 - Choosing an open file in the file tree or the finder keeps the place it was left at. It went to the first line.
 - A file being saved could be read empty or cut short by another program, as a language server.
+- A stash that git refuses to apply for changes in its way says which files they are in, and leaves none of its
+  untracked files behind.
 - The file tree lists the files again after another commit is checked out.
 - The changes since `HEAD` say that there are none once the last of them is committed or discarded. They kept
   the last file.
