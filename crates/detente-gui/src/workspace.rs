@@ -2651,6 +2651,7 @@ impl Workspace {
             step,
             failed,
         } = show.clone();
+        let (asked, here) = (self.next_show(), self.shown());
         let connect = cx.default_global::<crate::diff::GitHub>().clone();
         let page = format!("{}/runs/{job}", repository.url());
         let path = crate::code::log_path(job, &name);
@@ -2668,6 +2669,10 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                if this.shows_asked != asked {
+                    return;
+                }
+                this.notice = None;
                 let shown = read.and_then(|(repo, log, line)| {
                     let location = Location {
                         path,
@@ -2675,18 +2680,17 @@ impl Workspace {
                         column: 0,
                     };
                     let (text, marks) = (Some(log.text), log.marks);
-                    let id = this.show_text(repo, None, location, text, None, window, cx)?;
+                    let id = this.keep_front(here, window, cx, |this, window, cx| {
+                        this.show_text(repo, None, location, text, None, window, cx)
+                    })?;
                     let view = this.code_view(id)?;
                     view.update(cx, |view, cx| view.mark_log(marks, cx));
                     Ok(id)
                 });
-                match shown {
-                    Ok(_) => this.notice = None,
-                    Err(error) => {
-                        let error = format!("could not read the log: {error}");
-                        this.tell(&error, cx);
-                        this.notice_more = Some((error, vec![NoticeMore::Page(page)]));
-                    }
+                if let Err(error) = shown {
+                    let error = format!("could not read the log: {error}");
+                    this.tell(&error, cx);
+                    this.notice_more = Some((error, vec![NoticeMore::Page(page)]));
                 }
                 cx.notify();
             });
@@ -3148,7 +3152,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        cx.observe(view, |_, _, cx| cx.notify()).detach();
+        cx.observe(view, |this, view, cx| {
+            this.tell_tests_head(&view, cx);
+            cx.notify();
+        })
+        .detach();
         cx.subscribe_in(view, window, Self::open_place_of_diff)
             .detach();
         cx.subscribe_in(view, window, Self::open_file_of_diff)

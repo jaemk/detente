@@ -201,9 +201,9 @@ then). Whether it can be merged shows
 at once; when either of the others moves, it is read again as Refresh does,
 unless the diff is limited to some commits, a reply or new comment box is open, or a comment is
 being sent, when the header says it changed and it is read once that ends, or on Refresh
-(`DiffView::polled`). When it then has other commits while a merge waits to be confirmed or the
-review's box is open, the question is taken back and the header says that commits were pushed
-(`DiffView::pushed`).
+(`DiffView::polled`). What was read while one of these began is held the same way. When it then has
+other commits while a merge waits to be confirmed or the review's box is open, the question is taken
+back and the header says that commits were pushed (`DiffView::pushed`).
 
 In the background, while the checks of the pull request in front run and `notify.checks` is on,
 it is asked every fifth of those times. Checks seen to pass or fail send a notification
@@ -256,8 +256,8 @@ edited text counts as not sent (`crates/detente-gui/tests/pulls.rs`). The action
 Change base for an open one, which lists the branches of its repository fetched here, less its own,
 and asks to confirm the one chosen.
 Each change is sent off the UI thread, then the pull request is read again and the notice says
-what was done; when GitHub refuses, the error shows and the row stays open
-(`crates/detente-gui/tests/pulls.rs`).
+what was done; when GitHub refuses, or its answer is lost, it is read again too, the error shows, and
+the row stays open (`crates/detente-gui/tests/pulls.rs`).
 
 A pull request stacked with others says its place in the header after its base, a stack's icon and
 `2 of 3` (`DiffView::stack_button`). Those are the ones of its stack on GitHub, merged or not, and
@@ -491,7 +491,8 @@ Edit, which opens a box holding its text in its place, with Save (or secondary-e
 Cancel: the comment shows the new text once GitHub has it, and when GitHub refuses, the box
 keeps the text and the error is shown. One GitHub lets the user delete (`viewerCanDelete`) has
 Delete, which asks again (Delete it, Keep it); the comment goes once GitHub has deleted it,
-with its thread when it was the only comment (`crates/detente-gui/tests/pulls.rs`). An issue's
+with its thread when it was the only comment (`crates/detente-gui/tests/pulls.rs`). While an edit is
+not saved, another comment's Edit is refused with that, and its own gives the box the keys. An issue's
 comments have the same (`crates/detente-gui/src/comments.rs`), an error showing under its
 comment; an edit not saved is kept for the issue while the window is open
 (`Workspace::issue_edits`) and, as one on a pull request, asked about before closing
@@ -772,8 +773,11 @@ pressed again (`runs::Run`); quitting the app stops it. Output is read
 every 100 ms with colors left out, the last 100,000 lines of it, and the end stays in view while it
 is. The places it names in the repository's files are links: a path from the root, a full one, or
 the end of only one file's, with a line (`runs::Files::places`). When the run fails, the first of
-them about a failure is selected (`runs::first_failure`). They open in a code view at the revision
-tested (`crates/detente-gui/tests/test_run.rs`). The tab is not shown again after a restart.
+them about a failure is selected (`runs::first_failure`), unless the user went to a line of the output
+meanwhile. They open in a code view at the revision tested
+(`crates/detente-gui/tests/test_run.rs`). When the pull request has another head since, where it
+is open, the tab says which and Run tests that one (`Workspace::run_newest`). The tab is not shown again
+after a restart.
 
 The output is read for how many tests passed, failed, and were skipped, and which failed
 (`detente_core::results::Results`): as they are named one by one, then as each run's summary counts
@@ -822,8 +826,9 @@ with who can approve it. A step opens the job's log at the line where it began
 deployment with a comment, let a run of a contributor new to the repository start, cancel the run,
 and start all of it, its failed jobs, or one job again. Those that start or stop a run are left out
 for a user without write access (`Client::can_write`), and shown when that could not be read. Rejecting, approving a deployment, and
-cancelling ask first. While the run goes on or waits, the shown tab of the focused app reads it
-again every 12 s, and sooner after it was acted on.
+cancelling ask first. While the run goes on or waits, or could not be read yet, the shown tab of the
+focused app reads it again every 12 s, and sooner after it was acted on. A log read once the user went
+to another tab opens behind it.
 
 ListRuns lists the repository's latest runs in the pull request list's place: all, those that wait
 for an approval, those that go on, and those that failed, and of these only one workflow's or the

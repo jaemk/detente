@@ -18,6 +18,19 @@ fn checks_passed(state: &str) -> Option<bool> {
     }
 }
 
+/// The notice when a change on GitHub is not read, as something is being written.
+const CHANGED: &str = "the pull request changed on GitHub; Refresh reads it";
+
+/// How a view was when it began to read its pull request again.
+struct Asked {
+    /// How many writes it had counted.
+    writes: u64,
+    /// When it had seen the pull request change last.
+    seen: Option<String>,
+    /// Whether reading it was held already ([`DiffView::holds_refresh`]): it was asked for.
+    held: bool,
+}
+
 /// What a [`DiffView`] keeps for its pull request; unused for other diffs.
 pub struct PullViewState {
     /// The language server on its code (NAVIGA-8).
@@ -553,7 +566,7 @@ impl DiffView {
         }
         if self.holds_refresh() {
             self.pr.held = true;
-            self.notice = Some("the pull request changed on GitHub; Refresh reads it".into());
+            self.notice = Some(CHANGED.into());
             cx.notify();
         } else {
             // A read that fails keeps the baseline from before this answer, so the next
@@ -611,6 +624,7 @@ impl DiffView {
         let named = format!("{}#{}", pull.repository, pull.number);
         self.pr.refreshing = true;
         self.pr.held = false;
+        let held = self.holds_refresh();
         let writes = self.pr.writes.get();
         // What this reads sets the baseline again (or, without it, the next check); a read
         // that fails keeps the old one, so the next check tries again.
@@ -687,7 +701,7 @@ impl DiffView {
                 }
             };
             let _ = this.update_in(cx, |this, window, cx| {
-                this.refreshed(loaded, writes, seen, window, cx)
+                this.refreshed(loaded, Asked { writes, seen, held }, window, cx)
             });
         })
         .detach();
@@ -750,16 +764,15 @@ impl DiffView {
         .detach();
     }
 
-    /// Takes what [`DiffView::refresh_pull`] read, begun when the view had counted `writes`
-    /// writes and had `seen` the pull request change last.
+    /// Takes what [`DiffView::refresh_pull`] read, `asked` for when the view was so.
     fn refreshed(
         &mut self,
         loaded: Result<(PullRequest, String, Read), String>,
-        writes: u64,
-        seen: Option<String>,
+        asked: Asked,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Asked { writes, seen, held } = asked;
         self.pr.refreshing = false;
         cx.notify();
         let (pull, base, read) = match loaded {
@@ -789,6 +802,15 @@ impl DiffView {
         // view shows of it.
         let wrote = self.pr.writes.get() != writes;
         if !wrote {
+            // The user began something since, which showing it now would drop.
+            if self.pr.opening.is_none() && !held && self.holds_refresh() {
+                self.pr.updated_seen = self.pr.updated_seen.take().or(seen);
+                self.pr.held = true;
+                if self.pull.as_ref() != Some(&pull) {
+                    self.notice = Some(CHANGED.into());
+                }
+                return;
+            }
             self.update_pull(pull, base, read, window, cx);
             return;
         }
@@ -822,7 +844,7 @@ impl DiffView {
         if Rc::strong_count(&self.pr.writes) > 1 {
             if self.holds_refresh() {
                 self.pr.held = true;
-                self.notice = Some("the pull request changed on GitHub; Refresh reads it".into());
+                self.notice = Some(CHANGED.into());
                 cx.notify();
             } else if !self.pr.refreshing {
                 self.refresh_pull(window, cx)?;

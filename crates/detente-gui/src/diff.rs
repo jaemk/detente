@@ -163,6 +163,10 @@ pub const UNFOLD_STEP: usize = 20;
 /// The notice when another file shows while a new comment has text.
 const KEPT_DRAFT: &str = "the new comment is kept: Comment on Lines opens it again";
 
+/// Why another comment is not edited yet.
+pub(crate) const OTHER_EDIT: &str =
+    "the edit of another comment is not saved: save or cancel that first";
+
 /// An item of the diff's list: a row, or the review threads under it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
@@ -2500,7 +2504,7 @@ impl DiffView {
             || self.unsaved_edit(cx)
             || self.merge_edited(cx)
             || self.unsaved_pull_edit(cx)
-            || (!self.staging.amend && self.message_written(cx))
+            || self.message_unsent(cx)
     }
 
     /// Why the shown file's diff is folded, if it is: it is generated, vendored, or a lock

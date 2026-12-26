@@ -59,7 +59,8 @@ impl DiffView {
     }
 
     /// Opens the box editing comment `id`, holding its text: in the conversation panel when
-    /// `panel`, else under its thread's lines. `None` closes it.
+    /// `panel`, else under its thread's lines. `None` closes it. Refused while it holds another
+    /// comment's text, changed and not saved; for the comment it is open on, it gets the keys.
     pub fn edit_comment(
         &mut self,
         id: Option<&str>,
@@ -82,6 +83,18 @@ impl DiffView {
             return Err("GitHub does not let you edit that comment".into());
         }
         let body = found.body.clone();
+        if let Some((open, _)) = self.pr.editing.clone().filter(|_| self.unsaved_edit(cx)) {
+            if open == id {
+                self.pr.editing = Some((open, panel));
+                self.pr.edit.update(cx, |state, cx| state.focus(window, cx));
+                self.lay_out();
+                cx.notify();
+                return Ok(());
+            }
+            if self.find_comment(&open).is_some() {
+                return Err(super::OTHER_EDIT.into());
+            }
+        }
         self.pr.editing = Some((id.to_owned(), panel));
         self.hold_edited(cx);
         self.pr.edit.update(cx, |state, cx| {

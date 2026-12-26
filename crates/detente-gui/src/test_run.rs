@@ -97,9 +97,14 @@ pub struct OpenPlace {
 /// Tells the window that a run ended by itself.
 pub struct Finished;
 
+/// Asks the window to run these of the tests at the head the pull request has now.
+pub struct RunNewest(Which);
+
 pub struct TestRun {
     repo: Repo,
     pub of: Of,
+    /// The head the pull request has moved to since, seen where it is open.
+    pub newer: Option<String>,
     /// The repository's name on GitHub, when the pull request says it.
     github: Option<String>,
     pub(crate) focus: FocusHandle,
@@ -135,6 +140,7 @@ pub struct TestRun {
 
 impl EventEmitter<OpenPlace> for TestRun {}
 impl EventEmitter<Finished> for TestRun {}
+impl EventEmitter<RunNewest> for TestRun {}
 
 impl TestRun {
     fn new(
@@ -176,6 +182,7 @@ impl TestRun {
         TestRun {
             repo,
             of,
+            newer: None,
             github,
             focus: cx.focus_handle(),
             command,
@@ -260,6 +267,9 @@ impl TestRun {
     fn run_which(&mut self, which: Which, window: &mut Window, cx: &mut Context<Self>) {
         if self.running() {
             return;
+        }
+        if self.newer.is_some() {
+            return cx.emit(RunNewest(which));
         }
         match &which {
             Which::All => self.one = None,
@@ -487,7 +497,9 @@ impl TestRun {
 
     fn ended(&mut self, end: End, cx: &mut Context<Self>) {
         self.took = self.started.elapsed();
-        if matches!(end, End::Failed(_)) && !self.go_to_failure(0, cx) {
+        // Not when the user went to a line of it meanwhile.
+        let goes = matches!(end, End::Failed(_)) && self.selected.is_none();
+        if goes && !self.go_to_failure(0, cx) {
             let named: Vec<usize> = self.places.keys().copied().collect();
             if let Some(at) = runs::first_failure(&self.lines, &named) {
                 self.select(at, cx);
@@ -834,6 +846,16 @@ impl Render for TestRun {
             Which::Failed(_) => format!("{of}, only the tests that failed"),
             Which::One(test) => format!("{of}, only {}", test.label()),
         };
+        let newer = self.newer.as_ref().map(|head| {
+            div()
+                .debug_selector(|| "test-newer".into())
+                .flex_none()
+                .text_color(theme.warning)
+                .child(format!(
+                    "now at {}, which Run tests",
+                    crate::short_rev(head)
+                ))
+        });
         let status = h_flex()
             .flex_none()
             .gap_3()
@@ -848,7 +870,8 @@ impl Render for TestRun {
                     .text_color(color)
                     .child(self.status()),
             )
-            .child(div().min_w_0().truncate().text_color(muted).child(of));
+            .child(div().min_w_0().truncate().text_color(muted).child(of))
+            .children(newer);
         let rows = uniform_list(
             "test-output",
             self.lines.len(),
@@ -1063,6 +1086,59 @@ impl Workspace {
         }
     }
 
+    /// Tells the tab that tests the pull request `diff` is of when that has another head now.
+    pub(crate) fn tell_tests_head(&self, diff: &Entity<DiffView>, cx: &mut Context<Self>) {
+        let diff = diff.read(cx);
+        let Some(pull) = diff.pull.as_ref().filter(|_| !diff.commits_awaited()) else {
+            return;
+        };
+        let (root, now) = (diff.repo().root(), &pull.head_oid);
+        let told = self.tabs().find_map(|tab| {
+            let View::TestRun(run) = &tab.view else {
+                return None;
+            };
+            let shown = run.read(cx);
+            let Of::Pull { number, head } = &shown.of else {
+                return None;
+            };
+            let newer = (head != now).then(|| now.clone());
+            (*number == pull.number && shown.repo.root() == root && shown.newer != newer)
+                .then(|| (run.clone(), newer))
+        });
+        if let Some((run, newer)) = told {
+            run.update(cx, |run, cx| {
+                run.newer = newer;
+                cx.notify();
+            });
+        }
+    }
+
+    /// Runs tests of `run`'s pull request at the head it has where it is open, as asked for
+    /// there; at the one tested before when it is not open any more.
+    fn run_newest(
+        &mut self,
+        run: &Entity<TestRun>,
+        RunNewest(which): &RunNewest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = run.read(cx);
+        let open = self.tabs().find_map(|tab| {
+            let diff = tab.view.diff()?;
+            let view = diff.read(cx);
+            let pull = view.pull.as_ref()?;
+            let same = matches!(&shown.of, Of::Pull { number, .. } if *number == pull.number);
+            (same && view.repo().root() == shown.repo.root()).then(|| diff.clone())
+        });
+        match open {
+            Some(diff) => self.run_pull_tests(&diff, which.clone(), window, cx),
+            None => run.update(cx, |run, cx| {
+                run.newer = None;
+                run.run_which(which.clone(), window, cx);
+            }),
+        }
+    }
+
     /// Shows the tab that tests `of`, and runs `which` of them in it unless it runs.
     fn show_tests(
         &mut self,
@@ -1097,6 +1173,7 @@ impl Workspace {
                 })
                 .detach();
                 cx.subscribe_in(&run, window, Self::notify_tests).detach();
+                cx.subscribe_in(&run, window, Self::run_newest).detach();
                 match self.add_tab(self.focused, View::TestRun(run.clone())) {
                     Ok((pane, index, _)) => (pane, index, run),
                     Err(error) => return self.tell(error, cx),
@@ -1106,7 +1183,7 @@ impl Workspace {
         self.activate(pane, index, window, cx);
         run.update(cx, |run, _| {
             if !run.running() {
-                run.of = of;
+                (run.of, run.newer) = (of, None);
             }
         });
         self.run_in(&run, which, window, cx);

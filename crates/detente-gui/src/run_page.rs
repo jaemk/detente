@@ -154,9 +154,10 @@ impl RunTab {
         }
     }
 
-    /// Reads it again when it is time to: while it goes on, or was just acted on.
+    /// Reads it again when it is time to: while it goes on, was just acted on, or is not here
+    /// yet, as after the network was away.
     fn tick(&mut self, cx: &mut Context<Self>) {
-        let goes = self.follow > 0
+        let goes = (self.follow > 0 || self.page.is_none())
             || (self.page.as_ref()).is_some_and(|page| page.run.going() || page.run.waits());
         if !goes || self.reading || !self.in_front.get() || cx.active_window().is_none() {
             return;
@@ -168,8 +169,8 @@ impl RunTab {
         }
     }
 
-    /// Reads it off the UI thread. A `quiet` read shows nothing of itself, and one that fails
-    /// leaves it as it was.
+    /// Reads it off the UI thread. A `quiet` read shows nothing of itself but the page, and one
+    /// that fails leaves it as it was.
     pub fn read(&mut self, quiet: bool, cx: &mut Context<Self>) {
         if self.reading {
             return;
@@ -194,11 +195,12 @@ impl RunTab {
                     Ok((mut page, writes)) => {
                         // As a pull request's checks are listed: what failed is why one looks.
                         (page.jobs).sort_by_key(|job| crate::diff::check_rank(&job.state));
-                        this.page = Some(page);
+                        // What went wrong before it was here is over.
+                        let first = this.page.replace(page).is_none();
                         this.writes = Some(writes);
                         // What was asked about may have been decided meanwhile.
                         this.asking = this.asking.filter(|act| this.may(*act));
-                        if !quiet {
+                        if !quiet || first {
                             this.error = None;
                         }
                     }
@@ -798,9 +800,25 @@ impl Render for RunTab {
                 .child(done)
         });
         let body = match &self.page {
-            None => v_flex().gap_3().children(error).when(self.reading, |d| {
-                d.child(crate::busy::placeholder("run-reading", 5))
-            }),
+            None => v_flex()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_lg()
+                                .font_semibold()
+                                .child(self.title()),
+                        )
+                        .child(refresh),
+                )
+                .children(error)
+                .when(self.reading, |d| {
+                    d.child(crate::busy::placeholder("run-reading", 5))
+                }),
             Some(page) => {
                 let run = &page.run;
                 let jobs = page.jobs.iter().enumerate();

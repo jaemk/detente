@@ -1144,6 +1144,20 @@ fn comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
         Some(("C_bad".into(), false)),
         "a refused edit stays open"
     );
+    // Not lost to editing another comment, nor to editing it again, as from the panel.
+    let other = "the edit of another comment is not saved: save or cancel that first";
+    assert_eq!(edit(vcx, "C_new", false), Err(other.into()));
+    edit(vcx, "C_bad", true).unwrap();
+    let typed = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            (d.pr.editing.clone(), d.edit_text(cx))
+        })
+    };
+    assert_eq!(
+        typed(vcx),
+        (Some(("C_bad".into(), true)), "worse".to_owned())
+    );
     assert!(
         vcx.update(|_, cx| diff.read(cx).has_unsent(cx)),
         "and counts as unsent"
@@ -1460,14 +1474,16 @@ fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppC
     // GitHub refuses a rebase merge (the branch moved) and takes the other changes; reading the
     // pull request again fails, as nothing here answers it.
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
-    let record = sent.clone();
+    let read = Arc::new(Mutex::new(0));
+    let (record, count) = (sent.clone(), read.clone());
     cx.update(|cx| {
         cx.set_global(GitHub(Arc::new(move |_: &str| {
-            let record = record.clone();
+            let (record, count) = (record.clone(), count.clone());
             Ok(Client::new(Box::new(move |body: Value| {
                 let query = body["query"].as_str().unwrap_or_default();
-                if query.starts_with("mutation") {
-                    record.lock().unwrap().push(body.clone());
+                match query.starts_with("mutation") {
+                    true => record.lock().unwrap().push(body.clone()),
+                    false => *count.lock().unwrap() += 1,
                 }
                 Ok(if body["variables"]["method"] == "REBASE" {
                     json!({"errors": [{"message": "Head branch was modified"}]})
@@ -1562,6 +1578,7 @@ fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppC
         })
     });
     vcx.run_until_parked();
+    let before = *read.lock().unwrap();
     act(vcx, PullAction::Merge(MergeMethod::Rebase)).unwrap();
     assert_eq!(
         shown(vcx),
@@ -1573,6 +1590,8 @@ fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppC
         "the panel stays open"
     );
     assert_eq!(vcx.update(|_, cx| diff.read(cx).pr.merging), None);
+    // It may have been pushed to: it is read again, which leaves what went wrong.
+    assert!(*read.lock().unwrap() > before);
     act(vcx, PullAction::Merge(MergeMethod::Squash)).unwrap();
     let (open, notice, error) = shown(vcx);
     assert_eq!(

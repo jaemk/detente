@@ -711,6 +711,52 @@ fn approve(ws: &Entity<Workspace>, vcx: &mut VisualTestContext) -> Option<(u64, 
 }
 
 #[gpui::test]
+fn what_is_begun_while_a_pull_request_is_read_again_is_not_dropped(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let (pull, base) = repository(dir.path());
+    let (base_oid, head) = (base.clone(), pull.head_oid.clone());
+    github(cx, move |query, _| {
+        (!query.contains("mutation")).then(|| {
+            json!({"data": {"repository": {"pullRequest": {
+                "id": "PR_12", "number": 12, "title": "Newer", "body": "", "url": "u",
+                "state": "OPEN", "isDraft": false, "author": {"login": "them"},
+                "baseRefName": "main", "headRefName": "fix", "updatedAt": "t",
+                "baseRefOid": base_oid, "headRefOid": head, "additions": 1, "deletions": 1,
+                "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+            }}}})
+        })
+    });
+    let (diff, vcx) = open(cx, dir.path(), pull, base);
+    let title = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| diff.read(cx).pull.as_ref().unwrap().title.clone())
+    };
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            let a = d.files.iter().position(|f| f.path == Path::new("a.rs"));
+            d.select(a.unwrap(), window, cx);
+            d.refresh_pull(window, cx).unwrap();
+            d.scroll_to_line(2, window, cx).unwrap();
+            d.open_draft(window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    assert_eq!(title(vcx), "Fix");
+    vcx.simulate_input("why");
+    let (written, notice) = vcx.update(|_, cx| {
+        let d = diff.read(cx);
+        (d.draft_text(cx), d.notice.clone())
+    });
+    assert_eq!(written, "why");
+    let changed = "the pull request changed on GitHub; Refresh reads it";
+    assert_eq!(notice.as_deref(), Some(changed));
+    // Once it is done, what changed shows.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.close_draft(window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(title(vcx), "Newer");
+}
+
+#[gpui::test]
 fn a_box_left_for_another_tab_has_the_keys_again(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     github(cx, |_, _| None);

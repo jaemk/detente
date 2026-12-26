@@ -180,11 +180,15 @@ fn files_and_lines_are_staged_and_committed(cx: &mut TestAppContext) {
         vcx.update(|_, cx| diff.read(cx).staging.message.read(cx).value().to_string())
     };
     assert_eq!(text(vcx), "change line two");
+    // As it was given it is no one's to lose.
+    let unsent = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).has_unsent(cx));
+    assert!(!unsent(vcx));
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_amend(false, window, cx)));
     vcx.run_until_parked();
     assert_eq!(text(vcx), "");
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_amend(true, window, cx)));
     write(vcx, &diff, "change all of it");
+    assert!(unsent(vcx));
     click(vcx, "commit");
     assert_eq!(git(d, &["log", "--format=%s"]), "change all of it\none\n");
     // Nothing is left.
