@@ -42,11 +42,11 @@ pub use navigate::{ShowDefinitions, Word};
 use crate::chrome::PathText;
 use crate::{
     AbortOperation, AcceptBase, AcceptOurs, AcceptOursThenTheirs, AcceptTheirs,
-    AcceptTheirsThenOurs, ApplyEdit, CancelEdit, ContinueOperation, DiscardEdit, EditResult,
-    EditWholeResult, FindInConflicts, FindNext, FindPrevious, FindReferences, GoBack, GoForward,
-    GoToDefinition, LineDown, LineUp, MagicWand, MarkResolved, NextAnyConflict, NextConflict,
-    PageDown, PageUp, PeekDefinition, PreviousAnyConflict, PreviousConflict, Reopen, SkipOperation,
-    TakeStashOut, ToggleBase, UndoChoice,
+    AcceptTheirsThenOurs, ApplyEdit, CancelEdit, CloseTab, ContinueOperation, DiscardEdit,
+    EditResult, EditWholeResult, FindInConflicts, FindNext, FindPrevious, FindReferences, GoBack,
+    GoForward, GoToDefinition, LineDown, LineUp, MagicWand, MarkResolved, NextAnyConflict,
+    NextConflict, PageDown, PageUp, PeekDefinition, PreviousAnyConflict, PreviousConflict, Reopen,
+    ShowGraph, SkipOperation, TakeStashOut, ToggleBase, UndoChoice,
 };
 
 /// A way to end the step an operation stopped on (GITOPS-6).
@@ -233,6 +233,8 @@ pub struct ConflictView {
     /// Whether Continue found nothing left to commit of the commit the step stopped on, which
     /// makes Skip the button to press. Any choice made since drops it.
     pub nothing_left: bool,
+    /// What the page says once the operation is over and no file conflicts: how it ended.
+    pub ended: Option<String>,
     /// The repository's index file, checked for changes made outside the view (CONFLI-1).
     index: Option<std::path::PathBuf>,
     /// The index file's size and time when last checked.
@@ -294,6 +296,7 @@ impl ConflictView {
             busy: false,
             message: None,
             nothing_left: false,
+            ended: None,
             file,
             session,
             repo,
@@ -1228,8 +1231,37 @@ impl ConflictView {
             (Ok(()), None) if conflicts => {
                 format!("{op} {ended}, {STASH_CONFLICTS}; {}", self.summary())
             }
-            (Ok(()), None) => format!("{op} {ended}"),
+            (Ok(()), None) => {
+                let how = match step {
+                    Step::Abort => "was aborted",
+                    Step::Skip => "ended with its last commit skipped",
+                    Step::Continue => "finished",
+                };
+                self.ended_with(op, how);
+                format!("{op} {ended}")
+            }
         };
+    }
+
+    /// Notes that `op` is over, `how`, for the page that says so, when no file conflicts any
+    /// more.
+    fn ended_with(&mut self, op: Operation, how: &str) {
+        if self.session.files.is_empty() && self.session.other.is_empty() {
+            self.ended = Some(format!("The {op} {how}."));
+        }
+    }
+
+    /// What the operation `op`, which began outside the view, is called: `merge of price-rework`,
+    /// `rebase onto main`.
+    fn started(&self, op: Operation) -> String {
+        match (op, &self.sides) {
+            (Operation::Rebase, (Some(onto), _)) if onto.starts_with("onto ") => {
+                format!("rebase {onto}")
+            }
+            (Operation::Rebase | Operation::Am, _) => op.to_string(),
+            (_, (_, Some(name))) => format!("{op} of {name}"),
+            _ => op.to_string(),
+        }
     }
 
     /// Shows what was read in place of what is shown, and returns whether files conflict. `None`
@@ -1264,11 +1296,41 @@ impl ConflictView {
         self.editing = None;
         self.message = None;
         self.nothing_left = false;
+        self.ended = None;
         self.undo.clear();
         let cursor = self.session.next_open(None);
         self.file = usize::MAX;
         self.show(cursor.map_or(0, |c| c.file));
         self.go(cursor);
+    }
+
+    /// What replaces the columns once the operation is over: how it ended, and where to go on.
+    fn ended_page(&self, said: String, cx: &Context<Self>) -> gpui::Div {
+        let go = |id: &'static str, label: &'static str, action: Box<dyn gpui::Action>| {
+            Button::new(id)
+                .small()
+                .label(label)
+                .debug_selector(move || id.into())
+                .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
+        };
+        v_flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .debug_selector(|| "conflicts-ended".into())
+            .child(
+                div()
+                    .text_lg()
+                    .text_color(cx.theme().foreground)
+                    .child(said),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(go("close-tab", "Close tab", Box::new(CloseTab)).primary())
+                    .child(go("show-graph", "Commit Graph", Box::new(ShowGraph))),
+            )
     }
 
     /// The commit message being edited before continuing, over the toolbar.
@@ -2268,35 +2330,38 @@ impl Render for ConflictView {
                 cx.notify();
             }))
             .children(self.message_panel(cx))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .when(!typing, |d| {
-                        d.key_context(match crate::settings::settings(cx).vim {
-                            true => concat!("Conflicts", " ", "VimConflicts"),
-                            false => crate::CONFLICTS_CONTEXT,
+            .when_some(self.ended.clone(), |d, said| {
+                d.child(self.ended_page(said, cx).track_focus(&self.focus))
+            })
+            .when(self.ended.is_none(), |d| {
+                d.child(
+                    v_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .when(!typing, |d| {
+                            d.key_context(match crate::settings::settings(cx).vim {
+                                true => concat!("Conflicts", " ", "VimConflicts"),
+                                false => crate::CONFLICTS_CONTEXT,
+                            })
                         })
-                    })
-                    .track_focus(&self.focus)
-                    .child(
-                        div()
-                            .border_b_1()
-                            .border_color(border)
-                            .child(self.toolbar(cx)),
-                    )
-                    .children(self.find_bar(cx))
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_h_0()
-                            .child(self.file_list(cx))
-                            .map(|d| match self.editor_panel(true, cx) {
-                                Some(editor) => d.child(editor),
-                                None => d.child(self.regions(cx)),
-                            }),
-                    ),
-            )
+                        .track_focus(&self.focus)
+                        .child(
+                            div()
+                                .border_b_1()
+                                .border_color(border)
+                                .child(self.toolbar(cx)),
+                        )
+                        .children(self.find_bar(cx))
+                        .child(
+                            h_flex().flex_1().min_h_0().child(self.file_list(cx)).map(
+                                |d| match self.editor_panel(true, cx) {
+                                    Some(editor) => d.child(editor),
+                                    None => d.child(self.regions(cx)),
+                                },
+                            ),
+                        ),
+                )
+            })
             .children(self.editor_panel(false, cx))
             .children(self.peek_panel(cx))
             .child(div().px_2().py_1().border_t_1().border_color(border).child(
