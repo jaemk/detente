@@ -1157,11 +1157,10 @@ impl Workspace {
         let Some(shown) = self.acted_issue() else {
             return;
         };
-        shown.reply.update(cx, |state, cx| {
-            let text = comments::quoting(&state.value(), body);
-            state.set_value(text, window, cx);
-            state.focus(window, cx);
-        });
+        let reply = shown.reply.clone();
+        let text = comments::quoting(&reply.read(cx).value(), body);
+        comments::fill(&reply, text, window, cx);
+        reply.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
     }
 

@@ -278,6 +278,24 @@ pub(crate) fn quoting(text: &str, body: &str) -> String {
     format!("{text}{gap}{quoted}\n")
 }
 
+/// Puts `text` in the comment box `state` with the cursor after it, where one writes on.
+pub(crate) fn fill(state: &Entity<TextareaState>, text: String, window: &mut Window, cx: &mut App) {
+    state.update(cx, |state, cx| {
+        let end = text.len();
+        state.set_value(text, window, cx);
+        state.set_selected_range(end..end, cx);
+        // A box scrolls by the lines it last drew: again once it has drawn these.
+        cx.on_next_frame(window, |_, window, cx| {
+            cx.on_next_frame(window, |state, _, cx| {
+                let end = state.value().len();
+                if state.cursor() == end {
+                    state.set_selected_range(end..end, cx);
+                }
+            });
+        });
+    });
+}
+
 /// The review or comment `item` as an issue for the work tree at `root` quotes it; `None` when it
 /// says nothing, or was not sent yet.
 pub(crate) fn quoted(root: &Path, item: &TimelineItem) -> Option<QuoteInNewIssue> {

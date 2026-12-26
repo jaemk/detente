@@ -180,9 +180,7 @@ impl DiffView {
 
     /// Sets the text of the top-level comment box.
     pub fn set_comment_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.pr
-            .comment
-            .update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
+        crate::comments::fill(&self.pr.comment, text.to_owned(), window, cx);
     }
 
     /// Adds `body` to the comment box quoted (each line after `> `), then a blank line, and

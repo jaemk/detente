@@ -555,6 +555,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A language server that stopped said nothing, and was started again without end, or not at all. The status
   bar says that it stopped and why, by the last line it logged, and it is started again at most 3 times in 5
   minutes.
+- What is typed after Quote goes after the quoted lines, not before them.
 
 ## [0.16.0] - 2026-12-24
 
