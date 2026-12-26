@@ -78,6 +78,8 @@ pub struct Entry {
     also: Vec<String>,
     /// Where it runs, when not where the keys were.
     place: Option<FocusHandle>,
+    /// Whether it cannot be chosen, and its title says why.
+    refused: bool,
 }
 
 impl Entry {
@@ -97,7 +99,15 @@ impl Entry {
             font: None,
             also: Vec::new(),
             place: None,
+            refused: false,
         }
+    }
+
+    /// One that says `why` nothing is made of what is typed.
+    pub fn refused(why: String) -> Self {
+        let mut entry = Entry::new(gpui::NoAction, why, None);
+        entry.refused = true;
+        entry
     }
 
     /// Finds it by its doc too: who made a commit, and when.
@@ -136,6 +146,12 @@ impl Palette {
     /// Whether what it lists is still read.
     pub fn is_reading(&self) -> bool {
         self.reading.is_some()
+    }
+
+    /// Whether the entry shown at `index`, or the highlighted one, can be chosen.
+    fn has_choice(&self, index: Option<usize>) -> bool {
+        let at = self.shown.get(index.unwrap_or(self.chosen));
+        !self.is_reading() && at.is_some_and(|&at| !self.entries[at].refused)
     }
 
     /// Highlights the entry shown at `index`, scrolled to.
@@ -431,14 +447,14 @@ impl Workspace {
     }
 
     /// Closes the palette and runs the entry shown at `index`, or the highlighted one, on what
-    /// had the keys before.
+    /// had the keys before. With nothing to run it stays open, for what is typed next.
     pub fn palette_run(
         &mut self,
         index: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(palette) = self.palette.take_if(|palette| !palette.is_reading()) else {
+        let Some(palette) = (self.palette).take_if(|palette| palette.has_choice(index)) else {
             return;
         };
         // The entry run writes its choice, which then shows.
@@ -495,9 +511,9 @@ impl Workspace {
             .px_2()
             .py_1()
             .rounded_sm()
-            .cursor_pointer()
-            .when(chosen, |d| d.bg(active))
-            .hover(|d| d.bg(hover))
+            .when(!entry.refused, |d| {
+                (d.cursor_pointer().when(chosen, |d| d.bg(active))).hover(|d| d.bg(hover))
+            })
             .child(
                 v_flex()
                     .flex_1()
@@ -509,6 +525,7 @@ impl Workspace {
                                 d.font_family(font)
                             })
                             .truncate()
+                            .when(entry.refused, |d| d.text_color(theme.danger))
                             // What is listed may have code in its title, as pull requests do.
                             .child(match entry.title.contains('`') {
                                 true => crate::chrome::title(&entry.title, cx),

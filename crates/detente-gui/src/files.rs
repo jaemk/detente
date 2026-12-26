@@ -93,6 +93,18 @@ impl Change {
         }
     }
 
+    /// Why it cannot be made in the work tree at `root`, as far as the paths say.
+    fn refused(&self, root: &Path) -> Option<String> {
+        let allowed = match self {
+            Change::File(path) | Change::Folder(path) | Change::Copy(_, path) => {
+                files::refuse_taken(root, path)
+            }
+            Change::Rename(from, to) => files::refuse_move(root, from, to),
+            Change::Trash(_) => Ok(()),
+        };
+        allowed.err()
+    }
+
     /// What is taken from where it was.
     fn takes(&self) -> Option<&Path> {
         match self {
@@ -113,14 +125,25 @@ impl Change {
     }
 }
 
-/// The entry that makes the change `change` gives for a path typed.
-fn typed(verb: &'static str, change: impl Fn(PathBuf) -> Option<Change> + 'static) -> Typed {
-    Box::new(move |text| match files::typed_path(text) {
-        Ok(path) => {
-            let title = format!("{verb} {}", path.display());
-            Some(Entry::new(ChangeFiles(change(path)?), title, None))
-        }
-        Err(_) => None,
+/// The entry that makes the change `change` gives for a path typed in the work tree at `root`, or
+/// says why it cannot be made. A path that ends in `/` has its name still to come.
+fn typed(
+    root: PathBuf,
+    verb: &'static str,
+    change: impl Fn(PathBuf) -> Option<Change> + 'static,
+) -> Typed {
+    Box::new(move |text| {
+        let path = match files::typed_path(text) {
+            _ if text.ends_with('/') => return None,
+            Ok(path) => path,
+            Err(why) => return Some(Entry::refused(why)),
+        };
+        let title = format!("{verb} {}", path.display());
+        let change = change(path)?;
+        Some(match change.refused(&root) {
+            Some(why) => Entry::refused(why),
+            None => Entry::new(ChangeFiles(change), title, None),
+        })
     })
 }
 
@@ -159,14 +182,14 @@ impl Workspace {
                 Ask::File => self.ask_path(
                     "The new file's path",
                     &start,
-                    typed("New file", |path| Some(Change::File(path))),
+                    typed(root, "New file", |path| Some(Change::File(path))),
                     window,
                     cx,
                 ),
                 _ => self.ask_path(
                     "The new folder's path",
                     &start,
-                    typed("New folder", |path| Some(Change::Folder(path))),
+                    typed(root, "New folder", |path| Some(Change::Folder(path))),
                     window,
                     cx,
                 ),
@@ -181,13 +204,8 @@ impl Workspace {
                 let start = files::copy_name(&root, &path);
                 let copy = move |to: PathBuf| Some(Change::Copy(path.clone(), to));
                 let start = start.display().to_string();
-                self.ask_path(
-                    "The copy's path",
-                    &start,
-                    typed("Copy to", copy),
-                    window,
-                    cx,
-                );
+                let copy = typed(root, "Copy to", copy);
+                self.ask_path("The copy's path", &start, copy, window, cx);
             }
             Ask::Trash => {
                 let what = path.display().to_string();
@@ -208,7 +226,8 @@ impl Workspace {
                 let start = path.display().to_string();
                 let rename =
                     move |to: PathBuf| (to != path).then(|| Change::Rename(path.clone(), to));
-                self.ask_path("Its new path", &start, typed("Move to", rename), window, cx);
+                let rename = typed(root, "Move to", rename);
+                self.ask_path("Its new path", &start, rename, window, cx);
             }
         }
     }
