@@ -153,7 +153,7 @@ Files of the work tree can be edited. Other revisions are read-only.
 | Keys | Do |
 |------|----|
 | `secondary-s`, `secondary-k s` | save the file, save all |
-| `secondary-f`, `ctrl-h` (`cmd-alt-f` on macOS) | find, replace in the file |
+| `secondary-f`, `ctrl-h` (`cmd-alt-f` on macOS) | [find, replace in the file](#find-and-replace-in-a-file) |
 | `f2` | rename the identifier everywhere |
 | `secondary-.` | list the fixes and refactorings at the cursor (Code Actions) |
 | `secondary-shift-i` | format the file |
@@ -174,6 +174,18 @@ With nothing selected, cut and copy take the cursor's whole line, and pasting pu
 A file without unsaved edits follows changes made on disk, and undo brings the text before them back. One with unsaved edits keeps them, also while you go to other files, is not opened in a second tab, and is saved over a change made on disk only when you save twice. A file deleted while open keeps its text, and saving writes it again. Closing a tab or window with unsaved edits offers Save, Discard, and Cancel.
 
 [Vim mode](vim.md) (`vim = true` in the settings) makes files and diffs take vim's keys.
+
+### Find and replace in a file
+
+`secondary-f` opens a bar over the text, starting with what is selected. As you type, the cursor goes to the next match, every match is filled, and the bar says which of how many it is at. `escape` closes it with the match selected.
+
+| Keys | Do |
+|------|----|
+| `enter`, `shift-enter` | go to the next or previous match; `f3` and `shift-f3` do with the bar closed too |
+| `alt-c`, `alt-w`, `alt-r` (`cmd-alt-c`, `cmd-alt-w`, `cmd-alt-r` on macOS) | match the same case, whole words, or a regular expression |
+| `ctrl-h` (`cmd-alt-f` on macOS) | add the box for what replaces the match; `tab` goes from one box to the other |
+| `enter` in that box | replace the match and go to the next |
+| `secondary-enter` in it, or Replace All | replace them all, in one step to undo |
 
 ## Language servers
 

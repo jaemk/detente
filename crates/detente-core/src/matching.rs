@@ -107,17 +107,27 @@ impl Matcher {
         let mut copied = 0;
         for at in &places {
             after.push_str(&text[copied..at.start]);
-            let groups = (self.matching.regex)
-                .then(|| self.regex.captures_at(text, at.start))
-                .flatten();
-            match groups {
-                Some(groups) => groups.expand(with, &mut after),
-                None => after.push_str(with),
-            }
+            after.push_str(&self.replacement(text, at, with));
             copied = at.end;
         }
         after.push_str(&text[copied..]);
         (after, places.len())
+    }
+
+    /// What `with` puts in place of the match `at` of `text`. For an expression, `$1` and
+    /// `${name}` in it are what its groups matched.
+    pub fn replacement(&self, text: &str, at: &Range<usize>, with: &str) -> String {
+        let groups = (self.matching.regex)
+            .then(|| self.regex.captures_at(text, at.start))
+            .flatten();
+        match groups {
+            Some(groups) => {
+                let mut put = String::new();
+                groups.expand(with, &mut put);
+                put
+            }
+            None => with.to_owned(),
+        }
     }
 
     /// The options of `git grep` for the lines that may match, `None` when git reads the
