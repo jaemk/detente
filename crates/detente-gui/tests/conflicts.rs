@@ -1128,6 +1128,38 @@ fn keys_scroll_the_conflicts(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_step_shows_the_whole_conflict(cx: &mut TestAppContext) {
+    // Ten lines of each side, after three unchanged ones.
+    let text = |side: &str| -> String {
+        let of = |i: usize| {
+            let lines = (0..10).map(|n| format!("x{i}.{n} = {side}\n"));
+            format!("keep {i}\nand\nthis\n{}", lines.collect::<String>())
+        };
+        (0..30).map(of).collect()
+    };
+    let file = FileResolution::new("big".into(), &text("1"), &text("2"), &text("3"));
+    let session = Session {
+        files: vec![file],
+        other: Vec::new(),
+    };
+    let (view, cx) = open(cx, session, None);
+    for keys in ["f7"; 29].into_iter().chain(["shift-f7"; 29]) {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        let region = view.read_with(cx, |v, _| v.cursor.unwrap().region);
+        let seen = cx.debug_bounds("conflict-files").unwrap();
+        for line in [0, 9] {
+            let bounds = cx.debug_bounds(format!("Ours-{region}-{line}").leak());
+            let bounds = bounds.unwrap_or_else(|| panic!("{keys}: {region}, {line}"));
+            assert!(
+                bounds.top() >= seen.top() && bounds.bottom() <= seen.bottom(),
+                "{keys}: {region}, {line}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
 fn large_files_build_only_rows_in_view(cx: &mut TestAppContext) {
     let session = many_conflicts(2000);
     let regions = session.files[0].regions.len();

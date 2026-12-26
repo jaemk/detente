@@ -390,6 +390,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with the last of them, or on the line. `gx` and the like do nothing either.
 - Vim's `d*` and `d#` delete to the word they find.
 - `alt-s` in a diff keeps the cursor's line where it is on the screen. It could leave it out of view.
+- Stepping to a change, a thread, a match, or a problem of a diff shows all of it, with the comments under it and
+  a few lines above. It could stop with only the first line in view, at the bottom. The same goes for conflicts.
+- Clicking a thread of a diff no longer scrolls to its line.
 - Find in File leaves the cursor on the match when `escape` closes it, starts with the next match after the
   cursor, and opens the fold a match is in. `enter` in the box of what replaces it replaces the match and goes
   to the next. It went on without replacing.
