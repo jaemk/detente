@@ -1676,9 +1676,11 @@ impl DiffView {
                     gpui::component::tooltip::Tooltip::new(whole.clone()).build(window, cx)
                 })
         };
-        // The head's gives way to what follows it.
-        let head = branch(checkout_branch(pull)).min_w(px(40.));
-        let base = branch(pull.base_ref.clone()).flex_none();
+        // The head's gives way to what follows it, then the base's.
+        let head = branch(checkout_branch(pull))
+            .min_w(px(40.))
+            .flex_shrink(100.);
+        let base = branch(pull.base_ref.clone()).min_w(px(40.)).flex_shrink(1.);
         let stack = self.stack_button(cx);
         let (commits, files) = (self.commit_count(), pull.files.len());
         let (added, deleted) = (pull.additions, pull.deletions);
