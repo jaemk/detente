@@ -135,7 +135,7 @@ impl PullRequest {
                 });
             }
         }
-        let (mut failed, mut waiting) = (Vec::new(), Vec::new());
+        let (mut failed, mut waiting, mut unread) = (Vec::new(), Vec::new(), Vec::new());
         for name in &self.rules.checks {
             // Several workflows may name a job the same: each must pass.
             let states: Vec<&str> = (self.checks.iter())
@@ -146,6 +146,8 @@ impl PullRequest {
             let runs = |state: &&str| matches!(*state, "pending" | "expected");
             if states.iter().any(|state| !passed(state) && !runs(state)) {
                 failed.push(name.as_str());
+            } else if states.is_empty() && self.checks_unread {
+                unread.push(name.as_str());
             } else if states.is_empty() || states.iter().any(runs) {
                 waiting.push(name.as_str());
             }
@@ -160,6 +162,12 @@ impl PullRequest {
                     checks.join(", ")
                 )),
             });
+        }
+        if !unread.is_empty() {
+            let checks = unread.join(", ");
+            missing.push(format!(
+                "the token may not read the required checks: {checks}"
+            ));
         }
         let open = self.threads.iter().filter(|t| !t.resolved).count();
         if self.rules.resolved && open > 0 {
@@ -281,6 +289,15 @@ mod tests {
         (pull.reviewers[1].state, pull.reviewers[1].still_against) = (None, true);
         assert_eq!(pull.missing()[0], "bo requested changes");
         assert!(pull.requires_check("lint") && !pull.requires_check("fmt"));
+        pull.checks_unread = true;
+        assert_eq!(
+            pull.missing()[2..],
+            [
+                "required check lint failed",
+                "required check test has not finished",
+                "the token may not read the required checks: docs",
+            ]
+        );
 
         pull.rules.checks.clear();
         pull.reviewers = vec![reviewer("ann", "approved"), reviewer("bo", "approved")];

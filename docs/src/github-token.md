@@ -89,3 +89,5 @@ Under `auto`, a stored token is used before `gh auth token` and the environment.
 ## Permissions
 
 The token needs to read and write pull requests, for reviews, comments, and viewed marks. Committing a suggestion to the head branch also needs write access to the repository's contents. Reading a check's log also needs read access to Actions, and running checks again, cancelling a run, or letting one start needs write access to them. Approving a deployment needs write access to Deployments.
+
+GitHub does not let a fine-grained personal access token read checks. With one, a pull request says so in place of its checks, and the lists show none. The GitHub App, `gh`'s token, and a classic one read them.

@@ -97,6 +97,7 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         reviewers: Vec::new(),
         checks_state: None,
         checks: Vec::new(),
+        checks_unread: false,
         timeline: Vec::new(),
         updated_at: None,
         merge_state: None,
@@ -4334,7 +4335,7 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
             Some("PRR_1".into()),
             2,
             Some("added 2 to the review".into()),
-            Some("could not add 1 of the comments to the review: no".into())
+            Some("could not add the comment on a.rs:9: no".into())
         )
     );
 

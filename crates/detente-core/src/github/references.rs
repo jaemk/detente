@@ -9,6 +9,73 @@ use crate::pictures::themed;
 /// HTML elements whose text is left as it is.
 const VERBATIM: [&str; 3] = ["a", "code", "pre"];
 
+/// The elements whose tag at the start of a line makes it, and what follows up to a blank line,
+/// HTML with no Markdown in it, as CommonMark lists them.
+const BLOCKS: &[&str] = &[
+    "address",
+    "article",
+    "aside",
+    "base",
+    "basefont",
+    "blockquote",
+    "body",
+    "caption",
+    "center",
+    "col",
+    "colgroup",
+    "dd",
+    "details",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "frame",
+    "frameset",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hr",
+    "html",
+    "iframe",
+    "legend",
+    "li",
+    "link",
+    "main",
+    "menu",
+    "menuitem",
+    "nav",
+    "noframes",
+    "ol",
+    "optgroup",
+    "option",
+    "p",
+    "param",
+    "search",
+    "section",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "title",
+    "tr",
+    "track",
+    "ul",
+];
+
 /// `markdown` from `page` (a pull request's or an issue's URL) with each `#N` linked to issue
 /// or pull request N of its repository, `OWNER/NAME#N` to that one's, each `@name` to the user's
 /// page, and each whole commit hash to the commit. The address of any of these on the page's host
@@ -131,30 +198,83 @@ fn list_item(line: &str) -> bool {
     after.is_some_and(|rest| rest.starts_with([' ', '\t']))
 }
 
+/// Where in `paragraph` HTML with no Markdown in it starts, if it does: at a line starting with
+/// the tag of one of [`BLOCKS`], or at its start when any other tag is all of its first line.
+fn html_block(paragraph: &str) -> Option<usize> {
+    let mut start = 0;
+    for line in paragraph.split_inclusive('\n') {
+        let mut inner = line.trim_start_matches([' ', '>']);
+        if list_item(inner) {
+            inner = inner[inner.find([' ', '\t'])?..].trim_start();
+        }
+        let at = start + line.len() - inner.len();
+        let rest = &paragraph[at..];
+        if let Some(tag) = inner.strip_prefix('<') {
+            let name = tag.strip_prefix('/').unwrap_or(tag);
+            let length = run(name, |c| c.is_ascii_alphanumeric());
+            let (name, after) = name.split_at(length);
+            let block = BLOCKS.iter().any(|b| b.eq_ignore_ascii_case(name));
+            if block && (after.is_empty() || after.starts_with([' ', '\t', '\r', '\n', '>', '/'])) {
+                return Some(at);
+            }
+            let alone = || inner.trim_end().find('>') == Some(inner.trim_end().len() - 1);
+            // What is shown as a picture with a link is Markdown.
+            let shown = || picture(rest).is_some() || image(rest).is_some();
+            if start == 0 && !name.is_empty() && alone() && !shown() {
+                return Some(at);
+            }
+        }
+        start += line.len();
+    }
+    None
+}
+
+/// The Markdown `link`, `[TEXT](URL)` with maybe code in the text, as HTML.
+fn as_html(link: &str) -> String {
+    let parts = (link.strip_prefix('[')).and_then(|l| l.strip_suffix(')')?.split_once("]("));
+    let Some((text, url)) = parts else {
+        return link.to_owned();
+    };
+    let mut shown = String::new();
+    for (i, part) in text.split('`').enumerate() {
+        match i % 2 {
+            0 => shown.push_str(part),
+            _ => shown.push_str(&format!("<code>{part}</code>")),
+        }
+    }
+    format!("<a href=\"{url}\">{shown}</a>")
+}
+
 /// Appends `paragraph` to `out` with its references linked, and empties it.
 fn link_paragraph(paragraph: &mut String, repository: &str, host: &str, out: &mut String) {
     let text = paragraph.as_str();
+    let block = html_block(text).unwrap_or(text.len());
     // Up to where `text` is in `out`.
     let mut copied = 0;
     let mut at = 0;
     while let Some(c) = text[at..].chars().next() {
         let rest = &text[at..];
         let before = text[..at].chars().next_back();
+        // `[TEXT](URL)`, or the element where Markdown is not read.
+        let linked = |shown: &str, target: &str| match at < block {
+            true => format!("[{shown}]({target})"),
+            false => format!("<a href=\"{target}\">{shown}</a>"),
+        };
         let skip = match c {
             '\\' => 1 + rest[1..].chars().next().map_or(0, char::len_utf8),
             '`' => code_span(rest),
             '[' => link(rest),
             '<' if let Some((length, drawn, target)) = picture(rest) => {
                 out.push_str(&text[copied..at]);
-                out.push_str(&format!("[{drawn}]({target})"));
+                out.push_str(&linked(&drawn, target));
                 at += length;
                 copied = at;
                 continue;
             }
-            '!' | '<' => match image(rest) {
+            '!' | '<' => match image(rest).filter(|_| c == '<' || at < block) {
                 Some((length, target)) => {
                     out.push_str(&text[copied..at]);
-                    out.push_str(&format!("[{}]({target})", &rest[..length]));
+                    out.push_str(&linked(&rest[..length], target));
                     at += length;
                     copied = at;
                     continue;
@@ -180,7 +300,10 @@ fn link_paragraph(paragraph: &mut String, repository: &str, host: &str, out: &mu
                 };
                 if let Some((length, link)) = named {
                     out.push_str(&text[copied..at]);
-                    out.push_str(&link);
+                    match at < block {
+                        true => out.push_str(&link),
+                        false => out.push_str(&as_html(&link)),
+                    }
                     at += length;
                     copied = at;
                     continue;
@@ -190,7 +313,7 @@ fn link_paragraph(paragraph: &mut String, repository: &str, host: &str, out: &mu
             '#' | '@' => {
                 if let Some((length, target)) = reference(rest, before, repository, host) {
                     out.push_str(&text[copied..at]);
-                    out.push_str(&format!("[{}]({target})", &rest[..length]));
+                    out.push_str(&linked(&rest[..length], &target));
                     at += length;
                     copied = at;
                     continue;
@@ -753,6 +876,56 @@ mod tests {
         ] {
             assert_eq!(linked(markdown), markdown, "{markdown}");
         }
+    }
+
+    #[test]
+    fn html_blocks_are_linked_in_html() {
+        let linked = |markdown: &str| link_references(markdown, PAGE);
+        let tag = "<img src=\"https://x.y/a.png\" width=\"9\">";
+        let shown = format!("<a href=\"https://x.y/a.png\">{tag}</a>");
+        let one = "<a href=\"https://github.com/o/n/issues/1\">#1</a>";
+        let hash = "6aa34bb1c5ed0d9e4c6a2f0e6f4d9b8a7c6d5e4f";
+        for (markdown, html) in [
+            (
+                format!("<p align=\"center\">\n  {tag}\n</p>\n"),
+                format!("<p align=\"center\">\n  {shown}\n</p>\n"),
+            ),
+            (
+                "<details>\n<summary>See #1 :tada:</summary>\n\n#1\n\n</details> #1".into(),
+                format!(
+                    "<details>\n<summary>See {one} \u{1f389}</summary>\n\n{}\n\n</details> {one}",
+                    issue(1)
+                ),
+            ),
+            // One that starts below other text, in a list.
+            (
+                format!("- #1\n  <div>#1 {hash}</div>"),
+                format!(
+                    "- {}\n  <div>{one} <a href=\"https://github.com/o/n/commit/{hash}\">\
+                     <code>6aa34bb</code></a></div>",
+                    issue(1)
+                ),
+            ),
+            (format!("- <TD>{tag}"), format!("- <TD>{shown}")),
+            (
+                "<span>\n#1\n</span>".into(),
+                format!("<span>\n{one}\n</span>"),
+            ),
+            // Tags within text start none.
+            (
+                "<span>#1</span>".into(),
+                format!("<span>{}</span>", issue(1)),
+            ),
+            ("#1\n<span>\n".into(), format!("{}\n<span>\n", issue(1))),
+            (
+                "<pre-x>#1</pre-x>".into(),
+                format!("<pre-x>{}</pre-x>", issue(1)),
+            ),
+        ] {
+            assert_eq!(linked(&markdown), html);
+        }
+        let markdown = "<p>\n![a](https://x.y/a.png)";
+        assert_eq!(linked(markdown), markdown);
     }
 
     #[test]

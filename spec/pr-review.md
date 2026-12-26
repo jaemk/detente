@@ -327,6 +327,10 @@ cancelled check again (`PullAction::RerunFailed`, `Client::rerun_failed_jobs`), 
 reads the pull request; GitHub's refusal of one is shown, and does not keep the others from it. Agents
 have no tool for it.
 A check the base branch's rules require says so (`PullRequest::requires_check`).
+With a token GitHub lets read no checks, as a fine-grained personal access token (it has no permission
+for them), the pull request opens all the same (`PullRequest::checks_unread`): the Checks card says so,
+with a button for the page on GitHub, `missing` names the required checks as unread, and agents get
+`checks_unread`. A check GitHub failed to answer for is an error, as before.
 A check that a later run of the same workflow has again, for the same event, is left out,
 as on GitHub; with a token that may not read workflow runs, every run's checks are listed. GitHub's
 combined state counts those left out, so with such ones, and no more than 100 checks, the state is

@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Client, NOT_INSTALLED, Repository, RestMethod, percent_encoded};
+use super::{Client, Repository, RestMethod, percent_encoded, refuses_app};
 
 /// A run of a workflow.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -496,7 +496,7 @@ impl Client {
         let body = json!({ "environment_ids": environments, "state": state, "comment": comment });
         let path = format!("runs/{run}/pending_deployments");
         (self.post_actions(repository, Some(body), &path)).map_err(|error| {
-            match error.contains(NOT_INSTALLED) {
+            match refuses_app(&error) {
                 true => "the GitHub App may not approve deployments here: it needs the \
                          Deployments permission (read and write), accepted where it is installed"
                     .into(),
@@ -735,10 +735,13 @@ mod tests {
 
     #[test]
     fn an_app_that_may_not_deploy_says_which_permission_it_needs() {
-        let (mut client, _) = client(|_| Err(format!("403 Forbidden: {NOT_INSTALLED}")));
+        let refusal = format!("403 Forbidden: {}", super::super::NOT_INSTALLED);
         let repository = Repository::new("o", "r");
-        let error = (client.review_deployment(&repository, 9, &[5], true, "")).unwrap_err();
-        assert!(error.contains("Deployments permission"), "{error}");
+        for refusal in [super::super::explained(&refusal, "github.com"), refusal] {
+            let (mut client, _) = client(move |_| Err(refusal.clone()));
+            let error = (client.review_deployment(&repository, 9, &[5], true, "")).unwrap_err();
+            assert!(error.contains("Deployments permission"), "{error}");
+        }
     }
 
     #[test]

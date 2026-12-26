@@ -28,14 +28,18 @@ impl Repo {
         if let Some(remote) = named {
             return Ok((Some(remote.clone()), remote));
         }
-        let path = |r: &Repository| format!("{}/{}", r.owner, r.name);
-        let ours = path(&own);
+        let ours = own.full_name();
         let like = url(&first)
             .filter(|_| own.host.eq_ignore_ascii_case(&repository.host))
             .and_then(|url| {
                 let at = url.rfind(&ours)?;
                 let end = at + ours.len();
-                Some(format!("{}{}{}", &url[..at], path(repository), &url[end..]))
+                Some(format!(
+                    "{}{}{}",
+                    &url[..at],
+                    repository.full_name(),
+                    &url[end..]
+                ))
             });
         let like = like.unwrap_or_else(|| format!("{}.git", repository.url()));
         Ok((None, like))
@@ -113,11 +117,8 @@ impl Repo {
     /// Pushes `branch`, `pull`'s branch here, to the branch the pull request is from, in a
     /// fork when it is from one. Never forced: git refuses when that has commits `branch` lacks.
     pub fn push_pull(&self, branch: &str, pull: &PullRequest) -> Result<(), String> {
-        let head = (pull.head_repository.as_deref())
-            .and_then(|name| name.split_once('/'))
-            .ok_or("the repository the branch is from was deleted")?;
-        let repository = Repository::new(head.0, head.1);
-        let (_, to) = self.remote_of(&repository)?;
+        let head = (pull.head()).ok_or("the repository the branch is from was deleted")?;
+        let (_, to) = self.remote_of(&head)?;
         let spec = format!("refs/heads/{branch}:refs/heads/{}", pull.head_ref);
         self.push(&to, &spec, branch, false)
     }

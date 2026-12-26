@@ -46,6 +46,23 @@ pub fn new_thread(path: &str, rows: &[Row], body: &str) -> Result<NewThread, Str
     })
 }
 
+/// What is said of the comments GitHub did not take, each with where it is and why: the places by
+/// the reasons.
+fn not_added(refused: &[(String, String)]) -> Option<String> {
+    let mut reasons: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (place, why) in refused {
+        match reasons.iter_mut().find(|(reason, _)| reason == why) {
+            Some((_, places)) => places.push(place),
+            None => reasons.push((why, vec![place])),
+        }
+    }
+    let said = reasons.iter().map(|(why, places)| match places[..] {
+        [place] => format!("could not add the comment on {place}: {why}"),
+        _ => format!("could not add the comments on {}: {why}", places.join(", ")),
+    });
+    (!refused.is_empty()).then(|| said.collect::<Vec<_>>().join("; "))
+}
+
 /// A suggested change: the lines it replaces, when they are at hand, as removed, and the
 /// suggested ones as added.
 fn suggestion_box(replaced: Option<&str>, suggested: &str, cx: &App) -> AnyElement {
@@ -626,8 +643,8 @@ impl DiffView {
     }
 
     /// Adds `new` to the pending review as threads, in order, starting a review when there is
-    /// none. Once GitHub has answered, the threads it took show and its first refusal is
-    /// reported. The task tells which of `new` were taken.
+    /// none. Once GitHub has answered, the threads it took show, and where those it refused are
+    /// and why is said. The task tells which of `new` were taken.
     pub fn add_to_review(
         &mut self,
         new: Vec<NewThread>,
@@ -640,6 +657,7 @@ impl DiffView {
         self.notice = None;
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
+        let places: Vec<String> = new.iter().map(NewThread::place).collect();
         let sent = crate::busy::spawn("Posting comments...", cx, async move {
             send_in_review(connect, target, |client, pending| {
                 let add = |new| client.add_thread(&pending.review, new);
@@ -662,25 +680,19 @@ impl DiffView {
                     }
                 };
                 let taken: Vec<bool> = results.iter().map(Result::is_ok).collect();
-                let (added, refused) = (
-                    taken.iter().filter(|&&t| t).count(),
-                    taken.iter().filter(|&&t| !t).count(),
-                );
-                for result in results {
+                let added = taken.iter().filter(|&&t| t).count();
+                let mut refused = Vec::new();
+                for (result, place) in results.into_iter().zip(places) {
                     match result {
                         Ok(thread) => {
                             if let Some(pull) = this.pull.as_mut() {
                                 pull.threads.push(thread);
                             }
                         }
-                        Err(error) if this.pr.sync_error.is_none() => {
-                            this.pr.sync_error = Some(format!(
-                                "could not add {refused} of the comments to the review: {error}"
-                            ));
-                        }
-                        Err(_) => {}
+                        Err(error) => refused.push((place, error)),
                     }
                 }
+                this.pr.sync_error = not_added(&refused);
                 if added > 0 {
                     this.say_done(format!("added {added} to the review"), cx);
                     this.lay_out();
@@ -1269,5 +1281,32 @@ impl DiffView {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comments_not_taken_are_named_by_why() {
+        let refused = |places: &[(&str, &str)]| {
+            let owned: Vec<_> = (places.iter())
+                .map(|(place, why)| (place.to_string(), why.to_string()))
+                .collect();
+            not_added(&owned)
+        };
+        assert_eq!(refused(&[]), None);
+        assert_eq!(
+            refused(&[("a.rs:3", "no")]).as_deref(),
+            Some("could not add the comment on a.rs:3: no")
+        );
+        assert_eq!(
+            refused(&[("a.rs:3", "far"), ("b.rs", "gone"), ("c.rs:1-4", "far")]).as_deref(),
+            Some(
+                "could not add the comments on a.rs:3, c.rs:1-4: far; \
+                 could not add the comment on b.rs: gone"
+            )
+        );
     }
 }

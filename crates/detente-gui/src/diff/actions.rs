@@ -338,9 +338,8 @@ pub(super) fn can_merge_when_ready(pull: &PullRequest) -> bool {
 /// The branch `pull` is checked out as: its head branch's name, after the owner of the fork it
 /// is from when it is from one.
 pub fn checkout_branch(pull: &PullRequest) -> String {
-    let base = format!("{}/{}", pull.repository.owner, pull.repository.name);
     match &pull.head_repository {
-        Some(head) if !head.eq_ignore_ascii_case(&base) => {
+        Some(head) if !pull.own_branch() => {
             let owner = head.split('/').next().unwrap_or(head);
             format!("{owner}/{}", pull.head_ref)
         }

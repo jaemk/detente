@@ -69,6 +69,11 @@ impl Repository {
         }
     }
 
+    /// `OWNER/NAME`, as GitHub names it on its host, whichever that is.
+    pub fn full_name(&self) -> String {
+        format!("{}/{}", self.owner, self.name)
+    }
+
     /// Its page: `https://HOST/OWNER/NAME`.
     pub fn url(&self) -> String {
         format!("https://{}/{}/{}", self.host, self.owner, self.name)
@@ -1073,14 +1078,15 @@ impl Concern {
         }
     }
 
-    /// GitHub's page of them.
-    pub fn page(self) -> &'static str {
-        match self {
-            Concern::Review => "https://github.com/pulls/review-requested",
-            Concern::Opened => "https://github.com/pulls",
-            Concern::Assigned => "https://github.com/pulls/assigned",
-            Concern::Mentioned => "https://github.com/pulls/mentioned",
-        }
+    /// `host`'s page of them.
+    pub fn page(self, host: &str) -> String {
+        let of = match self {
+            Concern::Review => "/review-requested",
+            Concern::Opened => "",
+            Concern::Assigned => "/assigned",
+            Concern::Mentioned => "/mentioned",
+        };
+        format!("https://{host}/pulls{of}")
     }
 }
 
@@ -2029,6 +2035,15 @@ fn minutes(seconds: u64) -> String {
 /// What GitHub says when a GitHub App's token asks for what the app may not do there.
 const NOT_INSTALLED: &str = "Resource not accessible by integration";
 
+/// What [`explained`] says of that.
+const NOT_INSTALLED_HERE: &str =
+    "the GitHub App is not installed on this repository, or may not do this there";
+
+/// Whether `error`, as GitHub gave it or [`explained`], is its refusal of a GitHub App's token.
+fn refuses_app(error: &str) -> bool {
+    error.contains(NOT_INSTALLED) || error.contains(NOT_INSTALLED_HERE)
+}
+
 /// How GitHub starts saying that a repository does not exist or the token may not read it.
 const UNSEEN: &str = "Could not resolve to a Repository with the name '";
 
@@ -2042,7 +2057,7 @@ pub const OTHER_TOKENS: &str =
 /// repository without the app is answered as one that does not exist.
 fn explained(error: &str, host: &str) -> String {
     let why = if error.contains(NOT_INSTALLED) {
-        "the GitHub App is not installed on this repository, or may not do this there".to_owned()
+        NOT_INSTALLED_HERE.to_owned()
     } else if let Some((name, _)) =
         (error.split_once(UNSEEN)).and_then(|(_, rest)| rest.split_once('\''))
     {
@@ -2431,6 +2446,9 @@ pub struct PullRequest {
     pub checks_state: Option<String>,
     #[serde(default)]
     pub checks: Vec<Check>,
+    /// Whether the token may not read them: a fine-grained personal access token never may.
+    #[serde(default)]
+    pub checks_unread: bool,
     /// Events oldest first: commits, force-pushes, reviews, comments, and changes.
     #[serde(default)]
     pub timeline: Vec<TimelineItem>,
@@ -2511,11 +2529,26 @@ impl PullRequest {
         }
     }
 
+    /// The repository its branch is in, `None` when that was deleted.
+    pub fn head(&self) -> Option<Repository> {
+        let (owner, name) = self.head_repository.as_deref()?.split_once('/')?;
+        Some(Repository {
+            host: self.repository.host.clone(),
+            owner: owner.to_owned(),
+            name: name.to_owned(),
+        })
+    }
+
+    /// Whether its branch is one of its own repository's, not a fork's.
+    pub fn own_branch(&self) -> bool {
+        self.head().is_some_and(|head| head.same(&self.repository))
+    }
+
     /// Pull request `number` of `repository`, not read yet: nothing else of it is known.
     pub fn unread(repository: Repository, number: u64) -> Self {
         PullRequest {
             id: String::new(),
-            url: format!("https://github.com/{repository}/pull/{number}"),
+            url: format!("{}/pull/{number}", repository.url()),
             repository,
             number,
             title: String::new(),
@@ -2539,6 +2572,7 @@ impl PullRequest {
             reviewers: Vec::new(),
             checks_state: None,
             checks: Vec::new(),
+            checks_unread: false,
             timeline: Vec::new(),
             updated_at: None,
             merge_state: None,
@@ -2771,6 +2805,21 @@ pub struct NewThread {
     pub body: String,
 }
 
+impl NewThread {
+    /// Where it is: `PATH`, `PATH:LINE`, or `PATH:FIRST-LAST`.
+    pub fn place(&self) -> String {
+        match (self.start_line, self.line) {
+            (Some(first), Some(last)) if first != last => format!("{}:{first}-{last}", self.path),
+            (_, Some(line)) => format!("{}:{line}", self.path),
+            _ => self.path.clone(),
+        }
+    }
+}
+
+/// Why GitHub starts no thread on lines it does not show in the diff.
+pub const FAR_FROM_CHANGES: &str = "GitHub takes comments only on changed lines and the 3 before \
+     and after them; comment on the whole file instead";
+
 /// How a review is submitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -2811,7 +2860,14 @@ const UNREADABLE: &[&str] = &[
     "closer",
     "canonical",
     "fromRepository",
+    "statusCheckRollup",
 ];
+
+/// The one of `fields` that `error` is on: the deepest in its path.
+fn field_of<'a>(error: &Value, fields: &[&'a str]) -> Option<&'a str> {
+    let mut path = error["path"].as_array()?.iter().rev();
+    path.find_map(|part| fields.iter().copied().find(|field| part == field))
+}
 
 /// Fields pull requests are listed without when the token may not read them.
 const UNLISTED: &[&str] = &["statusCheckRollup", "defaultBranchRef"];
@@ -2988,14 +3044,38 @@ impl Client {
         variables: Value,
         skipped: &[&str],
     ) -> Result<Value, String> {
+        self.graphql_where(query, variables, |error| field_of(error, skipped).is_some())
+    }
+
+    /// [`Client::graphql`] for a pull request or an issue, without the [`UNREADABLE`] fields the
+    /// token may not read, and whether its checks are one of them: those are left out only when
+    /// the token is refused, not when GitHub failed to answer.
+    fn graphql_on(&mut self, query: &str, variables: Value) -> Result<(Value, bool), String> {
+        let mut unread = false;
+        let data = self.graphql_where(query, variables, |error| {
+            match field_of(error, UNREADABLE) {
+                Some("statusCheckRollup") => {
+                    let why = error["message"].as_str().unwrap_or_default();
+                    let refused = error["type"] == "FORBIDDEN" || why.contains("not accessible");
+                    unread |= refused;
+                    refused
+                }
+                field => field.is_some(),
+            }
+        })?;
+        Ok((data, unread))
+    }
+
+    /// [`Client::graphql`], taking what was read when `skips` each of the errors.
+    fn graphql_where(
+        &mut self,
+        query: &str,
+        variables: Value,
+        skips: impl FnMut(&Value) -> bool,
+    ) -> Result<Value, String> {
         let response = (self.transport)(json!({ "query": query, "variables": variables }))?;
-        let skippable = |e: &Value| {
-            e["path"]
-                .as_array()
-                .is_some_and(|path| path.iter().any(|p| skipped.iter().any(|s| p == s)))
-        };
         if let Some(errors) = response["errors"].as_array().filter(|e| !e.is_empty())
-            && !(response["data"].is_object() && errors.iter().all(skippable))
+            && !(response["data"].is_object() && errors.iter().all(skips))
         {
             let messages: Vec<&str> = errors
                 .iter()
@@ -3065,7 +3145,7 @@ impl Client {
                 let mut variables = of_talk.clone();
                 variables["after"] = Value::Null;
                 let query = later_query(&other.talk_fields());
-                let data = other.graphql_skipping(&query, variables, UNREADABLE)?;
+                let (data, _) = other.graphql_on(&query, variables)?;
                 let node = &data["repository"]["pullRequest"];
                 let head = node["headRefOid"].as_str().unwrap_or_default().to_owned();
                 Ok::<_, Stopped>((other.read_talk(&of_talk, node, &head)?, head))
@@ -3093,7 +3173,7 @@ impl Client {
     ) -> Result<(PullRequest, Value), Stopped> {
         let mut variables = of_pull.clone();
         variables["after"] = Value::Null;
-        let mut data = self.graphql_skipping(&pull_query(talk), variables, UNREADABLE)?;
+        let (mut data, checks_unread) = self.graphql_on(&pull_query(talk), variables)?;
         let node = data["repository"]["pullRequest"].take();
         if node.is_null() {
             let number = &of_pull["number"];
@@ -3118,6 +3198,7 @@ impl Client {
         let (state, checks) = timeline::checks(&node);
         pull.checks_state = state;
         pull.checks = timeline::latest_checks(&checks);
+        pull.checks_unread = checks_unread;
         Ok((pull, node))
     }
 
@@ -3258,7 +3339,7 @@ impl Client {
         while let Some(cursor) = after {
             let mut variables = later.variables.clone();
             variables["after"] = cursor;
-            let data = self.graphql_skipping(&later.query, variables, UNREADABLE)?;
+            let (data, _) = self.graphql_on(&later.query, variables)?;
             let now = &data["repository"]["pullRequest"]["headRefOid"];
             if now.as_str().is_some_and(|now| now != head) {
                 return Err(Stopped::Moved);
@@ -3281,8 +3362,8 @@ impl Client {
              fragment pull on PullRequest {{ {} }}",
             PullSummary::fields(self.place_fields())
         );
-        let search =
-            |filter: &str| format!("repo:{repository} is:pr is:open {filter} sort:updated-desc");
+        let name = repository.full_name();
+        let search = |filter: &str| format!("repo:{name} is:pr is:open {filter} sort:updated-desc");
         let data = self.graphql_skipping(
             &query,
             json!({
@@ -3381,7 +3462,7 @@ impl Client {
             Open::Closed => "is:closed",
             Open::All => "",
         };
-        let repo = format!("repo:{repository}");
+        let repo = format!("repo:{}", repository.full_name());
         // Qualifiers that would widen the search past this repository and kind are dropped:
         // a result is opened as a number of this repository.
         let scoped = text
@@ -3684,7 +3765,7 @@ impl Client {
                     "moreComments": after.is_some(), "moreEvents": events.is_some() })
         };
         let first = variables(Some(&Value::Null), Some(&Value::Null));
-        let data = self.graphql_skipping(query, first, UNREADABLE)?;
+        let (data, _) = self.graphql_on(query, first)?;
         let node = &data["repository"]["issue"];
         if node.is_null() {
             return Err(format!("no issue {repository}#{number}"));
@@ -3742,7 +3823,7 @@ impl Client {
                 break;
             }
             let next = variables(comments.as_ref(), events.as_ref());
-            let mut data = self.graphql_skipping(query, next, UNREADABLE)?;
+            let (mut data, _) = self.graphql_on(query, next)?;
             page = data["repository"]["issue"].take();
         }
         Ok(issue)
@@ -3757,7 +3838,7 @@ impl Client {
              contexts(first: 100) {{ pageInfo {{ hasNextPage }} nodes {{ {} }} }} }} }} }} }} }} }} }}",
             timeline::CHECK_FIELDS
         );
-        let data = self.graphql_skipping(&query, json!({ "id": pull }), UNREADABLE)?;
+        let (data, _) = self.graphql_on(&query, json!({ "id": pull }))?;
         let node = &data["node"];
         Ok(PullStatus {
             updated_at: node["updatedAt"]
@@ -3886,7 +3967,8 @@ impl Client {
         text(&data["addPullRequestReview"]["pullRequestReview"], "id")
     }
 
-    /// Starts review thread `new` in the pending review with node id `review`.
+    /// Starts review thread `new` in the pending review with node id `review`. GitHub takes one
+    /// only on lines near those changed ([`FAR_FROM_CHANGES`]).
     pub fn add_thread(&mut self, review: &str, new: &NewThread) -> Result<ReviewThread, String> {
         if new.line.is_none() {
             let query = format!(
@@ -3897,7 +3979,10 @@ impl Client {
             );
             let variables = json!({ "review": review, "path": new.path, "body": new.body });
             let data = self.graphql(&query, variables)?;
-            return review_thread(&data["addPullRequestReviewThread"]["thread"]);
+            return match &data["addPullRequestReviewThread"]["thread"] {
+                Value::Null => Err("the pull request does not change the file".into()),
+                thread => review_thread(thread),
+            };
         }
         let query = format!(
             "mutation($review: ID!, $path: String!, $body: String!, $line: Int!, $side: DiffSide!, \
@@ -3917,7 +4002,11 @@ impl Client {
             "startSide": new.start_line.map(|_| side(new.side)),
         });
         let data = self.graphql(&query, variables)?;
-        review_thread(&data["addPullRequestReviewThread"]["thread"])
+        // Refused with no error.
+        match &data["addPullRequestReviewThread"]["thread"] {
+            Value::Null => Err(FAR_FROM_CHANGES.into()),
+            thread => review_thread(thread),
+        }
     }
 
     /// Submits the pending review with node id `review` as `event`, with summary `body`.
@@ -4380,6 +4469,7 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         reviewers: timeline::reviewers(node),
         checks_state: None,
         checks: Vec::new(),
+        checks_unread: false,
         timeline: Vec::new(),
         updated_at: node["updatedAt"].as_str().map(str::to_owned),
         merge_state: merge_state(node),
@@ -4419,7 +4509,7 @@ fn merge_message(node: &Value, headline: &str, body: &str) -> Option<MergeMessag
 
 /// The head branch's node id, when the viewer can delete it and it is in `repository`.
 fn deletable_head(repository: &Repository, node: &Value) -> Option<String> {
-    let ours = format!("{}/{}", repository.owner, repository.name);
+    let ours = repository.full_name();
     let head = node["headRepository"]["nameWithOwner"].as_str()?;
     (node["viewerCanDeleteHeadRef"].as_bool() == Some(true) && head.eq_ignore_ascii_case(&ours))
         .then(|| node["headRef"]["id"].as_str().map(str::to_owned))
@@ -4791,7 +4881,22 @@ mod tests {
     #[test]
     fn a_host_s_repository_has_its_own_links_and_api() {
         assert_eq!(enterprise().to_string(), "ghe.example.com/o/n");
+        assert_eq!(enterprise().full_name(), "o/n");
         assert_eq!(enterprise().url(), "https://ghe.example.com/o/n");
+        let mut pull = PullRequest::unread(enterprise(), 3);
+        assert_eq!(pull.url, "https://ghe.example.com/o/n/pull/3");
+        assert!(pull.head().is_none() && !pull.own_branch());
+        pull.head_repository = Some("O/N".into());
+        assert!(pull.own_branch());
+        pull.head_repository = Some("them/n".into());
+        assert_eq!(pull.head().unwrap().url(), "https://ghe.example.com/them/n");
+        assert!(!pull.own_branch());
+        let page = |concern: Concern| concern.page("ghe.example.com");
+        assert_eq!(page(Concern::Opened), "https://ghe.example.com/pulls");
+        assert_eq!(
+            page(Concern::Review),
+            "https://ghe.example.com/pulls/review-requested"
+        );
         assert_eq!(
             permalink(&enterprise(), "abc", Path::new("a.rs"), None),
             "https://ghe.example.com/o/n/blob/abc/a.rs"
@@ -4829,6 +4934,30 @@ mod tests {
             Some("ghe.example.com/o/n is not on github.com")
         );
         assert!(asked.lock().unwrap().is_empty(), "nothing is sent");
+    }
+
+    #[test]
+    fn another_host_is_searched_by_the_name_it_knows() {
+        let asked: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let none = json!({"nodes": []});
+        let found = json!({"nodes": [], "pageInfo": {"hasNextPage": false}, "issueCount": 0});
+        let answers = vec![
+            json!({"data": {"requested": none, "mine": none}}),
+            json!({"data": {"search": found}}),
+        ];
+        let transport = transport(answers, Arc::clone(&asked));
+        let mut client = Client::new(transport).with_host("ghe.example.com");
+        client.pulls(&enterprise()).unwrap();
+        let page = Page {
+            limit: 5,
+            after: None,
+        };
+        (client.items(&enterprise(), Kind::Issues, Open::Open, "", page)).unwrap();
+        let asked = asked.lock().unwrap();
+        let mine = "repo:o/n is:pr is:open author:@me sort:updated-desc";
+        assert_eq!(asked[0]["variables"]["mine"], mine);
+        let issues = "repo:o/n is:issue is:open sort:updated-desc";
+        assert_eq!(asked[1]["variables"]["q"], issues);
     }
 
     #[test]
@@ -5695,6 +5824,7 @@ mod tests {
             json!({"data": {"addPullRequestReview": {"pullRequestReview": {"id": "R_1"}}}}),
             json!({"data": {"addPullRequestReviewThread": {"thread": thread}}}),
             json!({"data": {"addPullRequestReviewThread": {"thread": null}}}),
+            json!({"data": {"addPullRequestReviewThread": {"thread": null}}}),
             json!({"data": {"submitPullRequestReview": {"pullRequestReview": {"id": "R_1"}}}}),
             json!({"data": {"deletePullRequestReview": {"clientMutationId": null}}}),
         ];
@@ -5717,7 +5847,18 @@ mod tests {
             start_line: None,
             ..new
         };
-        assert!(client.add_thread("R_1", &single).is_err(), "no thread sent");
+        assert_eq!(
+            client.add_thread("R_1", &single),
+            Err(FAR_FROM_CHANGES.into())
+        );
+        let file = NewThread {
+            line: None,
+            ..single
+        };
+        assert_eq!(
+            client.add_thread("R_1", &file),
+            Err("the pull request does not change the file".into())
+        );
         assert_eq!(
             client.submit_review("R_1", ReviewEvent::RequestChanges, "fix it"),
             Ok(())
@@ -5739,13 +5880,60 @@ mod tests {
         );
         assert_eq!(sent[2]["variables"]["startLine"], Value::Null);
         assert_eq!(sent[2]["variables"]["startSide"], Value::Null);
-        assert!(query(3).contains("submitPullRequestReview(input"));
+        assert!(query(4).contains("submitPullRequestReview(input"));
         assert_eq!(
-            sent[3]["variables"],
+            sent[4]["variables"],
             json!({"review": "R_1", "event": "REQUEST_CHANGES", "body": "fix it"})
         );
-        assert!(query(4).contains("deletePullRequestReview(input"));
-        assert_eq!(sent[4]["variables"], json!({"review": "R_1"}));
+        assert!(query(5).contains("deletePullRequestReview(input"));
+        assert_eq!(sent[5]["variables"], json!({"review": "R_1"}));
+    }
+
+    #[test]
+    fn checks_the_token_may_not_read_are_said_not_to_be_read() {
+        let read = |rollup: Value, path: Value, message: &str| {
+            let mut path: Vec<Value> = path.as_array().unwrap().clone();
+            let on = [
+                "repository",
+                "pullRequest",
+                "commits",
+                "nodes",
+                "0",
+                "commit",
+            ];
+            path.splice(0..0, on.map(Value::from));
+            let answer = json!({"data": {"repository": {"pullRequest": {
+                "id": "PR_12", "number": 12, "title": "Fix", "body": "", "url": "u",
+                "state": "OPEN", "isDraft": false, "author": {"login": "ann"},
+                "baseRefName": "main", "headRefName": "fix", "baseRefOid": "b0",
+                "headRefOid": "h0", "additions": 1, "deletions": 1,
+                "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+                "commits": {"nodes": [{"commit": {"oid": "h0", "statusCheckRollup": rollup}}]},
+            }}}, "errors": [{"message": message, "path": path}]});
+            let mut client = Client::new(transport(vec![answer], Arc::default()));
+            let pull = client.pull_request(&repository(), 12)?;
+            Ok::<_, String>((pull.checks_unread, pull.checks_state, pull.checks.len()))
+        };
+        let refused = "Resource not accessible by personal access token";
+        let all = json!(["statusCheckRollup"]);
+        assert_eq!(read(Value::Null, all.clone(), refused), Ok((true, None, 0)));
+        // GitHub may give the state, and refuse each check.
+        let checks = json!({"state": "FAILURE", "contexts": {
+            "pageInfo": {"hasNextPage": false}, "nodes": [null]}});
+        let one = json!(["statusCheckRollup", "contexts", "nodes", 0]);
+        let state = Some("failure".to_owned());
+        assert_eq!(read(checks, one, refused), Ok((true, state, 0)));
+        // Only of which run one is.
+        let check = json!({"state": "SUCCESS", "contexts": {
+            "pageInfo": {"hasNextPage": false}, "nodes": [
+                {"__typename": "CheckRun", "name": "test", "status": "COMPLETED",
+                 "conclusion": "SUCCESS", "checkSuite": null}]}});
+        let suite = json!(["statusCheckRollup", "contexts", "nodes", 0, "checkSuite"]);
+        let state = Some("success".to_owned());
+        assert_eq!(read(check, suite, refused), Ok((false, state, 1)));
+        // What GitHub failed to answer is not taken for a refusal.
+        let error = read(Value::Null, all, "Something went wrong").unwrap_err();
+        assert_eq!(error, "Something went wrong");
     }
 
     #[test]
@@ -6929,6 +7117,7 @@ mod tests {
             reviewers: Vec::new(),
             checks_state: None,
             checks: Vec::new(),
+            checks_unread: false,
             timeline: Vec::new(),
             updated_at: None,
             merge_state: None,

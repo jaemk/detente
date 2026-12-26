@@ -330,7 +330,7 @@ impl TestRun {
             let usual = known.or_else(|| {
                 let github = github.or_else(|| {
                     let (_, repository) = repo.github().ok()?;
-                    Some(format!("{}/{}", repository.owner, repository.name))
+                    Some(repository.full_name())
                 });
                 let dir = repo.root().file_name();
                 let names: Vec<String> = (github.into_iter())
@@ -1005,7 +1005,7 @@ impl Workspace {
             return self.tell("the pull request's commits are not here yet", cx);
         }
         let (repo, number) = (diff.repo().clone(), pull.number);
-        let name = format!("{}/{}", pull.repository.owner, pull.repository.name);
+        let name = pull.repository.full_name();
         let of = Of::Pull {
             number,
             head: pull.head_oid.clone(),
