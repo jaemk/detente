@@ -3757,6 +3757,7 @@ pub fn open_choices(
         crate::guard::watch(
             window,
             cx,
+            |_, _| {},
             move |cx| crate::guard::Loss {
                 files: this
                     .read_with(cx, |code, cx| code.has_unsaved(cx))

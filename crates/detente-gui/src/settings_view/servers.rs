@@ -23,6 +23,12 @@ pub(super) struct Editing {
     error: Option<String>,
 }
 
+impl Editing {
+    fn edited(&self, cx: &App) -> bool {
+        self.text.read(cx).value().trim() != self.was.trim()
+    }
+}
+
 /// What the settings file configures `language`'s server with.
 fn configured(language: &str, cx: &App) -> Result<String, String> {
     let path = (cx.try_global::<AppSettings>()).and_then(|settings| settings.path.clone());
@@ -109,6 +115,19 @@ impl SettingsView {
             Err(error) => self.servers[at].error = Some(error),
         }
         cx.notify();
+    }
+
+    /// Writes what is typed for the servers, but what is not TOML.
+    pub(super) fn write_servers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let edited = self.servers.iter().filter(|editing| editing.edited(cx));
+        for language in edited.map(|s| s.language).collect::<Vec<_>>() {
+            self.save_server(language, window, cx);
+        }
+    }
+
+    /// Whether something is typed for a server and not written.
+    pub(super) fn edits_servers(&self, cx: &App) -> bool {
+        self.servers.iter().any(|editing| editing.edited(cx))
     }
 
     /// The box of what is typed in `editing`, with its buttons.

@@ -736,12 +736,13 @@ The rows are: the theme; syntax colors and fonts, each on a button that opens it
 with buttons for a pixel more or less; switches for vim mode, relative line numbers, wrapping,
 restoring tabs, raising, following, the notifications, side by side diffs, all files in one scroll,
 reading ahead, pictures, ssh for clones, language servers, and the check for updates; where the GitHub token comes from, and the display server;
-boxes for the texts (`Text`), each written with enter or once another place has the focus
-(`settings_view/fields.rs`); and the GitHub Enterprise hosts and the repositories with a test
+boxes for the texts (`Text`), each written with enter, once another place has the focus, or as the tab,
+its window, or the app closes (`settings_view/fields.rs`, `Workspace::write_settings`); and the GitHub Enterprise hosts and the repositories with a test
 command of their own, which are added, changed, and removed. Each language's server
 (`settings_view/servers.rs`) has a box for its command, typed as in a shell, and Settings..., which
 opens a box of its `[lsp.settings.NAME]` table as TOML (`server_settings`), comments included; it is
-not saved over settings the file was given since. The programs of `lsp.dont_ask` are listed, each
+not saved over settings the file was given since. Closing saves it too, and asks about one that can not be
+written, as about a text that was refused. The programs of `lsp.dont_ask` are listed, each
 with Offer Again, and the searches of `github.searches`, each with Remove. The theme's colors, and with Colors by token kind the syntax ones, have a picker
 and a box of the color's hex for each theme (`settings_view/colors.rs`); an empty box shows the
 theme's own, and a picker's color is written once it is left alone for 200 ms. The file's key

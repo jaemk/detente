@@ -8,7 +8,7 @@ detente > Settings (`secondary-,`) shows the settings in a tab, by section: the 
 
 `secondary-f` finds settings by name, by what they do, or by their key in the file, which hovering a name shows too. A bar marks each setting the file changes. Changed shows only those, and Default puts one back.
 
-A change there is written to the file, which keeps your comments: a text with `enter`, or once you go to another box. One that cannot be written says why under its box. `detente config check` says what is wrong in a file edited by hand.
+A change there is written to the file, which keeps your comments: a text with `enter`, or once you go to another box or close the tab. One that cannot be written says why under its box. `detente config check` says what is wrong in a file edited by hand.
 
 A missing file is the defaults. With a file that does not parse, or has a key it does not know, the settings in effect stay, and a bar over the window says what is wrong.
 
