@@ -163,7 +163,8 @@ actions!(
         PageForward,
         /// Scroll up a page, or the count's (`ctrl-b`).
         PageBack,
-        /// Wait for a window command: `h j k l w W v s c q` after `ctrl-w`. On its own, nothing,
+        /// Wait for a window command: `h j k l w W v s c q` or an arrow after
+        /// `ctrl-w`. On its own, nothing,
         /// so it never closes the tab (`ctrl-w`).
         WindowCommand,
         /// Type a search for the text after the cursor (`/`).
@@ -525,17 +526,23 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-b", crate::PageUp, Some(DIFF_CONTEXT)),
         // Window commands, in place of closing the tab (WORKSP-4).
         KeyBinding::new("ctrl-w", WindowCommand, Some(WINDOW_CONTEXT)),
-        KeyBinding::new("ctrl-w h", crate::PreviousPane, Some(WINDOW_CONTEXT)),
-        KeyBinding::new("ctrl-w k", crate::PreviousPane, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w h", crate::FocusPaneLeft, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w j", crate::FocusPaneBelow, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w k", crate::FocusPaneAbove, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w l", crate::FocusPaneRight, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w left", crate::FocusPaneLeft, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w down", crate::FocusPaneBelow, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w up", crate::FocusPaneAbove, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w right", crate::FocusPaneRight, Some(WINDOW_CONTEXT)),
         KeyBinding::new("ctrl-w shift-w", crate::PreviousPane, Some(WINDOW_CONTEXT)),
-        KeyBinding::new("ctrl-w l", crate::NextPane, Some(WINDOW_CONTEXT)),
-        KeyBinding::new("ctrl-w j", crate::NextPane, Some(WINDOW_CONTEXT)),
         KeyBinding::new("ctrl-w w", crate::NextPane, Some(WINDOW_CONTEXT)),
         KeyBinding::new("ctrl-w ctrl-w", crate::NextPane, Some(WINDOW_CONTEXT)),
         KeyBinding::new("g t", crate::NextTab, Some(WINDOW_CONTEXT)),
         KeyBinding::new("g shift-t", crate::PreviousTab, Some(WINDOW_CONTEXT)),
-        KeyBinding::new("ctrl-w v", crate::SplitRight, Some(WINDOW_CONTEXT)),
-        KeyBinding::new("ctrl-w s", crate::SplitDown, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w v", crate::SplitFileRight, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w s", crate::SplitFileDown, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-^", crate::ShowPrevious, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-6", crate::ShowPrevious, Some(WINDOW_CONTEXT)),
         KeyBinding::new("ctrl-w c", crate::CloseTab, Some(WINDOW_CONTEXT)),
         KeyBinding::new("ctrl-w q", crate::CloseTab, Some(WINDOW_CONTEXT)),
         // As escape in every mode, over the editor's and the window's.
@@ -3824,16 +3831,10 @@ impl CodeView {
                 path: Some(path),
                 down,
             } => self.vim_open(&path, None, Some(down), window, cx),
-            vim::Ex::Split { path: None, down } => {
-                let at = self.editor.read(cx).cursor_position();
-                let open = crate::OpenFromTree {
-                    path: self.location.path.clone(),
-                    beside: true,
-                    down,
-                    at: Some((at.line as usize, at.character as usize)),
-                };
-                window.dispatch_action(Box::new(open), cx);
-            }
+            vim::Ex::Split { path: None, down } => match down {
+                true => window.dispatch_action(Box::new(crate::SplitFileDown), cx),
+                false => window.dispatch_action(Box::new(crate::SplitFileRight), cx),
+            },
             vim::Ex::Substitute {
                 range,
                 pattern,

@@ -129,6 +129,10 @@ impl Shown<'_> {
         self.vcx.update(|_, cx| code.read(cx).status.clone())
     }
 
+    fn notice(&mut self) -> Option<String> {
+        self.vcx.update(|_, cx| self.ws.read(cx).notice.clone())
+    }
+
     /// The files of each pane's tabs, the focused pane's after a `*`.
     fn panes(&mut self) -> Vec<String> {
         self.vcx.update(|_, cx| {
@@ -142,6 +146,13 @@ impl Shown<'_> {
                 }
             });
             panes.collect()
+        })
+    }
+
+    fn tree_has_keys(&mut self) -> bool {
+        self.vcx.update(|window, cx| {
+            let focus = self.ws.update(cx, |ws, cx| ws.tree_focus(cx));
+            focus.is_focused(window)
         })
     }
 }
@@ -261,6 +272,66 @@ fn a_mark_of_another_file_follows_that_file_s_edits(cx: &mut TestAppContext) {
     s.enter("e b.rs");
     s.keys("' shift-a");
     assert_eq!(s.at().0, "README.md");
+}
+
+#[gpui::test]
+fn window_keys_go_to_the_pane_on_that_side(cx: &mut TestAppContext) {
+    let mut s = shown(cx, VIM);
+    // The file is shown in both, as `:vs` has it.
+    s.keys("ctrl-w v");
+    assert_eq!(s.panes(), ["a.rs", "*a.rs"]);
+    s.keys("ctrl-w s");
+    s.keys(":");
+    s.enter("e b.rs");
+    // a.rs | a.rs
+    //      | a.rs b.rs
+    assert_eq!(s.panes(), ["a.rs", "a.rs", "*a.rs b.rs"]);
+    s.keys("ctrl-w k");
+    assert_eq!(s.panes(), ["a.rs", "*a.rs", "a.rs b.rs"]);
+    // Nothing is above, or to the right.
+    s.keys("ctrl-w k ctrl-w l");
+    assert_eq!(s.panes(), ["a.rs", "*a.rs", "a.rs b.rs"]);
+    s.keys("ctrl-w h");
+    assert_eq!(s.panes(), ["*a.rs", "a.rs", "a.rs b.rs"]);
+    // Of the two to the right, to the one used last.
+    s.keys("ctrl-w l");
+    assert_eq!(s.panes(), ["a.rs", "*a.rs", "a.rs b.rs"]);
+    s.keys("ctrl-w down ctrl-w left ctrl-w right");
+    assert_eq!(s.panes(), ["a.rs", "a.rs", "*a.rs b.rs"]);
+    // From the left edge to the file tree, and back.
+    s.keys("ctrl-w h ctrl-w h");
+    assert!(s.tree_has_keys());
+    s.keys("ctrl-w l");
+    assert!(!s.tree_has_keys());
+    assert_eq!(s.panes(), ["*a.rs", "a.rs", "a.rs b.rs"]);
+}
+
+#[gpui::test]
+fn closing_a_pane_goes_back_to_the_one_used_before(cx: &mut TestAppContext) {
+    let mut s = shown(cx, VIM);
+    s.keys("ctrl-w v ctrl-w v");
+    s.keys("ctrl-w h ctrl-w l");
+    assert_eq!(s.panes(), ["a.rs", "a.rs", "*a.rs"]);
+    s.keys("ctrl-w q");
+    assert_eq!(s.panes(), ["a.rs", "*a.rs"]);
+}
+
+#[gpui::test]
+fn the_file_before_and_the_file_named_are_gone_to(cx: &mut TestAppContext) {
+    let mut s = shown(cx, VIM);
+    s.keys("ctrl-^");
+    assert_eq!(
+        s.notice().as_deref(),
+        Some("nothing else was shown in this window yet")
+    );
+    s.keys(":");
+    s.enter("e README.md");
+    s.keys("ctrl-^");
+    assert_eq!(s.at().0, "a.rs");
+    s.keys("ctrl-6");
+    assert_eq!(s.at().0, "README.md");
+    s.keys("w g f");
+    assert_eq!(s.at(), ("src/lib.rs".into(), 1, 0));
 }
 
 #[gpui::test]

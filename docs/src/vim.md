@@ -73,9 +73,11 @@ A motion (`j` too), search, or jump that lands inside a closed fold opens it, un
 
 | Keys | Does |
 |------|------|
-| `ctrl-w` + `h l`, `W w` | the previous or next pane (also `k j`, `ctrl-w ctrl-w`) |
-| `ctrl-w` + `v s`, `c q` | split right, split down, close the tab |
+| `ctrl-w` + `h j k l` or an arrow | the pane on that side; from the leftmost pane `h` goes to the file tree, and `l` back |
+| `ctrl-w` + `W w` | the previous or next pane (also `ctrl-w ctrl-w`) |
+| `ctrl-w` + `v s`, `c q` | show the file in a new pane to the right or below too, close the tab |
 | `gt gT` | the next and previous tab |
+| `ctrl-^`, `ctrl-6` | what was shown before, and with the same key back |
 | `ZZ ZQ` | save and close the tab, close it without saving |
 | `:` | an [ex command](#ex-commands), e.g. `:42` goes to line 42 |
 

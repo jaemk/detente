@@ -1066,7 +1066,8 @@ fn keys_split_and_close_panes(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes(&format!("{secondary}-k {secondary}-right"));
     assert_eq!(layout(vcx).1, 1, "focus wraps around");
 
-    // Closing a pane's last tab closes the pane; its split gives way to the other child.
+    // Closing a pane's last tab closes the pane; its split gives way to the other child, and the
+    // keys go to the pane that had them before.
     vcx.simulate_keystrokes(&format!("{secondary}-w"));
     assert_eq!(
         layout(vcx),
@@ -1075,7 +1076,7 @@ fn keys_split_and_close_panes(cx: &mut TestAppContext) {
                 pane(Some(3), &[2], Some(2)),
                 pane(Some(2), &[3], Some(3)),
             ]),
-            3
+            2
         )
     );
     let close = |view| Command::Close { view };
@@ -4150,10 +4151,10 @@ fn vim_keys_win_over_the_window_and_the_editor(cx: &mut TestAppContext) {
         (&normal[..], "ctrl-f", "vim::PageForward"),
         (&normal[..], "ctrl-b", "vim::PageBack"),
         (&normal[..], "ctrl-w", "vim::WindowCommand"),
-        (&normal[..], "ctrl-w v", "detente::SplitRight"),
-        (&normal[..], "ctrl-w s", "detente::SplitDown"),
-        (&normal[..], "ctrl-w l", "detente::NextPane"),
-        (&normal[..], "ctrl-w h", "detente::PreviousPane"),
+        (&normal[..], "ctrl-w v", "detente::SplitFileRight"),
+        (&normal[..], "ctrl-w s", "detente::SplitFileDown"),
+        (&normal[..], "ctrl-w l", "detente::FocusPaneRight"),
+        (&normal[..], "ctrl-w h", "detente::FocusPaneLeft"),
         (&normal[..], "ctrl-w c", "detente::CloseTab"),
         (&normal[..], "ctrl-[", "vim::Normal"),
         (&visual[..], "ctrl-[", "vim::Normal"),

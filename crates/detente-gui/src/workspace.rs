@@ -34,6 +34,7 @@ use crate::guard::Loss;
 use crate::issue::{IssueTab, ShownIssue};
 use crate::menu_bar::{Marks, MenuBar};
 use crate::notify::{Subject, notify};
+use crate::panes::Beside;
 use crate::questions::Asked;
 use crate::remotes::Sync;
 use crate::reopen::Reopen;
@@ -4129,7 +4130,7 @@ impl Workspace {
     }
 
     /// The pane view `id` is in, and its index there.
-    fn place_of(&self, id: u64) -> Option<(u64, usize)> {
+    pub(crate) fn place_of(&self, id: u64) -> Option<(u64, usize)> {
         let at = |p: &Pane| p.tabs.iter().position(|tab| tab.id == id);
         (self.panes().into_iter()).find_map(|p| Some((p.id, at(p)?)))
     }
@@ -4402,10 +4403,16 @@ impl Workspace {
             let root = std::mem::replace(&mut self.root, empty_pane(0));
             self.root = self.prune(root).unwrap_or_else(|| empty_pane(pane));
         }
+        // With the focused pane gone, the one the user was in before has the keys.
+        let before = || {
+            let place = |id: &u64| self.place_of(*id).map(|(pane, _)| pane);
+            visited.iter().rev().find_map(place)
+        };
         let focused = self
             .panes()
             .iter()
             .find(|p| p.id == self.focused)
+            .or(self.panes().iter().find(|p| Some(p.id) == before()))
             .or(self.panes().first())
             .map(|p| (p.id, p.active));
         if let Some((pane, index)) = focused {
@@ -4512,6 +4519,20 @@ impl Workspace {
         let root = std::mem::replace(&mut self.root, empty_pane(0));
         self.root = self.insert_beside(root, focused, direction, &mut new);
         self.activate(id, 0, window, cx);
+    }
+
+    /// Shows the focused pane's file in a new pane beside it too, however many tabs it has;
+    /// another view is moved there ([`Self::split`]).
+    pub fn split_same(
+        &mut self,
+        direction: Direction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.active_view().and_then(|view| view.code().cloned()) {
+            Some(code) => self.split_file(&code, direction, window, cx),
+            None => self.split(direction, window, cx),
+        }
     }
 
     /// Shows the file of `code` in a new pane beside the focused one too, at the same lines.
@@ -5934,6 +5955,27 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &SplitDown, window, cx| {
                 this.split(Direction::Column, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::SplitFileRight, window, cx| {
+                this.split_same(Direction::Row, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::SplitFileDown, window, cx| {
+                this.split_same(Direction::Column, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::FocusPaneLeft, window, cx| {
+                this.focus_beside(Beside::Left, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::FocusPaneRight, window, cx| {
+                this.focus_beside(Beside::Right, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::FocusPaneAbove, window, cx| {
+                this.focus_beside(Beside::Above, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::FocusPaneBelow, window, cx| {
+                this.focus_beside(Beside::Below, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::ShowPrevious, window, cx| {
+                this.show_previous(window, cx)
             }))
             .on_action(cx.listener(|this, _: &NextPane, window, cx| this.focus_pane(1, window, cx)))
             .on_action(

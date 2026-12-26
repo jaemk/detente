@@ -177,6 +177,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   or its tab is restored, and the status bar says so, also when the file changed on disk since. They are kept
   outside the repository, readable by you only, for files up to 1 MiB. The notice at the start opens them all, or
   discards them. They are kept when you log out too.
+- Actions, without keys but in vim mode, that focus the pane to the left, right, above, or below, show the file in a
+  new pane as well as in its own (Split File Right and Down), and show what was shown before (Show Previous).
 - Vim's `gf`, `ZZ`, `ZQ`, and `ctrl-^`, and `ctrl-w` with `h j k l` or an arrow, which goes to the pane on that side and
   from the leftmost to the file tree.
 - Vim's ex commands `:y`, `:>`, `:<`, `:j`, `:u`, `:red`, `:bn`, `:bp`, `:bd`, and `:s` alone, `:d` and `:y` with a
@@ -385,7 +387,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Right-click menus show all the keys of an action that has two after each other.
 - The question before unsaved edits are lost names the files.
 - A failure stays in the notice only until other git work begins.
+- Closing a pane gives the keys to the one that had them before, not to the one beside it.
 - Vim's registers, macros, last change, last search, and uppercase marks are the same in every file and window.
+- Vim's `:sp` and `:vs` without a file, and `ctrl-w` with `s` or `v`, show the file in both panes. They moved its tab.
 
 ### Fixed
 

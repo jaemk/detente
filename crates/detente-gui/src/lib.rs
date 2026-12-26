@@ -53,6 +53,7 @@ pub mod news;
 mod notify;
 pub mod outbox;
 pub mod palette;
+pub mod panes;
 pub mod peek;
 pub mod picker;
 pub mod picture;
@@ -279,6 +280,8 @@ actions!(
         /// List what this window showed, last first, to go to one; again, choose the next
         /// (WORKSP-2).
         GoToRecent,
+        /// Show what was shown before what is shown now, and with the same key again go back.
+        ShowPrevious,
         /// Show the focused pane's next tab, wrapping.
         NextTab,
         /// Show the focused pane's previous tab, wrapping.
@@ -306,10 +309,23 @@ actions!(
         SplitRight,
         /// Move the focused pane's shown tab into a new pane below, or show its only file in both.
         SplitDown,
+        /// Show the focused pane's file in a new pane to the right as well. Without a file, as
+        /// `SplitRight`.
+        SplitFileRight,
+        /// Show the focused pane's file in a new pane below as well. Without a file, as `SplitDown`.
+        SplitFileDown,
         /// Focus the next pane.
         NextPane,
         /// Focus the previous pane.
         PreviousPane,
+        /// Focus the pane to the left, or from the leftmost the file tree.
+        FocusPaneLeft,
+        /// Focus the pane to the right, or from the file tree the pane focused last.
+        FocusPaneRight,
+        /// Focus the pane above.
+        FocusPaneAbove,
+        /// Focus the pane below.
+        FocusPaneBelow,
         /// Move the focused pane's shown tab to the next pane.
         MoveTabToNextPane,
         /// Move the focused pane's shown tab to the previous pane.

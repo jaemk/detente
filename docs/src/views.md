@@ -243,9 +243,11 @@ A window is split into panes, and each pane holds tabs.
 | New window | `secondary-shift-n` |
 | Hide or show the file tree, the side panel | `secondary-b`, `secondary-alt-b` |
 
-Splitting moves the shown tab to the new pane. A file that is the pane's only tab shows in both, to read two places of it.
+Splitting moves the shown tab to the new pane. A file that is the pane's only tab shows in both, to read two places of it. Closing a pane goes to the one used before it.
 
-Drag a tab onto another to put it before that one, onto a pane to put it last, or onto the right or bottom quarter of a pane to split it. The right-click menu of a tab closes others, and copies its path, or the link, number, or branch of a pull request.
+The [command palette](#command-palette) also has Split File Right and Split File Down, which show the file in both, Focus Pane Left, Right, Above, and Below, and Show Previous, for what was shown before. [Vim mode](vim.md#tabs-panes-and-commands) has keys for them, and the [settings](settings.md) can give them others.
+
+Drag a tab onto another to put it before that one, onto a pane to put it last, or onto the right or bottom quarter of a pane to split it. `escape` dismisses what the bar at the window's foot says. The right-click menu of a tab closes others, and copies its path, or the link, number, or branch of a pull request.
 
 A repository opened again shows the panes and tabs its window had, when it was opened as a folder (not on a file, and not by an agent). Files open on the line you were at. Unsaved edits and conflict views are not kept. With `restore_tabs = false` in the [settings](settings.md) it opens on the changes instead.
 

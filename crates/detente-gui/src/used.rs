@@ -160,6 +160,24 @@ impl Workspace {
         );
     }
 
+    /// Shows what was shown last before what is shown now, of what can be shown again.
+    pub fn show_previous(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_used(cx);
+        let now = self.shown_tab().map(|tab| What::of(tab, cx));
+        let open = |what: &What| match what {
+            What::Tab(id) => self.tabs().any(|tab| tab.id == *id),
+            What::Again(_) => true,
+        };
+        let is_now = |what: &What| now.as_ref().is_some_and(|now| now.same(what));
+        let before = (self.used.iter().rev())
+            .map(|used| &used.what)
+            .find(|what| open(what) && !is_now(what));
+        match before.cloned() {
+            Some(before) => self.show_used(&before, window, cx),
+            None => self.tell("nothing else was shown in this window yet", cx),
+        }
+    }
+
     /// Shows `what`: the tab that has it, else in one made for it.
     pub(crate) fn show_used(&mut self, what: &What, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.panes().into_iter().find_map(|pane| {

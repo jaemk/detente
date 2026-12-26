@@ -569,18 +569,24 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 
 | Keys | Action | Does |
 |------|--------|------|
-| `ctrl-w` | `vim::WindowCommand` | Wait for a window command: `h j k l w W v s c q` after `ctrl-w`. |
-| `ctrl-w h` | `PreviousPane` | Focus the previous pane. |
-| `ctrl-w k` | `PreviousPane` | Focus the previous pane. |
+| `ctrl-w` | `vim::WindowCommand` | Wait for a window command: `h j k l w W v s c q` or an arrow after `ctrl-w`. |
+| `ctrl-w h` | `FocusPaneLeft` | Focus the pane to the left, or from the leftmost the file tree. |
+| `ctrl-w j` | `FocusPaneBelow` | Focus the pane below. |
+| `ctrl-w k` | `FocusPaneAbove` | Focus the pane above. |
+| `ctrl-w l` | `FocusPaneRight` | Focus the pane to the right, or from the file tree the pane focused last. |
+| `ctrl-w left` | `FocusPaneLeft` | Focus the pane to the left, or from the leftmost the file tree. |
+| `ctrl-w down` | `FocusPaneBelow` | Focus the pane below. |
+| `ctrl-w up` | `FocusPaneAbove` | Focus the pane above. |
+| `ctrl-w right` | `FocusPaneRight` | Focus the pane to the right, or from the file tree the pane focused last. |
 | `ctrl-w shift-w` | `PreviousPane` | Focus the previous pane. |
-| `ctrl-w l` | `NextPane` | Focus the next pane. |
-| `ctrl-w j` | `NextPane` | Focus the next pane. |
 | `ctrl-w w` | `NextPane` | Focus the next pane. |
 | `ctrl-w ctrl-w` | `NextPane` | Focus the next pane. |
 | `g t` | `NextTab` | Show the focused pane's next tab, wrapping. |
 | `g shift-t` | `PreviousTab` | Show the focused pane's previous tab, wrapping. |
-| `ctrl-w v` | `SplitRight` | Move the focused pane's shown tab into a new pane to the right, or show its only file in both. |
-| `ctrl-w s` | `SplitDown` | Move the focused pane's shown tab into a new pane below, or show its only file in both. |
+| `ctrl-w v` | `SplitFileRight` | Show the focused pane's file in a new pane to the right as well. |
+| `ctrl-w s` | `SplitFileDown` | Show the focused pane's file in a new pane below as well. |
+| `ctrl-^` | `ShowPrevious` | Show what was shown before what is shown now, and with the same key again go back. |
+| `ctrl-6` | `ShowPrevious` | Show what was shown before what is shown now, and with the same key again go back. |
 | `ctrl-w c` | `CloseTab` | Close the focused pane's shown tab. |
 | `ctrl-w q` | `CloseTab` | Close the focused pane's shown tab. |
 | `ctrl-o` | `GoBack` | Go back to the previous location. |

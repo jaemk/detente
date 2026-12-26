@@ -76,10 +76,11 @@ opens in the focused pane (`crates/detente-gui/tests/workspace.rs`).
 Tabs close by their `x`, a key, or the command `close`; a view with unsaved edits is not closed.
 Closing the shown tab shows the pane's tab used last, else its neighbor. Closing a pane's last
 tab closes the pane, unless it is the only one, and a split left with one child gives way to
-it. Splitting moves the focused pane's shown tab into a new pane beside it,
+it; the pane focused last before it is focused. Splitting moves the focused pane's shown tab into a new pane beside it,
 or into the parent split when that runs the same way. The file of a pane's only tab shows in both, the
 new view at the cursor, or at the first line in view when the cursor is not; one with unsaved edits is to
-be saved first, and another view alone does not split, and says so (`Workspace::split`). Neither is a file
+be saved first, and another view alone does not split, and says so (`Workspace::split`). `SplitFileRight` and
+`SplitFileDown` show the file in both whatever tabs the pane has (`Workspace::split_same`). Neither is a file
 with unsaved edits opened in a second tab: what goes to it shows the tab that has them, and `open` with a
 `pane` is refused (`Workspace::tab_of`, `CodeView::kept_beside`).
 
@@ -100,6 +101,12 @@ in the `Workspace` key context:
 | SplitDown | secondary-alt-\ |
 | NextPane / PreviousPane | secondary-k secondary-right / secondary-k secondary-left |
 | MoveTabToNextPane / MoveTabToPreviousPane | secondary-k shift-right / secondary-k shift-left |
+
+Without keys but in vim mode: `FocusPaneLeft`, `FocusPaneRight`, `FocusPaneAbove`, and `FocusPaneBelow` go by where
+the panes are (`crates/detente-gui/src/panes.rs`): of those that touch on that side, to the one focused last, and
+nowhere from the edge. From the leftmost pane left goes to the file tree when that shows, and right from the tree
+goes back. `ShowPrevious` shows what was shown before what is shown (`used::Used`), and then that again. Tests in
+`crates/detente-gui/tests/vim.rs`.
 
 A tab's label is as wide as its text, up to 72 characters. When the tabs do not fit their pane, those with
 more than 30 are cut down to 250 px, and then the strip scrolls.
@@ -954,9 +961,10 @@ first line on the others.
 Vim's keys come before the window's and the editor's: `ctrl-f` and `ctrl-b` scroll a page (the
 lines in view less two, or the count's pages, leaving the cursor on the first line in view, or on the
 last on the way up, and at the file's end on its last line; in a diff view, a page of rows), and `ctrl-w`
-waits for a window command (`h k W` the previous pane, `l j w ctrl-w` the next, `v` and `s`
-split right and down, `c` and `q` close the tab) and alone does nothing, in normal mode and a
-diff view's vim keys. `ctrl-[` does what escape does, in every mode of a code view and in its boxes
+waits for a window command (`h j k l` and the arrows the pane on that side, WORKSP-2, `W` and `w ctrl-w` the previous
+and next pane, `v` and `s` SplitFileRight and SplitFileDown, `c` and `q` close the tab) and alone does nothing. These,
+`ctrl-^` (ShowPrevious), `ctrl-o` and `ctrl-i`, and `gt gT` work in normal mode and wherever no text is typed
+(`Vim && !Input`). `ZZ` and `ZQ` are `:x` and `:q!`. `ctrl-[` does what escape does, in every mode of a code view and in its boxes
 (`VimSearch`). In insert mode `ctrl-w` deletes the word before the cursor, `ctrl-u` the line before
 it, and `ctrl-h` a character, `ctrl-t` and `ctrl-d` indent the line a level more and less
 (`vim::shift_line`), and `ctrl-r` and a register types its text, in replace mode over the
