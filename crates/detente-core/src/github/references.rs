@@ -124,6 +124,51 @@ pub fn link_references(markdown: &str, page: &str) -> String {
     out
 }
 
+/// `markdown` of a file with each `<picture>` that has a version for dark themes as the `img` tag in
+/// it, which names both ([`versions`](crate::pictures::versions)). Spaces fill the rest of the
+/// element, so that what comes after is where it was. Code is left as it is.
+pub fn with_dark_pictures(markdown: &str) -> String {
+    let mut out = String::with_capacity(markdown.len());
+    let mut fence: Option<(char, usize)> = None;
+    // Up to where `markdown` is in `out`, and where to look on.
+    let (mut copied, mut at) = (0, 0);
+    let mut starts_line = true;
+    while let Some(c) = markdown[at..].chars().next() {
+        let rest = &markdown[at..];
+        if std::mem::take(&mut starts_line) {
+            let line = rest.split_inclusive('\n').next().unwrap_or(rest);
+            let run = fence_run(line.trim_start_matches([' ', '>']));
+            let closes = |(mark, length)| run.is_some_and(|(m, n)| m == mark && n >= length);
+            if fence.is_some() || run.is_some() {
+                fence = match fence {
+                    Some(open) => Some(open).filter(|open| !closes(*open)),
+                    None => run,
+                };
+                at += line.len();
+                starts_line = true;
+                continue;
+            }
+        }
+        at += match c {
+            '`' => code_span(rest),
+            '<' => match picture_at(rest, |target| !target.is_empty()) {
+                Some((length, drawn, _)) if drawn.len() <= length => {
+                    out.push_str(&markdown[copied..at]);
+                    out.push_str(&drawn);
+                    out.extend(std::iter::repeat_n(' ', length - drawn.len()));
+                    copied = at + length;
+                    length
+                }
+                _ => 1,
+            },
+            c => c.len_utf8(),
+        };
+        starts_line = markdown[..at].ends_with('\n');
+    }
+    out.push_str(&markdown[copied..]);
+    out
+}
+
 /// Where plain `text`, as a commit's message, names a page, and the page: web addresses, and with
 /// the URL of a `repository` on GitHub also `#N` and whole commit hashes of it, `OWNER/NAME#N`, and
 /// `OWNER/NAME@HASH`.
@@ -388,6 +433,11 @@ fn link(rest: &str) -> usize {
 /// The length and URL of the image `rest` starts with, `![TEXT](URL)` or an `img` tag, when it is
 /// on the web.
 fn image(rest: &str) -> Option<(usize, &str)> {
+    image_at(rest).filter(|(_, target)| is_web(target))
+}
+
+/// [`image`], wherever it is.
+fn image_at(rest: &str) -> Option<(usize, &str)> {
     let (length, target) = if let Some(image) = rest.strip_prefix('!') {
         let length = image.starts_with('[').then(|| link(image))?;
         let (_, target) = image[..length].strip_suffix(')')?.rsplit_once("](")?;
@@ -402,7 +452,7 @@ fn image(rest: &str) -> Option<(usize, &str)> {
         let quote = source.chars().next().filter(|c| matches!(c, '"' | '\''))?;
         (end + 1, source[1..].split_once(quote)?.0)
     };
-    is_web(target).then_some((length, target))
+    Some((length, target))
 }
 
 /// Whether `target` is an address on the web that can be the target of a link as it is.
@@ -413,8 +463,14 @@ fn is_web(target: &str) -> bool {
 }
 
 /// The length of the `picture` element `rest` starts with, when it has a version for dark themes;
-/// its `img` tag, which names both ([`themed`]); and the URL of the one for light themes.
+/// its `img` tag, which names both ([`themed`]); and the URL of the one for light themes. They are on
+/// the web.
 fn picture(rest: &str) -> Option<(usize, String, &str)> {
+    picture_at(rest, is_web)
+}
+
+/// [`picture`], of versions that `takes` takes.
+fn picture_at(rest: &str, takes: fn(&str) -> bool) -> Option<(usize, String, &str)> {
     let name = rest.get(..9)?;
     if !name[..8].eq_ignore_ascii_case("<picture") || !name.ends_with(['>', ' ']) {
         return None;
@@ -427,11 +483,11 @@ fn picture(rest: &str) -> Option<(usize, String, &str)> {
         let source = sources.find(|s| s.replace(' ', "").contains(&media))?;
         let set = source.split_once("srcset=")?.1.get(1..)?;
         let first = set.split(['"', '\'', ',', ' ', '\n']).next()?;
-        is_web(first).then_some(first)
+        takes(first).then_some(first)
     };
     let dark = version("dark")?;
     let start = inside.find("<img")?;
-    let (length, shown) = image(&inside[start..])?;
+    let (length, shown) = image_at(&inside[start..]).filter(|(_, shown)| takes(shown))?;
     let light = version("light").unwrap_or(shown);
     let (before, after) = inside[start..start + length].split_once("src=")?;
     let (quote, after) = (&after[..1], &after[1 + shown.len()..]);
@@ -807,6 +863,38 @@ mod tests {
             assert_eq!(linked(text), text);
         }
         assert_eq!(with_emoji("a: b: c"), "a: b: c");
+    }
+
+    #[test]
+    fn the_pictures_of_a_file_name_their_versions_for_dark_themes_in_place() {
+        let picture = "<picture>\n  <source media=\"(prefers-color-scheme: dark)\" srcset=\"img/d.svg\">\n  \
+                       <img src=\"img/l.svg\" width=\"62\">\n</picture>";
+        let img = format!(
+            "<img src=\"{}\" width=\"62\">",
+            themed("img/l.svg", "img/d.svg")
+        );
+        for (before, after) in [
+            ("# App\n\n<p align=\"center\">\n", "\n</p>\n\ntext\n"),
+            ("a `b` ", " c"),
+            ("```html\n<picture>\n```\n", ""),
+        ] {
+            let drawn = with_dark_pictures(&format!("{before}{picture}{after}"));
+            let start = format!("{before}{img} ");
+            assert!(drawn.starts_with(&start), "{drawn}");
+            assert!(drawn.ends_with(after), "{drawn}");
+            assert_eq!(drawn.len(), before.len() + picture.len() + after.len());
+            let filled = &drawn[start.len()..drawn.len() - after.len()];
+            assert_eq!(filled.trim(), "");
+        }
+        for left in [
+            format!("```html\n{picture}\n```\n"),
+            format!("~~~\n```\n{picture}\n~~~\n"),
+            format!("a `{}` b", picture.replace('\n', " ")),
+            "<picture><img src=\"a.png\"></picture>".into(),
+            "a < b\n\n<picture>".into(),
+        ] {
+            assert_eq!(with_dark_pictures(&left), left);
+        }
     }
 
     #[test]

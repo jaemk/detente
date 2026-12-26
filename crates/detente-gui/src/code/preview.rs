@@ -2,26 +2,44 @@
 //! open in the view, and its images are read from the work tree.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use detente_core::markdown;
+use detente_core::github::with_dark_pictures;
 use detente_core::navigate::Location;
+use detente_core::{markdown, pictures};
 use gpui::base::input::RopeExt as _;
 use gpui::component::ActiveTheme as _;
 use gpui::component::text::{TextView, TextViewState};
-use gpui::{AppContext as _, Context, Entity, ImageSource, Window, div, prelude::*, px};
+use gpui::{
+    AppContext as _, Context, Entity, ImageSource, ImgResourceLoader, Resource, Window, div,
+    prelude::*, px,
+};
 
 use super::CodeView;
 
 /// How wide its text is at most.
 const WIDTH: f32 = 860.;
 
-/// Where the image `uri` of the Markdown file at `from` is: in the work tree at `root` for one
-/// relative to the file, which shows nothing when it leads out of there.
+/// Where the image `uri` of the Markdown file at `from` is, in its version for the theme: in the
+/// work tree at `root` for one relative to the file, which shows nothing when it leads out of
+/// there; on the web as in a comment, where only those on GitHub are read.
 fn image(root: &Path, from: &Path, uri: &gpui::SharedUri) -> ImageSource {
-    let link: &str = uri.as_ref();
-    match markdown::target(from, link) {
-        Some((path, _)) => root.join(path).into(),
-        None => uri.clone().into(),
+    let (light, dark) = pictures::versions(uri);
+    let find = |link: &str| match markdown::target(from, link) {
+        Some((path, _)) => Ok(Resource::from(root.join(path))),
+        None => Err(crate::web_pictures::source(&link.to_owned().into())),
+    };
+    match (find(light), find(dark)) {
+        (Ok(light), Ok(dark)) => ImageSource::Custom(Arc::new(move |window, cx| {
+            let shown = match cx.theme().mode.is_dark() {
+                true => &dark,
+                false => &light,
+            };
+            window.use_asset::<ImgResourceLoader>(shown, cx)
+        })),
+        (Ok(file), Err(_)) => ImageSource::Resource(file),
+        // What is on the web tells its versions apart itself.
+        (Err(_), _) => crate::web_pictures::source(uri),
     }
 }
 
@@ -69,7 +87,7 @@ impl CodeView {
     }
 
     fn start_preview(&mut self, cx: &mut Context<Self>) {
-        let source = self.editor.read(cx).text().to_string();
+        let source = with_dark_pictures(&self.editor.read(cx).text().to_string());
         let text = cx.new(|cx| TextViewState::markdown(&source, cx));
         cx.observe(&text, |view, _, cx| view.reveal_waiting(cx))
             .detach();
@@ -90,13 +108,13 @@ impl CodeView {
             return;
         };
         let Some(at) = preview.reveal else { return };
-        let source = self.editor.read(cx).text().to_string();
-        let drawn = preview.text.read(cx).rendered_text();
-        if drawn.source() != source {
+        let source = with_dark_pictures(&self.editor.read(cx).text().to_string());
+        let shown = preview.text.read(cx).rendered_text();
+        if shown.source() != source {
             return;
         }
         preview.reveal = None;
-        if let Some(range) = drawn.range_for_source(at..source.len()) {
+        if let Some(range) = shown.range_for_source(at..source.len()) {
             // Refused only for a range outside the text, which this one came from.
             let _ = (preview.text).update(cx, |text, cx| {
                 text.reveal_range(range.start..range.start, cx)
@@ -107,7 +125,7 @@ impl CodeView {
     /// Has the preview, when there is one, drawn from the text as it is now.
     pub(super) fn refresh_preview(&mut self, cx: &mut Context<Self>) {
         if let Some(preview) = &self.preview {
-            let text = self.editor.read(cx).text().to_string();
+            let text = with_dark_pictures(&self.editor.read(cx).text().to_string());
             (preview.text).update(cx, |state, cx| state.set_text(&text, cx));
         }
     }

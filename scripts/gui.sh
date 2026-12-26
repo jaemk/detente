@@ -29,6 +29,7 @@
 #   GUI_PROFILE  the cargo profile to build and run: debug (default) or release, for timing
 #   DETENTE_CONFIG  settings file (default config.toml in the state directory, which starts
 #                with language servers off), not the user's own
+#   GUI_BIN      the binary to run, in every command; without it, `start` builds one
 #   GUI_CWD      the directory `cli` runs in (default the repository root): a pull request is
 #                fetched into the work tree `review` runs in, so name that repository's clone
 #
@@ -53,7 +54,7 @@ fi
 lvp=/usr/share/vulkan/icd.d/lvp_icd.json
 export VK_ICD_FILENAMES=$lvp VK_DRIVER_FILES=$lvp
 profile=${GUI_PROFILE:-debug}
-bin="$root/target/$profile/detente"
+bin=${GUI_BIN:-$root/target/$profile/detente}
 
 alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
 
@@ -65,7 +66,9 @@ start() {
     }
   done
   [ -f "$lvp" ] || { echo "missing $lvp: install mesa-vulkan-drivers" >&2; exit 1; }
-  if [ "$profile" = release ]; then cargo build -q -j 4 --release -p detente; else cargo build -q -p detente; fi
+  if [ -n "${GUI_BIN:-}" ]; then
+    :
+  elif [ "$profile" = release ]; then cargo build -q -j 4 --release -p detente; else cargo build -q -p detente; fi
   if ! xdpyinfo >/dev/null 2>&1; then
     Xvfb "$DISPLAY" -screen 0 "${GUI_SCREEN:-1600x1000x24}" -nolisten tcp >"$state/xvfb.log" 2>&1 &
     echo $! >"$state/xvfb.pid"
