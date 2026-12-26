@@ -1131,6 +1131,7 @@ impl DiffView {
         let description = (editing || !pull.body.trim().is_empty()).then(|| {
             let said = (!editing).then(|| crate::QuoteInNewIssue {
                 root: self.repo.root().to_path_buf(),
+                repository: Some(pull.repository.clone()),
                 author: pull.author.clone(),
                 url: pull.url.clone(),
                 body: pull.body.clone(),

@@ -383,7 +383,9 @@ after `> ` to the box. The right-click menu of a comment that was sent, in a thr
 an issue, and of a description, has Copy Link (its `url`) and New Issue from This Comment
 (`QuoteInNewIssue`, `Workspace::quote_in_new_issue`), which shows the form for a new issue of the
 repository (REVIEW-1) with the comment quoted at the end of its description over `Originally posted by
-@LOGIN in URL`, and gives its title the keys (`comments::with_menu`). CopyCommentLink and
+@LOGIN in URL`, and gives its title the keys (`comments::with_menu`). In a fork's clone that has a
+remote of its parent too, issues are the parent's: for a comment of the fork the window says so instead.
+CopyCommentLink and
 NewIssueFromComment do the same, from the palette, for the first comment of the thread at the diff's
 cursor, else the one a link led to, and in an issue for that one, else its description. Clicking a force-push limits the diff to the heads before and after it
 (REVIEW-7). A review that approves or requests changes has Dismiss while the pull request is open
@@ -425,7 +427,8 @@ one more for each file, as a picture or a rename may change none: `Progress::sha
 icon toggles for Unviewed and the directory tree. A box over the list filters it, ignoring case, by words that must all match: `*.ext` by
 extension, `@name` by a code owner, `!word` excluding, anything else a substring of the path (`!@`
 is the files without an owner). The owners, also in a file's tooltip, are those of `CODEOWNERS` at the
-diff's base (`detente_core::owners`), the file GitHub asks for reviews by. For
+commit the diff's base names now, or at the pull request's base also while the diff is limited to some
+of its commits (`detente_core::owners`, `DiffView::find_owners`), the file GitHub asks for reviews by. For
 a pull request Unviewed leaves out viewed files. t (`FilterFiles`) gives it the keys: up and down
 step through the files listed, enter gives them back to the diff, on the first file listed when the
 shown one is not, and escape does with the filter taken off. With no file listed it says why. F8 and shift-F8, and F7 and shift-F7 past a

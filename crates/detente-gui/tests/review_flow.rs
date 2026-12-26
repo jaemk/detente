@@ -413,6 +413,8 @@ fn a_review_started_elsewhere_is_found_and_not_submitted_unseen(cx: &mut TestApp
             d.pull = Some(pull.clone());
         })
     });
+    // It is read again now that the box is closed.
+    vcx.run_until_parked();
 
     // A review is submitted with it only once its comments were asked for.
     let approve = |vcx: &mut VisualTestContext| {
@@ -907,6 +909,38 @@ fn a_diff_limited_to_commits_stays_so_until_the_user_asks_for_more(cx: &mut Test
     });
     assert_eq!(meanwhile, limited);
     assert_eq!(after(vcx, all), whole);
+}
+
+#[gpui::test]
+fn code_owners_are_those_at_the_pull_requests_base(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    github(cx, |_, _| None);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (mut pull, base) = repository(d);
+    let owned_by = |owner: &str| {
+        std::fs::write(d.join("CODEOWNERS"), format!("* {owner}\n")).unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", owner]);
+        git(d, &["rev-parse", "HEAD"])
+    };
+    // The base branch went on since, and the pull request changes them.
+    let first = owned_by("@fix");
+    std::fs::write(d.join("b.rs"), "b3\n").unwrap();
+    git(d, &["commit", "-qam", "again"]);
+    pull.head_oid = git(d, &["rev-parse", "HEAD"]);
+    git(d, &["checkout", "-q", "main"]);
+    pull.base_oid = owned_by("@main");
+    let part = (first, pull.head_oid.clone());
+    let (diff, vcx) = open(cx, d, pull, base);
+    let owners = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| diff.read(cx).owners_of(Path::new("b.rs")).to_vec())
+    };
+    assert_eq!(owners(vcx), ["@main"]);
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.limit(Some(part), window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert_eq!(owners(vcx), ["@main"]);
 }
 
 #[gpui::test]

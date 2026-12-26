@@ -140,8 +140,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Findings an agent adds to a window that is not in front are notified about, as its questions are.
 - `detente config keys` and the key bindings page list the actions without a default key, and
   `detente auth logout` is in the help.
-- `@name` in the box over a diff's files lists those of a code owner, as `CODEOWNERS` at the diff's base
-  says, and `!@` those without one. A file's tooltip names its owners.
+- `@name` in the box over a diff's files lists those of a code owner, as `CODEOWNERS` at the base of the
+  diff or the pull request says, and `!@` those without one. A file's tooltip names its owners.
 - `f4` and `shift-f4` (Go > Next Result, Previous Result; `] q` and `[ q` in vim mode) go through the
   references, definitions, callers, or lines last listed without the list, saying which of how many it is.
 

@@ -563,6 +563,7 @@ impl DiffView {
             .is_some_and(|(e, _)| *e == comment.id);
         (!editing && !comment.url.is_empty()).then(|| QuoteInNewIssue {
             root: self.repo.root().to_path_buf(),
+            repository: self.pull.as_ref().map(|pull| pull.repository.clone()),
             author: comment.author.clone(),
             url: comment.url.clone(),
             body: comment.body.clone(),
@@ -572,7 +573,8 @@ impl DiffView {
     /// [`Self::review_comment_menu`] of the review or comment `item` of the timeline.
     pub(super) fn timeline_menu(&self, item: &TimelineItem) -> Option<QuoteInNewIssue> {
         let ((id, _), editing) = (item.said()?, self.pr.editing.as_ref());
-        let quoted = comments::quoted(self.repo.root(), item)?;
+        let repository = self.pull.as_ref().map(|pull| &pull.repository);
+        let quoted = comments::quoted(self.repo.root(), repository, item)?;
         (!editing.is_some_and(|(e, _)| e == id)).then_some(quoted)
     }
 

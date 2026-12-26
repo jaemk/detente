@@ -112,8 +112,35 @@ impl Workspace {
     }
 
     /// Shows the form for an issue of the repository a comment is of, as it was left, with the
-    /// comment quoted at the end of its description over who wrote it where.
+    /// comment quoted at the end of its description over who wrote it where. Says so when issues
+    /// written for its work tree are of another repository: the one a fork was made from.
     pub fn quote_in_new_issue(
+        &mut self,
+        comment: &QuoteInNewIssue,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (comment, repo) = (comment.clone(), Repo::at(&comment.root));
+        let written_for = cx.background_spawn(async move { repo.github().ok() });
+        cx.spawn_in(window, async move |this, cx| {
+            let written_for = written_for.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let quoted = match (&comment.repository, written_for) {
+                    (Some(of), Some((_, here))) if !of.same(&here) => Err(format!(
+                        "the comment is of {of}, and an issue written here is for {here}"
+                    )),
+                    _ => this.start_quoting(&comment, window, cx),
+                };
+                if let Err(error) = quoted {
+                    this.tell(error, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// [`Self::quote_in_new_issue`], once it is known to be for the comment's repository.
+    fn start_quoting(
         &mut self,
         comment: &QuoteInNewIssue,
         window: &mut Window,
@@ -121,6 +148,7 @@ impl Workspace {
     ) -> Result<(), String> {
         let QuoteInNewIssue {
             root,
+            repository: _,
             author,
             url,
             body,
