@@ -10,7 +10,7 @@ In keys, `secondary` is cmd on macOS and ctrl elsewhere. The [command palette](#
 |---------|----|
 | A repository | `detente PATH`, File > Open Folder... (`secondary-k secondary-o`), or File > Open Recent |
 | A file | `secondary-p` and a part of its name, a click in the [file tree](#file-tree), File > Open File... (`secondary-o`), or `detente open PATH:LINE` |
-| The uncommitted changes | Review > Show Changes, or `detente diff` |
+| The uncommitted changes | `ctrl-shift-g` (Review > Show Changes), or `detente diff` |
 | What a branch changed | Review > Compare With..., or `detente diff main...` |
 | What changed [since you last looked](#review-snapshots) | Review > Changes Since Reviewed, or `detente diff reviewed` |
 | What one commit changed | the [commit graph](git.md#commit-graph) (`secondary-alt-g`), or Go > History... |
@@ -160,11 +160,11 @@ Files of the work tree can be edited. Other revisions are read-only.
 | `secondary-k e` | open it in [your own editor](settings.md#your-editor) |
 | `secondary-k t` | open a terminal at the repository |
 
-Rename, code actions, and formatting come from the [language server](#language-servers). Rename changes the shown file, to undo at once, and writes the others. It is refused while one of them has unsaved edits in another tab or window. Code actions that run a command in the server are not listed. Formatting is one edit, and is not saved.
+Rename, code actions, and formatting come from the [language server](#language-servers). Rename changes the shown file and writes the others. Undoing it in the shown file takes it back in all of them. It is refused while one of them has unsaved edits in another tab or window. Code actions that run a command in the server are not listed. Formatting is one edit, and is not saved.
 
 Tab and `enter` indent as the file does, with tabs or by its number of spaces.
 
-A file without unsaved edits follows changes made on disk, and undo brings the text before them back. One with unsaved edits keeps them, also while you go to other files, and is saved over a change made on disk only when you save twice. A file deleted while open keeps its text, and saving writes it again. Closing a tab or window with unsaved edits offers Save, Discard, and Cancel.
+A file without unsaved edits follows changes made on disk, and undo brings the text before them back. One with unsaved edits keeps them, also while you go to other files, is not opened in a second tab, and is saved over a change made on disk only when you save twice. A file deleted while open keeps its text, and saving writes it again. Closing a tab or window with unsaved edits offers Save, Discard, and Cancel.
 
 [Vim mode](vim.md) (`vim = true` in the settings) makes files and diffs take vim's keys.
 

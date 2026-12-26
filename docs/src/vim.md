@@ -224,7 +224,7 @@ The result editor is modal like a code view: escape goes to normal mode and keep
 
 ## Pickers
 
-In every picker (the command palette, find everywhere, the outline), `ctrl-n` and `ctrl-p` choose the next and previous entry, with or without vim mode.
+In every picker (the command palette, find everywhere, the outline), `ctrl-n` and `ctrl-p` choose the next and previous entry, with or without vim mode. In a list over a file that has no box to type in (results, definitions, a peek), `j` and `k` do too.
 
 ## Rebinding
 
