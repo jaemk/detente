@@ -359,6 +359,8 @@ fn apply_fonts(cx: &mut App) {
     theme.mono_font_family = code;
     theme.font_size = gpui::px(zoomed(font.size, zoom));
     theme.mono_font_size = gpui::px(zoomed(font.code_size, zoom));
+    // Text views draw code with the kit's copy of these.
+    Theme::sync_base(cx);
 }
 
 /// Writes `choice` to the settings file and puts it in effect. Choosing a size ends the zoom,

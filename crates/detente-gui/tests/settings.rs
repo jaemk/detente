@@ -315,6 +315,9 @@ fn fonts_are_the_settings_or_the_code_font(cx: &mut TestAppContext) {
         fonts(cx),
         ("Sans Test".into(), px(15.), "Mono Test".into(), px(16.))
     );
+    // Code in Markdown is drawn with the kit's own copy.
+    let code = cx.update(|cx| (gpui::base::Theme::global(cx).tokens.typography.mono).to_string());
+    assert_eq!(code, "Mono Test");
     let error = cx.update(|cx| cx.global::<settings::AppSettings>().error());
     assert!(
         error.is_some_and(|e| e.contains("font.code_family: `Mono Test` is not installed")),
