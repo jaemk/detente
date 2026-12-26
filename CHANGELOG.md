@@ -89,6 +89,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The header of a pull request says how many commits it has. A click there, or Pull Request > Commits...,
   lists them to show only what one changes, now with its whole message over the diff.
 - The buttons that merge a pull request say how many commits they take, and into which branch.
+- A pull request can be closed or reopened with the comment written, by a button beside Comment.
 - Waiting for you, over a pull request's threads, lists the unresolved ones you are part of (or all of your
   own pull request) where someone else wrote last. `f6` and `shift-f6` then go through only those.
 - The right-click menu of a comment, on a pull request or an issue, copies its link or opens a new issue

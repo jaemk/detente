@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use detente_core::command::{Command, Request, Target};
 use detente_core::github::{
-    Client, Event, NewThread, PullFile, PullRequest, Repository, ReviewComment, ReviewEvent,
-    ReviewThread, Side, Viewed,
+    Client, Event, NewThread, PullFile, PullRequest, PullState, Repository, ReviewComment,
+    ReviewEvent, ReviewThread, Side, Viewed,
 };
 use detente_core::outbox::{self, Waiting};
 use detente_core::unsent::{self, Unsent};
@@ -659,6 +659,38 @@ fn what_is_written_without_a_connection_is_sent_once_there_is_one(
     wait(vcx, 60);
     assert_eq!(remote.names().len(), 5, "sent once");
     assert!(!next.with_file_name("outbox.json").exists());
+}
+
+#[gpui::test]
+fn a_pull_request_stays_open_while_the_comment_to_close_it_with_waits(cx: &mut TestAppContext) {
+    let (_state, file, log) = state();
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let pull = listed(d);
+    let remote = Arc::new(Remote::default());
+    let (ws, vcx) = start_with(cx, d, &file, &log, remote.client());
+    let diff = open_pull(&ws, vcx, d, pull);
+    vcx.update(|window, cx| {
+        diff.update(cx, |diff, cx| {
+            diff.show_conversation(true, window, cx);
+            diff.set_comment_text("Not needed.", window, cx);
+        })
+    });
+    // The second click confirms.
+    for _ in 0..2 {
+        vcx.run_until_parked();
+        let button = vcx.debug_bounds("end-with-comment").unwrap();
+        vcx.simulate_click(button.center(), gpui::Modifiers::none());
+    }
+    vcx.run_until_parked();
+    let shown = comments(vcx, &diff);
+    assert_eq!(shown[1..], pairs(&[("not-sent-1", "Not needed.")]));
+    vcx.update(|_, cx| {
+        let diff = diff.read(cx);
+        assert_eq!(diff.pull.as_ref().unwrap().state, PullState::Open);
+        let why = diff.pr.sync_error.as_deref();
+        assert_eq!(why, Some("could not close: the comment is not sent yet"));
+    });
 }
 
 #[gpui::test]
