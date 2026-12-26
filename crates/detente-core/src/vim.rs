@@ -951,101 +951,6 @@ pub fn block_ranges(
         .collect()
 }
 
-/// How a file's lines are commented, by its name: the text before a line and after it (empty
-/// for line comments). `None` for a file of a kind not known.
-pub fn comment_style(path: &std::path::Path) -> Option<(&'static str, &'static str)> {
-    let name = path.file_name()?.to_str()?;
-    let extension = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default();
-    let hash = [
-        "Makefile",
-        "Dockerfile",
-        "Containerfile",
-        ".gitignore",
-        ".gitattributes",
-    ];
-    if hash.contains(&name) {
-        return Some(("#", ""));
-    }
-    Some(match extension.to_ascii_lowercase().as_str() {
-        "rs" | "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "js" | "jsx" | "mjs" | "cjs"
-        | "ts" | "tsx" | "mts" | "cts" | "go" | "java" | "kt" | "kts" | "swift" | "scala"
-        | "cs" | "dart" | "zig" | "proto" | "php" | "groovy" | "gradle" | "v" | "sv" | "jsonc"
-        | "glsl" | "wgsl" | "m" | "mm" | "fs" | "fsx" | "sol" => ("//", ""),
-        "py" | "pyi" | "sh" | "bash" | "zsh" | "fish" | "rb" | "pl" | "pm" | "toml" | "yaml"
-        | "yml" | "r" | "ex" | "exs" | "nix" | "cmake" | "conf" | "tf" | "hcl" | "ps1" | "jl"
-        | "awk" | "mk" | "dockerfile" | "env" | "cfg" | "properties" | "gitignore" => ("#", ""),
-        "sql" | "lua" | "hs" | "elm" | "ada" | "adb" | "ads" => ("--", ""),
-        "lisp" | "el" | "clj" | "cljs" | "scm" | "rkt" | "asm" | "s" | "ini" => (";", ""),
-        "tex" | "sty" | "erl" | "hrl" => ("%", ""),
-        "vim" => ("\"", ""),
-        "css" | "scss" | "less" => ("/*", "*/"),
-        "html" | "htm" | "xml" | "svg" | "md" | "markdown" | "vue" | "svelte" => ("<!--", "-->"),
-        _ => return None,
-    })
-}
-
-/// `gc` over `covered`, whole lines: when every line that is not blank is commented with
-/// `style` (see [`comment_style`]), takes the comments out; else comments each such line,
-/// after the least indentation among them.
-pub fn toggle_comment(covered: &str, (before, after): (&str, &str)) -> String {
-    let lines: Vec<&str> = covered.split_inclusive('\n').collect();
-    let body = |line: &'_ str| -> (String, String) {
-        let end = line.len() - line.trim_end_matches(['\n', '\r']).len();
-        let (text, end) = line.split_at(line.len() - end);
-        (text.to_owned(), end.to_owned())
-    };
-    let filled = || lines.iter().filter(|l| !l.trim().is_empty());
-    let commented = |line: &str| {
-        let text = line.trim();
-        text.starts_with(before)
-            && text.ends_with(after)
-            && text.len() >= before.len() + after.len()
-    };
-    if filled().clone().next().is_none() {
-        return covered.to_owned();
-    }
-    if filled().all(|line| commented(line)) {
-        return lines
-            .iter()
-            .map(|line| {
-                if line.trim().is_empty() {
-                    return (*line).to_owned();
-                }
-                let (text, end) = body(line);
-                let indent = &text[..text.len() - text.trim_start().len()];
-                let inner = &text.trim()[before.len()..text.trim().len() - after.len()];
-                let inner = inner.strip_prefix(' ').unwrap_or(inner);
-                let inner = match after.is_empty() {
-                    true => inner,
-                    false => inner.strip_suffix(' ').unwrap_or(inner),
-                };
-                format!("{indent}{inner}{end}")
-            })
-            .collect();
-    }
-    let least = filled()
-        .map(|line| line.len() - line.trim_start().len())
-        .min()
-        .unwrap_or(0);
-    lines
-        .iter()
-        .map(|line| {
-            if line.trim().is_empty() {
-                return (*line).to_owned();
-            }
-            let (text, end) = body(line);
-            let (indent, rest) = text.split_at(least.min(text.len()));
-            match after.is_empty() {
-                true => format!("{indent}{before} {rest}{end}"),
-                false => format!("{indent}{before} {rest} {after}{end}"),
-            }
-        })
-        .collect()
-}
-
 /// `=` over the whole lines `range` of `text`: each line not blank gets the indentation of the
 /// line not blank above it, a `unit` more when that one ends with an opening bracket, and a
 /// `unit` less when it starts with a closing one. Blank lines are emptied. The new text of the
@@ -2791,25 +2696,6 @@ mod tests {
         assert_eq!(line_column(text, 8), (1, 1));
         assert_eq!(line_byte(text, 1, 9), Some(9));
         assert_eq!(line_byte(text, 9, 0), None);
-    }
-
-    #[test]
-    fn comments_lines_in_and_out() {
-        let rust = comment_style(std::path::Path::new("src/lib.rs")).unwrap();
-        let text = "    a\n\n      b\n";
-        let commented = toggle_comment(text, rust);
-        assert_eq!(commented, "    // a\n\n    //   b\n");
-        assert_eq!(toggle_comment(&commented, rust), text);
-        // Some commented, some not: all are commented.
-        assert_eq!(toggle_comment("// a\nb\n", rust), "// // a\n// b\n");
-        let html = comment_style(std::path::Path::new("index.html")).unwrap();
-        assert_eq!(toggle_comment("<p>\n", html), "<!-- <p> -->\n");
-        assert_eq!(toggle_comment("<!-- <p> -->\n", html), "<p>\n");
-        assert_eq!(
-            comment_style(std::path::Path::new("Makefile")),
-            Some(("#", ""))
-        );
-        assert_eq!(comment_style(std::path::Path::new("notes.unknown")), None);
     }
 
     #[test]

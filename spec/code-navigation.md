@@ -326,6 +326,17 @@ file is shown, until it is on disk again, and closing asks. `:wa` and a run of t
 saved. In a file whose lines all end in CRLF, saving ends the lines typed with Enter or pasted
 with CRLF too, in the file and in the editor.
 
+ToggleComment (secondary-/), MoveLinesUp and MoveLinesDown (alt-up, alt-down), DuplicateLinesUp and
+DuplicateLinesDown (ctrl-alt-shift-up and ctrl-alt-shift-down, alt-shift-up and alt-shift-down on macOS), and
+DeleteLines (secondary-shift-k) work on the lines that each cursor or selection is in
+(`detente_core::lines::edit`, `CodeView::edit_lines`). Each is one edit to undo and keeps what is selected; one that
+ends at the start of a line leaves that line out. ToggleComment takes the comments out when every line that is not
+blank has one, by the file's kind as vim's `gc` does (`lines::comment_style`). In vim's modes the cursor or the visual
+selection stays with the lines. They do nothing in a read-only file, saying so. With nothing selected, cut and copy
+take the cursors' whole lines, and pasting those puts them above the cursors' lines while the clipboard has them
+(tests `lines_are_commented_moved_duplicated_and_deleted`, `a_line_is_cut_copied_and_pasted_whole`). The editor's own
+keys add cursors: shift-alt-up and shift-alt-down, or ctrl-alt-up and ctrl-alt-down (cmd-alt on macOS), and alt-click.
+
 ## NAVIGA-11 Rename, code actions, and formatting
 
 A work tree file's language server renames symbols, offers edits such as quick fixes, and

@@ -166,6 +166,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   view of the repository.
 - The Go menu has Go to Definition, and what goes through a diff under In a Diff.
 - With vim mode, `j` and `k` go down and up in the list of results, definitions, or a peek over a file.
+- Commands on the lines the cursor or the selection is in: toggle their comments (`secondary-/`), move them
+  (`alt-up`, `alt-down`), duplicate them (`ctrl-alt-shift-up` and `ctrl-alt-shift-down`, `alt-shift-up` and
+  `alt-shift-down` on macOS), and delete them (`secondary-shift-k`). With nothing selected, cut and copy take
+  the cursor's whole line, which pastes above the line the cursor is in.
 
 ### Changed
 

@@ -36,6 +36,7 @@ mod changes;
 mod choices;
 pub mod history;
 mod job_log;
+mod lines;
 mod notes;
 pub(crate) mod occurrences;
 mod place;
@@ -3477,6 +3478,7 @@ impl Render for CodeView {
                 }
                 cx.notify();
             }));
+        let view = self.line_edits(view, cx);
         // The result editor leaves going elsewhere to the view holding it.
         let view = match scratch {
             true => view,
@@ -3531,7 +3533,8 @@ impl Render for CodeView {
                         false => "Go to Definition",
                     };
                     let edits = !can.is_disabled() && !can.is_readonly();
-                    let (cut, copy) = (edits && can.is_copyable(), can.is_copyable());
+                    // With nothing selected, the cursor's line.
+                    let copy = !can.is_disabled();
                     let defined = !can.is_disabled() && can.has_definition();
                     let mut groups: Vec<crate::chrome::MaybeItems> = vec![
                         vec![
@@ -3539,7 +3542,7 @@ impl Render for CodeView {
                             ("Find References", true, Box::new(crate::FindReferences)),
                         ],
                         vec![
-                            ("Cut", cut, Box::new(input::Cut)),
+                            ("Cut", edits, Box::new(input::Cut)),
                             ("Copy", copy, Box::new(input::Copy)),
                             ("Paste", edits, Box::new(input::Paste)),
                             ("Select All", true, Box::new(input::SelectAll)),

@@ -1340,6 +1340,31 @@ impl CodeView {
         }
     }
 
+    /// The visual mode that is on, if any.
+    pub(crate) fn vim_visual_now(&mut self, cx: &App) -> Option<Selecting> {
+        self.vim_sync(cx);
+        self.vim.visual.filter(|_| self.vim_normal(cx))
+    }
+
+    /// After an edit that left `text`, a change of its own to undo, puts normal mode's cursor on
+    /// the byte `to`, or a visual mode's selection from `anchor` to there. Leaves the visual mode
+    /// without one.
+    pub(crate) fn vim_place(
+        &mut self,
+        text: &str,
+        anchor: Option<usize>,
+        to: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let visual = self.vim.visual.zip(anchor);
+        self.vim.visual = visual.map(|(visual, anchor)| Selecting { anchor, ..visual });
+        self.vim_go(text, to, window, cx);
+        // The editor says that it changed only later.
+        self.vim.history.changed = true;
+        self.vim_commit(cx);
+    }
+
     /// Enters the visual mode selecting characters, or lines when `line`; leaves it when
     /// already in that one.
     pub fn vim_visual(&mut self, line: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -2753,14 +2778,9 @@ impl CodeView {
                 let unit = vim::indent_unit(&self.location.path, text);
                 let covered = &text[range.clone()];
                 let new = match operator {
-                    Operator::Comment => match vim::comment_style(&self.location.path) {
-                        Some(style) => vim::toggle_comment(covered, style),
-                        None => {
-                            self.status =
-                                format!("no comment known for {}", self.location.path.display());
-                            cx.notify();
-                            return;
-                        }
+                    Operator::Comment => match self.comments_with(cx) {
+                        Some(style) => detente_core::lines::toggle_comment(covered, style),
+                        None => return,
                     },
                     Operator::Reindent => vim::reindent(text, range.clone(), &unit),
                     _ => vim::rewrite(covered, operator, &unit).unwrap_or_default(),
@@ -5184,7 +5204,7 @@ fn type_played(view: gpui::WeakEntity<CodeView>, window: &mut Window, cx: &mut A
 }
 
 /// Where to scroll `editor` to for `offset` to be in view: as little as shows it, or not at all.
-fn scroll_to_show(editor: &EditorState, offset: usize) -> gpui::Point<gpui::Pixels> {
+pub(crate) fn scroll_to_show(editor: &EditorState, offset: usize) -> gpui::Point<gpui::Pixels> {
     let mut shown = editor.scroll_offset();
     let Some(height) = editor.line_height() else {
         return shown;
