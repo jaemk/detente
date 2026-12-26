@@ -63,7 +63,7 @@ Editing the whole file's result puts an editor in place of the columns, with the
 
 Mark resolved writes the file and stages it, then goes to the next file with open conflicts. A file edited outside the view since git wrote it is overwritten only when marked resolved again, and so is a result with a conflict marker (`<<<<<<<`, `|||||||`, or `>>>>>>>`) left in it: the status line names the marker's line.
 
-The list follows the index: a file you `git add` outside the view leaves it, a file whose versions changed is read again, and a merge or rebase continued or aborted in a terminal shows its new state. Files you settled keep their choices.
+The list follows the index: a file you `git add` outside the view leaves it, a file whose versions changed is read again, and a merge or rebase continued or aborted in a terminal shows its new state. Files you settled keep their choices. A merge, rebase, cherry-pick, or revert started while the tab is open is named in the status line (`merge of price-rework: 9 conflicts left`). Once the operation is over and no file conflicts, the tab says how it ended, in place of the columns, with Close tab and Commit Graph.
 
 A conflict that is not a text merge (a file changed on one side and deleted on the other, a binary file, a symbolic link, or a submodule) is listed after the text files with a warning icon; its tooltip says why. Ours or Theirs on its row keeps that side's version, or deletes the file when that side deleted it, and stages it. Continue names any left.
 

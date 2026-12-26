@@ -15,7 +15,11 @@ versions changed is read again and loses its choices; other files keep theirs, a
 at a side's commit is renamed or moved, which only names the side anew; new ones are added
 at the end. One the view staged stays, also when a conflict of it was opened again, until something
 else is staged for it. When the operation, or a side's commit, changed, the files are replaced and
-the status says the operation ended or moved on outside the view. A file whose result is being
+the status says the operation ended or moved on outside the view, or, when there was none
+before, names what was started (`merge of price-rework: 9 conflicts left`). An operation that
+ended (continued, skipped, aborted, or outside the view) with no file left to resolve replaces
+the columns, list, and toolbar with a page saying how, with Close tab and Commit Graph
+(`ConflictView::ended`). A file whose result is being
 edited is left until the edit ends (`crates/detente-gui/tests/conflicts.rs`).
 
 ## CONFLI-2 Three-way view

@@ -1168,6 +1168,8 @@ fn side_definitions() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     git(d, &["init", "-q"]);
+    git(d, &["config", "user.name", "t"]);
+    git(d, &["config", "user.email", "t@example.com"]);
     std::fs::write(d.join("main.rs"), "x = helper();\n").unwrap();
     git(d, &["add", "."]);
     git(d, &["commit", "-qm", "base"]);
@@ -2392,6 +2394,71 @@ fn an_operation_ended_outside_the_view_is_noticed(cx: &mut TestAppContext) {
     assert_eq!(status(&view, cx), "the merge ended outside the view");
     view.read_with(cx, |v, _| assert_eq!(v.operation, None));
     assert_eq!(paths(&view, cx), Vec::<String>::new());
+    assert_over(&view, "The merge ended outside the view.", cx);
+
+    // One started since is named for what it merges, and the page gives way to its files.
+    git(d, &["merge", "-q", "topic"]);
+    tick(cx);
+    assert_eq!(status(&view, cx), "merge of topic: 2 conflicts left");
+    assert!(cx.debug_bounds("conflicts-ended").is_none());
+    assert!(cx.debug_bounds("conflict-files").is_some());
+}
+
+/// Asserts that the view says `said` in place of its columns, with no toolbar.
+fn assert_over(view: &Entity<ConflictView>, said: &str, cx: &mut VisualTestContext) {
+    view.read_with(cx, |v, _| assert_eq!(v.ended.as_deref(), Some(said)));
+    assert!(cx.debug_bounds("conflicts-ended").is_some());
+    assert!(cx.debug_bounds("close-tab").is_some());
+    assert!(cx.debug_bounds("show-graph").is_some());
+    for gone in ["edit-result", "edit-whole", "conflict-files"] {
+        assert!(cx.debug_bounds(gone).is_none(), "{gone}");
+    }
+}
+
+#[gpui::test]
+fn an_aborted_operation_leaves_a_page_that_says_so(cx: &mut TestAppContext) {
+    let dir = side_definitions();
+    let (session, repo) = detente_gui::load(dir.path()).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    let workspace = workspace(cx);
+    cx.dispatch_action(AbortOperation);
+    cx.dispatch_action(AbortOperation);
+    cx.run_until_parked();
+    assert_eq!(status(&view, cx), "merge aborted");
+    assert_over(&view, "The merge was aborted.", cx);
+
+    let graph = cx.debug_bounds("show-graph").unwrap().center();
+    cx.simulate_click(graph, gpui::Modifiers::none());
+    cx.run_until_parked();
+    workspace.read_with(cx, |ws, _| {
+        assert!(matches!(ws.active_view(), Some(View::Graph(_))));
+    });
+}
+
+#[gpui::test]
+fn a_finished_operation_s_page_closes_its_tab(cx: &mut TestAppContext) {
+    let dir = side_definitions();
+    let (session, repo) = detente_gui::load(dir.path()).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    // Another tab is open besides, so the window stays when this one closes.
+    let workspace = workspace(cx);
+    workspace
+        .update_in(cx, |ws, window, cx| {
+            let repo = Repo::discover(dir.path()).unwrap();
+            ws.open_repository(repo, Some("ours.rs".into()), window, cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    workspace.update_in(cx, |ws, window, cx| ws.open_path(dir.path(), window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("alt-left");
+    go_on(cx);
+    assert_over(&view, "The merge finished.", cx);
+    let tabs = workspace.read_with(cx, |ws, _| ws.tabs().count());
+    let close = cx.debug_bounds("close-tab").unwrap().center();
+    cx.simulate_click(close, gpui::Modifiers::none());
+    cx.run_until_parked();
+    workspace.read_with(cx, |ws, _| assert_eq!(ws.tabs().count(), tabs - 1));
 }
 
 #[gpui::test]
