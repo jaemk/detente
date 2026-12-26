@@ -389,6 +389,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An agent's step, option, or finding with a `base` is of a diff without `diff` set, and one with lines its file does
   not have is refused with how many it has, as is a file opened at a line past its end.
 - An agent's question takes plain strings as options.
+- When some of an agent's findings, tour steps, options, or review comments are refused, the error names
+  all of them, each by its number from 1 and its title, and says that nothing was added. It named the first
+  alone, counted from 0.
 - An agent's patch that does not apply to its files any more says that, and that the agent was told, in place
   of git's words.
 - A pull into a branch that has commits of its own asks whether to merge or rebase, when git is not configured

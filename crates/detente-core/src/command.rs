@@ -338,6 +338,64 @@ impl Columns {
     }
 }
 
+/// The first line a Markdown `note` says, without the marks of a heading, a list, a quote, or
+/// bold. None for one that starts with code.
+pub fn first_said(note: &str) -> Option<String> {
+    let marks = |word: &str| word.trim_matches('#').is_empty() || [">", "-", "*"].contains(&word);
+    let bare = |line: &str| {
+        let mut line = line.trim();
+        while let Some((first, rest)) = line.split_once(' ')
+            && marks(first)
+        {
+            line = rest.trim_start();
+        }
+        line.to_owned()
+    };
+    let line = (note.lines().map(bare)).find(|line| line.chars().any(char::is_alphanumeric))?;
+    (!line.starts_with("```")).then(|| line.replace("**", ""))
+}
+
+/// How an error names item `index` of a list of `kind`: `finding 2 (No timeout)`, counted from 1.
+pub fn item_name(kind: &str, index: usize, title: &str) -> String {
+    const LONGEST: usize = 60;
+    let number = index + 1;
+    let Some(title) = first_said(title) else {
+        return format!("{kind} {number}");
+    };
+    match title.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{kind} {number} ({}...)", title[..end].trim_end()),
+        None => format!("{kind} {number} ({title})"),
+    }
+}
+
+/// Why none of a list's items was taken: what is wrong with each one `refused`.
+pub fn none_added(mut refused: Vec<String>) -> String {
+    refused.push("nothing was added".into());
+    refused.join("\n")
+}
+
+/// Each of `items` as `check` gives it. When it refuses any none is taken, and the error is
+/// what is wrong with every one of those, each named by its `kind`, number, and `title`.
+pub fn check_each<T, U>(
+    kind: &str,
+    items: impl IntoIterator<Item = T>,
+    title: impl Fn(&T) -> &str,
+    mut check: impl FnMut(T) -> Result<U, String>,
+) -> Result<Vec<U>, String> {
+    let (mut taken, mut refused) = (Vec::new(), Vec::new());
+    for (i, item) in items.into_iter().enumerate() {
+        let name = item_name(kind, i, title(&item));
+        match check(item) {
+            Ok(item) => taken.push(item),
+            Err(problem) => refused.push(format!("{name}: {problem}")),
+        }
+    }
+    match refused.is_empty() {
+        true => Ok(taken),
+        false => Err(none_added(refused)),
+    }
+}
+
 /// What an option of a question shows: a file at lines, or with `diff` its changes.
 pub type Anchor = Place;
 
@@ -1484,6 +1542,48 @@ impl Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_is_listed_by_its_first_line() {
+        for (note, said) in [
+            ("The **only** check\n\nIt is here.", Some("The only check")),
+            ("\n\n## The `Push` call\n", Some("The `Push` call")),
+            ("- one\n- two", Some("one")),
+            ("> ### Quoted", Some("Quoted")),
+            ("--force is not checked", Some("--force is not checked")),
+            ("```rust\nfn a() {}\n```", None),
+            (" \n", None),
+            ("---\ntext", Some("text")),
+        ] {
+            assert_eq!(first_said(note).as_deref(), said, "{note:?}");
+        }
+    }
+
+    #[test]
+    fn a_lists_items_are_all_checked_and_none_taken_when_one_is_refused() {
+        let check = |items: &[&'static str]| {
+            check_each(
+                "step",
+                items.to_vec(),
+                |item| item,
+                |item| {
+                    (!item.ends_with('?'))
+                        .then_some(item.len())
+                        .ok_or("unsure".into())
+                },
+            )
+        };
+        assert_eq!(check(&["a", "bc"]), Ok(vec![1, 2]));
+        let long = format!("{}?", "word ".repeat(20));
+        let long: &'static str = long.leak();
+        assert_eq!(
+            check(&["a?", "b", "", "?", long]).unwrap_err(),
+            format!(
+                "step 1 (a?): unsure\nstep 4: unsure\nstep 5 ({}...): unsure\nnothing was added",
+                "word ".repeat(12).trim_end()
+            )
+        );
+    }
 
     #[test]
     fn locations_take_lines_and_ranges() {

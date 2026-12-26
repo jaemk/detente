@@ -90,26 +90,27 @@ fn findings_are_listed_shown_and_triaged(cx: &mut TestAppContext) {
             findings: vec![finding(d, Severity::High, "b.rs", 1, true)],
         },
     );
-    let why = "finding 0: b.rs did not change from HEAD to the work tree: give base";
+    let why = "finding 1 (about b.rs): b.rs did not change from HEAD to the work tree: give base";
     assert!(refused.unwrap_err().starts_with(why));
-    // A base alone is of a diff, and lines are to be there.
+    // A base alone is of a diff, and lines are to be there. All are checked.
     let mut of_base = finding(d, Severity::High, "b.rs", 1, false);
     of_base.place.base = Some("HEAD".into());
-    for (finding, why) in [
-        (of_base, "b.rs did not change from HEAD to the work tree"),
-        (
-            finding(d, Severity::High, "b.rs", 3, false),
-            "line 3 is not in b.rs, which has 2 lines",
-        ),
-        (
-            finding(d, Severity::High, "a.rs", 9, true),
-            "line 9 is not in the new version of a.rs, which has 2 lines",
-        ),
-    ] {
-        let findings = vec![finding];
-        let refused = run(cx, Command::AddFindings { findings });
-        assert_eq!(refused, Err(format!("finding 0: {why}")));
-    }
+    let findings = vec![
+        of_base,
+        finding(d, Severity::High, "a.rs", 1, true),
+        finding(d, Severity::High, "b.rs", 3, false),
+        finding(d, Severity::High, "a.rs", 9, true),
+    ];
+    assert_eq!(
+        run(cx, Command::AddFindings { findings }),
+        Err(
+            "finding 1 (about b.rs): b.rs did not change from HEAD to the work tree\n\
+             finding 3 (about b.rs): line 3 is not in b.rs, which has 2 lines\n\
+             finding 4 (about a.rs): line 9 is not in the new version of a.rs, which has 2 lines\n\
+             nothing was added"
+                .into()
+        )
+    );
     assert_eq!(
         run(
             cx,

@@ -3,7 +3,9 @@
 
 use std::path::PathBuf;
 
-use detente_core::command::{Finding, FindingState, Lines, ReviewComment, Severity, Triage};
+use detente_core::command::{
+    Finding, FindingState, Lines, ReviewComment, Severity, Triage, check_each,
+};
 use detente_core::diff::Changed;
 use detente_core::github::{NewThread, ReviewThread, Side};
 use gpui::assets::IconName;
@@ -402,37 +404,36 @@ impl Workspace {
         let (number, new) = {
             let view = diff.read(cx);
             let shown = view.pull.as_ref().ok_or("no pull request is shown")?;
-            let mut new = Vec::new();
-            for (i, comment) in comments.into_iter().enumerate() {
-                let problem = |e: String| format!("comment {i}: {e}");
-                let path = crate::instance::within(view.repo(), &comment.path).map_err(problem)?;
+            let thread = |comment: ReviewComment| {
+                let path = crate::instance::within(view.repo(), &comment.path)?;
                 let path = path.to_string_lossy().into_owned();
                 if !shown.files.iter().any(|file| file.path == path) {
-                    return Err(problem(format!(
+                    return Err(format!(
                         "{path} is not a file of pull request #{}",
                         shown.number
-                    )));
+                    ));
                 }
                 let lines = comment.lines;
                 if let Some(lines) = lines
                     && (lines.start == 0 || lines.end < lines.start)
                 {
-                    return Err(problem(format!(
+                    return Err(format!(
                         "lines {}-{} are not a range of 1-based lines",
                         lines.start, lines.end
-                    )));
+                    ));
                 }
                 if comment.body.trim().is_empty() {
-                    return Err(problem("the body is empty".into()));
+                    return Err("the body is empty".into());
                 }
-                new.push(NewThread {
+                Ok(NewThread {
                     path,
                     side: comment.side,
                     line: lines.map(|l| l.end as u64),
                     start_line: lines.filter(|l| l.start < l.end).map(|l| l.start as u64),
                     body: comment.body,
-                });
-            }
+                })
+            };
+            let new = check_each("comment", comments, |comment| &comment.body, thread)?;
             (shown.number, new)
         };
         let (sending, pending) = (new.len(), diff.read(cx).pending_count());
@@ -540,10 +541,8 @@ impl Workspace {
         if findings.is_empty() {
             return Err("no findings to add".into());
         }
-        for (i, finding) in findings.iter().enumerate() {
-            self.check_shown(&finding.place, cx)
-                .map_err(|e| format!("finding {i}: {e}"))?;
-        }
+        let shown = |finding: &Finding| self.check_shown(&finding.place, cx);
+        check_each("finding", &findings, |finding| &finding.title, shown)?;
         if self.finding_comment.is_none() {
             let comment = cx.new(|cx| {
                 TextareaState::new(window, cx)

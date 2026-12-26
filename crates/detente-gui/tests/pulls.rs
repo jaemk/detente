@@ -5879,7 +5879,7 @@ fn tour_steps_show_files_of_the_pull_request(cx: &mut TestAppContext) {
     let tour = |steps: Vec<Step>| Command::Tour { steps };
     assert_eq!(
         run(cx, tour(vec![step("a.rs", 12, Some("HEAD"))])),
-        Err("step 0: a place in a pull request takes no rev or base".into())
+        Err("step 1 (n): a place in a pull request takes no rev or base\nnothing was added".into())
     );
     run(
         cx,
@@ -5893,14 +5893,18 @@ fn tour_steps_show_files_of_the_pull_request(cx: &mut TestAppContext) {
     .unwrap();
     assert_eq!(
         run(cx, tour(vec![step("a.rs", 13, None)])),
-        Err("step 0: pull request #13 is not shown in the window; open it with open_pr".into())
+        Err(
+            "step 1 (n): pull request #13 is not shown in the window; open it with open_pr\n\
+             nothing was added"
+                .into()
+        )
     );
     assert_eq!(
         run(
             cx,
             tour(vec![step("a.rs", 12, None), step("c.rs", 12, None)])
         ),
-        Err("step 1: c.rs is not a file of pull request #12".into())
+        Err("step 2 (n): c.rs is not a file of pull request #12\nnothing was added".into())
     );
 
     // Another tab is in front when the tour starts.
@@ -6180,17 +6184,17 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
                 comment(Path::new("a.rs"), 1, 1, "x"),
                 comment(Path::new("c.rs"), 1, 1, "x"),
             ],
-            "comment 1: c.rs is not a file of pull request #12",
+            "comment 2 (x): c.rs is not a file of pull request #12\nnothing was added",
         ),
         (
             None,
             vec![comment(Path::new("a.rs"), 2, 1, "x")],
-            "comment 0: lines 2-1 are not a range of 1-based lines",
+            "comment 1 (x): lines 2-1 are not a range of 1-based lines\nnothing was added",
         ),
         (
             None,
             vec![comment(Path::new("a.rs"), 1, 1, " ")],
-            "comment 0: the body is empty",
+            "comment 1: the body is empty\nnothing was added",
         ),
     ] {
         assert_eq!(run(vcx, add(pull, comments)), Err(refusal.into()));

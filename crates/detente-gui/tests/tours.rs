@@ -101,7 +101,11 @@ fn tours_walk_through_files_and_diffs(cx: &mut TestAppContext) {
             steps: vec![step(d, "nope.rs", None, false)],
         },
     );
-    assert!(missing.unwrap_err().starts_with("step 0: nope.rs: "));
+    assert!(
+        missing
+            .unwrap_err()
+            .starts_with("step 1 (about nope.rs): nope.rs: ")
+    );
     assert_eq!(
         run(
             cx,
@@ -110,8 +114,8 @@ fn tours_walk_through_files_and_diffs(cx: &mut TestAppContext) {
             }
         ),
         Err(
-            "step 1: b.rs did not change from HEAD to the work tree: give base to compare from \
-             another revision, e.g. for a branch's changes"
+            "step 2 (about b.rs): b.rs did not change from HEAD to the work tree: give base to \
+             compare from another revision, e.g. for a branch's changes\nnothing was added"
                 .into()
         )
     );

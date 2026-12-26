@@ -2,7 +2,9 @@
 //! unfinished tour's current step, its Markdown note, the user's verdict and comment on it,
 //! the list of its steps, and buttons to move between them or end it. Each step shows its file or diff in the window.
 
-use detente_core::command::{Owner, Reaction, Severity, Step, Style, TourStatus, Triage, Verdict};
+use detente_core::command::{
+    Owner, Reaction, Severity, Step, Style, TourStatus, Triage, Verdict, check_each, first_said,
+};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
@@ -45,10 +47,8 @@ impl Workspace {
         if steps.is_empty() {
             return Err("a tour needs steps".into());
         }
-        for (i, step) in steps.iter().enumerate() {
-            self.check_shown(&step.place, cx)
-                .map_err(|e| format!("step {i}: {e}"))?;
-        }
+        let shown = |step: &Step| self.check_shown(&step.place, cx);
+        check_each("step", &steps, |step| &step.note, shown)?;
         let id = self.next_tour;
         self.next_tour += 1;
         let comment = cx.new(|cx| {
@@ -598,46 +598,8 @@ impl Workspace {
     }
 }
 
-/// The first line a Markdown `note` says, without the marks of a heading, a list, a quote, or
-/// bold. None for one that starts with code.
-fn first_said(note: &str) -> Option<String> {
-    let marks = |word: &str| word.trim_matches('#').is_empty() || [">", "-", "*"].contains(&word);
-    let bare = |line: &str| {
-        let mut line = line.trim();
-        while let Some((first, rest)) = line.split_once(' ')
-            && marks(first)
-        {
-            line = rest.trim_start();
-        }
-        line.to_owned()
-    };
-    let line = (note.lines().map(bare)).find(|line| line.chars().any(char::is_alphanumeric))?;
-    (!line.starts_with("```")).then(|| line.replace("**", ""))
-}
-
 /// The text written in `comment`, trimmed, when there is any.
 fn written(comment: &Entity<TextareaState>, cx: &gpui::App) -> Option<String> {
     let text = comment.read(cx).value().trim().to_owned();
     (!text.is_empty()).then_some(text)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::first_said;
-
-    #[test]
-    fn a_step_is_listed_by_the_first_line_of_its_note() {
-        for (note, said) in [
-            ("The **only** check\n\nIt is here.", Some("The only check")),
-            ("\n\n## The `Push` call\n", Some("The `Push` call")),
-            ("- one\n- two", Some("one")),
-            ("> ### Quoted", Some("Quoted")),
-            ("--force is not checked", Some("--force is not checked")),
-            ("```rust\nfn a() {}\n```", None),
-            (" \n", None),
-            ("---\ntext", Some("text")),
-        ] {
-            assert_eq!(first_said(note).as_deref(), said, "{note:?}");
-        }
-    }
 }

@@ -1,7 +1,7 @@
 //! Questions an agent asks in a workspace window (AGENT-4): a side panel showing the oldest
 //! open question, its options, and a text box when it takes a text answer.
 
-use detente_core::command::{Answer, Question};
+use detente_core::command::{Answer, Choice, Question, check_each};
 use detente_core::git::Repo;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
@@ -38,12 +38,11 @@ impl Workspace {
         if let Some(problem) = question.problem() {
             return Err(problem.into());
         }
-        for (i, option) in question.options.iter().enumerate() {
-            if let Some(anchor) = &option.anchor {
-                self.check_shown(anchor, cx)
-                    .map_err(|e| format!("option {i}: {e}"))?;
-            }
-        }
+        let shown = |option: &Choice| match &option.anchor {
+            Some(anchor) => self.check_shown(anchor, cx),
+            None => Ok(()),
+        };
+        check_each("option", &question.options, |option| &option.label, shown)?;
         let id = self.next_question;
         self.next_question += 1;
         let text = question.free_text.then(|| {
@@ -229,7 +228,7 @@ impl Workspace {
                     this.keep_option_view(id, index, label, view, cx)
                 });
                 if let Err(error) = shown {
-                    this.tell(format!("could not show option {index}: {error}"), cx);
+                    this.tell(format!("could not show option {}: {error}", index + 1), cx);
                 }
             });
         })
@@ -379,14 +378,14 @@ impl Workspace {
         }
         let patch = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             if let Err(error) = this.show_option_patch(id, index, window, cx) {
-                this.tell(format!("could not show option {index}: {error}"), cx);
+                this.tell(format!("could not show option {}: {error}", index + 1), cx);
             }
         };
         match anchor {
             // The patch goes on top once the anchor shows.
             Some(anchor) => self.show_place(anchor, window, cx, move |this, shown, window, cx| {
                 if let Err(error) = shown {
-                    this.tell(format!("could not show option {index}: {error}"), cx);
+                    this.tell(format!("could not show option {}: {error}", index + 1), cx);
                 }
                 patch(this, window, cx);
             }),

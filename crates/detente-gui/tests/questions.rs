@@ -184,7 +184,7 @@ fn questions_are_answered_in_the_panel(cx: &mut TestAppContext) {
         ..anchor.clone()
     };
     let refused = run(cx, ask(vec![choice("x", Some(missing))], false, false));
-    assert!(refused.unwrap_err().starts_with("option 0: nope.rs: "));
+    assert!(refused.unwrap_err().starts_with("option 1 (x): nope.rs: "));
     assert_eq!(
         run(cx, ask(Vec::new(), false, false)),
         Err("a question needs options or free_text".into())
@@ -362,8 +362,8 @@ fn options_can_show_changes(cx: &mut TestAppContext) {
             ask(vec![choice("x", Some(changes("b.rs")))], false, false)
         ),
         Err(
-            "option 0: b.rs did not change from HEAD to the work tree: give base to compare from \
-             another revision, e.g. for a branch's changes"
+            "option 1 (x): b.rs did not change from HEAD to the work tree: give base to compare \
+             from another revision, e.g. for a branch's changes\nnothing was added"
                 .into()
         )
     );
@@ -407,7 +407,7 @@ fn options_can_show_patches(cx: &mut TestAppContext) {
     let second = "--- a/a.rs\n+++ b/a.rs\n@@ -1,3 +1,3 @@\n one\n two\n-three\n+THREE\n";
     let stale = "--- a/a.rs\n+++ b/a.rs\n@@ -1,1 +1,1 @@\n-nope\n+NOPE\n";
     let refused = run(cx, ask(vec![patch_choice("x", d, stale)], false, false));
-    assert!(refused.unwrap_err().starts_with("option 0: "));
+    assert!(refused.unwrap_err().starts_with("option 1 (x): "));
     let both = Choice {
         anchor: Some(Anchor {
             repo: d.to_path_buf(),

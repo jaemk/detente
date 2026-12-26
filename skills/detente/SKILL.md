@@ -60,6 +60,10 @@ detente agent --session S await_answer '{"question": 1, "timeout_seconds": 0}'
 Paths are absolute or relative to the working directory, and `PATH:LINE` and `PATH:START-END`
 also give lines. Lines are 1-based and inclusive: `start_line` and `end_line`.
 
+A list (findings, steps, options, comments) is taken whole or not at all: an error names each item
+that is wrong by its number, counted from 1, and its title. In results, `step` of a tour and `chosen`
+of a question are counted from 0.
+
 For arguments with long or multi-line strings (a patch, a Markdown note), build the JSON with
 `jq` and pass `-` to read it from standard input:
 

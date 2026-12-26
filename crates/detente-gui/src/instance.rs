@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use detente_core::command::{
-    AskedKind, Command, FindingState, Lines, OperationStep, Outcome, Place, ProposalStatus,
-    Request, Style, Target,
+    AskedKind, Command, Finding, FindingState, Lines, OperationStep, Outcome, Place,
+    ProposalStatus, Request, Step, Style, Target, check_each,
 };
 use detente_core::git::Repo;
 use gpui::{AnyWindowHandle, App, AsyncApp, Entity, Global, Window};
@@ -795,30 +795,46 @@ fn read(command: &Command) -> Result<Read, String> {
 fn checked(mut command: Command) -> Result<Command, String> {
     match &mut command {
         Command::Ask { question } => {
-            for (i, option) in question.options.iter_mut().enumerate() {
-                if let Some(anchor) = option.anchor.take() {
-                    option.anchor =
-                        Some(check_place(anchor).map_err(|e| format!("option {i}: {e}"))?);
-                }
-                if let Some(patch) = &mut option.patch {
-                    let repo = Repo::discover(&patch.repo)
-                        .and_then(|repo| repo.patch_trees(&patch.patch).map(|_| repo))
-                        .map_err(|e| format!("option {i}: {e}"))?;
-                    patch.repo = repo.root().to_path_buf();
-                }
-            }
+            let options = std::mem::take(&mut question.options);
+            question.options = check_each(
+                "option",
+                options,
+                |option| &option.label,
+                |mut option| {
+                    option.anchor = option.anchor.map(check_place).transpose()?;
+                    if let Some(patch) = &mut option.patch {
+                        let repo = Repo::discover(&patch.repo)
+                            .and_then(|repo| repo.patch_trees(&patch.patch).map(|_| repo))
+                            .map_err(|e| e.to_string())?;
+                        patch.repo = repo.root().to_path_buf();
+                    }
+                    Ok(option)
+                },
+            )?;
         }
         Command::Tour { steps } => {
-            for (i, step) in steps.iter_mut().enumerate() {
-                step.place =
-                    check_place(step.place.clone()).map_err(|e| format!("step {i}: {e}"))?;
-            }
+            let given = std::mem::take(steps);
+            *steps = check_each(
+                "step",
+                given,
+                |step| &step.note,
+                |step| {
+                    let place = check_place(step.place)?;
+                    Ok(Step { place, ..step })
+                },
+            )?;
         }
         Command::AddFindings { findings } => {
-            for (i, finding) in findings.iter_mut().enumerate() {
-                finding.place =
-                    check_place(finding.place.clone()).map_err(|e| format!("finding {i}: {e}"))?;
-            }
+            let given = std::mem::take(findings);
+            *findings = check_each(
+                "finding",
+                given,
+                |finding| &finding.title,
+                |finding| {
+                    let place = check_place(finding.place)?;
+                    Ok(Finding { place, ..finding })
+                },
+            )?;
         }
         _ => {}
     }

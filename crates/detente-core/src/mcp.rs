@@ -1138,33 +1138,25 @@ impl<'a> Server<'a> {
 
     fn ask(&mut self, args: &Value) -> Result<Value, String> {
         let text = string(args, "question")?.ok_or("ask needs a question")?;
-        let mut options = Vec::new();
-        for (i, option) in args
-            .get("options")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            let label = string(option, "label")?.ok_or(format!("option {i} needs a label"))?;
+        let options = items(args, "options", |option| {
+            let label = string(option, "label")?.ok_or("needs a label")?;
             let anchor = match option.get("path") {
-                Some(_) => Some(self.place(option).map_err(|e| format!("option {i}: {e}"))?),
+                Some(_) => Some(self.place(option)?),
                 None if option.get("start_line").is_some() && option.get("patch").is_none() => {
-                    return Err(format!("option {i}: start_line needs a path"));
+                    return Err("start_line needs a path".into());
                 }
                 None => None,
             };
             let patch = match string(option, "patch")? {
                 Some(_) if anchor.is_some() => {
-                    return Err(format!("option {i} takes a path or a patch, not both"));
+                    return Err("takes a path or a patch, not both".into());
                 }
                 Some(patch) => {
                     let dir = match string(option, "repo")? {
                         Some(repo) => self.dir.join(repo),
                         None => self.dir.clone(),
                     };
-                    let repo =
-                        crate::git::Repo::discover(&dir).map_err(|e| format!("option {i}: {e}"))?;
+                    let repo = crate::git::Repo::discover(&dir).map_err(|e| e.to_string())?;
                     Some(command::PatchAnchor {
                         repo: repo.root().to_path_buf(),
                         patch,
@@ -1172,12 +1164,12 @@ impl<'a> Server<'a> {
                 }
                 None => None,
             };
-            options.push(command::Choice {
+            Ok(command::Choice {
                 label,
                 anchor,
                 patch,
-            });
-        }
+            })
+        })?;
         let question = command::Question {
             text,
             options,
@@ -1197,23 +1189,13 @@ impl<'a> Server<'a> {
     }
 
     fn tour(&mut self, args: &Value) -> Result<Value, String> {
-        let mut steps = Vec::new();
-        for (i, step) in args
-            .get("steps")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            let note = string(step, "note")?.ok_or(format!("step {i} needs a note"))?;
-            let place = self.place(step).map_err(|e| format!("step {i}: {e}"))?;
-            let highlights = marks(step).map_err(|e| format!("step {i}: {e}"))?;
-            steps.push(command::Step {
-                note,
-                place,
-                highlights,
-            });
-        }
+        let steps = items(args, "steps", |step| {
+            Ok(command::Step {
+                note: string(step, "note")?.ok_or("needs a note")?,
+                place: self.place(step)?,
+                highlights: marks(step)?,
+            })
+        })?;
         if steps.is_empty() {
             return Err("a tour needs steps".into());
         }
@@ -1269,23 +1251,14 @@ impl<'a> Server<'a> {
     }
 
     fn add_findings(&mut self, args: &Value) -> Result<Value, String> {
-        let mut findings = Vec::new();
-        for (i, item) in args
-            .get("findings")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            let title = string(item, "title")?.ok_or(format!("finding {i} needs a title"))?;
-            let place = self.place(item).map_err(|e| format!("finding {i}: {e}"))?;
-            findings.push(command::Finding {
+        let findings = items(args, "findings", |item| {
+            Ok(command::Finding {
                 severity: severity(item)?.unwrap_or_default(),
-                title,
+                title: string(item, "title")?.ok_or("needs a title")?,
                 body: string(item, "body")?.unwrap_or_default(),
-                place,
-            });
-        }
+                place: self.place(item)?,
+            })
+        })?;
         if findings.is_empty() {
             return Err("add_findings needs findings".into());
         }
@@ -1297,28 +1270,17 @@ impl<'a> Server<'a> {
             Some(repo) => self.dir.join(repo),
             None => self.dir.clone(),
         };
-        let mut comments = Vec::new();
-        for (i, item) in args
-            .get("comments")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            let path = string(item, "path")?.ok_or(format!("comment {i} needs a path"))?;
-            let lines = lines(item)?;
-            let side = side(item).map_err(|e| format!("comment {i}: {e}"))?;
-            let body = string(item, "body")?
-                .filter(|body| !body.trim().is_empty())
-                .ok_or(format!("comment {i} needs a body"))?;
-            comments.push(command::ReviewComment {
+        let comments = items(args, "comments", |item| {
+            Ok(command::ReviewComment {
                 id: None,
-                path: dir.join(path),
-                side,
-                lines,
-                body,
-            });
-        }
+                path: dir.join(string(item, "path")?.ok_or("needs a path")?),
+                side: side(item)?,
+                lines: lines(item)?,
+                body: string(item, "body")?
+                    .filter(|body| !body.trim().is_empty())
+                    .ok_or("needs a body")?,
+            })
+        })?;
         if comments.is_empty() {
             return Err("add_review_comments needs comments".into());
         }
@@ -2023,20 +1985,26 @@ fn given(name: &str, within: &str, schema: &Value, args: &Value) -> Result<Value
             });
         };
         let value = match (schema["type"].as_str(), value) {
-            (Some("array"), Value::Array(items)) => (items.iter().enumerate())
-                .map(|(i, item)| {
-                    let item_name = format!("{within}{} {i}", key.trim_end_matches('s'));
+            (Some("array"), Value::Array(items)) => {
+                let (mut kept, mut refused) = (Vec::new(), Vec::new());
+                for (i, item) in items.iter().enumerate() {
                     let labelled = (item.as_str())
                         .filter(|_| schema["items"]["required"] == json!(["label"]))
                         .map(|label| json!({ "label": label }));
-                    given(
-                        &item_name,
-                        &format!("{item_name}: "),
-                        &schema["items"],
-                        labelled.as_ref().unwrap_or(item),
-                    )
-                })
-                .collect::<Result<Value, _>>()?,
+                    let item = labelled.as_ref().unwrap_or(item);
+                    let kind = key.trim_end_matches('s');
+                    let name = format!("{within}{}", command::item_name(kind, i, title(&item)));
+                    match given(&name, &format!("{name}: "), &schema["items"], item) {
+                        Ok(item) => kept.push(item),
+                        Err(problem) => refused.push(problem),
+                    }
+                }
+                match refused.is_empty() {
+                    true => Value::Array(kept),
+                    false if within.is_empty() => return Err(command::none_added(refused)),
+                    false => return Err(refused.join("\n")),
+                }
+            }
             (Some("array"), _) => return Err(format!("{within}{key} must be an array")),
             (Some("boolean"), value) if !value.is_boolean() => {
                 return Err(format!("{within}{key} must be a boolean"));
@@ -2048,6 +2016,27 @@ fn given(name: &str, within: &str, schema: &Value, args: &Value) -> Result<Value
     Ok(Value::Object(kept))
 }
 
+/// What an item of a list is called in an error.
+fn title<'a>(item: &'a &Value) -> &'a str {
+    (["title", "label", "note", "body", "path"].iter())
+        .filter_map(|key| item.get(key)?.as_str())
+        .find(|said| !said.trim().is_empty())
+        .unwrap_or_default()
+}
+
+/// The items of list `key` in `args`, each as `take` gives it, all or none ([`check_each`]).
+///
+/// [`check_each`]: command::check_each
+fn items<T>(
+    args: &Value,
+    key: &str,
+    take: impl FnMut(&Value) -> Result<T, String>,
+) -> Result<Vec<T>, String> {
+    let items = args.get(key).and_then(Value::as_array);
+    let kind = key.trim_end_matches('s');
+    command::check_each(kind, items.into_iter().flatten(), title, take)
+}
+
 /// The `edits` argument of `propose_patch` for `dir` in `repo`.
 fn edits(
     args: &Value,
@@ -2055,8 +2044,8 @@ fn edits(
     dir: &Path,
 ) -> Result<Vec<crate::replace::Edit>, String> {
     let edits = args.get("edits").and_then(Value::as_array);
-    (edits.into_iter().flatten().enumerate())
-        .map(|(i, item)| {
+    (edits.into_iter().flatten().zip(1..))
+        .map(|(item, i)| {
             let given = |key: &str| {
                 (string(item, key).map_err(|e| format!("edit {i}: {e}"))?)
                     .ok_or_else(|| format!("edit {i} needs {key}"))
@@ -2167,7 +2156,7 @@ fn marks(step: &Value) -> Result<Vec<command::Mark>, String> {
     };
     let items = items.as_array().ok_or("highlights must be an array")?;
     let mut marks = Vec::new();
-    for (i, item) in items.iter().enumerate() {
+    for (item, i) in items.iter().zip(1..) {
         let lines = lines(item)?.ok_or(format!("highlight {i} needs start_line"))?;
         let style = style(item).map_err(|e| format!("highlight {i}: {e}"))?;
         let note = string(item, "note")?.filter(|n| !n.trim().is_empty());
@@ -2548,7 +2537,7 @@ pub fn tools() -> Value {
         {
             "name": "ask",
             "title": "Ask the user",
-            "description": "Show a question in this session's window, with options to choose one of (or several, with multiple) and optionally a free-text answer. An option with a path shows that code (or with diff, its changes) when the user picks it, so options can point at the code they are about; an option with a patch shows the change it would make. Returns at once, pending, with the question id and `wait`, a shell command: run it in the background, never in the foreground and without polling, so that the user can keep talking to you. It prints the result as JSON when they are done. If they answer in the chat instead, call cancel_question. Statuses: answered (chosen option indexes and labels, and any text), dismissed, cancelled, pending.",
+            "description": "Show a question in this session's window, with options to choose one of (or several, with multiple) and optionally a free-text answer. An option with a path shows that code (or with diff, its changes) when the user picks it, so options can point at the code they are about; an option with a patch shows the change it would make. Returns at once, pending, with the question id and `wait`, a shell command: run it in the background, never in the foreground and without polling, so that the user can keep talking to you. It prints the result as JSON when they are done. If they answer in the chat instead, call cancel_question. Statuses: answered (chosen option indexes, from 0, and labels, and any text), dismissed, cancelled, pending.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4686,7 +4675,7 @@ mod tests {
         let asked = call(&mut server, 1, "ask", asked);
         assert_eq!(
             asked["content"][0]["text"],
-            "option 1: start_line needs a path"
+            "option 2 (b): start_line needs a path\nnothing was added"
         );
         assert!(sent.borrow().is_empty());
     }
@@ -5124,12 +5113,12 @@ mod tests {
         for (edits, refusal) in [
             (
                 json!([{"path": "a.rs", "old": "o", "new": ""}]),
-                "edit 0: src/a.rs has the old text 2 times; give more of what is around it",
+                "edit 1: src/a.rs has the old text 2 times; give more of what is around it",
             ),
-            (json!([{"path": "a.rs", "old": "one"}]), "edit 0 needs new"),
+            (json!([{"path": "a.rs", "old": "one"}]), "edit 1 needs new"),
             (
                 json!([{"path": "a.rs", "old": "", "new": "x"}]),
-                "edit 0 needs old text to replace",
+                "edit 1 needs old text to replace",
             ),
         ] {
             assert_eq!(propose(edits)["content"][0]["text"], refusal);
@@ -5529,15 +5518,15 @@ mod tests {
             (json!({}), "add_review_comments needs comments"),
             (
                 json!({"comments": [{"path": "a.rs", "end_line": 2, "body": "b"}]}),
-                "end_line needs start_line",
+                "comment 1 (b): end_line needs start_line\nnothing was added",
             ),
             (
                 json!({"comments": [{"path": "a.rs", "start_line": 1, "body": " "}]}),
-                "comment 0 needs a body",
+                "comment 1 (a.rs): needs a body\nnothing was added",
             ),
             (
                 json!({"comments": [{"path": "a.rs", "side": "old", "body": "b"}]}),
-                "comment 0: side must be left or right",
+                "comment 1 (b): side must be left or right\nnothing was added",
             ),
         ] {
             let refused = call(&mut server, 3, "add_review_comments", args);
@@ -5886,16 +5875,18 @@ mod tests {
             (
                 "add_findings",
                 json!({"findings": [{"title": "a", "path": "a.rs"},
-                    {"title": "b", "file": "a.rs"}]}),
-                "finding 1 has no argument file; it takes base, body, diff, end_line, path, \
-                 pull, repo, rev, severity, start_line, title",
+                    {"title": "b", "file": "a.rs"}, {"title": "c", "path": "a.rs", "diff": 1}]}),
+                "finding 2 (b) has no argument file; it takes base, body, diff, end_line, path, \
+                 pull, repo, rev, severity, start_line, title\n\
+                 finding 3 (c): diff must be a boolean\n\
+                 nothing was added",
             ),
             (
                 "tour",
                 json!({"steps": [{"path": "a.rs", "note": "n",
                     "highlights": [{"start_line": 1, "text": "x"}]}]}),
-                "step 0: highlight 0 has no argument text; it takes end_line, note, \
-                 start_line, style",
+                "step 1 (n): highlight 1 has no argument text; it takes end_line, note, \
+                 start_line, style\nnothing was added",
             ),
             (
                 "tour",
@@ -5905,7 +5896,7 @@ mod tests {
             (
                 "ask",
                 json!({"question": "q", "options": ["yes", 2]}),
-                "option 1 needs an object of arguments",
+                "option 2 needs an object of arguments\nnothing was added",
             ),
             (
                 "draft_pull_request",
@@ -5915,7 +5906,7 @@ mod tests {
             (
                 "ask",
                 json!({"question": "q", "options": [{"label": "a", "path": "a.rs", "diff": 1}]}),
-                "option 0: diff must be a boolean",
+                "option 1 (a): diff must be a boolean\nnothing was added",
             ),
         ] {
             let refused = call(&mut server, 1, tool, args);
@@ -5962,7 +5953,10 @@ mod tests {
         let refused = call(&mut server, 1, "tour", json!({"steps": []}));
         assert_eq!(refused["content"][0]["text"], "a tour needs steps");
         let refused = call(&mut server, 2, "tour", json!({"steps": [{"path": "a.rs"}]}));
-        assert_eq!(refused["content"][0]["text"], "step 0 needs a note");
+        assert_eq!(
+            refused["content"][0]["text"],
+            "step 1 (a.rs): needs a note\nnothing was added"
+        );
         let refused = call(
             &mut server,
             2,
@@ -5971,7 +5965,7 @@ mod tests {
         );
         assert_eq!(
             refused["content"][0]["text"],
-            "step 0: highlight 0 needs start_line"
+            "step 1 (n): highlight 1 needs start_line\nnothing was added"
         );
         let refused = call(
             &mut server,
@@ -5979,7 +5973,10 @@ mod tests {
             "tour",
             json!({"steps": [{"note": "n", "path": "a.rs", "pull": "12"}]}),
         );
-        assert_eq!(refused["content"][0]["text"], "step 0: pull is a number");
+        assert_eq!(
+            refused["content"][0]["text"],
+            "step 1 (n): pull is a number\nnothing was added"
+        );
 
         let pending = call(
             &mut server,
@@ -6071,16 +6068,16 @@ mod tests {
                 "add_findings",
                 json!({"findings": [{"title": "t", "path": "a.rs", "severity": "huge"}]})
             )),
-            "severity must be high, medium, or low"
+            "finding 1 (t): severity must be high, medium, or low\nnothing was added"
         );
         assert_eq!(
             text(call(
                 &mut server,
                 4,
                 "add_findings",
-                json!({"findings": [{"title": "t"}]})
+                json!({"findings": [{"title": "t"}, {"title": "u", "path": "a.rs"}, {"path": "a.rs"}]})
             )),
-            "finding 0: needs a path"
+            "finding 1 (t): needs a path\nfinding 3 (a.rs): needs a title\nnothing was added"
         );
 
         let added = call(
@@ -6281,7 +6278,7 @@ mod tests {
                 "ask",
                 json!({"question": "?", "options": [{}]})
             )),
-            "option 0 needs a label"
+            "option 1: needs a label\nnothing was added"
         );
         assert_eq!(
             text(call(
@@ -6290,7 +6287,7 @@ mod tests {
                 "ask",
                 json!({"question": "?", "options": [{"label": "a", "path": "a.rs", "patch": "p"}]})
             )),
-            "option 0 takes a path or a patch, not both"
+            "option 1 (a): takes a path or a patch, not both\nnothing was added"
         );
     }
 
