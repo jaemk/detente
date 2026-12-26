@@ -178,3 +178,18 @@ link to this binary, which outlasts an upgrade, else this binary's path. `--remo
 Prints, a line for each, the link to give for a page on GitHub as the setting `[agent] links` says
 (AGENT-12), or as `--to` does. A page the site or the app does not show is printed as it was.
 Exits 2 when the settings file cannot be read (`crates/detente/tests/config.rs`).
+
+## CLI-17 The app's environment
+
+`detente [PATH]` and `detente serve` open windows, so on Linux and FreeBSD they refuse with exit status 2
+when neither `WAYLAND_DISPLAY` nor `DISPLAY` is set; a command that starts the app prints that
+(`crates/detente/tests/cli.rs`).
+
+Without `TERM`, as from the Dock, a desktop menu, or an app that runs an agent, no shell started the app,
+and its `PATH` lacks what the shell's startup files add. It then runs `$SHELL -l -i -c 'exec detente
+shell-env'`, whose hidden command writes its environment between two marks (the startup files may write to the
+output too, and leave processes that hold it open), and starts itself again in the same process with those
+variables, but for the shell's own (`PWD`, `SHLVL`, ...). A shell that fails, or takes over 4 seconds, is
+ended with what it started, and the app opens with the environment it had and a warning on stderr.
+`DETENTE_SHELL_ENV` is set for the shell and the app started again, and with it set nothing is asked
+(`detente_core::shell_env`, tests there).

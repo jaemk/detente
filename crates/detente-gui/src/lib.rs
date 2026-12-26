@@ -42,6 +42,7 @@ pub mod issue;
 pub mod keys;
 pub mod layout;
 pub mod links;
+mod logger;
 pub mod lsp;
 pub mod markdown;
 pub mod menu_bar;
@@ -1794,9 +1795,12 @@ pub fn init(cx: &mut App) {
         |_: &OpenSettings, cx| match detente_core::settings::path() {
             Some(path) => match detente_core::settings::start_file(&path) {
                 Ok(()) => cx.open_with_system(&path),
-                Err(error) => log::error!("{}: {error}", path.display()),
+                Err(error) => instance::tell_in_front(format!("{}: {error}", path.display()), cx),
             },
-            None => log::error!("no settings file: neither XDG_CONFIG_HOME nor HOME is set"),
+            None => {
+                let why = "no settings file: neither XDG_CONFIG_HOME nor HOME is set";
+                instance::tell_in_front(why.into(), cx)
+            }
         },
     );
     cx.on_action(|_: &ReportIssue, cx| cx.open_url(ISSUES_URL));
@@ -1968,6 +1972,7 @@ fn crash_log() {
 }
 
 fn application() -> gpui::Application {
+    logger::init();
     let application = gpui::application()
         .with_assets(assets::Assets)
         .with_quit_mode(QuitMode::LastWindowClosed);

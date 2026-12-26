@@ -693,7 +693,7 @@ color, `added` the success color, and `removed` the red.
 own), which colors every token kind by a fixed role table; `.syntax` colors lie over it.
 The fonts are the `[font]` settings (`settings::apply_fonts`): `code_family` (the theme's
 monospace family when empty) at `code_size` for code, and `family` (`code_family` when empty)
-at `size` for the rest, both 13px by default; a family that is not installed is logged.
+at `size` for the rest, both 13px by default.
 View > Appearance > Theme... and Syntax Colors... (`ChooseTheme`, `ChooseSyntaxColors`;
 `crates/detente-gui/src/appearance.rs`) list the themes, and the syntax color schemes for the
 theme shown (`ChooseSyntaxColorsOf`, in the settings tab, for either), those made for its
@@ -803,7 +803,7 @@ Every vim motion and command is an action, so the settings file rebinds them lik
 Built (`detente_core::settings`, `crates/detente-gui/src/settings.rs`; tests there and in
 `crates/detente-gui/tests/settings.rs`): the file (or the one `DETENTE_CONFIG` names), read at
 start and again within a second of changing; a missing file is the defaults, and a file that
-does not parse, or has a key it does not know, is logged and keeps the settings in effect.
+does not parse, or has a key it does not know, keeps the settings in effect.
 `detente config edit`, and in the app `OpenSettings` (detente > Open Settings File), which
 opens the file in the system's editor, start a missing file as `detente_core::settings::SAMPLE`
 (`settings::start_file`), which has every key commented out. Keys:
@@ -857,8 +857,8 @@ down = ""         # removes the bindings of these keys in this context
 A color that is not a color, a token kind that is not one, or a language without a server in
 `LANGUAGES`, is an error like an unknown key. Server settings apply to servers started after
 they change.
-A key binding that cannot be made (an unknown action, keystroke, or context) is logged and
-skipped; the others apply. Key bindings from the file take precedence over the defaults in the
+A key binding that cannot be made (an unknown action, keystroke, or context) is skipped; the
+others apply. Key bindings from the file take precedence over the defaults in the
 same context, and when the file changes they replace the ones it made before. `<leader>` in a
 binding's keys stands for the setting `leader` (`\` by default; `settings::with_leader`). What in
 the file could not be put in effect (a file that does not parse, bindings not made, fonts not

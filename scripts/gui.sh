@@ -50,6 +50,8 @@ if [ -z "${DETENTE_CONFIG:-}" ]; then
   export DETENTE_CONFIG="$state/config.toml"
   [ -f "$DETENTE_CONFIG" ] || printf '[lsp]\nenabled = false\n[update]\ncheck = false\n' >"$DETENTE_CONFIG"
 fi
+# The user's shell is not asked for its environment, which would put its PATH before this one.
+export DETENTE_SHELL_ENV=1
 # No GPU under Xvfb: gpui draws with Mesa's software Vulkan driver (lavapipe).
 lvp=/usr/share/vulkan/icd.d/lvp_icd.json
 export VK_ICD_FILENAMES=$lvp VK_DRIVER_FILES=$lvp
