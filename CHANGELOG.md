@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-27
+
 ### Added
 
 - An issue or an Actions run opens from its link or the Inbox without a clone of its repository.
@@ -499,6 +501,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Desktop notifications on Linux use zbus 6.9.0, which a malformed D-Bus message does not stop (RUSTSEC-2026-0724).
 - The definition of a name under the mouse is looked up without a word in the status bar and without ending a search
   that is running, and a `secondary-click` before the answer is there follows it once it is.
 - Conflicts are the ones git has where a side deleted or added lines next to others like them, such as paragraphs
